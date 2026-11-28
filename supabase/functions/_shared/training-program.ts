@@ -10,6 +10,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { reassembleV3Days } from "./v3-workout-prose.ts";
 
 interface ProgramRow {
   id: string;
@@ -33,23 +34,6 @@ function compressWorkoutText(text: string | null): string {
   if (!text) return "";
   const oneLine = text.replace(/\n+/g, " | ").replace(/\s+/g, " ").trim();
   return oneLine.length > 120 ? oneLine.slice(0, 117) + "..." : oneLine;
-}
-
-/** Compact one-movement summary for the program-context line (no scaling/RPE). */
-// deno-lint-ignore no-explicit-any
-function compactMovement(m: any): string {
-  let s = String(m.movement ?? "").trim();
-  const arr: number[] | null = Array.isArray(m.rep_scheme) ? m.rep_scheme : null;
-  if (m.max_effort === true) s += " max effort";
-  else if (Array.isArray(m.cal_scheme) && m.cal_scheme.length > 1) s += ` ${m.cal_scheme.join("-")}cal`;
-  else if (m.calories != null && m.calories > 0) s += m.sets != null && m.sets > 1 ? ` ${m.sets}×${m.calories}cal` : ` ${m.calories}cal`;
-  else if (arr && arr.length > 1 && !arr.every((n: number) => n === arr[0])) s += ` ${arr.join("-")}`;
-  else if (m.sets != null && m.reps != null) s += ` ${m.sets}×${m.reps}`;
-  else if (m.reps != null) s += ` ${m.reps}`;
-  if (m.weight != null) s += ` ${m.weight}${m.weight_unit ?? "lbs"}`;
-  else if (m.distance != null) s += ` ${m.distance}${m.distance_unit ?? ""}`;
-  else if (m.time_seconds != null) s += ` ${m.time_seconds}s`;
-  return s.trim();
 }
 
 /**
@@ -102,7 +86,7 @@ export async function fetchAndFormatProgramContext(
   // as empty days. The count of outline weeks is appended instead.
   const { data: allRows } = await supa
     .from("program_workouts")
-    .select("id, week_num, day_num, workout_text, sort_order, status")
+    .select("id, week_num, day_num, workout_text, sort_order, status, month_number")
     .eq("program_id", program.id)
     .order("sort_order");
   const workouts = (allRows ?? []).filter((w) => (w as { status?: string | null }).status !== "outline");
@@ -113,13 +97,33 @@ export async function fetchAndFormatProgramContext(
 
   if (!workouts || workouts.length === 0) return "";
 
-  // v3 programs leave workout_text NULL — summarize from the structured rows.
+  // v3 programs leave workout_text NULL — the program is read from the
+  // structured rows, IN FULL for the current month (founder, 2026-11-28: the
+  // coach used to get one line per day, cut at 120 characters).
   if ((program as { program_version?: string }).program_version === "v3") {
-    return (await formatV3ProgramContext(
-      supa,
+    type Row = ProgramWorkoutRow & { id: string; month_number?: number | null; status?: string | null };
+    const rows = (allRows ?? []) as Row[];
+    const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
+    const inMonth = rows.filter((r) => (r.month_number ?? 1) === month);
+    const written = inMonth.filter((r) => r.status !== "outline");
+    const outline = inMonth.filter((r) => r.status === "outline");
+    let skeleton: unknown = null;
+    if (outline.length) {
+      const { data: sk } = await supa
+        .from("program_month_skeletons")
+        .select("skeleton")
+        .eq("program_id", program.id)
+        .eq("month_number", month)
+        .maybeSingle();
+      skeleton = (sk as { skeleton?: unknown } | null)?.skeleton ?? null;
+    }
+    return formatV3ProgramMonth(
       program as ProgramRow,
-      workouts as Array<ProgramWorkoutRow & { id: string }>,
-    )) + outlineNote;
+      month,
+      written,
+      await reassembleV3Days(supa, written.map((w) => w.id)),
+      outlineWeeksText([...new Set(outline.map((o) => o.week_num))].sort((a, b) => a - b), skeleton),
+    ) + outlineNote;
   }
 
   return formatProgramContext(
@@ -128,65 +132,54 @@ export async function fetchAndFormatProgramContext(
   ) + outlineNote;
 }
 
-/**
- * v3 program context — batch-fetch blocks + movements for all the program's
- * days and build one compressed line per day, matching the v1 density.
- */
-async function formatV3ProgramContext(
-  supa: SupabaseClient,
-  program: ProgramRow,
-  workouts: Array<ProgramWorkoutRow & { id: string }>,
-): Promise<string> {
-  const workoutIds = workouts.map((w) => w.id);
-  const { data: blocks } = await supa
-    .from("program_blocks_v2")
-    .select("id, program_workout_id, sort_order")
-    .in("program_workout_id", workoutIds)
-    .order("sort_order");
-
-  const blockIds = (blocks || []).map((b) => (b as { id: string }).id);
-  const { data: movements } = blockIds.length
-    ? await supa
-        .from("program_movements_v2")
-        .select("block_id, movement, sets, reps, rep_scheme, weight, weight_unit, time_seconds, distance, distance_unit, calories, sort_order")
-        .in("block_id", blockIds)
-        .order("sort_order")
-    : { data: [] as unknown[] };
-
+/** What the plan says an unwritten week will train, one line per day. Read
+ *  from the month's stored plan: the lift and scheme, the skills, what the
+ *  accessory supports and the metcon's time domain. "" when there is no plan
+ *  to read. Pure. */
+export function outlineWeeksText(weeks: number[], skeleton: unknown): string {
   // deno-lint-ignore no-explicit-any
-  const movsByBlock = new Map<string, any[]>();
-  // deno-lint-ignore no-explicit-any
-  for (const m of (movements || []) as any[]) {
-    const arr = movsByBlock.get(m.block_id) ?? [];
-    arr.push(m);
-    movsByBlock.set(m.block_id, arr);
-  }
-  // block_id list per workout, in sort order
-  const blockIdsByWorkout = new Map<string, string[]>();
-  // deno-lint-ignore no-explicit-any
-  for (const b of (blocks || []) as any[]) {
-    const arr = blockIdsByWorkout.get(b.program_workout_id) ?? [];
-    arr.push(b.id);
-    blockIdsByWorkout.set(b.program_workout_id, arr);
-  }
-
-  const maxWeek = Math.max(...workouts.map((w) => w.week_num));
-  const sorted = [...workouts].sort(
-    (a, b) => a.week_num - b.week_num || a.day_num - b.day_num || a.sort_order - b.sort_order
-  );
-
-  const lines: string[] = [
-    `TRAINING PROGRAM: "${program.name}" (${maxWeek} week${maxWeek === 1 ? "" : "s"})`,
-  ];
-  for (const w of sorted) {
-    const movStrs: string[] = [];
-    for (const bid of blockIdsByWorkout.get(w.id) ?? []) {
-      for (const m of movsByBlock.get(bid) ?? []) movStrs.push(compactMovement(m));
+  const sk = skeleton as any;
+  if (!weeks.length || !Array.isArray(sk?.weeks)) return "";
+  const lines: string[] = ["PLANNED, NOT YET WRITTEN (the plan for each day; movements, sets and weights are decided when the week is written, and the plan can still change):"];
+  for (const wn of weeks) {
+    // deno-lint-ignore no-explicit-any
+    const wk = sk.weeks.find((w: any) => w?.week_num === wn);
+    if (!wk) continue;
+    lines.push(`Week ${wn}${wk.weekly_intent ? ` (${wk.weekly_intent})` : ""}:`);
+    // deno-lint-ignore no-explicit-any
+    for (const d of (wk.days ?? []) as any[]) {
+      const bits: string[] = [];
+      if (d.primary_lift) bits.push(`Strength: ${d.primary_lift}${d.strength_scheme ? `, ${d.strength_scheme}` : ""}`);
+      const skills = Array.isArray(d.skill_names) && d.skill_names.length ? d.skill_names.join(" + ") : (d.skill_focus ?? "");
+      if (skills) bits.push(`Skills: ${skills}`);
+      if (d.accessory_focus) bits.push(`Accessory: ${d.accessory_focus}`);
+      // The typed time domain; an older plan holds it as the first part of a line.
+      const first = String(d.metcon_focus ?? "").split("·")[0].trim().toLowerCase();
+      const domain = d.metcon_time_domain ?? (["short", "medium", "long"].includes(first) ? first : "");
+      if (domain) bits.push(`Metcon: ${domain}`);
+      if (bits.length) lines.push(`  Day ${d.day_num}: ${bits.join(" · ")}`);
     }
-    const summary = movStrs.join(", ");
-    lines.push(
-      `Week ${w.week_num}, Day ${w.day_num}: ${summary.length > 120 ? summary.slice(0, 117) + "..." : summary}`
-    );
   }
-  return lines.join("\n");
+  return lines.length > 1 ? lines.join("\n") : "";
+}
+
+/** The current month of a v3 program as the coach reads it: every written
+ *  day in full (blocks, movements, sets, reps, weights, the plan and purpose
+ *  of each block), then the plan for the weeks not yet written. Pure. */
+export function formatV3ProgramMonth(
+  program: ProgramRow,
+  month: number,
+  written: Array<{ id: string; week_num: number; day_num: number; sort_order: number }>,
+  dayText: Map<string, string>,
+  outlineText: string,
+): string {
+  const sorted = [...written].sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num || a.sort_order - b.sort_order);
+  const parts: string[] = [`TRAINING PROGRAM: "${program.name}" — month ${month}. Every written day in full:`];
+  for (const w of sorted) {
+    const text = dayText.get(w.id);
+    if (!text) continue;
+    parts.push(`=== Week ${w.week_num}, Day ${w.day_num} ===\n${text}`);
+  }
+  if (outlineText) parts.push(outlineText);
+  return parts.join("\n\n");
 }

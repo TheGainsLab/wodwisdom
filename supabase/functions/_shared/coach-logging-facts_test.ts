@@ -86,9 +86,14 @@ Deno.test("the coach is not told to give its opinion of an alternative", async (
   assertMatch(chat, /Do not offer your opinion of an alternative/);
 });
 
-Deno.test("the plan block still says to explain the plan, which the rule relies on", async () => {
+Deno.test("the coaches are no longer told to work within, or never re-litigate, a ranked plan (2026-11-28)", async () => {
   const state = await read("./coach-state.ts");
-  assertMatch(state, /never re-litigate the coach's priorities or deprioritizations — explain them instead/);
+  assertNotMatch(state, /never re-litigate the coach's priorities/);
+  assertNotMatch(state, /THE ATHLETE'S CURRENT COACHING PLAN/);
+  // The one rule still asks the coach to explain what is programmed and why:
+  // it now reads the plan of each block in the program text itself.
+  const chat = await read("../chat/index.ts");
+  assertMatch(chat, /explain WHAT is programmed and WHY/);
 });
 
 Deno.test("asked sincerely, the coach says it is the AI Coach", async () => {

@@ -561,61 +561,36 @@ export function buildCoachStateDocumentBlock(coachState: CoachStateContent): str
   return `COACH STATE DOCUMENT (JSON — the coach's full written judgment; the TrainingDesignInput above remains the locked plan):\n${JSON.stringify(doc, null, 2)}`;
 }
 
-/** Compact letter render for the AI Coach chat (Pair 6, 2026-08-11): the chat
- *  is the athlete's adjustment lever, so it must see the coach's decisions and
- *  their reasons — without the full document's token weight. Deliberately
- *  omits summary/month_in_review (the athlete reads those in the evals UI). */
 /**
- * Compact letter render for AI-facing surfaces (chat, workout review).
+ * The athlete's EVALUATION as their coaches read it (founder, 2026-11-28).
  *
- * The letter's JUDGMENT (priorities, gaps, recovery stance, conditioning
- * intent) is universal — any paid athlete who completed an evaluation has a
- * letter and the coach should hold it (2026-08-12 ruling: one coach, the eval
- * is free, no surface answers blind to it). What varies per surface is the
- * CLOSING — what the reader is licensed to do with the plan:
+ * The coaches used to be handed the coach state's ranked priorities as "the
+ * athlete's current coaching plan" and told to work within it and never
+ * re-litigate it. The program no longer follows that ranking for strength or
+ * skills (the planner reads the athlete's own goal, lifts and ratings), so a
+ * coach explaining the ranking was explaining a plan the athlete is not
+ * getting. The ranking, the maintain / set-aside lists and the strength
+ * emphasis are no longer shown.
  *
- *   - "adjustment-rules" (default): the chat's lever for programming tiers —
- *     the conversation is where the athlete officially reworks sessions.
- *   - "no-program": chat for engine/standalone tiers — same judgment, but no
- *     AI program exists, so the coach must never promise program adjustments.
- *   - "plan-grounding": the workout-review pipeline — the review describes a
- *     programmed day; it grounds advice in the cycle but never negotiates it.
+ * What is shown instead is exactly what the athlete reads on their profile
+ * (evaluationFromCoachState): the headline, strengths, weaknesses, the
+ * written analysis and the recommendations. It is labelled as an assessment
+ * so a coach can answer "why does my evaluation say X" without treating it
+ * as the plan. One render for every coach: no per-surface closing.
  */
-export type CoachStateRenderClosing = "adjustment-rules" | "no-program" | "plan-grounding";
-
-export function renderCoachStateForChat(
-  cs: CoachStateContent,
-  opts: { closing?: CoachStateRenderClosing } = {},
-): string {
+export function renderEvaluationForCoach(cs: CoachStateContent): string {
+  const e = evaluationFromCoachState(cs);
+  const list = (items: string[]) => items.filter((t) => (t ?? "").trim() !== "").map((t) => `  - ${t.trim()}`);
   const lines: string[] = [
-    "\n\nTHE ATHLETE'S CURRENT COACHING PLAN (their coach's decisions for this cycle — you are part of the same coaching staff; work WITHIN this plan):",
-    `Headline: ${cs.headline}`,
-    "Priorities (ranked):",
-    ...[...cs.priorities].sort((a, b) => a.rank - b.rank).map((p) =>
-      `  ${p.rank}. ${p.focus} — ${p.athlete_facing_rationale} Action: ${p.recommended_action}`
-    ),
+    "\n\nTHE ATHLETE'S EVALUATION (the text they were shown on their profile. It is an ASSESSMENT of where they stand, " +
+      "NOT the plan their program follows: their program's lifts and skills are planned from their goal and their own numbers. " +
+      "Use it to answer questions about the evaluation; never present it as what their program is built around):",
   ];
-  if (cs.maintain.length) {
-    lines.push(`Maintaining (strengths, not pushed): ${cs.maintain.map((m) => m.focus).join(", ")}`);
-  }
-  if (cs.deprioritize.length) {
-    lines.push(`Deliberately set aside this cycle: ${cs.deprioritize.map((d) => d.focus).join(", ")}`);
-  }
-  lines.push(`Recovery stance: ${cs.recovery_posture.stance} · Strength emphasis: ${cs.strength_emphasis.value}`);
-  const closing = opts.closing ?? "adjustment-rules";
-  if (closing === "adjustment-rules") {
-    lines.push(
-      "ADJUSTMENT RULES: when the athlete asks to trim, shorten, substitute, or rework a session, preserve the day's PURPOSE — each metcon's block notes state its intended stimulus; keep that stimulus and the plan's priorities intact while you trim volume or swap equivalent movements. Never remove a day's primary work, never add a movement their profile bans, and never re-litigate the coach's priorities or deprioritizations — explain them instead, in the plan's own reasoning.",
-    );
-  } else if (closing === "no-program") {
-    lines.push(
-      "This plan comes from the athlete's evaluation — ground your coaching in it (their gaps, priorities, and recovery stance) and don't contradict or re-litigate it; explain it in its own reasoning. They do not have an AI-generated program, so never promise program adjustments.",
-    );
-  } else {
-    lines.push(
-      "Use this plan to connect today's coaching to the cycle — when a block serves a ranked priority, say so in the plan's own reasoning. Never contradict or re-litigate the coach's decisions, and never propose changing the programmed session here.",
-    );
-  }
+  if ((e.headline_takeaway ?? "").trim()) lines.push(`Headline: ${e.headline_takeaway.trim()}`);
+  if (list(e.strengths).length) lines.push("Strengths:", ...list(e.strengths));
+  if (list(e.weaknesses_and_priorities).length) lines.push("Weaknesses it named:", ...list(e.weaknesses_and_priorities));
+  if ((e.detailed_analysis ?? "").trim()) lines.push(`Analysis: ${e.detailed_analysis.trim()}`);
+  if (list(e.recommendations).length) lines.push("What it recommended:", ...list(e.recommendations));
   return lines.join("\n");
 }
 

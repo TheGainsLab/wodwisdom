@@ -13,7 +13,7 @@
 
 import { assert, assertEquals } from "jsr:@std/assert";
 import { COACH_STATE_SYSTEM_PROMPT, ENGINE_COACH_STATE_ADDENDUM } from "./coach-state-prompt.ts";
-import { buildCoachStateDocumentBlock, EMIT_COACH_STATE_TOOL, renderCoachStateForChat } from "./coach-state.ts";
+import { buildCoachStateDocumentBlock, EMIT_COACH_STATE_TOOL, renderEvaluationForCoach } from "./coach-state.ts";
 import { V3_SKELETON_SYSTEM_PROMPT } from "./v3-skeleton-prompt.ts";
 import { buildEmitSkeletonTool } from "./v3-output-schema.ts";
 import { auditSkeletonMetconMix } from "./v3-skeleton-audits.ts";
@@ -66,7 +66,7 @@ Deno.test("a coach state stored before the change does not pass its old paragrap
     loading_deemphasis: true, fatigue_skill_exclusions: ["midline"],
   };
   const forPlanner = buildCoachStateDocumentBlock(stored);
-  const forChat = renderCoachStateForChat(stored);
+  const forChat = renderEvaluationForCoach(stored);
   for (const text of [forPlanner, forChat]) {
     assert(!text.includes("longer sustained-pace"));
     assert(!text.includes("loading_deemphasis"));

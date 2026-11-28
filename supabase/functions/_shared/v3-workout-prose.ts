@@ -40,8 +40,18 @@ interface MovementRow {
   distance_scheme?: number[] | null;
   distance_unit: string | null;
   scaling_note: string | null;
+  /** The percentage of the athlete's max behind a strength weight. */
+  target_pct_1rm?: number | null;
   sort_order: number;
 }
+
+/** Every column formatMovement reads. ONE list, used by every query here: the
+ *  day chat's query used to leave out cal_scheme, max_effort and
+ *  distance_scheme, so a "21-15-9 cal" or "max effort" line read wrong. */
+export const MOVEMENT_COLUMNS =
+  "block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, sort_order";
+export const BLOCK_COLUMNS =
+  "id, program_workout_id, block_type, block_label, block_scheme, time_cap_seconds, stimulus_note, block_intent, sort_order";
 
 /** Varying scheme → "21-15-9"; uniform → "3×250"; null when unusable. */
 function schemeLabel(scheme: number[] | null | undefined): string | null {
@@ -76,6 +86,7 @@ function formatMovement(m: MovementRow): string {
     parts.push(`${m.reps} reps`);
   }
   if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? "lbs"}`);
+  if (typeof m.target_pct_1rm === "number" && m.target_pct_1rm > 0) parts.push(`${m.target_pct_1rm}% of max`);
   if (m.rpe != null) parts.push(`RPE ${m.rpe}`);
   if (m.time_seconds != null) parts.push(`${m.time_seconds}s`);
   const distLabel = schemeLabel(m.distance_scheme);
@@ -84,6 +95,57 @@ function formatMovement(m: MovementRow): string {
   const scheme = parts.length > 0 ? ` — ${parts.join(" · ")}` : "";
   const scaling = m.scaling_note ? ` (${m.scaling_note})` : "";
   return `${m.movement}${scheme}${scaling}`;
+}
+
+export interface BlockRow {
+  id: string;
+  program_workout_id?: string;
+  block_type: string;
+  block_label: string | null;
+  block_scheme: string | null;
+  time_cap_seconds: number | null;
+  /** The purpose line the athlete sees on the card. */
+  stimulus_note?: string | null;
+  /** What the plan said this block is for (save-program-v3 buildBlockIntent). */
+  block_intent?: Record<string, unknown> | null;
+}
+
+/** What the plan said a block is for, on one line. "" when it said nothing.
+ *  Reads only what the planner and composer stated; nothing is inferred. */
+export function planLine(b: BlockRow): string {
+  const bi = (b.block_intent ?? {}) as Record<string, unknown>;
+  const bits: string[] = [];
+  const skills = Array.isArray(bi.skills) ? (bi.skills as unknown[]).filter((x) => typeof x === "string") : [];
+  if (skills.length) bits.push(`skills: ${skills.join(" + ")}`);
+  const focus = typeof bi.focus === "string" ? bi.focus.trim() : "";
+  // A metcon's plan is its time domain. A month planned before 2026-11-27
+  // stored a longer line ("long · build, sustained · aerobic_capacity"): only
+  // its first part, the time domain, is passed on.
+  if (focus) bits.push(b.block_type === "metcon" ? `time domain: ${focus.split("·")[0].trim()}` : focus);
+  const scheme = typeof bi.scheme === "string" ? bi.scheme.trim() : "";
+  if (scheme) bits.push(scheme);
+  return bits.join(" · ");
+}
+
+/** One block as text: its name, header, what the plan said it is for, the
+ *  purpose line the athlete sees, then its movements. Pure. */
+export function formatBlock(b: BlockRow, movements: MovementRow[]): string {
+  const lines: string[] = [];
+  lines.push(BLOCK_DISPLAY[b.block_type] ?? b.block_type);
+  const header: string[] = [];
+  if (b.block_label) header.push(b.block_label);
+  if (b.block_scheme) header.push(b.block_scheme);
+  if (b.time_cap_seconds) header.push(`cap ${Math.round(b.time_cap_seconds / 60)} min`);
+  if (header.length) lines.push(header.join(" — "));
+  const plan = planLine(b);
+  if (plan) lines.push(`Plan: ${plan}`);
+  // The purpose line is what the athlete reads under the workout. The coach
+  // was not given it and could contradict what is printed on their screen.
+  const purpose = (b.stimulus_note ?? "").trim();
+  if (purpose) lines.push(`Purpose (shown to the athlete): ${purpose}`);
+  // block_notes is the writer's working, not shown to the athlete or the coach.
+  for (const m of movements) lines.push(formatMovement(m));
+  return lines.join("\n");
 }
 
 /**
@@ -95,48 +157,41 @@ export async function reassembleV3WorkoutText(
   supa: SupabaseClient,
   workoutId: string,
 ): Promise<string | null> {
+  const days = await reassembleV3Days(supa, [workoutId]);
+  return days.get(workoutId) ?? null;
+}
+
+/** The same, for many days in two queries. Days with no v3 blocks are absent. */
+export async function reassembleV3Days(
+  supa: SupabaseClient,
+  workoutIds: string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (workoutIds.length === 0) return out;
   const { data: blocks } = await supa
     .from("program_blocks_v2")
-    .select("id, block_type, block_label, block_scheme, time_cap_seconds, block_notes, sort_order")
-    .eq("program_workout_id", workoutId)
+    .select(BLOCK_COLUMNS)
+    .in("program_workout_id", workoutIds)
     .order("sort_order");
-
-  if (!blocks || blocks.length === 0) return null;
-
-  const blockIds = (blocks as { id: string }[]).map((b) => b.id);
+  if (!blocks || blocks.length === 0) return out;
+  const blockIds = (blocks as unknown as BlockRow[]).map((b) => b.id);
   const { data: movements } = await supa
     .from("program_movements_v2")
-    .select("block_id, movement, sets, reps, rep_scheme, calories, weight, weight_unit, rpe, time_seconds, distance, distance_unit, scaling_note, sort_order")
+    .select(MOVEMENT_COLUMNS)
     .in("block_id", blockIds)
     .order("sort_order");
-
   const movsByBlock = new Map<string, MovementRow[]>();
-  for (const m of (movements || []) as MovementRow[]) {
+  for (const m of (movements || []) as unknown as MovementRow[]) {
     const arr = movsByBlock.get(m.block_id) ?? [];
     arr.push(m);
     movsByBlock.set(m.block_id, arr);
   }
-
-  const sections: string[] = [];
-  for (const b of blocks as Array<{
-    id: string;
-    block_type: string;
-    block_label: string | null;
-    block_scheme: string | null;
-    time_cap_seconds: number | null;
-    block_notes: string | null;
-  }>) {
-    const lines: string[] = [];
-    lines.push(BLOCK_DISPLAY[b.block_type] ?? b.block_type);
-    const header: string[] = [];
-    if (b.block_label) header.push(b.block_label);
-    if (b.block_scheme) header.push(b.block_scheme);
-    if (b.time_cap_seconds) header.push(`cap ${Math.round(b.time_cap_seconds / 60)} min`);
-    if (header.length) lines.push(header.join(" — "));
-    // block_notes is the writer's internal reasoning — not surfaced to the athlete.
-    for (const m of movsByBlock.get(b.id) ?? []) lines.push(formatMovement(m));
-    sections.push(lines.join("\n"));
+  const sectionsByDay = new Map<string, string[]>();
+  for (const b of blocks as unknown as BlockRow[]) {
+    const arr = sectionsByDay.get(b.program_workout_id!) ?? [];
+    arr.push(formatBlock(b, movsByBlock.get(b.id) ?? []));
+    sectionsByDay.set(b.program_workout_id!, arr);
   }
-
-  return sections.join("\n\n");
+  for (const [id, sections] of sectionsByDay) out.set(id, sections.join("\n\n"));
+  return out;
 }
