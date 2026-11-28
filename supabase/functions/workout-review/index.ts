@@ -4,7 +4,10 @@ import { conditioningForCoach } from "../_shared/engine-assessment.ts";
 import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shared/rag.ts";
 import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { renderCoachStateForChat, type CoachState } from "../_shared/coach-state.ts";
+import { renderEvaluationForCoach, type CoachState } from "../_shared/coach-state.ts";
+import { buildProfileOnFileBlock, PROFILE_ON_FILE_COLUMNS, type OnFileProfile } from "../_shared/profile-on-file.ts";
+import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
+import { isSinceArchive, loadArchiveCutoff } from "../_shared/program-archive.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -150,7 +153,8 @@ OUTPUT RULES (these OVERRIDE any conflicting instruction above):
 - Each cue and each common_fault is ONE short line — a single actionable phrase, ~15 words max. No multi-sentence paragraphs, no rationale essays.
 - time_domain carries ONLY net-new strategy: expected duration for THIS athlete, the limiter, and pacing/RPE guidance. NEVER restate the scheme, sets, reps, %, rounds, or rest intervals — those are already shown to the athlete on the workout card. If you have nothing strategic to add beyond the prescription, keep time_domain to a single short sentence.
 - FULL DAY context (when provided) informs your advice — fatigue, interference, sequencing — but is never coached: no cues, faults, or strategy for other blocks, and mention another block only when it changes what you'd say about this one.
-- THE ATHLETE'S CURRENT COACHING PLAN (when provided) is the coach's cycle-level judgment: when this block serves a ranked priority, say so in one short clause of the plan's own reasoning. Never contradict the plan, and never propose changing the programmed session.`;
+- THE ATHLETE'S EVALUATION (when provided) is the assessment they were shown on their profile. It is not the plan their program follows: do not say a block serves a ranked priority. Never propose changing the programmed session.
+- The athlete's goal, what they wrote about injuries, the movements they avoid, the equipment they do not have and their notes for their coach are in the profile section when they have entered them. Write your cues and scaling for THIS athlete: never cue around equipment they do not have, and respect what they said about an injury.`;
 
 const ACCESSORY_PROMPT = `You are an expert strength & conditioning coach preparing an athlete for their accessory / supporting work. Coach ONLY the Accessory portion of the workout below. The day's other blocks may appear as FULL DAY context — factor their fatigue and interference (what the primary work already taxed) into your advice, but never coach or restate them.
 
@@ -429,8 +433,8 @@ async function runReview(
       structured?: V3StructuredBlock,
       fullDay?: string,
     ): string => {
-      // coachPlanContext (the letter, plan-grounding render) rides in EVERY
-      // call: the specialists connect their block to the cycle's priorities.
+      // coachPlanContext (the athlete's evaluation, labelled as an assessment)
+      // rides in every call.
       let content = `ATHLETE PROFILE:\n${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}\n\nWORKOUT:\n${workoutSection}`;
       if (structured) {
         content += `\n\nSTRUCTURED PRESCRIPTION (canonical typed prescription — treat these fields as authoritative over any numbers parsed from the prose above):\n${JSON.stringify(structured, null, 2)}`;
@@ -781,45 +785,61 @@ Deno.serve(async (req) => {
     // AI Programming and All Access are the plans that bundle Coach access;
     // both grant the `programming` feature via PLAN_ENTITLEMENTS in the
     // stripe-webhook. Year of the Engine, Coach-only, and Nutrition do not.
-    const [profileRes, entitlementRes, athleteRes, recentTraining, conditioningState, coachPlanContext] = await Promise.all([
+    const [profileRes, entitlementRes, athleteRes, recentTraining, conditioningState, coachPlanContext, coachNotesText] = await Promise.all([
       supa.from("profiles").select("role").eq("id", user.id).single(),
       supa.from("user_entitlements").select("id")
         .eq("user_id", user.id)
         .eq("feature", "programming")
         .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
         .limit(1),
-      supa.from("athlete_profiles").select("lifts, skills, conditioning, bodyweight, units, age, height, gender").eq("user_id", user.id).maybeSingle(),
-      fetchAndFormatRecentHistory(supa, user.id, { days: 14, maxLines: 25 }),
+      // The briefing reads what the chats read (founder, 2026-11-28): goal,
+      // injuries, the avoid list, equipment and the signup answers. It used
+      // to select lifts, skills and conditioning only, and wrote cues without
+      // knowing an injury or missing equipment.
+      supa.from("athlete_profiles").select([...new Set(["lifts", "skills", "conditioning", "bodyweight", "units", "age", "height", "gender", ...PROFILE_ON_FILE_COLUMNS])].join(", ")).eq("user_id", user.id).maybeSingle(),
+      // Sessions of an archived program stay out, as in the chats.
+      fetchAndFormatRecentHistory(supa, user.id, { days: 14, maxLines: 25, hideArchivedPrograms: true }),
       // Soft-fail: a review without conditioning context beats no review —
       // but log loudly (buildConditioningState now throws on fetch errors).
       conditioningForCoach(supa, user.id).catch((err) => {
         console.error(JSON.stringify({ tag: "conditioning_state_failed", at: "workout-review", error: err instanceof Error ? err.message : String(err) }));
         return "";
       }),
-      // The coach's letter — the review coaches inside the same judgment that
-      // wrote the program (2026-08-12: one coach, four renders). plan-grounding
-      // closing: connect blocks to cycle priorities, never negotiate the
-      // session (that's the chat's lever). Soft-fails to "" — pre-CoachState
-      // programs simply review without it.
-      supa.from("coach_states")
-        .select("coach_state")
-        .eq("user_id", user.id)
-        .order("version", { ascending: false })
-        .limit(1)
-        .maybeSingle()
-        .then(
-          ({ data }) => data?.coach_state
-            ? renderCoachStateForChat(data.coach_state as CoachState, { closing: "plan-grounding" })
+      // The evaluation the athlete reads, labelled as an assessment (the same
+      // text every chat gets). One written before the athlete's programs
+      // were archived is not used, as in the chats. Soft-fails to "".
+      Promise.all([
+        supa.from("coach_states")
+          .select("coach_state, created_at")
+          .eq("user_id", user.id)
+          .order("version", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        loadArchiveCutoff(supa, user.id),
+      ]).then(
+        ([{ data }, archiveCutoff]) =>
+          data?.coach_state && isSinceArchive(data.created_at as string | null, archiveCutoff)
+            ? renderEvaluationForCoach(data.coach_state as CoachState)
             : "",
-          (e) => {
-            console.error("[workout-review] coach plan fetch failed (continuing without):", e);
-            return "";
-          },
-        ),
+        (e) => {
+          console.error("[workout-review] evaluation fetch failed (continuing without):", e);
+          return "";
+        },
+      ),
+      // The athlete's notes to their coach, as the chats see them.
+      buildCoachNotesBlock(supa, user.id, "coach").then((n) => n.text, () => ""),
     ]);
 
     const athleteProfile = athleteRes.data as AthleteProfileData | null;
-    const profileStr = formatAthleteProfile(athleteProfile);
+    // Lifts, skills and conditioning as before, then the rest of the profile
+    // on file and the notes, in the same wording the chats are given.
+    const onFile = (() => {
+      try { return buildProfileOnFileBlock(athleteRes.data as OnFileProfile | null); } catch (e) {
+        console.error("[workout-review] profile-on-file block failed:", e);
+        return "";
+      }
+    })();
+    const profileStr = [formatAthleteProfile(athleteProfile), onFile, coachNotesText].filter((t) => (t ?? "").trim() !== "").join("\n\n");
     const recentStr = recentTraining || "No recent workouts logged.";
 
     const isAdmin = profileRes.data?.role === "admin";

@@ -16,7 +16,7 @@ import {
   evaluationFromCoachState,
   FOCUS_AREAS,
   REASON_CODES,
-  renderCoachStateForChat,
+  renderEvaluationForCoach,
 } from "./coach-state.ts";
 import { NORMATIVE_KEYS } from "./athlete-model.ts";
 
@@ -67,24 +67,22 @@ function sampleCoachState(): CoachStateContent {
 // Chat render: judgment for every paid tier, lever only for programming
 // ============================================================
 
-Deno.test("chat render includes adjustment rules by default (programming tiers)", () => {
-  const text = renderCoachStateForChat(sampleCoachState());
-  assert(text.includes("ADJUSTMENT RULES"));
-  assert(text.includes("Priorities (ranked)"));
-});
-
-Deno.test("no-program closing keeps the judgment, drops the program promises", () => {
-  const text = renderCoachStateForChat(sampleCoachState(), { closing: "no-program" });
-  assert(!text.includes("ADJUSTMENT RULES"));
-  assert(text.includes("Priorities (ranked)"));
-  assert(text.includes("never promise program adjustments"));
-});
-
-Deno.test("plan-grounding closing (workout review): connect, never negotiate", () => {
-  const text = renderCoachStateForChat(sampleCoachState(), { closing: "plan-grounding" });
-  assert(!text.includes("ADJUSTMENT RULES"));
-  assert(text.includes("Priorities (ranked)"));
-  assert(text.includes("never propose changing the programmed session"));
+Deno.test("the coaches read the evaluation the athlete reads, labelled as an assessment, with no ranking and no plan rules", () => {
+  const cs = sampleCoachState();
+  const text = renderEvaluationForCoach(cs);
+  assert(text.includes("THE ATHLETE'S EVALUATION"));
+  assert(text.includes("NOT the plan their program follows"));
+  assert(text.includes(`Headline: ${cs.headline}`));
+  assert(text.includes(`Analysis: ${cs.summary}`));
+  for (const p of cs.priorities) {
+    assert(text.includes(p.athlete_facing_rationale));
+    assert(text.includes(p.recommended_action));
+  }
+  for (const gone of ["Priorities (ranked)", "ADJUSTMENT RULES", "re-litigate", "Recovery stance", "Strength emphasis", "Deliberately set aside", "work WITHIN this plan", "profile bans"]) {
+    assert(!text.includes(gone), `still says "${gone}"`);
+  }
+  // No focus-area keys and no rank numbers: only the words the athlete reads.
+  for (const p of cs.priorities) assert(!text.includes(p.focus), p.focus);
 });
 
 // ============================================================

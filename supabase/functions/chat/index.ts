@@ -3,7 +3,7 @@ import { MODELS } from "../_shared/model-profiles.ts";
 import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loadCoachNotes, recurringNotes } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
-import { renderCoachStateForChat, type CoachState } from "../_shared/coach-state.ts";
+import { renderEvaluationForCoach, type CoachState } from "../_shared/coach-state.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
 import { cleanScreenTargets, screenTargetsBlock, screenTargetsKey } from "../_shared/engine-screen-targets.ts";
 import {
@@ -1182,11 +1182,12 @@ Deno.serve(async (req) => {
           loadArchiveCutoff(supa, user.id),
         ]);
         if (csRow?.coach_state && isSinceArchive(csRow.created_at as string | null, archiveCutoff)) {
-          coachLetterContext = renderCoachStateForChat(csRow.coach_state as CoachState, {
-            closing: (userTier === "ai_programming" || userTier === "all_access")
-              ? "adjustment-rules"
-              : "no-program",
-          });
+          // The evaluation text the athlete reads, labelled as an assessment
+          // (founder, 2026-11-28). The ranked priorities, the maintain /
+          // set-aside lists and the "work within this plan, never re-litigate
+          // it" rules are no longer shown to any coach: the program no longer
+          // follows that ranking.
+          coachLetterContext = renderEvaluationForCoach(csRow.coach_state as CoachState);
         }
       } catch (err) {
         console.error("[chat] coach letter context failed (continuing without):", err);
@@ -1257,7 +1258,14 @@ Deno.serve(async (req) => {
     // (workout_id, engine_program_day) bypass this entirely.
     let searchQuery = question.substring(0, 2000);
     let questionType: "methodology" | "personal_programming" | "meta" = "personal_programming";
-    if (!workout_id && !engineCoachingMode) {
+    // The day chat and the Engine-day chat used to skip this step, so they
+    // only ever searched the Journal and Engine sections of the library and a
+    // "why" question got a thinner answer there than in the Chat tab (founder,
+    // 2026-11-28). Every chat runs it now. On a day page it decides which
+    // library sections to search and nothing else: the day's own prompt and
+    // context are used whatever it answers (see scopedChat below).
+    const scopedChat = !!workout_id || engineCoachingMode;
+    {
       try {
         const userBlock = recentTurnsForRewrite
           ? `Recent conversation:\n${recentTurnsForRewrite}\n\nLatest user message:\n${question}`
@@ -1312,6 +1320,8 @@ Deno.serve(async (req) => {
         // Rewriter/router failed — fall back to defaults. Never block on errors.
       }
     }
+    // A question asked on a day page is never treated as small talk about the app.
+    if (scopedChat && questionType === "meta") questionType = "personal_programming";
     const isMeta = questionType === "meta";
     console.log(`[chat] router: type=${questionType}, query="${isMeta ? "(skipped)" : searchQuery.substring(0, 120)}"`);
 
@@ -1418,11 +1428,12 @@ Deno.serve(async (req) => {
     // stays narrow on coaching-flavored content.
     let chunks: Array<{ title: string; author: string; source: string; content: string; similarity: number }> | null = null;
     if (!isMeta && queryEmb) {
-      const filterCategories = engineCoachingMode
-        ? ["engine", "journal"]
-        : questionType === "methodology"
-          ? ["journal", "science", "strength-science", "engine"]
-          : ["journal", "engine"];
+      // The same rule in every chat: a "why / how does it work" question
+      // searches every section; a question about the athlete's own training
+      // searches the coaching sections.
+      const filterCategories = questionType === "methodology"
+        ? ["journal", "science", "strength-science", "engine"]
+        : ["journal", "engine"];
       const result = await supa.rpc("match_chunks_multi", {
         query_embedding: queryEmb,
         match_threshold: 0.4,
@@ -1465,7 +1476,12 @@ Deno.serve(async (req) => {
     // content is a string for plain turns; an array of content blocks on the
     // tool legs (assistant text+tool_use, user tool_result).
     const messages: { role: string; content: unknown }[] = [];
-    for (const m of (history || []).slice(-10)) {
+    // The app sends the conversation with the new question already at the
+    // end, and the question again on its own: it used to reach the AI twice.
+    const prior = [...(history || [])];
+    const last = prior[prior.length - 1];
+    if (last && last.role === "user" && typeof last.content === "string" && last.content.trim() === String(question).trim()) prior.pop();
+    for (const m of prior.slice(-10)) {
       if (m.role === "user" || m.role === "assistant") {
         messages.push({ role: m.role, content: m.content });
       }
@@ -1477,7 +1493,7 @@ Deno.serve(async (req) => {
       ? "\n\nPROPOSING EDITS (propose_block_edit): You can propose a revision to ONE of today's blocks. The athlete sees a card with the change and Apply / Keep buttons — nothing changes unless they tap Apply.\n" +
         "- Diagnose before prescribing: make sure you understand what the athlete actually needs (one clarifying question is often right) before proposing. Questions about the workout get answers, not proposals.\n" +
         "- One proposal per message, targeting one block_id from TODAY'S BLOCKS. The block payload REPLACES that block entirely — include every movement the revised block should contain, loads in the athlete's units.\n" +
-        "- Preserve the day's purpose: keep the block's intent, time domain, and stimulus unless the athlete explicitly asks to change them. Honor the coaching plan — shrink primary work rather than delete it, and say why in the rationale.\n" +
+        "- Preserve the day's purpose: keep the block's intent, time domain, and stimulus unless the athlete explicitly asks to change them. Shrink primary work rather than delete it, and say why in the rationale.\n" +
         "- The do_not_program list is ABSOLUTE: never propose a movement on it even when asked by name. Explain, offer the closest safe alternative, and note they can update their profile if the constraint no longer applies.\n" +
         "- equipment_not_available comes from the profile's checklist and can be out of date. If the athlete says they HAVE something on it (or chooses to do a movement that needs it), take their word and propose the edit. If they say they DON'T have something today's block uses, make the swap for today and tell them their profile still lists it, so later days will use it too; if they no longer have it at all, offer to update their profile for them (propose_profile_update, equipment_dont_have) in your next message.\n" +
         "- Requests about the weeks ahead are not edits to today, but they ARE something you act on: a lasting change to days per week, session length or goal is a propose_profile_update, and a wish for the coming weeks is a propose_coach_note. Either one re-plans the weeks of this month that are not written yet. Never tell them it must wait for the next cycle.\n" +
@@ -1528,7 +1544,7 @@ Deno.serve(async (req) => {
           // Tier addendum — tells the coach who they're talking to and which
           // products are allowed to be mentioned per the guidance-moment rules.
           (userTier === "free_trial"
-            ? `\n\nUSER TIER: Free trial (question ${totalCount + 1} of ${FREE_LIMIT}). The user is new — this is their first exposure to the coach. Be warm and make this answer land. Warmth does not mean upselling. The first question almost never needs a product mention — answer it well so the user feels what coaching from you is like. No profile on file.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access.`
+            ? `\n\nUSER TIER: Free trial (question ${totalCount + 1} of ${FREE_LIMIT}). The user is new — this is their first exposure to the coach. Be warm and make this answer land. Warmth does not mean upselling. The first question almost never needs a product mention — answer it well so the user feels what coaching from you is like. \nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access.`
             : userTier === "coach_standalone"
             ? "\n\nUSER TIER: AI Coach subscriber (no program, no nutrition tracking). Answer as a pure coach.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access."
             : userTier === "engine"

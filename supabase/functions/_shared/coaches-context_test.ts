@@ -1,0 +1,137 @@
+/**
+ * coaches-context_test.ts — step 1 of aligning the coaches (founder,
+ * 2026-11-28): every coach sees the same information.
+ *
+ *   - the written program in full, with what the plan said each block is for,
+ *     the purpose line the athlete sees and the percentage of max;
+ *   - the plan for weeks not yet written;
+ *   - the same library sections in every chat;
+ *   - the block briefing reads goal, injuries, equipment and notes, and no
+ *     longer uses an archived program's sessions or evaluation.
+ *
+ * Nothing here gives a coach a new ability to change anything.
+ */
+import { assert, assertEquals } from "jsr:@std/assert";
+import { formatBlock, MOVEMENT_COLUMNS, BLOCK_COLUMNS, planLine, reassembleV3Days } from "./v3-workout-prose.ts";
+import { formatV3ProgramMonth, outlineWeeksText } from "./training-program.ts";
+import { PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
+
+// deno-lint-ignore no-explicit-any
+type Any = any;
+const read = (rel: string) => Deno.readTextFileSync(new URL(rel, import.meta.url));
+
+const mv = (movement: string, extra: Any = {}): Any => ({
+  block_id: "b", movement, sets: null, reps: null, rep_scheme: null, calories: null, weight: null, weight_unit: null,
+  rpe: null, time_seconds: null, distance: null, distance_unit: null, scaling_note: null, sort_order: 0, ...extra,
+});
+
+Deno.test("a block is shown with what the plan said it is for, the purpose line the athlete sees, and the percentage of max", () => {
+  const strength = formatBlock(
+    { id: "s", block_type: "strength", block_label: null, block_scheme: "Same weight across all sets.", time_cap_seconds: null, block_intent: { focus: "Bench Press", scheme: "5x5 @75%", coaching_focus: "upper_body_pressing", purpose: "develop", source_priority_rank: 1 } },
+    [mv("Bench Press", { sets: 5, rep_scheme: [5, 5, 5, 5, 5], weight: 185, weight_unit: "lbs", target_pct_1rm: 75 })],
+  );
+  assertEquals(strength, ["Strength", "Same weight across all sets.", "Plan: Bench Press · 5x5 @75%", "Bench Press — 5×5 · 185lbs · 75% of max"].join("\n"));
+  // The old ranking tags on a stored block are not passed on.
+  for (const gone of ["upper_body_pressing", "develop", "priority"]) assert(!strength.includes(gone), gone);
+
+  const skills = { id: "k", block_type: "skills", block_label: null, block_scheme: null, time_cap_seconds: null, block_intent: { skills: ["Muscle-Ups"], focus: "Ring muscle-up transition drills" } };
+  assertEquals(planLine(skills), "skills: Muscle-Ups · Ring muscle-up transition drills");
+  assertEquals(planLine({ id: "a", block_type: "accessory", block_label: null, block_scheme: null, time_cap_seconds: null, block_intent: { focus: "Bench Press — triceps and pressing volume" } }), "Bench Press — triceps and pressing volume");
+
+  const metcon = formatBlock(
+    { id: "m", block_type: "metcon", block_label: null, block_scheme: "AMRAP 18", time_cap_seconds: 1080, stimulus_note: "Steady aerobic grind — hold a pace you could keep for 25 minutes.", block_intent: { focus: "long" } },
+    [mv("Rowing", { distance: 500, distance_unit: "m" }), mv("Air Squat", { max_effort: true }), mv("Air Bike", { cal_scheme: [21, 15, 9] })],
+  );
+  assert(metcon.includes("Plan: time domain: long"));
+  assert(metcon.includes("Purpose (shown to the athlete): Steady aerobic grind — hold a pace you could keep for 25 minutes."));
+  assert(metcon.includes("Air Squat — max effort in remaining time"));
+  assert(metcon.includes("Air Bike — 21-15-9 cal"));
+  // A month planned before the typed field: only the time domain is passed on.
+  assertEquals(planLine({ id: "o", block_type: "metcon", block_label: null, block_scheme: null, time_cap_seconds: null, block_intent: { focus: "long · build, sustained even-split aerobic · aerobic_capacity" } }), "time domain: long");
+  // A block with no plan and no purpose reads as before.
+  assertEquals(formatBlock({ id: "w", block_type: "warm-up", block_label: "Prep", block_scheme: null, time_cap_seconds: null }, [mv("Air Squat", { reps: 10 })]), "Warm-up\nPrep\nAir Squat — 10 reps");
+});
+
+Deno.test("every query that builds workout text loads every column the text is built from", () => {
+  for (const col of ["cal_scheme", "max_effort", "distance_scheme", "target_pct_1rm", "rep_scheme", "scaling_note"]) assert(MOVEMENT_COLUMNS.includes(col), col);
+  for (const col of ["stimulus_note", "block_intent", "block_scheme", "time_cap_seconds"]) assert(BLOCK_COLUMNS.includes(col), col);
+  const src = read("./v3-workout-prose.ts");
+  assertEquals((src.match(/\.select\(/g) ?? []).length, 2);
+  assert(src.includes(".select(BLOCK_COLUMNS)") && src.includes(".select(MOVEMENT_COLUMNS)"));
+});
+
+Deno.test("many days are read in two queries and returned by day", async () => {
+  const calls: string[] = [];
+  const supa: Any = { from: (t: string) => ({ select: () => ({ in: () => ({ order: () => {
+    calls.push(t);
+    return Promise.resolve({ data: t === "program_blocks_v2"
+      ? [{ id: "b1", program_workout_id: "d1", block_type: "strength", block_scheme: "5 x 5", sort_order: 1 }, { id: "b2", program_workout_id: "d2", block_type: "metcon", block_scheme: "AMRAP 10", sort_order: 1 }]
+      : [mv("Back Squat", { block_id: "b1", sets: 5, reps: 5 }), mv("Burpee", { block_id: "b2", reps: 10 })] });
+  } }) }) }) };
+  const days = await reassembleV3Days(supa, ["d1", "d2", "d3"]);
+  assertEquals(calls, ["program_blocks_v2", "program_movements_v2"]);
+  assertEquals(days.get("d1"), "Strength\n5 x 5\nBack Squat — 5×5");
+  assertEquals(days.get("d2"), "Metcon\nAMRAP 10\nBurpee — 10 reps");
+  assertEquals(days.has("d3"), false);
+  assertEquals((await reassembleV3Days(supa, [])).size, 0);
+});
+
+Deno.test("the coach reads every written day of the month in full, then the plan for the weeks not yet written", () => {
+  const skeleton = { weeks: [
+    { week_num: 1, weekly_intent: "build", days: [] },
+    { week_num: 2, weekly_intent: "build", days: [
+      { day_num: 1, primary_lift: "Bench Press", strength_scheme: "4x4 @80%", skill_names: ["Muscle-Ups"], skill_focus: "linked sets", accessory_focus: "Bench Press — triceps", metcon_time_domain: "medium" },
+      { day_num: 2, primary_lift: "Snatch", strength_scheme: "6x2 @75%", skill_focus: "L-sit holds", metcon_time_domain: "long" },
+    ] },
+  ] };
+  const outline = outlineWeeksText([2], skeleton);
+  assert(outline.startsWith("PLANNED, NOT YET WRITTEN"));
+  assert(outline.includes("Week 2 (build):"));
+  assert(outline.includes("  Day 1: Strength: Bench Press, 4x4 @80% · Skills: Muscle-Ups · Accessory: Bench Press — triceps · Metcon: medium"));
+  assert(outline.includes("  Day 2: Strength: Snatch, 6x2 @75% · Skills: L-sit holds · Metcon: long"));
+  const older = outlineWeeksText([2], { weeks: [{ week_num: 2, days: [{ day_num: 1, primary_lift: "Deadlift", metcon_focus: "short · build, high-output · anaerobic_capacity" }] }] });
+  assert(older.includes("  Day 1: Strength: Deadlift · Metcon: short"));
+  assert(!older.includes("anaerobic_capacity"));
+  assertEquals(outlineWeeksText([2], null), "");
+  assertEquals(outlineWeeksText([], skeleton), "");
+  const long = "Strength\n5 x 5\nBack Squat — 5×5 · 300lbs · 75% of max\n\nMetcon\nAMRAP 18\n" + "Movement line that is longer than one hundred and twenty characters when everything on the day is written out in full for the coach";
+  const text = formatV3ProgramMonth({ id: "p", name: "My Program" } as Any, 3, [
+    { id: "d2", week_num: 1, day_num: 2, sort_order: 2 }, { id: "d1", week_num: 1, day_num: 1, sort_order: 1 },
+  ], new Map([["d1", long], ["d2", "Strength\nDeadlift — 4×4"]]), outline);
+  assert(text.startsWith('TRAINING PROGRAM: "My Program" — month 3. Every written day in full:'));
+  assert(text.indexOf("=== Week 1, Day 1 ===") < text.indexOf("=== Week 1, Day 2 ==="));
+  assert(text.includes(long)); // not cut to one short line
+  assert(text.endsWith(outline));
+  const src = read("./training-program.ts");
+  assert(!src.includes("summary.length > 120"));
+});
+
+Deno.test("every chat searches the same library sections and reads the evaluation, not a ranked plan", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes("const scopedChat = !!workout_id || engineCoachingMode;"));
+  assert(!chat.includes("if (!workout_id && !engineCoachingMode) {\n      try {\n        const userBlock = recentTurnsForRewrite"));
+  assert(!chat.includes('engineCoachingMode\n        ? ["engine", "journal"]'));
+  assert(chat.includes('const filterCategories = questionType === "methodology"'));
+  assert(chat.includes('if (scopedChat && questionType === "meta") questionType = "personal_programming";'));
+  assert(chat.includes("coachLetterContext = renderEvaluationForCoach(csRow.coach_state as CoachState);"));
+  for (const gone of ["renderCoachStateForChat", '"adjustment-rules"', '"no-program"', "No profile on file.", "Honor the coaching plan"]) {
+    assert(!chat.includes(gone), `chat still has ${gone}`);
+  }
+  // The question is no longer sent twice.
+  assert(chat.includes("if (last && last.role === \"user\" && typeof last.content === \"string\" && last.content.trim() === String(question).trim()) prior.pop();"));
+});
+
+Deno.test("the block briefing reads what the chats read, and nothing from an archived program", () => {
+  const wr = read("../workout-review/index.ts");
+  assert(wr.includes("...PROFILE_ON_FILE_COLUMNS"));
+  assert(wr.includes("buildProfileOnFileBlock(athleteRes.data as OnFileProfile | null)"));
+  assert(wr.includes('buildCoachNotesBlock(supa, user.id, "coach")'));
+  assert(wr.includes("hideArchivedPrograms: true"));
+  assert(wr.includes("isSinceArchive(data.created_at as string | null, archiveCutoff)"));
+  assert(wr.includes("renderEvaluationForCoach(data.coach_state as CoachState)"));
+  for (const gone of ["renderCoachStateForChat", "plan-grounding", "THE ATHLETE'S CURRENT COACHING PLAN", "serves a ranked priority, say so"]) {
+    assert(!wr.includes(gone), `the briefing still has ${gone}`);
+  }
+  assert(wr.includes("never cue around equipment they do not have, and respect what they said about an injury"));
+  for (const col of ["goal", "injuries_constraints", "equipment", "injuries_structured"]) assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
+});
