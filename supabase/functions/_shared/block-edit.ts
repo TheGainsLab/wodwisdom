@@ -10,8 +10,10 @@
  *   - Proposals are emitted in the SAME BlockPrescription schema the program
  *     writer uses, so an edited block is indistinguishable from a generated
  *     one — logging, review, history, and next-cycle reads all keep working.
- *   - Validation is server-side and BEFORE the athlete sees anything: the
- *     do_not_program list is absolute; movement naming is FREE (the same
+ *   - Validation is server-side and BEFORE the athlete sees anything. It
+ *     checks the proposal's FORM only. The avoid list is not checked by code
+ *     (removed 2026-11-26) and is not absolute: the coach warns once and
+ *     makes the change the athlete asks for (2026-11-28). Movement naming is FREE (the same
  *     2026-05 decision the generator made — a curated catalog can't contain
  *     every movement an athlete's garage can, and two users were blocked in
  *     Sept '26 asking for Echo Bike / KB Row swaps).
