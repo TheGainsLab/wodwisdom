@@ -43,6 +43,7 @@ import { blockSchemeFormatProblems } from "./audits.ts";
 import { normalizeGender } from "./metcon-workcalc.ts";
 import { isArchived } from "./program-archive.ts";
 import { storedCountsToward } from "./counts-toward.ts";
+import { loadTrainedDayLogs } from "./day-trained.ts";
 
 // ---------------------------------------------------------------------------
 // Day blocks — what the coach may reference
@@ -53,7 +54,21 @@ export interface DayBlockRef {
   block_type: string;
   block_label: string | null;
   block_scheme: string | null;
+  /** Which day the block is on. Absent on refs built before 2026-11-28. */
+  week_num?: number;
+  day_num?: number;
+  /** True for the day the athlete has open in the day chat. */
+  open_now?: boolean;
 }
+
+/** How many blocks one card may carry. A full replacement block is a few
+ *  hundred tokens of tool JSON; this keeps a card inside one model turn. */
+export const MAX_EDITS_PER_CARD = 12;
+
+/** What a change card covers (founder, 2026-11-28): the coach judges it from
+ *  the athlete's words and the card says it. */
+export const EDIT_SCOPES = ["today", "this_week", "from_now_on"] as const;
+export type EditScope = typeof EDIT_SCOPES[number];
 
 /** The coached block types the tool may target. Warm-up/cool-down edits are
  *  conversation, not proposals — nobody negotiates their warm-up card. */
@@ -71,6 +86,83 @@ export async function loadDayBlocks(
   return ((data ?? []) as (DayBlockRef & { sort_order: number })[])
     .filter((b) => EDITABLE_BLOCK_TYPES.has(b.block_type))
     .map(({ id, block_type, block_label, block_scheme }) => ({ id, block_type, block_label, block_scheme }));
+}
+
+interface OpenDayRow { id: string; week_num: number; day_num: number; status?: string | null; month_number?: number | null }
+
+/** Pure: the days of the current month that are written and not trained.
+ *  The current month is the newest one with any row, the same month the
+ *  coach is shown in full (training-program.ts). */
+export function openDays(rows: OpenDayRow[], trainedIds: Iterable<string>): OpenDayRow[] {
+  if (rows.length === 0) return [];
+  const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
+  const trained = new Set(trainedIds);
+  return rows
+    .filter((r) => (r.month_number ?? 1) === month && r.status !== "outline" && !trained.has(r.id))
+    .sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num);
+}
+
+/** Every block the coach may change for this athlete (founder, 2026-11-28:
+ *  the coach reads the issue, lists the blocks it touches, the athlete
+ *  approves): the coached blocks of each written day of the current program
+ *  that has not been trained. `openWorkoutId` is the day open in the day
+ *  chat; it is always included, trained or not, as it was before. */
+export async function loadOpenBlocks(
+  supa: SupabaseClient,
+  userId: string,
+  openWorkoutId?: string | null,
+): Promise<DayBlockRef[]> {
+  const { data: program } = await supa
+    .from("programs")
+    .select("id")
+    .eq("user_id", userId)
+    .is("archived_at", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!program) return [];
+  const { data: rows } = await supa
+    .from("program_workouts")
+    .select("id, week_num, day_num, status, month_number")
+    .eq("program_id", program.id);
+  const all = (rows ?? []) as OpenDayRow[];
+  const written = all.filter((r) => r.status !== "outline");
+  const trained = await loadTrainedDayLogs(supa, userId, written.map((r) => r.id));
+  const days = openDays(all, trained.keys());
+  const openDay = openWorkoutId ? all.find((r) => r.id === openWorkoutId) : undefined;
+  if (openDay && !days.some((d) => d.id === openDay.id)) days.push(openDay);
+  if (days.length === 0) return [];
+  const { data: blocks } = await supa
+    .from("program_blocks_v2")
+    .select("id, program_workout_id, block_type, block_label, block_scheme, sort_order")
+    .in("program_workout_id", days.map((d) => d.id))
+    .order("sort_order");
+  const dayOf = new Map(days.map((d) => [d.id, d]));
+  type Row = DayBlockRef & { program_workout_id: string; sort_order: number };
+  return ((blocks ?? []) as Row[])
+    .filter((b) => EDITABLE_BLOCK_TYPES.has(b.block_type) && dayOf.has(b.program_workout_id))
+    .sort((a, b) => {
+      const da = dayOf.get(a.program_workout_id)!, db = dayOf.get(b.program_workout_id)!;
+      return da.week_num - db.week_num || da.day_num - db.day_num || a.sort_order - b.sort_order;
+    })
+    .map((b) => {
+      const d = dayOf.get(b.program_workout_id)!;
+      return {
+        id: b.id, block_type: b.block_type, block_label: b.block_label, block_scheme: b.block_scheme,
+        week_num: d.week_num, day_num: d.day_num,
+        ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}),
+      };
+    });
+}
+
+/** Pure: the block list as the coach reads it, one line per block. */
+export function blockRefLines(blocks: DayBlockRef[]): string {
+  return blocks.map((b) => {
+    const where = b.week_num != null && b.day_num != null
+      ? `Week ${b.week_num} Day ${b.day_num}${b.open_now ? " (the day open now)" : ""} · `
+      : "";
+    return `  - ${b.id} · ${where}${b.block_type}${b.block_label ? ` · ${b.block_label}` : ""}${b.block_scheme ? ` · ${b.block_scheme}` : ""}`;
+  }).join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -205,29 +297,90 @@ export async function buildBlockEditContext(
 // The propose tool
 // ---------------------------------------------------------------------------
 
-export function buildProposeBlockEditTool(units: "lbs" | "kg", dayBlocks: DayBlockRef[]) {
+export function buildProposeBlockEditTool(units: "lbs" | "kg", blocks: DayBlockRef[]) {
   const blockSchema = buildEmitBlockTool(units, null).input_schema;
   return {
     name: "propose_block_edit",
     description:
-      "Propose a revision to ONE block of today's programmed workout. The athlete sees the proposal as a card with Apply/Keep buttons — nothing changes until they tap Apply. Use ONLY after the conversation has established what the athlete actually needs (diagnose before prescribing). One proposal per message. block_id must be one of today's blocks; the block payload fully replaces the existing block, so include every movement the revised block should contain.",
+      "Propose changes to one or more blocks of the athlete's written program, as ONE card. The card lists each block, before and after, with a tick box, and Apply / Keep buttons. Nothing changes until they tap Apply, and they can untick any block first. Put on the card every block the athlete's issue could involve (see BLOCKS YOU CAN CHANGE) and nothing else. Each entry REPLACES its block entirely.",
     input_schema: {
       type: "object",
       properties: {
-        block_id: {
+        title: {
           type: "string",
-          enum: dayBlocks.map((b) => b.id),
-          description: "The id of the block being revised (from TODAY'S BLOCKS).",
+          description: "A few plain words the athlete reads at the top of the card: what is changing.",
         },
-        rationale: {
+        scope: {
           type: "string",
-          description: "One athlete-facing sentence: what changes and why it preserves the day's purpose.",
+          enum: [...EDIT_SCOPES],
+          description: "What the athlete meant: 'today' (this one day), 'this_week' (the written days only, nothing saved for later), or 'from_now_on' (the written days AND later weeks; later weeks need the profile or note card as well).",
         },
-        block: blockSchema,
+        edits: {
+          type: "array",
+          minItems: 1,
+          maxItems: Math.max(1, Math.min(blocks.length, MAX_EDITS_PER_CARD)),
+          items: {
+            type: "object",
+            properties: {
+              block_id: {
+                type: "string",
+                enum: blocks.map((b) => b.id),
+                description: "The id of the block being revised (from BLOCKS YOU CAN CHANGE).",
+              },
+              rationale: {
+                type: "string",
+                description: "One athlete-facing sentence: what changes in this block and why. It becomes the block's purpose line.",
+              },
+              block: blockSchema,
+            },
+            required: ["block_id", "rationale", "block"],
+          },
+        },
       },
-      required: ["block_id", "rationale", "block"],
+      required: ["title", "scope", "edits"],
     },
   };
+}
+
+/** Pure: the proposal ids a request names, without repeats. */
+export function requestedIds(body: { ai_edit_log_id?: unknown; ai_edit_log_ids?: unknown } | null | undefined): string[] {
+  const raw = Array.isArray(body?.ai_edit_log_ids) ? body!.ai_edit_log_ids as unknown[] : [body?.ai_edit_log_id];
+  return [...new Set(raw.filter((v): v is string => typeof v === "string" && v.length > 0))].slice(0, 24);
+}
+
+export interface ProposedEdit { block_id?: string; rationale?: string; block?: BlockPrescription }
+
+/** Pure: the edits of a tool call, as a list. Accepts the one-block shape
+ *  the tool had before 2026-11-28 ({block_id, rationale, block}). */
+export function editsOf(input: unknown): ProposedEdit[] {
+  const i = (input ?? {}) as { edits?: unknown; block_id?: string; rationale?: string; block?: BlockPrescription };
+  if (Array.isArray(i.edits)) return i.edits as ProposedEdit[];
+  if (i.block_id || i.block) return [{ block_id: i.block_id, rationale: i.rationale, block: i.block }];
+  return [];
+}
+
+/** Pure: what is wrong with a card's FORM (empty = fine). It checks that each
+ *  edit names a block the coach was given, once, with a well-formed
+ *  replacement. It judges nothing about what was chosen. */
+export function editListProblems(edits: ProposedEdit[], blocks: DayBlockRef[]): string[] {
+  if (edits.length === 0) return ["The card has no blocks: edits must list at least one."];
+  if (edits.length > MAX_EDITS_PER_CARD) {
+    return [`A card carries at most ${MAX_EDITS_PER_CARD} blocks. Propose the nearest days now and tell the athlete the rest follow in the next message.`];
+  }
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const e of edits) {
+    const ref = blocks.find((b) => b.id === e.block_id);
+    if (!ref || !e.block) {
+      problems.push("Every edit needs a block_id from BLOCKS YOU CAN CHANGE and a block.");
+      continue;
+    }
+    const where = ref.week_num != null ? `Week ${ref.week_num} Day ${ref.day_num} ${ref.block_type}` : ref.block_type;
+    if (seen.has(ref.id)) problems.push(`${where} is on the card twice.`);
+    seen.add(ref.id);
+    for (const p of validateBlockProposal(e.block)) problems.push(`${where}: ${p}`);
+  }
+  return problems;
 }
 
 // ---------------------------------------------------------------------------

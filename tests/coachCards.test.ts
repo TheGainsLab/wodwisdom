@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { noteProposalFromEvent, profileProposalFromEvent } from '../src/lib/coachCards';
+import { changeCardFromEvent, changeItemWhere, noteProposalFromEvent, profileProposalFromEvent } from '../src/lib/coachCards';
 
 const SRC = new URL('../src/', import.meta.url).pathname;
 const filesUnder = (dir: string): string[] =>
@@ -67,5 +67,43 @@ test('every screen that talks to the coach has the "Message a human coach" butto
   for (const f of screens) {
     const src = readFileSync(f, 'utf8');
     assert.match(src, /<HumanCoachButton \/>|<CoachContactModal/, `${f.slice(SRC.length)} has no human-coach button`);
+  }
+});
+
+// ── The change card (2026-11-28) ──
+
+const blk = (name: string) => ({ block_type: 'metcon', movements: [{ movement: name, reps: 10 }] });
+const one = { ai_edit_log_id: 'e1', block_id: 'b1', block_type: 'metcon', week_num: 2, day_num: 3, rationale: 'r', original: blk('Sit Up'), proposal: blk('Plank Hold') };
+
+test('a one-block event and a several-block event both become one change card', () => {
+  const single = changeCardFromEvent({ type: 'proposal', title: 'Swap sit-ups', scope: 'today', ...one });
+  assert.equal(single!.items.length, 1);
+  assert.equal(single!.scope, 'today');
+  assert.equal(single!.title, 'Swap sit-ups');
+  const set = changeCardFromEvent({ type: 'proposal_set', title: 'No sit-ups', scope: 'from_now_on', items: [one, { ...one, ai_edit_log_id: 'e2', day_num: 5 }] });
+  assert.deepEqual(set!.items.map((i) => i.ai_edit_log_id), ['e1', 'e2']);
+  assert.equal(set!.scope, 'from_now_on');
+});
+
+test('the event the server sent before this release (no title, scope or day) is still a card', () => {
+  const { week_num: _w, day_num: _d, ...old } = one;
+  const card = changeCardFromEvent({ type: 'proposal', ...old });
+  assert.equal(card!.items[0].week_num, null);
+  assert.equal(card!.scope, null);
+  assert.equal(changeItemWhere(card!.items[0]), 'Metcon');
+  assert.equal(changeItemWhere(one), 'Week 2 · Day 3 · Metcon');
+});
+
+test('an event with no usable block is not a change card', () => {
+  for (const e of [null, { type: 'delta' }, { type: 'proposal' }, { type: 'proposal_set', items: [] }, { type: 'proposal', ...one, proposal: null }]) {
+    assert.equal(changeCardFromEvent(e as never), null);
+  }
+});
+
+test('the Chat tab and the program-day chat both show the change card', () => {
+  for (const f of ['pages/ChatPage.tsx', 'components/CoachChat.tsx']) {
+    const src = readFileSync(join(SRC, f), 'utf8');
+    assert.match(src, /changeCardFromEvent/, `${f} drops the change card`);
+    assert.match(src, /<ChangeCard /, `${f} never renders the change card`);
   }
 });

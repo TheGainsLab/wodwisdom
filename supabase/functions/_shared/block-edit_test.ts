@@ -8,7 +8,13 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import type { BlockPrescription } from "./v2-output-schema.ts";
 import {
   applyBlockProposal,
+  blockRefLines,
   buildProposeBlockEditTool,
+  editListProblems,
+  editsOf,
+  MAX_EDITS_PER_CARD,
+  openDays,
+  requestedIds,
   purposeAfterEdit,
   reconcileReps,
   validateBlockProposal,
@@ -53,17 +59,77 @@ Deno.test("reconcileReps matches the client: reps = sum of cleaned scheme", () =
   assertEquals(reconcileReps(10, [0, -5]), { reps: 10, rep_scheme: null });
 });
 
-Deno.test("the tool fences block_id to today's blocks", () => {
-  const tool = buildProposeBlockEditTool("lbs", [
-    { id: "b1", block_type: "strength", block_label: null, block_scheme: "4x5" },
-    { id: "b2", block_type: "metcon", block_label: null, block_scheme: "AMRAP 12" },
-  ]);
+const REFS = [
+  { id: "b1", block_type: "strength", block_label: null, block_scheme: "4x5", week_num: 2, day_num: 1, open_now: true },
+  { id: "b2", block_type: "metcon", block_label: null, block_scheme: "AMRAP 12", week_num: 2, day_num: 1, open_now: true },
+  { id: "b3", block_type: "metcon", block_label: "Grind", block_scheme: "5 RFT", week_num: 2, day_num: 3 },
+];
+const okBlock = () => proposal([{ movement: "Plank Hold", sets: 3, time_seconds: 40 }]);
+
+Deno.test("the tool takes a LIST of blocks, each fenced to the blocks the coach was given, with a title and a scope", () => {
+  const tool = buildProposeBlockEditTool("lbs", REFS);
   assertEquals(tool.name, "propose_block_edit");
   // deno-lint-ignore no-explicit-any
   const schema = tool.input_schema as any;
-  assertEquals(schema.properties.block_id.enum, ["b1", "b2"]);
-  assertEquals(schema.required, ["block_id", "rationale", "block"]);
-  assert(schema.properties.block.properties.movements != null);
+  assertEquals(schema.required, ["title", "scope", "edits"]);
+  assertEquals(schema.properties.scope.enum, ["today", "this_week", "from_now_on"]);
+  const edit = schema.properties.edits.items;
+  assertEquals(edit.properties.block_id.enum, ["b1", "b2", "b3"]);
+  assertEquals(edit.required, ["block_id", "rationale", "block"]);
+  assert(edit.properties.block.properties.movements != null);
+  assertEquals(schema.properties.edits.maxItems, 3); // never more than there are blocks
+  const many = buildProposeBlockEditTool("lbs", Array.from({ length: 30 }, (_, k) => ({ ...REFS[0], id: `x${k}` })));
+  // deno-lint-ignore no-explicit-any
+  assertEquals((many.input_schema as any).properties.edits.maxItems, MAX_EDITS_PER_CARD);
+});
+
+Deno.test("open days: written days of the current month that have not been trained, in order", () => {
+  const rows = [
+    { id: "old", week_num: 4, day_num: 1, status: null, month_number: 1 },
+    { id: "d3", week_num: 1, day_num: 3, status: null, month_number: 2 },
+    { id: "d1", week_num: 1, day_num: 1, status: null, month_number: 2 },
+    { id: "d2", week_num: 1, day_num: 2, status: null, month_number: 2 },
+    { id: "o1", week_num: 2, day_num: 1, status: "outline", month_number: 2 },
+  ];
+  assertEquals(openDays(rows, ["d1"]).map((r) => r.id), ["d2", "d3"]);
+  assertEquals(openDays(rows, ["d1", "d2", "d3"]), []);
+  assertEquals(openDays([], []), []);
+});
+
+Deno.test("the block list the coach reads says which day each block is on, and which day is open", () => {
+  const text = blockRefLines(REFS);
+  assert(text.includes("b1 · Week 2 Day 1 (the day open now) · strength · 4x5"));
+  assert(text.includes("b3 · Week 2 Day 3 · metcon · Grind · 5 RFT"));
+  // A ref with no day (the shape before 2026-11-28) still renders.
+  assertEquals(blockRefLines([{ id: "z", block_type: "skills", block_label: null, block_scheme: null }]), "  - z · skills");
+});
+
+Deno.test("editsOf reads the list, and the one-block shape the tool had before", () => {
+  assertEquals(editsOf({ edits: [{ block_id: "b1" }, { block_id: "b2" }] }).length, 2);
+  assertEquals(editsOf({ block_id: "b1", rationale: "r", block: okBlock() }).map((e) => e.block_id), ["b1"]);
+  assertEquals(editsOf({}), []);
+  assertEquals(editsOf(null), []);
+});
+
+Deno.test("a card's form: every edit names a given block once, with a well-formed block; nothing about WHAT was chosen is judged", () => {
+  assertEquals(editListProblems([{ block_id: "b2", block: okBlock() }, { block_id: "b3", block: okBlock() }], REFS), []);
+  assert(editListProblems([], REFS)[0].includes("no blocks"));
+  assert(editListProblems([{ block_id: "nope", block: okBlock() }], REFS)[0].includes("BLOCKS YOU CAN CHANGE"));
+  assert(editListProblems([{ block_id: "b2" }], REFS)[0].includes("BLOCKS YOU CAN CHANGE"));
+  assert(editListProblems([{ block_id: "b2", block: okBlock() }, { block_id: "b2", block: okBlock() }], REFS)
+    .some((p) => p === "Week 2 Day 1 metcon is on the card twice."));
+  // A malformed block is reported with where it is.
+  assert(editListProblems([{ block_id: "b3", block: proposal([{ movement: "Strict Press" }]) }], REFS)
+    .some((p) => p.startsWith("Week 2 Day 3 metcon: ") && p.includes("no work specified")));
+  const tooMany = Array.from({ length: MAX_EDITS_PER_CARD + 1 }, () => ({ block_id: "b1", block: okBlock() }));
+  assert(editListProblems(tooMany, REFS)[0].includes(`at most ${MAX_EDITS_PER_CARD}`));
+});
+
+Deno.test("apply: one id or a list, without repeats or junk", () => {
+  assertEquals(requestedIds({ ai_edit_log_id: "a" }), ["a"]);
+  assertEquals(requestedIds({ ai_edit_log_ids: ["a", "b", "a", 3, ""] }), ["a", "b"]);
+  assertEquals(requestedIds({}), []);
+  assertEquals(requestedIds(null), []);
 });
 
 // ── Applied edit: the old purpose line is replaced by the coach's reason (2026-11-26) ──
@@ -116,5 +182,5 @@ Deno.test("before the purpose column exists, the edit still saves", async () => 
 
 Deno.test("the coach's reason is stored with the proposal it applies to", () => {
   const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
-  assert(chat.includes('proposal: { ...input.block, stimulus_note: (input.rationale ?? "").trim() || undefined },'));
+  assert(chat.includes('proposal: { ...e.block, stimulus_note: (e.rationale ?? "").trim() || undefined },'));
 });

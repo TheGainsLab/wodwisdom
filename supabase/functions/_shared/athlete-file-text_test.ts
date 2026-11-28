@@ -40,12 +40,16 @@ Deno.test("the build: nothing changes the written week between the checks stage 
 
 Deno.test("the coach's day edit: the proposal is offered as the coach wrote it", () => {
   const chat = read("chat/index.ts");
-  const from = chat.indexOf("const owned = await loadOwnedBlock(supa, blockRef.id, userId);");
-  const to = chat.indexOf('.from("ai_edit_log")', from);
+  // From reading the coach's edits to recording them (a card may now carry several blocks).
+  const from = chat.indexOf("const edits = editsOf(tu.input);");
+  const to = chat.indexOf('.select("id, block_id");', from);
   assert(from > 0 && to > from);
   const between = chat.slice(from, to);
-  assert(!between.includes("input.block ="), "nothing reassigns the proposal before it is recorded");
-  assert(between.includes('const gateNote = "";'));
+  for (const rewrite of ["e.block =", "edits[k] =", "edits.map((e) => ({", "rewriteProposal", "callClaude", "fetch("]) {
+    assert(!between.includes(rewrite), `"${rewrite}" changes or re-asks the proposal before it is recorded`);
+  }
+  // What is recorded is the block the coach wrote, plus its reason.
+  assert(between.includes("proposal: { ...e.block, stimulus_note:"));
 });
 
 // ── No examples in what an AI is told about an athlete ────────────────────

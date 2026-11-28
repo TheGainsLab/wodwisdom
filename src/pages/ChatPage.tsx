@@ -15,6 +15,8 @@ import CoachContactModal from '../components/CoachContactModal';
 import ProfileUpdateCard, { type ProfileProposalData, type ProfileCardStatus } from '../components/ProfileUpdateCard';
 import CoachNoteCard, { type NoteProposalData, type NoteCardStatus } from '../components/CoachNoteCard';
 import { addCoachNote } from '../lib/coachNotes';
+import ChangeCard from '../components/ChangeCard';
+import { changeCardFromEvent, type ChangeCardData } from '../lib/coachCards';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -26,6 +28,9 @@ interface Message {
   /** When set, this message renders as a "note for your coach" card. */
   noteProposal?: NoteProposalData;
   noteStatus?: NoteCardStatus;
+  /** When set, this message renders as the change card (blocks the coach
+   *  proposes to change). The card owns its own status and save. */
+  changeCard?: ChangeCardData;
   sources?: { title: string; author: string; source: string }[];
   message_id?: string;
   bookmarked?: boolean;
@@ -94,7 +99,9 @@ export default function ChatPage({ session }: { session: Session }) {
 
   // Cache messages whenever they change (skip empty/streaming)
   useEffect(() => {
-    const settled = messages.filter(m => !m.streaming);
+    // A change card is not kept: reloaded, it would offer Apply again for a
+    // change that was already applied or declined.
+    const settled = messages.filter(m => !m.streaming && !m.changeCard);
     if (settled.length > 0) {
       cacheSet(chatHistoryKey(session.user.id), settled.slice(-20));
     }
@@ -262,6 +269,26 @@ export default function ChatPage({ session }: { session: Session }) {
                   currentIdx = updated.length - 1;
                   return updated;
                 });
+              }
+
+              {
+                // The change card (2026-11-28): the Chat tab used to have
+                // none, so the coach sent members to open a day and ask there.
+                const change = changeCardFromEvent(event);
+                if (change) {
+                  const card: Message = { role: 'assistant', content: '', changeCard: change };
+                  const closedContent = accumulatedContent;
+                  accumulatedContent = '';
+                  setMessages(prev => {
+                    const updated = prev.map((m, i) =>
+                      i === currentIdx ? { ...m, content: closedContent, streaming: false } : m
+                    ).filter((_m, i) => !(i === currentIdx && !closedContent.trim()));
+                    updated.push(card);
+                    updated.push({ role: 'assistant', content: '', streaming: true });
+                    currentIdx = updated.length - 1;
+                    return updated;
+                  });
+                }
               }
 
               if (event.type === 'note_proposal' && event.proposal_id) {
@@ -437,7 +464,9 @@ export default function ChatPage({ session }: { session: Session }) {
           </div>
         ) : (
           <div className="messages" ref={messagesRef}>
-            {messages.map((m, i) => m.noteProposal ? (
+            {messages.map((m, i) => m.changeCard ? (
+              <ChangeCard key={m.changeCard.items[0].ai_edit_log_id} data={m.changeCard} />
+            ) : m.noteProposal ? (
               <CoachNoteCard
                 key={i}
                 data={m.noteProposal}

@@ -162,3 +162,59 @@ Deno.test("stale lines are gone: a coaching plan's lift priorities, rearranging 
   assert(!notes.includes("Read before every Engine block"));
   assert(notes.includes("the Engine reads it only when this athlete's AI Sequencing is on"));
 });
+
+// ── Step 3: the coach works out what an issue touches (founder, 2026-11-28) ──
+
+Deno.test("the change card is offered in the Chat tab and the day chat, never the Engine day chat", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes('if ((userTier === "ai_programming" || userTier === "all_access") && !engineCoachingMode) {'));
+  assert(chat.includes("loadOpenBlocks(supa, user.id, openWorkoutId)"));
+  assert(chat.includes("BLOCKS YOU CAN CHANGE"));
+  // The block list rides outside the day context, so the Chat tab keeps its own base prompt.
+  assert(/workoutContext \+\s*\/\/[^\n]*\n\s*editBlocksContext \+/.test(chat));
+});
+
+Deno.test("the coach is told to judge the scope, include every block the issue could involve, and never claim a change without a card", () => {
+  const chat = read("../chat/index.ts");
+  for (const must of [
+    "YOU work out what it touches and propose the fix on ONE card",
+    "judge whether they mean TODAY (this one day), THIS WEEK (the written days only), or FROM NOW ON",
+    "ask ONE question (just today, or from now on?)",
+    "judge INCLUSIVELY",
+    "the athlete unticks what they do not want",
+    "a change to their squatting does not rewrite a metcon",
+    "in the SAME message as the card, send propose_profile_update",
+    "If they disagree with the card, send a new one that does what they said. Do not defend the old one.",
+    "NEVER say a change is made, added, updated or on their screen unless you called the tool in this message.",
+  ]) assert(chat.includes(must), `chat is missing: ${must}`);
+  for (const gone of [
+    "tell the athlete to open that day and ask you there",
+    "tell the athlete to open the day and ask there",
+    "You can propose a revision to ONE of today's blocks",
+    "TODAY'S BLOCKS",
+    "One proposal per message, targeting one block_id",
+  ]) assert(!chat.includes(gone), `chat still says "${gone}"`);
+});
+
+Deno.test("a 'from now on' change may carry two cards: the change card and one profile-or-note card", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes("let editCardsEmitted = 0;"));
+  assert(chat.includes("if (editCardsEmitted > 0) {"));
+  // The profile and note cards keep their own one-per-message count.
+  assertEquals(chat.split("if (proposalsEmitted > 0) {").length - 1, 2);
+});
+
+Deno.test("a one-block card keeps the event older copies of the app read; several blocks are one new event", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes('? { type: "proposal", title, scope, ...items[0] }'));
+  assert(chat.includes(': { type: "proposal_set", title, scope, items }'));
+});
+
+Deno.test("apply checks every block before any is written, and takes one id or a list", () => {
+  const apply = read("../apply-block-edit/index.ts");
+  const check = apply.indexOf("const owned = await loadOwnedBlock(");
+  const write = apply.indexOf("await applyBlockProposal(");
+  assert(check > 0 && write > check);
+  assert(apply.includes("requestedIds(body)"));
+  assert(apply.includes("decline_ids"));
+});
