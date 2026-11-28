@@ -135,3 +135,30 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   assert(wr.includes("never cue around equipment they do not have, and respect what they said about an injury"));
   for (const col of ["goal", "injuries_constraints", "equipment", "injuries_structured"]) assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
 });
+
+// ── Step 2: one set of rules (founder, 2026-11-28) ──
+
+Deno.test("the avoid list: the coach warns once and makes the change the athlete asks for; it is no longer told to refuse", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes("If the athlete ASKS for a movement on it, say ONCE, in one sentence, what their profile says about it, then make the change they asked for."));
+  assert(chat.includes("Do not refuse, do not ask them to justify it, and do not repeat the warning."));
+  assert(chat.includes("Never put a movement from it into a proposal on your own."));
+  for (const gone of ["do_not_program list is ABSOLUTE", "even when asked by name", "offer the closest safe alternative"]) {
+    assert(!chat.includes(gone), `chat still says "${gone}"`);
+  }
+  // The rule it used to contradict is still there.
+  assert(chat.includes("IF THEY SAY THEY WANT THE CHANGE, MAKE IT"));
+  assert(!read("./block-edit.ts").includes("do_not_program list is absolute"));
+});
+
+Deno.test("stale lines are gone: a coaching plan's lift priorities, rearranging a week, and who reads a note", () => {
+  const chat = read("../chat/index.ts");
+  for (const gone of ["lift priorities from a coaching plan", "rearranging a week around travel or soreness", "more current than their profile or coaching plan", "coach-proposed block edits avoid those movements"]) {
+    assert(!chat.includes(gone), `chat still says "${gone}"`);
+  }
+  assert(chat.includes("never speak of a 'next generated month' or a program rebuild as if they applied."));
+  assert(chat.includes("Day-to-day adjustments are YOURS to coach right here: scaling, movement substitutions, pacing."));
+  const notes = read("./coach-notes.ts");
+  assert(!notes.includes("Read before every Engine block"));
+  assert(notes.includes("the Engine reads it only when this athlete's AI Sequencing is on"));
+});

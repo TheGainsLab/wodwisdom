@@ -152,8 +152,8 @@ export function buildProposeCoachNoteTool() {
     description:
       "Draft a 'Tell your coach' note from what the athlete just said — a week-scale ask about their training " +
       "(more or less of something, go easier/harder, a travel week, equipment for a week). Renders as a card with " +
-      "Save / Not now; nothing is saved unless they tap Save. Read before every Engine block and every " +
-      "AI-Programming generation. NOT for durable facts (injuries, days per week, a goal shift) — those are " +
+      "Save / Not now; nothing is saved unless they tap Save. AI Programming reads it the next time it writes a " +
+      "week; the Engine reads it only when this athlete's AI Sequencing is on. NOT for durable facts (injuries, days per week, a goal shift) — those are " +
       "propose_profile_update.",
     input_schema: {
       type: "object",
