@@ -3288,10 +3288,12 @@ export default function AthletePage({ session }: { session: Session }) {
                                     </div>
                                   );
                                 })}
-                                {/* This cycle's plan — the coach-state priorities behind the
-                                    CURRENT program, so it renders only on the newest month.
-                                    Ends with the adjustment map: a statement of how changes
-                                    work, not an invitation to renegotiate the cycle. */}
+                                {/* Your training needs — the needs the latest evaluation
+                                    named (founder, 2026-11-28). It used to be titled "This
+                                    cycle's plan — what your program is built around" and to
+                                    say lower-ranked areas were "parked this cycle": the
+                                    program is no longer built from this ranking, so the card
+                                    lists needs and says nothing about the program. */}
                                 {key === months[0] && !group.earlier && cyclePlan && (
                                   <div style={{ border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
                                     <button
@@ -3311,7 +3313,7 @@ export default function AthletePage({ session }: { session: Session }) {
                                         fontSize: 14,
                                       }}
                                     >
-                                      <span style={{ fontWeight: 600 }}>This cycle&apos;s plan — what your program is built around</span>
+                                      <span style={{ fontWeight: 600 }}>Your training needs</span>
                                       <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{cyclePlanOpen ? '▲' : '▼'}</span>
                                     </button>
                                     {cyclePlanOpen && (
@@ -3320,7 +3322,7 @@ export default function AthletePage({ session }: { session: Session }) {
                                           {cyclePlan.map((p) => (
                                             <li key={p.rank} style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-dim)' }}>
                                               <strong style={{ color: 'var(--text)' }}>
-                                                {p.focus.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                                                {(p.focus ?? '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
                                               </strong>
                                               {' — '}
                                               {p.athlete_facing_rationale}
@@ -3328,8 +3330,7 @@ export default function AthletePage({ session }: { session: Session }) {
                                           ))}
                                         </ol>
                                         <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.6 }}>
-                                          Lower-ranked areas get targeted touches rather than volume this cycle — parked,
-                                          not forgotten. Want to adjust a day? Open it and ask the AI Coach there — it can
+                                          Want to adjust a day? Open it and ask the AI Coach there — it can
                                           rewrite a block with you. Bigger changes go through your human coach.
                                         </div>
                                       </div>
