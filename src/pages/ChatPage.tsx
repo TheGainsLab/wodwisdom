@@ -465,7 +465,7 @@ export default function ChatPage({ session }: { session: Session }) {
         ) : (
           <div className="messages" ref={messagesRef}>
             {messages.map((m, i) => m.changeCard ? (
-              <ChangeReceipt key={m.changeCard.items[0].ai_edit_log_id} data={m.changeCard} />
+              <ChangeReceipt key={m.changeCard.items[0]?.ai_edit_log_id ?? m.changeCard.note_id ?? i} data={m.changeCard} />
             ) : m.noteProposal ? (
               <CoachNoteCard
                 key={i}

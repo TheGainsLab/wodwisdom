@@ -234,6 +234,9 @@ async function stagePayloadBuilding(
     includeAllResults: false,
     includeEvaluations: true,
     monthNumber,
+    // Which month of which program is being written: a "this month" request
+    // the athlete made applies to that month only.
+    programId: rs.continuation.programId ?? null,
     includeEngineTraining: true,
     // A NEW program for someone whose programs were archived is built from an
     // evaluation run since the archive, or not at all (founder, 2026-11-21).
@@ -270,7 +273,7 @@ async function stagePayloadBuilding(
   // on a read failure nothing is marked and the notes are read again.
   const coachNoteIds = (payload.training_context.coach_notes ?? []).length > 0
     ? await loadCoachNotes(supa, userId)
-      .then((ns) => noteIdsForTexts(ns, payload.training_context.coach_notes))
+      .then((ns) => noteIdsForTexts(ns, payload.training_context.coach_notes, new Date(), { programId: rs.continuation.programId ?? null, month: monthNumber }))
       .catch(() => [] as string[])
     : [];
 

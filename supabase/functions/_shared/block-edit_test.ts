@@ -10,6 +10,11 @@ import {
   applyBlockProposal,
   blockRefLines,
   buildChangeBlocksTool,
+  EDIT_SCOPES,
+  keptAs,
+  positionLine,
+  programPosition,
+  scopeOf,
   editListProblems,
   editsOf,
   MAX_EDITS_PER_CARD,
@@ -74,10 +79,15 @@ Deno.test("the tool CHANGES blocks: a list fenced to the blocks the coach was gi
   assert(tool.description.includes("no approval step"));
   // deno-lint-ignore no-explicit-any
   const schema = tool.input_schema as any;
-  assertEquals(schema.required, ["title", "scope", "edits"]);
-  assertEquals(schema.properties.scope.enum, ["today", "this_week", "from_now_on"]);
-  // The standing note records what the athlete asked and nothing the coach adds.
-  assert(schema.properties.standing_request.description.includes("NOTHING else: no replacements, no suggestions"));
+  // edits is not required: a request about weeks not written yet changes no block.
+  assertEquals(schema.required, ["title", "scope"]);
+  assertEquals(schema.properties.scope.enum, ["today", "this_week", "next_week", "this_month", "forever"]);
+  // The kept request records what the athlete asked and nothing the coach adds.
+  assert(schema.properties.request_to_keep.description.includes("NOTHING else: no replacements, no suggestions"));
+  assertEquals(schema.properties.edits.minItems, undefined);
+  // With no written block to change, there is no edits field at all (an empty list of ids is not a valid schema).
+  // deno-lint-ignore no-explicit-any
+  assertEquals("edits" in (buildChangeBlocksTool("lbs", []).input_schema as any).properties, false);
   const edit = schema.properties.edits.items;
   assertEquals(edit.properties.block_id.enum, ["b1", "b2", "b3"]);
   assertEquals(edit.required, ["block_id", "rationale", "block"]);
@@ -113,6 +123,45 @@ Deno.test("a block sent back with the work it already has is not a change", () =
   assert(!sameWork(stored, proposal([a, { ...b, weight: 20, weight_unit: "lbs" }])));
   assert(!sameWork(stored, proposal([b, a])));
   assert(!sameWork(stored, proposal([a, { ...b, movement: "Bar Muscle Up" }])));
+});
+
+Deno.test("how long a change lasts: the five the athlete can mean, and what is kept for weeks not written yet", () => {
+  assertEquals([...EDIT_SCOPES], ["today", "this_week", "next_week", "this_month", "forever"]);
+  for (const sc of EDIT_SCOPES) assertEquals(scopeOf(sc), sc);
+  assertEquals(scopeOf("from_now_on"), "forever"); // the word it had for one day
+  assertEquals(scopeOf("whenever"), "today");      // unknown is the narrowest
+  assertEquals(scopeOf(undefined), "today");
+  assertEquals(keptAs("today"), null);
+  assertEquals(keptAs("this_week"), null);
+  assertEquals(keptAs("next_week"), "next_week");
+  assertEquals(keptAs("this_month"), "this_month");
+  assertEquals(keptAs("forever"), "until_removed");
+});
+
+Deno.test("where they are: the training week is the week of their next session, in the program's own weeks", () => {
+  const day = (id: string, week_num: number, day_num: number, status: string | null = null, month_number = 2) => ({ id, week_num, day_num, status, month_number });
+  const rows = [
+    day("old", 4, 1, null, 1),
+    day("a", 5, 1), day("b", 5, 2), day("c", 5, 3),
+    day("d", 6, 1, "outline"), day("e", 7, 1, "outline"), day("f", 8, 1, "outline"),
+  ];
+  // Mid-week: next session is Week 5 Day 2.
+  assertEquals(programPosition("p1", rows, ["a"]), { programId: "p1", month: 2, trainingWeek: 5, nextDay: 2, writtenWeeks: [5], unwrittenWeeks: [6, 7, 8] });
+  // Every written day trained: the training week is the next one to be written.
+  const done = programPosition("p1", rows, ["a", "b", "c"])!;
+  assertEquals([done.trainingWeek, done.nextDay], [6, null]);
+  // Week 6 already written and nothing of it trained: that is "this week".
+  const ahead = programPosition("p1", [...rows.slice(0, 4), day("d", 6, 1), day("d2", 6, 2), ...rows.slice(5)], ["a", "b", "c"])!;
+  assertEquals([ahead.trainingWeek, ahead.nextDay, ahead.writtenWeeks, ahead.unwrittenWeeks], [6, 1, [5, 6], [7, 8]]);
+  // A day skipped in an earlier week does not hold them there: Week 5 Day 2 skipped, Week 6 Day 1 done.
+  const skipped = programPosition("p1", [...rows.slice(0, 4), day("d", 6, 1), day("d2", 6, 2), ...rows.slice(5)], ["a", "c", "d"])!;
+  assertEquals([skipped.trainingWeek, skipped.nextDay], [6, 2]);
+  assertEquals(programPosition("p1", [], []), null);
+  const line = positionLine(programPosition("p1", rows, ["a"])!);
+  assert(line.includes("Month 2. Their training week is Week 5 (next session: Week 5 Day 2)."));
+  assert(line.includes('"This week" means that training week and "next week" means Week 6, whatever the calendar says.'));
+  assert(line.includes("Weeks written: 5. Weeks of this month not written yet: 6, 7, 8."));
+  assert(positionLine(done).includes("Their training week is Week 6, which is not written yet."));
 });
 
 Deno.test("open days: written days of the current month that have not been trained, in order", () => {

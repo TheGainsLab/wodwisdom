@@ -13,7 +13,7 @@
  */
 import { useState } from 'react';
 import { APPLY_BLOCK_EDIT_ENDPOINT, getAuthHeaders } from '../lib/supabase';
-import { changeItemWhere, type ChangeReceiptData } from '../lib/coachCards';
+import { changeReceiptText, type ChangeReceiptData } from '../lib/coachCards';
 
 type Status = 'changed' | 'undoing' | 'undone' | 'partly' | 'error';
 
@@ -32,13 +32,16 @@ export default function ChangeReceipt({ data, onChanged }: { data: ChangeReceipt
       if (!resp.ok) throw new Error(body?.error || `Failed (${resp.status})`);
       const undone: string[] = Array.isArray(body?.undone) ? body.undone : [];
       if (undone.length > 0) onChanged?.();
-      setStatus(undone.length === data.items.length ? 'undone' : undone.length > 0 ? 'partly' : 'error');
+      // With no block changed, the Undo was the saved request alone.
+      const noteOnly = data.items.length === 0;
+      setStatus(noteOnly
+        ? (body?.note_removed ? 'undone' : 'error')
+        : undone.length === data.items.length ? 'undone' : undone.length > 0 ? 'partly' : 'error');
     } catch {
       setStatus('error');
     }
   };
 
-  const where = data.items.map(changeItemWhere).join(', ');
   const done = status === 'undone' || status === 'partly';
   return (
     <div data-testid="change-receipt" style={{
@@ -50,7 +53,7 @@ export default function ChangeReceipt({ data, onChanged }: { data: ChangeReceipt
           ? 'Undone — back to how it was.'
           : status === 'partly'
             ? 'Partly undone — a block that was changed again since was left as it is.'
-            : `✓ Changed: ${where}`}
+            : changeReceiptText(data)}
       </span>
       {!done && (
         <button

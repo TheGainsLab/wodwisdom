@@ -58,7 +58,9 @@ Deno.serve(async (req) => {
     // 2026-11-28) or a list (a card with several blocks).
     const many = Array.isArray(body?.ai_edit_log_ids);
     const ids = requestedIds(body);
-    if (ids.length === 0) return json({ error: "ai_edit_log_id is required" }, cors, 400);
+    // An Undo may name no block: a request kept for later weeks with no written block changed.
+    const noteOnlyUndo = action === "undo" && typeof body?.note_id === "string" && body.note_id !== "";
+    if (ids.length === 0 && !noteOnlyUndo) return json({ error: "ai_edit_log_id is required" }, cors, 400);
     if (action !== "apply" && action !== "decline" && action !== "undo") return json({ error: 'action must be "apply", "decline" or "undo"' }, cors, 400);
     // Blocks the athlete unticked on a card they applied: marked refused.
     const declineIds = action === "apply" ? requestedIds({ ai_edit_log_ids: body?.decline_ids }).filter((id) => !ids.includes(id)) : [];
@@ -102,13 +104,13 @@ Deno.serve(async (req) => {
       }
       let noteRemoved = false;
       const noteId = typeof body?.note_id === "string" ? body.note_id : "";
-      if (noteId && undone.length > 0) {
+      if (noteId && (undone.length > 0 || ids.length === 0)) {
         const { data: gone } = await supa
           .from("coach_notes").delete().eq("id", noteId).eq("user_id", user.id).eq("source", "coach").select("id");
         noteRemoved = (gone ?? []).length > 0;
       }
       refreshChangedMetconsInBackground(supa, user.id, restored, "apply-block-edit");
-      return json({ ok: skipped.length === 0, outcome: "undone", undone, skipped, note_removed: noteRemoved }, cors);
+      return json({ ok: skipped.length === 0 && (ids.length > 0 || noteRemoved), outcome: "undone", undone, skipped, note_removed: noteRemoved }, cors);
     }
 
     if (logRows.some((r) => r.outcome != null)) return json({ error: "Proposal already resolved", code: "ALREADY_RESOLVED" }, cors, 409);

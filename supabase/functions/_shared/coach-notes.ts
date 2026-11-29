@@ -23,7 +23,10 @@ export type NoteAudience = NoteProduct | "coach";
 export interface CoachNote {
   id: string;
   text: string;
-  horizon: "next_week" | "until_removed";
+  horizon: "next_week" | "this_month" | "until_removed";
+  /** For a 'this_month' note: the program and month it was made in. */
+  program_id?: string | null;
+  month_number?: number | null;
   created_at: string;
   expires_at: string | null;
   week_num: number | null;
@@ -31,12 +34,30 @@ export interface CoachNote {
   consumed_programming_at: string | null;
 }
 
+/** Where a reader is in the athlete's program: used for 'this_month' notes. */
+export interface NoteReaderPosition { programId: string | null; month: number | null }
+
 /** Pure: which notes are active for an audience at `now`. The Coach sees
- *  every unexpired note; a product sees only what it has not yet spent. */
-export function activeNotes(notes: CoachNote[], audience: NoteAudience, now: Date = new Date()): CoachNote[] {
+ *  every unexpired note; a product sees only what it has not yet spent.
+ *
+ *  A 'this_month' note (2026-11-29) belongs to one month of one program: it
+ *  is active only for a reader AT that program and month (`at`). The Engine
+ *  has no program months and never reads one. A reader that does not say
+ *  where it is does not get one either, so it can never leak into another
+ *  month's writing. */
+export function activeNotes(
+  notes: CoachNote[],
+  audience: NoteAudience,
+  now: Date = new Date(),
+  at?: NoteReaderPosition | null,
+): CoachNote[] {
   const nowMs = now.getTime();
   return notes.filter((n) => {
     if (n.expires_at && new Date(n.expires_at).getTime() <= nowMs) return false;
+    if (n.horizon === "this_month") {
+      if (audience === "engine" || !at || !at.programId || at.month == null) return false;
+      return n.program_id === at.programId && n.month_number === at.month;
+    }
     if (n.horizon === "next_week") {
       if (audience === "engine" && n.consumed_engine_at) return false;
       if (audience === "programming" && n.consumed_programming_at) return false;
@@ -49,7 +70,7 @@ export function activeNotes(notes: CoachNote[], audience: NoteAudience, now: Dat
 export function formatCoachNotes(notes: CoachNote[], audience: NoteAudience): string {
   if (notes.length === 0) return "";
   const lines = notes.map((n) => {
-    const when = n.horizon === "until_removed" ? "standing" : "for the next week";
+    const when = n.horizon === "until_removed" ? "standing" : n.horizon === "this_month" ? "for this month" : "for the next week";
     const date = n.created_at.slice(0, 10);
     return `  - "${n.text.replace(/\s+/g, " ").trim()}" (${when}, written ${date})`;
   });
@@ -87,12 +108,12 @@ export function recurringNotes(notes: CoachNote[], minTimes = 3): Array<{ text: 
 
 /** Every note the athlete has, newest first (the reader filters). */
 export async function loadCoachNotes(supa: SupabaseClient, userId: string, limit = 60): Promise<CoachNote[]> {
-  const { data } = await supa
-    .from("coach_notes")
-    .select("id, text, horizon, created_at, expires_at, week_num, consumed_engine_at, consumed_programming_at")
-    .eq("user_id", userId)
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  const cols = "id, text, horizon, created_at, expires_at, week_num, consumed_engine_at, consumed_programming_at, program_id";
+  const read = (c: string) => supa.from("coach_notes").select(c).eq("user_id", userId).order("created_at", { ascending: false }).limit(limit);
+  // deno-lint-ignore no-explicit-any
+  let { data, error }: { data: any; error: any } = await read(`${cols}, month_number`);
+  // Before the month_number column exists, read without it.
+  if (error && /month_number/.test(error.message ?? "")) ({ data } = await read(cols));
   return (data ?? []) as CoachNote[];
 }
 
@@ -101,9 +122,10 @@ export async function buildCoachNotesBlock(
   supa: SupabaseClient,
   userId: string,
   audience: NoteAudience,
+  at?: NoteReaderPosition | null,
 ): Promise<{ text: string; ids: string[] }> {
   try {
-    const active = activeNotes(await loadCoachNotes(supa, userId), audience);
+    const active = activeNotes(await loadCoachNotes(supa, userId), audience, new Date(), at);
     return { text: formatCoachNotes(active, audience), ids: active.map((n) => n.id) };
   } catch (e) {
     console.warn(`[coach-notes] load failed for ${userId}:`, e instanceof Error ? e.message : String(e));
@@ -125,10 +147,10 @@ export async function markNotesConsumed(supa: SupabaseClient, ids: string[], pro
  * keeps these ids next to it so that, after the save, only the notes this
  * job actually read are marked as used (2026-11-23).
  */
-export function noteIdsForTexts(notes: CoachNote[], payloadTexts: string[] | null | undefined, now: Date = new Date()): string[] {
+export function noteIdsForTexts(notes: CoachNote[], payloadTexts: string[] | null | undefined, now: Date = new Date(), at?: NoteReaderPosition | null): string[] {
   const read = new Set(payloadTexts ?? []);
   if (read.size === 0) return [];
-  return activeNotes(notes, "programming", now).filter((n) => read.has(n.text)).map((n) => n.id);
+  return activeNotes(notes, "programming", now, at).filter((n) => read.has(n.text)).map((n) => n.id);
 }
 
 /** Spend every unspent 'next_week' note for a product.

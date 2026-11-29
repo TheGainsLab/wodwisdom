@@ -313,7 +313,7 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
               <div dangerouslySetInnerHTML={{ __html: formatMarkdown(m.content || '...') }} />
             </div>
           ) : (
-            <ChangeReceipt key={m.data.items[0].ai_edit_log_id} data={m.data} onChanged={onDayChanged} />
+            <ChangeReceipt key={m.data.items[0]?.ai_edit_log_id ?? m.data.note_id ?? i} data={m.data} onChanged={onDayChanged} />
           ))}
           <div ref={messagesEndRef} />
         </div>

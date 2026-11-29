@@ -53,14 +53,19 @@ export interface ChangeReceiptItem {
   day_num: number | null;
 }
 
-export type ChangeScope = 'today' | 'this_week' | 'from_now_on';
+export type ChangeScope = 'today' | 'this_week' | 'next_week' | 'this_month' | 'forever';
+
+/** How long the member's request is kept for weeks not written yet. */
+export type ChangeKept = 'next_week' | 'this_month' | 'until_removed';
 
 export interface ChangeReceiptData {
   title: string;
   scope: ChangeScope | null;
   items: ChangeReceiptItem[];
-  /** The standing note saved with a "from now on" change; Undo removes it. */
+  /** The request saved for later weeks with the change; Undo removes it. */
   note_id: string | null;
+  /** How long that request is kept; null when nothing was kept. */
+  kept: ChangeKept | null;
 }
 
 /** A `change_applied` event → the receipt's data, or null for any other event. */
@@ -76,18 +81,31 @@ export function changeReceiptFromEvent(event: ChatEvent): ChangeReceiptData | nu
       day_num: typeof e.day_num === 'number' ? e.day_num : null,
     };
   }).filter((i): i is ChangeReceiptItem => i !== null);
-  if (items.length === 0) return null;
-  const scope = event.scope === 'today' || event.scope === 'this_week' || event.scope === 'from_now_on' ? event.scope : null;
-  return {
-    title: typeof event.title === 'string' ? event.title : '',
-    scope,
-    items,
-    note_id: typeof event.note_id === 'string' && event.note_id ? event.note_id : null,
-  };
+  const note_id = typeof event.note_id === 'string' && event.note_id ? event.note_id : null;
+  // A receipt needs something that happened: a changed block or a kept request.
+  if (items.length === 0 && !note_id) return null;
+  const s = event.scope === 'from_now_on' ? 'forever' : event.scope;
+  const scope = s === 'today' || s === 'this_week' || s === 'next_week' || s === 'this_month' || s === 'forever' ? s : null;
+  const k = event.kept;
+  const kept = !note_id ? null : k === 'next_week' || k === 'this_month' || k === 'until_removed' ? k : 'until_removed';
+  return { title: typeof event.title === 'string' ? event.title : '', scope, items, note_id, kept };
 }
 
 /** "Week 2 · Day 3 · Metcon" — where a changed block is. */
 export function changeItemWhere(item: Pick<ChangeReceiptItem, 'week_num' | 'day_num' | 'block_type'>): string {
   const type = item.block_type ? item.block_type.charAt(0).toUpperCase() + item.block_type.slice(1) : 'Block';
   return item.week_num != null && item.day_num != null ? `Week ${item.week_num} · Day ${item.day_num} · ${type}` : type;
+}
+
+const KEPT_LABEL: Record<ChangeKept, string> = {
+  next_week: 'next week',
+  this_month: 'the rest of this month',
+  until_removed: 'every week from now on',
+};
+
+/** The receipt's line: what changed, and what is kept for later weeks. */
+export function changeReceiptText(data: Pick<ChangeReceiptData, 'items' | 'kept'>): string {
+  const changed = data.items.length ? `Changed: ${data.items.map(changeItemWhere).join(', ')}` : '';
+  const kept = data.kept ? `Saved for ${KEPT_LABEL[data.kept]}` : '';
+  return `✓ ${[changed, kept].filter(Boolean).join('. ')}`;
 }

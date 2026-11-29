@@ -171,10 +171,12 @@ Deno.test("stale lines are gone: a coaching plan's lift priorities, rearranging 
 Deno.test("the coach can change blocks in the Chat tab and the day chat, never the Engine day chat", () => {
   const chat = read("../chat/index.ts");
   assert(chat.includes('if ((userTier === "ai_programming" || userTier === "all_access") && !engineCoachingMode) {'));
-  assert(chat.includes("loadOpenBlocks(supa, user.id, openWorkoutId)"));
+  assert(chat.includes("loadEditView(supa, user.id, openWorkoutId)"));
   assert(chat.includes("BLOCKS YOU CAN CHANGE"));
   // The block list rides outside the day context, so the Chat tab keeps its own base prompt.
-  assert(/workoutContext \+\s*\/\/[^\n]*\n\s*editBlocksContext \+/.test(chat));
+  const shared = chat.slice(chat.indexOf("const systemShared ="), chat.indexOf("COACH_SCOPE;"));
+  assert(shared.indexOf("workoutContext +") > 0 && shared.indexOf("editBlocksContext +") > shared.indexOf("workoutContext +"));
+  assert(!/workoutContext \+= [^\n]*BLOCKS YOU CAN CHANGE/.test(chat));
 });
 
 Deno.test("the coach is told to decide and make the change itself: no approval, no asking the athlete to pick a replacement", () => {
@@ -183,7 +185,10 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
     "YOU work out what it touches, decide the fix, and MAKE the change with change_blocks. It is saved at once.",
     "They do not approve it, pick the replacement, name a day or a block, or tap anything",
     "You are their coach: come up with the answer.",
-    "judge whether they mean TODAY (this one day), THIS WEEK (the written days only), or FROM NOW ON",
+    "members think of a change as TODAY, THIS WEEK, THIS MONTH or FOREVER, and may say NEXT WEEK",
+    "These are the PROGRAM's weeks and months, not the calendar's",
+    "A date they give ('until Sunday', 'back on the 10th') is turned into weeks using TODAY'S DATE",
+    "Name the week ('the rest of Week 2') so they can see which week you took them to mean.",
     "Do not ask them to choose or approve what replaces something: that is your decision.",
     "and ONLY those",
     "check that the block really contains what the issue is about before you list it",
@@ -204,14 +209,30 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
   ]) assert(!chat.includes(gone), `chat still says "${gone}"`);
 });
 
-Deno.test("from now on: the note is the athlete's own request, saved with the change, with nothing the coach adds", () => {
+Deno.test("weeks not written yet: the athlete's own request is kept for as long as they meant, with nothing the coach adds", () => {
   const chat = read("../chat/index.ts");
+  assert(chat.includes("with next_week, this_month or forever, also give request_to_keep"));
   assert(chat.includes("Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own."));
-  assert(chat.includes("What goes in its place is decided each week when that week is written."));
-  assert(chat.includes("Do not send a separate note card for it."));
-  // Saved by the server in the same step, as a standing note.
-  assert(chat.includes('.insert({ user_id: userId, text: standing, horizon: "until_removed", program_id: null, week_num: null, source: "coach", expires_at: null })'));
-  assert(chat.includes('const standing = scope === "from_now_on" ?'));
+  assert(chat.includes("call change_blocks with request_to_keep and no edits"));
+  assert(chat.includes("Do not use propose_coach_note for a change to their training."));
+  // Saved by the server in the same step, for exactly that long.
+  assert(chat.includes("const horizon = keptAs(scope);"));
+  assert(chat.includes('program_id: horizon === "this_month" ? (editPosition?.programId ?? null) : null,'));
+  assert(chat.includes('...(horizon === "this_month" ? { month_number: editPosition?.month ?? null } : {}),'));
+  assert(chat.includes(': horizon === "this_month" ? new Date(Date.now() + 35 * 864e5).toISOString() : null,'));
+  // "Next week" when next week is already written keeps nothing: the request would land on the week after.
+  assert(chat.includes('const keepIt = !!request && !(horizon === "next_week" && nextWeekIsWritten);'));
+  // The coach reads this-month notes for the month the athlete is in.
+  assert(chat.includes('buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null)'));
+});
+
+Deno.test("the coach always knows today's date and where the athlete is in the program", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes("TODAY'S DATE (the athlete's local date): ${localDateAnchor((profile?.timezone as string | null) || \"UTC\").todayLine}."));
+  assert(chat.includes("${positionLine(view.position)}"));
+  // With every written day trained there is still a tool: a request can be kept for the weeks to come.
+  assert(chat.includes("if (view.position) {"));
+  assert(chat.includes("BLOCKS YOU CAN CHANGE: none."));
 });
 
 Deno.test("a change is saved at once, the answer to the coach says exactly what was saved, and the screen gets a receipt", () => {
@@ -222,13 +243,14 @@ Deno.test("a change is saved at once, the answer to the coach says exactly what 
   assert(from > 0 && to > from);
   assert(handler.includes("await applyBlockProposal(supa, blockId,"));
   assert(handler.includes('.update({ outcome: "accepted"'));
-  assert(handler.includes('type: "change_applied", title, scope, items, note_id: noteId'));
-  assert(handler.includes("`SAVED. Changed: ${saved.map((e) => whereOf(e.block_id as string)).join(\"; \")}.`"));
+  assert(handler.includes('type: "change_applied", title, scope, items, note_id: noteId, kept: noteId ? horizon : null'));
+  assert(handler.includes("` Changed: ${saved.map((e) => whereOf(e.block_id as string)).join(\"; \")}.`"));
+  assert(handler.includes('"SAVED." +'));
   // Blocks the coach listed that already had that work are left out and named to it.
   assert(handler.includes("!sameWork(loadedAll[k]!.original, e.block as BlockPrescription)"));
   assert(handler.includes("already had that work"));
   // Every way it can fail tells the coach nothing changed.
-  for (const fail of ["could not be recorded, so NOTHING was changed", "could not be saved, so NOTHING was changed", "Rejected, NOTHING was changed"]) {
+  for (const fail of ["could not be recorded, so NOTHING was changed", "could not be saved, so NOTHING was changed", "Rejected, NOTHING was changed", "NOTHING was changed: no block was listed and there is no request_to_keep", "NOTHING was changed or saved"]) {
     assert(handler.includes(fail), fail);
   }
   // No approval event is sent any more.
@@ -243,6 +265,9 @@ Deno.test("undo puts each block back as the log recorded it, leaves a block chan
   assert(apply.includes('if (newest?.id !== row.id) { skipped.push({ ai_edit_log_id: row.id, reason: "changed again since" }); continue; }'));
   assert(apply.includes("await applyBlockProposal(supa, row.block_id, row.original as BlockPrescription);"));
   assert(apply.includes('.from("coach_notes").delete().eq("id", noteId).eq("user_id", user.id).eq("source", "coach")'));
+  // A kept request with no block changed can be undone on its own.
+  assert(apply.includes('const noteOnlyUndo = action === "undo" && typeof body?.note_id === "string" && body.note_id !== "";'));
+  assert(apply.includes("if (noteId && (undone.length > 0 || ids.length === 0)) {"));
   // The snapshot Undo restores carries the purpose line and each movement's tag.
   const edit = read("./block-edit.ts");
   assert(edit.includes("{ stimulus_note: block.stimulus_note }"));

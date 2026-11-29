@@ -745,6 +745,12 @@ export interface BuildWriterPayloadOptions {
    */
   includeAllResults?: boolean;
   /**
+   * The program being written, when there is one (an append or a week fill).
+   * With monthNumber it says which month's 'this_month' notes apply
+   * (coach-notes.ts). A new program has none, so it reads none.
+   */
+  programId?: string | null;
+  /**
    * Surface the coaching evaluations (profile_evaluation always; training_
    * evaluation for month >= 2) in the payload. ONLY the program GENERATOR
    * should set this. The profile EVALUATOR (profile-analysis-v2) also builds
@@ -1088,7 +1094,7 @@ export async function buildWriterPayload(
 
   // "Tell your coach" notes active for Programming — best-effort, never blocks.
   const coachNoteTexts: string[] = await loadCoachNotes(supa, userId)
-    .then((ns) => activeNotes(ns, "programming").map((n) => n.text))
+    .then((ns) => activeNotes(ns, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber }).map((n) => n.text))
     .catch(() => []);
   return {
     basics: {

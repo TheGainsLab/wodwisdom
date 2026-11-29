@@ -1,5 +1,5 @@
 // deno test supabase/functions/_shared/coach-notes_test.ts --no-check
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { activeNotes, formatCoachNotes, recurringNotes, type CoachNote } from "./coach-notes.ts";
 
 const note = (o: Partial<CoachNote> & { id: string; text: string }): CoachNote => ({
@@ -85,4 +85,33 @@ Deno.test("the coach is told a change to days per week is a profile update, neve
   assertEquals(COACH_NOTE_PROMPT.includes("HOW MANY DAYS A WEEK"), true);
   assertEquals(/DAYS A WEEK[^.]*is ALWAYS a profile update \(propose_profile_update days_per_week\), NEVER a note/.test(COACH_NOTE_PROMPT), true);
   assertEquals(COACH_NOTE_PROMPT.includes("a note cannot change the day count"), true);
+});
+
+// ── "This month" (founder, 2026-11-29): a request kept for one program month ──
+
+Deno.test("a this-month note is read only while writing a week of the same program and month", () => {
+  const now = new Date("2026-11-29T12:00:00Z");
+  const n = { id: "m", text: "Dumbbells only", horizon: "this_month" as const, program_id: "p1", month_number: 2, created_at: "2026-11-29T00:00:00Z", expires_at: null, week_num: null, consumed_engine_at: null, consumed_programming_at: null };
+  const ids = (audience: "engine" | "programming" | "coach", at?: { programId: string | null; month: number | null } | null) => activeNotes([n], audience, now, at).map((x) => x.id);
+  assertEquals(ids("programming", { programId: "p1", month: 2 }), ["m"]);
+  // The next month of the same program, another program, a new program: not read.
+  assertEquals(ids("programming", { programId: "p1", month: 3 }), []);
+  assertEquals(ids("programming", { programId: "p2", month: 2 }), []);
+  assertEquals(ids("programming", { programId: null, month: 1 }), []);
+  // A reader that does not say where it is never gets one; the Engine never does.
+  assertEquals(ids("programming"), []);
+  assertEquals(ids("engine", { programId: "p1", month: 2 }), []);
+  // The coach sees it while the athlete is in that month.
+  assertEquals(ids("coach", { programId: "p1", month: 2 }), ["m"]);
+  assertEquals(ids("coach", { programId: "p1", month: 3 }), []);
+  // Being read does not spend it: every remaining week of the month is written from it.
+  assertEquals(activeNotes([{ ...n, consumed_programming_at: "2026-11-29T01:00:00Z" }], "programming", now, { programId: "p1", month: 2 }).length, 1);
+  assert(formatCoachNotes([n], "programming").includes("(for this month, written 2026-11-29)"));
+});
+
+Deno.test("the generator says which program and month it is writing when it reads the notes", () => {
+  const payload = Deno.readTextFileSync(new URL("./build-writer-payload.ts", import.meta.url));
+  assert(payload.includes('activeNotes(ns, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber })'));
+  const gen = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
+  assert(gen.includes("programId: rs.continuation.programId ?? null,"));
 });

@@ -11,7 +11,7 @@ import { supabase } from './supabase';
  * deleted. A standing preference belongs in the profile goal.
  */
 
-export type NoteHorizon = 'next_week' | 'until_removed';
+export type NoteHorizon = 'next_week' | 'this_month' | 'until_removed';
 
 export interface CoachNote {
   id: string;
@@ -81,6 +81,7 @@ export async function deleteCoachNote(id: string): Promise<void> {
 /** "next week" / "until removed" / "used by the Engine", for the list. */
 export function describeNote(n: CoachNote): string {
   if (n.horizon === 'until_removed') return 'until removed';
+  if (n.horizon === 'this_month') return 'this month';
   const spent = [n.consumed_engine_at && 'Engine', n.consumed_programming_at && 'Programming'].filter(Boolean);
   return spent.length ? `read by ${spent.join(' and ')}` : 'next week';
 }
