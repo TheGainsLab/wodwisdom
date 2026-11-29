@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
-import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loadCoachNotes, recurringNotes } from "../_shared/coach-notes.ts";
+import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loadCoachNotes, NOTE_TTL_DAYS, recurringNotes } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { renderEvaluationForCoach, type CoachState } from "../_shared/coach-state.ts";
@@ -17,10 +17,13 @@ import {
   type DayBlockRef,
   editListProblems,
   editsOf,
-  EDIT_SCOPES,
   type EditScope,
+  keptAs,
+  loadEditView,
+  positionLine,
+  type ProgramPosition,
+  scopeOf,
   MAX_EDITS_PER_CARD,
-  loadOpenBlocks,
   loadOwnedBlock,
   applyBlockProposal,
   sameWork,
@@ -1121,6 +1124,8 @@ Deno.serve(async (req) => {
     let editTool: ReturnType<typeof buildChangeBlocksTool> | null = null;
     let editContext: BlockEditContext | null = null;
     let editDayBlocks: DayBlockRef[] = [];
+    // Where they are in the program, in its own weeks (see positionLine).
+    let editPosition: ProgramPosition | null = null;
     if (workout_id) {
       const { data: workoutRow } = await supa
         .from("program_workouts")
@@ -1172,16 +1177,23 @@ Deno.serve(async (req) => {
     if ((userTier === "ai_programming" || userTier === "all_access") && !engineCoachingMode) {
       try {
         const openWorkoutId = contextType === "workout" ? contextId : null;
-        const [blocks, ctx] = await Promise.all([
-          loadOpenBlocks(supa, user.id, openWorkoutId),
+        const [view, ctx] = await Promise.all([
+          loadEditView(supa, user.id, openWorkoutId),
           buildBlockEditContext(supa, user.id),
         ]);
-        if (blocks.length > 0) {
+        const blocks = view.blocks;
+        editPosition = view.position;
+        // Mounted whenever they have a program: with no written day left to
+        // change, a request can still be kept for the weeks to come.
+        if (view.position) {
           editDayBlocks = blocks;
           editContext = ctx;
           editTool = buildChangeBlocksTool(ctx.units, blocks);
-          editBlocksContext = `\n\nBLOCKS YOU CAN CHANGE (block_id references for change_blocks; these are the written days they have not trained${openWorkoutId ? ", and the day open now" : ""}):\n${blockRefLines(blocks)}` +
-            `\n\nATHLETE EDIT CONTEXT (constraints for any proposal):\n${JSON.stringify(ctx.promptContext)}`;
+          editBlocksContext = `\n\n${positionLine(view.position)}` +
+            (blocks.length > 0
+              ? `\n\nBLOCKS YOU CAN CHANGE (block_id references for change_blocks; these are the written days they have not trained${openWorkoutId ? ", and the day open now" : ""}):\n${blockRefLines(blocks)}`
+              : "\n\nBLOCKS YOU CAN CHANGE: none. Every written day is trained, so there is nothing written to change; a request can still be kept for the weeks to come (change_blocks with request_to_keep and no edits).") +
+            `\n\nATHLETE EDIT CONTEXT (constraints for any change):\n${JSON.stringify(ctx.promptContext)}`;
         }
       } catch (err) {
         console.error("[chat] block-edit context failed (edits disabled this turn):", err);
@@ -1560,16 +1572,16 @@ Deno.serve(async (req) => {
       // the coach put a before-and-after card up for approval.
       ? "\n\nCHANGING THEIR PROGRAM (change_blocks): when the athlete tells you something about their program is wrong for them, YOU work out what it touches, decide the fix, and MAKE the change with change_blocks. It is saved at once. They do not approve it, pick the replacement, name a day or a block, or tap anything; they get an Undo under your message. You are their coach: come up with the answer.\n" +
         "- Questions about the workout get answers, not changes.\n" +
-        "- SCOPE: from their words, judge whether they mean TODAY (this one day), THIS WEEK (the written days only), or FROM NOW ON. If their words do not tell you, ask (just today, or from now on?). You may also ask one thing you truly need to know to make the change. Do not ask them to choose or approve what replaces something: that is your decision.\n" +
+        "- HOW LONG: members think of a change as TODAY, THIS WEEK, THIS MONTH or FOREVER, and may say NEXT WEEK. These are the PROGRAM's weeks and months, not the calendar's: this week is their training week (see WHERE THEY ARE IN THE PROGRAM), next week is the training week after, this month is the rest of this program month. Turn whatever they say into one of the five and set scope. A date they give ('until Sunday', 'back on the 10th') is turned into weeks using TODAY'S DATE. If their words do not tell you, ask (just today, this week, this month, or for good?). You may also ask one thing you truly need to know to make the change. Do not ask them to choose or approve what replaces something: that is your decision.\n" +
         "- WHICH BLOCKS: change every block in BLOCKS YOU CAN CHANGE that the issue actually involves, across all the days listed, and ONLY those. Read each day in their program above and check that the block really contains what the issue is about before you list it. A change to their squatting does not rewrite a metcon. Never send a block back with its work unchanged.\n" +
-        "- FROM NOW ON: also give standing_request, so later weeks follow it. Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own. What goes in its place is decided each week when that week is written. Do not send a separate note card for it.\n" +
+        "- WEEKS NOT WRITTEN YET: with next_week, this_month or forever, also give request_to_keep, so those weeks are written from it for exactly that long. Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own. What goes in its place is decided when each week is written. If no written block is involved (a request about next week when it is not written yet), call change_blocks with request_to_keep and no edits. Do not use propose_coach_note for a change to their training.\n" +
         "- Each entry in edits REPLACES that block entirely: include every movement the revised block should contain, loads in the athlete's units. Keep the block's format (shown for each block) unless the change needs another. Up to " + MAX_EDITS_PER_CARD + " blocks in one change; if the issue touches more, change the nearest days and say the rest follow in your next message.\n" +
         "- Keep each block's purpose unless the athlete asks to change it: same intent, time domain and stimulus. Shrink primary work rather than delete it, and say why in that block's rationale.\n" +
-        "- AFTER the change, tell them in ONE or two plain sentences what is now different: which days and blocks, what replaced what, and for FROM NOW ON that later weeks follow it. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
+        "- AFTER the change, tell them in ONE or two plain sentences what is now different: which week and days, what replaced what, and how long it lasts as change_blocks reports it. Name the week ('the rest of Week 2') so they can see which week you took them to mean. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
         "- NEVER say a change is made unless change_blocks answered in this message that it was saved. If you did not call it, or it answered with an error, say plainly that nothing has changed yet.\n" +
         "- do_not_program is what their profile says to avoid: an injury they wrote, or equipment they said they do not have. Never put a movement from it into a block on your own. If the athlete ASKS for a movement on it, say ONCE, in one sentence, what their profile says about it, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat the warning. If it no longer applies, offer to update their profile.\n" +
         "- equipment_not_available comes from the profile's checklist and can be out of date. If the athlete says they HAVE something on it (or chooses to do a movement that needs it), take their word and make the change. If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) in the same message.\n" +
-        "- A fact about them that changes (days per week, session length, their goal, an injury, equipment) is still a propose_profile_update card they apply. A wish that only concerns weeks not written yet (nothing in BLOCKS YOU CAN CHANGE is involved) is a propose_coach_note. Either one re-plans the weeks of this month that are not written yet. Never tell them it must wait for the next cycle.\n" +
+        "- A fact about them that changes (days per week, session length, their goal, an injury, equipment) is still a propose_profile_update card they apply; it re-plans the weeks of this month that are not written yet. Never tell them a change must wait for the next cycle.\n" +
         `- ${AIR_BIKE_NAME_RULE}\n` +
         "- If the athlete keeps reversing recent changes, pause and help them decide what they actually want instead of changing it again."
       : "";
@@ -1590,7 +1602,7 @@ Deno.serve(async (req) => {
     // front door — it drafts a note card; the athlete saves it.
     const noteTool = buildProposeCoachNoteTool();
     const [coachNotesBlock, recurring] = await Promise.all([
-      buildCoachNotesBlock(supa, user.id, "coach").then((b) => b.text).catch(() => ""),
+      buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null).then((b) => b.text).catch(() => ""),
       loadCoachNotes(supa, user.id).then((ns) => recurringNotes(ns)).catch(() => []),
     ]);
     const coachNotesContext = (coachNotesBlock ? "\n\n" + coachNotesBlock : "") +
@@ -1676,6 +1688,11 @@ Deno.serve(async (req) => {
           (programContext ? "\n\n" + programContext : "") +
           // Workout coaching context (specific day)
           workoutContext +
+          // Today's date, in every chat (founder, 2026-11-29: "the coach needs
+          // a way to get the day and date any/every time as a reference"). It
+          // used to appear only inside a member's recent training history, so
+          // a member with nothing logged gave the coach no date at all.
+          `\n\nTODAY'S DATE (the athlete's local date): ${localDateAnchor((profile?.timezone as string | null) || "UTC").todayLine}.` +
           // The blocks the coach may change + how it proposes changes
           editBlocksContext +
           editPromptAddendum +
@@ -1973,9 +1990,19 @@ Deno.serve(async (req) => {
                 answer("One change per message — one was already saved. Wrap up in text.", true);
                 continue;
               }
-              const input = tu.input as { title?: string; scope?: string; standing_request?: string };
+              const input = tu.input as { title?: string; scope?: string; request_to_keep?: string; standing_request?: string };
+              const scope: EditScope = scopeOf(input.scope);
+              const title = (input.title ?? "").trim().slice(0, 120);
+              // What the athlete asked, kept for the weeks not written yet.
+              // Today and this week keep nothing: they are only the written days.
+              const horizon = keptAs(scope);
+              const request = horizon ? (input.request_to_keep ?? input.standing_request ?? "").trim().slice(0, 200) : "";
               const listed = editsOf(tu.input);
-              const problems = editListProblems(listed, editDayBlocks);
+              if (listed.length === 0 && !request) {
+                answer("NOTHING was changed: no block was listed and there is no request_to_keep. Change the blocks the issue involves, or for next_week / this_month / forever give request_to_keep.", true);
+                continue;
+              }
+              const problems = listed.length > 0 ? editListProblems(listed, editDayBlocks) : [];
               if (problems.length > 0) {
                 invalidBounces++;
                 answer(
@@ -1986,10 +2013,6 @@ Deno.serve(async (req) => {
                 );
                 continue;
               }
-              const scope: EditScope = (EDIT_SCOPES as readonly string[]).includes(input.scope ?? "")
-                ? input.scope as EditScope
-                : "today";
-              const title = (input.title ?? "").trim().slice(0, 120);
               const loadedAll = await Promise.all(listed.map((e) => loadOwnedBlock(supa, e.block_id as string, userId)));
               if (loadedAll.some((o) => !o)) {
                 answer("One of those blocks no longer exists, so NOTHING was changed — do not change it.", true);
@@ -2004,31 +2027,34 @@ Deno.serve(async (req) => {
                 const ref = editDayBlocks.find((b) => b.id === blockId)!;
                 return ref.week_num != null ? `Week ${ref.week_num} Day ${ref.day_num} ${ref.block_type}` : ref.block_type;
               };
-              if (edits.length === 0) {
+              if (edits.length === 0 && !request) {
                 answer("NOTHING was changed: every block you listed already has exactly that work. Read the days again and change only the blocks that contain what the athlete's issue is about, or tell them nothing needed changing.", true);
                 continue;
               }
               // Saved as the coach wrote them (founder, 2026-11-26): no AI
               // check rewrites a change here. One log row per block; each row
               // keeps the block as it was, which is what Undo puts back.
-              const { data: logRows, error: logErr } = await supa
-                .from("ai_edit_log")
-                .insert(edits.map((e, k) => ({
-                  user_id: userId,
-                  block_id: e.block_id,
-                  request: question.slice(0, 2000),
-                  original: loaded[k]!.original,
-                  // The coach's reason rides with the change: it replaces the
-                  // old purpose line (block-edit.ts purposeAfterEdit).
-                  proposal: { ...e.block, stimulus_note: (e.rationale ?? "").trim() || undefined },
-                  outcome: null,
-                })))
-                .select("id, block_id");
-              const idOf = new Map(((logRows ?? []) as Array<{ id: string; block_id: string }>).map((r) => [r.block_id, r.id]));
-              if (logErr || edits.some((e) => !idOf.has(e.block_id as string))) {
-                console.error("[chat] ai_edit_log insert failed:", logErr?.message);
-                answer("The change could not be recorded, so NOTHING was changed. Tell the athlete nothing has changed and that they can ask again.", true);
-                continue;
+              const idOf = new Map<string, string>();
+              if (edits.length > 0) {
+                const { data: logRows, error: logErr } = await supa
+                  .from("ai_edit_log")
+                  .insert(edits.map((e, k) => ({
+                    user_id: userId,
+                    block_id: e.block_id,
+                    request: question.slice(0, 2000),
+                    original: loaded[k]!.original,
+                    // The coach's reason rides with the change: it replaces the
+                    // old purpose line (block-edit.ts purposeAfterEdit).
+                    proposal: { ...e.block, stimulus_note: (e.rationale ?? "").trim() || undefined },
+                    outcome: null,
+                  })))
+                  .select("id, block_id");
+                for (const r of ((logRows ?? []) as Array<{ id: string; block_id: string }>)) idOf.set(r.block_id, r.id);
+                if (logErr || edits.some((e) => !idOf.has(e.block_id as string))) {
+                  console.error("[chat] ai_edit_log insert failed:", logErr?.message);
+                  answer("The change could not be recorded, so NOTHING was changed. Tell the athlete nothing has changed and that they can ask again.", true);
+                  continue;
+                }
               }
               const saved: typeof edits = [];
               const notSaved: string[] = [];
@@ -2044,30 +2070,63 @@ Deno.serve(async (req) => {
                   notSaved.push(whereOf(blockId));
                 }
               }
-              if (saved.length === 0) {
+              if (edits.length > 0 && saved.length === 0) {
                 answer("The change could not be saved, so NOTHING was changed. Tell the athlete nothing has changed and that they can ask again.", true);
                 continue;
               }
-              changesMade++;
               refreshChangedMetconsInBackground(
                 supa, userId,
                 saved.map((e) => ({ block_id: e.block_id as string, block: e.block as BlockPrescription })),
                 "chat",
               );
-              // FROM NOW ON: what the athlete asked is kept as a standing note,
-              // so every later week is written from it. Saved here, not on a
-              // second card the athlete has to tap (founder, 2026-11-29).
-              const standing = scope === "from_now_on" ? (input.standing_request ?? "").trim().slice(0, 200) : "";
+              // The weeks not written yet: the athlete's request is kept for as
+              // long as they meant, saved here and not on a card they have to
+              // tap (founder, 2026-11-29).
+              //  - next week: read once, by the next week that is written. If
+              //    next week is ALREADY written there is nothing to keep (the
+              //    request would land on the week after), so it is not saved.
+              //  - this month: tied to this program and month; read only
+              //    while a week of this month is written.
+              //  - forever: until removed.
+              const nextWeek = editPosition?.trainingWeek != null ? editPosition.trainingWeek + 1 : null;
+              const nextWeekIsWritten = nextWeek != null && (editPosition?.writtenWeeks ?? []).includes(nextWeek);
+              const keepIt = !!request && !(horizon === "next_week" && nextWeekIsWritten);
               let noteId: string | null = null;
-              if (standing) {
+              let noteErrText = "";
+              if (keepIt && horizon) {
                 const { data: noteRow, error: noteErr } = await supa
                   .from("coach_notes")
-                  .insert({ user_id: userId, text: standing, horizon: "until_removed", program_id: null, week_num: null, source: "coach", expires_at: null })
+                  .insert({
+                    user_id: userId,
+                    text: request,
+                    horizon,
+                    program_id: horizon === "this_month" ? (editPosition?.programId ?? null) : null,
+                    ...(horizon === "this_month" ? { month_number: editPosition?.month ?? null } : {}),
+                    week_num: null,
+                    source: "coach",
+                    // A month's last week is written within 21 days of the
+                    // build, so a this-month request has nothing left to do
+                    // after that. The 35-day end is a backstop for readers
+                    // that do not know about months.
+                    expires_at: horizon === "next_week"
+                      ? new Date(Date.now() + NOTE_TTL_DAYS * 864e5).toISOString()
+                      : horizon === "this_month" ? new Date(Date.now() + 35 * 864e5).toISOString() : null,
+                  })
                   .select("id")
                   .single();
-                if (noteErr) console.error("[chat] standing note insert failed:", noteErr.message);
+                if (noteErr) { console.error("[chat] kept request insert failed:", noteErr.message); noteErrText = noteErr.message; }
                 noteId = (noteRow as { id?: string } | null)?.id ?? null;
               }
+              if (saved.length === 0 && !noteId) {
+                answer(
+                  horizon === "next_week" && nextWeekIsWritten
+                    ? `NOTHING was changed: Week ${nextWeek} is already written, so a request for next week changes its blocks. List the blocks of Week ${nextWeek} that the request involves in edits.`
+                    : `NOTHING was changed or saved${noteErrText ? " (the request could not be saved)" : ""}. Tell the athlete nothing has changed and that they can ask again.`,
+                  true,
+                );
+                continue;
+              }
+              changesMade++;
               const items = saved.map((e) => {
                 const ref = editDayBlocks.find((b) => b.id === e.block_id)!;
                 return {
@@ -2078,23 +2137,27 @@ Deno.serve(async (req) => {
                   day_num: ref.day_num ?? null,
                 };
               });
-              // The receipt: what changed, with Undo. A copy of the app loaded
-              // before this release ignores the event and shows the coach's
-              // sentence alone; the change is saved either way.
+              // The receipt: what changed and what was kept, with Undo. A copy
+              // of the app loaded before this release ignores the event and
+              // shows the coach's sentence alone; the change is saved either way.
               controller.enqueue(
-                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope, items, note_id: noteId })}\n\n`)
+                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope, items, note_id: noteId, kept: noteId ? horizon : null })}\n\n`)
               );
               const dropped = listed.length - edits.length;
+              const keptLine = !horizon
+                ? ""
+                : noteId
+                  ? ` Weeks not written yet: the request is saved ("${request}") ${horizon === "next_week" ? `for Week ${nextWeek ?? "next"} only` : horizon === "this_month" ? `for the rest of Month ${editPosition?.month ?? ""}, and stops when the next month is built` : "until they remove it"}.`
+                  : horizon === "next_week" && nextWeekIsWritten
+                    ? ` Week ${nextWeek} is already written, so nothing was saved for later: only the blocks listed changed.`
+                    : " Weeks not written yet: NOT saved (no request_to_keep was given, or it could not be saved). Do not say later weeks will follow it.";
               answer(
-                `SAVED. Changed: ${saved.map((e) => whereOf(e.block_id as string)).join("; ")}.` +
+                "SAVED." +
+                (saved.length ? ` Changed: ${saved.map((e) => whereOf(e.block_id as string)).join("; ")}.` : " No written block was changed.") +
                 (notSaved.length ? ` NOT changed (could not be saved): ${notSaved.join("; ")}.` : "") +
                 (dropped > 0 ? ` ${dropped} block${dropped === 1 ? "" : "s"} you listed already had that work and ${dropped === 1 ? "was" : "were"} left alone: do not say ${dropped === 1 ? "it" : "they"} changed.` : "") +
-                (scope === "from_now_on"
-                  ? (noteId
-                    ? ` Later weeks: saved as a standing note ("${standing}"), read each time a week is written.`
-                    : " Later weeks: NOT saved (no standing_request was given or it could not be saved). Do not say later weeks will follow it; offer the note card (propose_coach_note, until_removed) now.")
-                  : "") +
-                " Tell the athlete in one or two plain sentences what is now different, exactly as listed here. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads.",
+                keptLine +
+                " Tell the athlete in one or two plain sentences what is now different and for how long, exactly as listed here, naming the week. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads.",
               );
             }
 

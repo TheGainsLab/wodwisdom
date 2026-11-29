@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { changeItemWhere, changeReceiptFromEvent, noteProposalFromEvent, profileProposalFromEvent } from '../src/lib/coachCards';
+import { changeItemWhere, changeReceiptFromEvent, changeReceiptText, noteProposalFromEvent, profileProposalFromEvent } from '../src/lib/coachCards';
 
 const SRC = new URL('../src/', import.meta.url).pathname;
 const filesUnder = (dir: string): string[] =>
@@ -75,16 +75,27 @@ test('every screen that talks to the coach has the "Message a human coach" butto
 const changed = { ai_edit_log_id: 'e1', block_id: 'b1', block_type: 'metcon', week_num: 2, day_num: 3 };
 
 test('a change_applied event becomes the receipt: which blocks changed, and the note Undo removes', () => {
-  const r = changeReceiptFromEvent({ type: 'change_applied', title: 'Sit-ups out', scope: 'from_now_on', note_id: 'n1', items: [changed, { ...changed, ai_edit_log_id: 'e2', day_num: 5 }] });
+  const r = changeReceiptFromEvent({ type: 'change_applied', title: 'Sit-ups out', scope: 'forever', note_id: 'n1', kept: 'until_removed', items: [changed, { ...changed, ai_edit_log_id: 'e2', day_num: 5 }] });
   assert.deepEqual(r!.items.map((i) => i.ai_edit_log_id), ['e1', 'e2']);
-  assert.equal(r!.scope, 'from_now_on');
+  assert.equal(r!.scope, 'forever');
   assert.equal(r!.note_id, 'n1');
+  assert.equal(changeReceiptText(r!), '✓ Changed: Week 2 · Day 3 · Metcon, Week 2 · Day 5 · Metcon. Saved for every week from now on');
   assert.equal(changeItemWhere(r!.items[0]), 'Week 2 · Day 3 · Metcon');
   assert.equal(changeReceiptFromEvent({ type: 'change_applied', items: [changed] })!.note_id, null);
   assert.equal(changeItemWhere({ week_num: null, day_num: null, block_type: 'skills' }), 'Skills');
 });
 
-test('an event with no changed block is not a receipt', () => {
+test('the receipt says how long a request is kept: next week, this month, or from now on', () => {
+  const kept = (k: string, items: unknown[] = []) => changeReceiptText(changeReceiptFromEvent({ type: 'change_applied', scope: 'this_month', note_id: 'n1', kept: k, items })!);
+  // A request about weeks not written yet changes no block: the receipt is the saved request alone.
+  assert.equal(kept('next_week'), '✓ Saved for next week');
+  assert.equal(kept('this_month'), '✓ Saved for the rest of this month');
+  assert.equal(kept('this_month', [changed]), '✓ Changed: Week 2 · Day 3 · Metcon. Saved for the rest of this month');
+  // Nothing kept (today, this week): only what changed.
+  assert.equal(changeReceiptText(changeReceiptFromEvent({ type: 'change_applied', scope: 'this_week', note_id: null, kept: null, items: [changed] })!), '✓ Changed: Week 2 · Day 3 · Metcon');
+});
+
+test('an event with nothing changed and nothing kept is not a receipt', () => {
   for (const e of [null, { type: 'delta' }, { type: 'change_applied' }, { type: 'change_applied', items: [] }, { type: 'change_applied', items: [{ block_type: 'metcon' }] }, { type: 'proposal', ...changed }]) {
     assert.equal(changeReceiptFromEvent(e as never), null);
   }

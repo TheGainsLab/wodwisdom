@@ -67,10 +67,27 @@ export interface DayBlockRef {
  *  hundred tokens of tool JSON; this keeps a card inside one model turn. */
 export const MAX_EDITS_PER_CARD = 12;
 
-/** What a change card covers (founder, 2026-11-28): the coach judges it from
- *  the athlete's words and the card says it. */
-export const EDIT_SCOPES = ["today", "this_week", "from_now_on"] as const;
+/** How long a change lasts (founder, 2026-11-29): members think of a change
+ *  as today, this week, this month or forever, and may also say "next week".
+ *  Weeks and months are the PROGRAM's: "this week" is the training week their
+ *  next session is in, whatever the calendar says. The coach judges it from
+ *  the athlete's words. */
+export const EDIT_SCOPES = ["today", "this_week", "next_week", "this_month", "forever"] as const;
 export type EditScope = typeof EDIT_SCOPES[number];
+
+/** Pure: the scope a tool call named. "from_now_on" was the word for forever
+ *  for one day (2026-11-28); anything unknown is the narrowest, today. */
+export function scopeOf(raw: unknown): EditScope {
+  if (raw === "from_now_on") return "forever";
+  return (EDIT_SCOPES as readonly string[]).includes(raw as string) ? raw as EditScope : "today";
+}
+
+/** Pure: how long the athlete's request is kept for the weeks not written
+ *  yet, as a coach_notes horizon. Today and this week keep nothing: they are
+ *  only the written days. */
+export function keptAs(scope: EditScope): "next_week" | "this_month" | "until_removed" | null {
+  return scope === "next_week" ? "next_week" : scope === "this_month" ? "this_month" : scope === "forever" ? "until_removed" : null;
+}
 
 /** The coached block types the tool may target. Warm-up/cool-down edits are
  *  conversation, not proposals — nobody negotiates their warm-up card. */
@@ -104,16 +121,60 @@ export function openDays(rows: OpenDayRow[], trainedIds: Iterable<string>): Open
     .sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num);
 }
 
+/** Where the athlete is in their program, in the program's own weeks. */
+export interface ProgramPosition {
+  programId: string;
+  month: number;
+  /** The training week: the week their next session is in. */
+  trainingWeek: number | null;
+  /** Their next session's day within that week; null when the week is not written yet. */
+  nextDay: number | null;
+  writtenWeeks: number[];
+  unwrittenWeeks: number[];
+}
+
+/** Pure: where the athlete is. Their next session is the first written day
+ *  they have not trained AFTER the last day they did train, so a day skipped
+ *  in an earlier week does not hold them in that week. The training week is
+ *  that session's week; if nothing written is left after it, the first week
+ *  still to be written; if there is none, the last week. */
+export function programPosition(programId: string, rows: OpenDayRow[], trainedIds: Iterable<string>): ProgramPosition | null {
+  if (rows.length === 0) return null;
+  const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
+  const inMonth = rows.filter((r) => (r.month_number ?? 1) === month);
+  const weeks = (rs: OpenDayRow[]) => [...new Set(rs.map((r) => r.week_num))].sort((a, b) => a - b);
+  const writtenWeeks = weeks(inMonth.filter((r) => r.status !== "outline"));
+  const unwrittenWeeks = weeks(inMonth.filter((r) => r.status === "outline")).filter((w) => !writtenWeeks.includes(w));
+  const trained = new Set(trainedIds);
+  const written = inMonth.filter((r) => r.status !== "outline").sort((x, y) => x.week_num - y.week_num || x.day_num - y.day_num);
+  const lastDone = written.reduce((at, r, k) => (trained.has(r.id) ? k : at), -1);
+  const next = written.slice(lastDone + 1).find((r) => !trained.has(r.id));
+  const trainingWeek = next?.week_num ?? unwrittenWeeks[0] ?? writtenWeeks[writtenWeeks.length - 1] ?? null;
+  return { programId, month, trainingWeek, nextDay: next?.day_num ?? null, writtenWeeks, unwrittenWeeks };
+}
+
+/** Pure: the position as the coach reads it. */
+export function positionLine(p: ProgramPosition): string {
+  const list = (ws: number[]) => (ws.length ? ws.join(", ") : "none");
+  const next = p.trainingWeek == null
+    ? "They have no week to train yet."
+    : p.nextDay != null
+      ? `Their training week is Week ${p.trainingWeek} (next session: Week ${p.trainingWeek} Day ${p.nextDay}).`
+      : `Their training week is Week ${p.trainingWeek}, which is not written yet.`;
+  return `WHERE THEY ARE IN THE PROGRAM: Month ${p.month}. ${next} "This week" means that training week and "next week" means Week ${p.trainingWeek != null ? p.trainingWeek + 1 : "?"}, whatever the calendar says. ` +
+    `Weeks written: ${list(p.writtenWeeks)}. Weeks of this month not written yet: ${list(p.unwrittenWeeks)}.`;
+}
+
 /** Every block the coach may change for this athlete (founder, 2026-11-28:
  *  the coach reads the issue, lists the blocks it touches, the athlete
  *  approves): the coached blocks of each written day of the current program
  *  that has not been trained. `openWorkoutId` is the day open in the day
  *  chat; it is always included, trained or not, as it was before. */
-export async function loadOpenBlocks(
+export async function loadEditView(
   supa: SupabaseClient,
   userId: string,
   openWorkoutId?: string | null,
-): Promise<DayBlockRef[]> {
+): Promise<{ blocks: DayBlockRef[]; position: ProgramPosition | null }> {
   const { data: program } = await supa
     .from("programs")
     .select("id")
@@ -122,7 +183,7 @@ export async function loadOpenBlocks(
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (!program) return [];
+  if (!program) return { blocks: [], position: null };
   const { data: rows } = await supa
     .from("program_workouts")
     .select("id, week_num, day_num, status, month_number")
@@ -130,10 +191,11 @@ export async function loadOpenBlocks(
   const all = (rows ?? []) as OpenDayRow[];
   const written = all.filter((r) => r.status !== "outline");
   const trained = await loadTrainedDayLogs(supa, userId, written.map((r) => r.id));
+  const position = programPosition(program.id as string, all, trained.keys());
   const days = openDays(all, trained.keys());
   const openDay = openWorkoutId ? all.find((r) => r.id === openWorkoutId) : undefined;
   if (openDay && !days.some((d) => d.id === openDay.id)) days.push(openDay);
-  if (days.length === 0) return [];
+  if (days.length === 0) return { blocks: [], position };
   const { data: blocks } = await supa
     .from("program_blocks_v2")
     .select("id, program_workout_id, block_type, block_label, block_scheme, scheme_format, sort_order")
@@ -141,7 +203,7 @@ export async function loadOpenBlocks(
     .order("sort_order");
   const dayOf = new Map(days.map((d) => [d.id, d]));
   type Row = DayBlockRef & { program_workout_id: string; sort_order: number; scheme_format?: { format?: string } | null };
-  return ((blocks ?? []) as Row[])
+  const refs = ((blocks ?? []) as Row[])
     .filter((b) => EDITABLE_BLOCK_TYPES.has(b.block_type) && dayOf.has(b.program_workout_id))
     .sort((a, b) => {
       const da = dayOf.get(a.program_workout_id)!, db = dayOf.get(b.program_workout_id)!;
@@ -156,6 +218,16 @@ export async function loadOpenBlocks(
         ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}),
       };
     });
+  return { blocks: refs, position };
+}
+
+/** The blocks alone (see loadEditView). */
+export async function loadOpenBlocks(
+  supa: SupabaseClient,
+  userId: string,
+  openWorkoutId?: string | null,
+): Promise<DayBlockRef[]> {
+  return (await loadEditView(supa, userId, openWorkoutId)).blocks;
 }
 
 /** Pure: the block list as the coach reads it, one line per block. */
@@ -321,7 +393,7 @@ export function buildChangeBlocksTool(units: "lbs" | "kg", blocks: DayBlockRef[]
   return {
     name: CHANGE_BLOCKS_TOOL,
     description:
-      "Change one or more blocks of the athlete's written program. The change is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants. List only the blocks whose work actually changes (see BLOCKS YOU CAN CHANGE). Each entry REPLACES its block entirely: include every movement the revised block should contain.",
+      "Change the athlete's program. It is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants and for how long. edits changes written blocks: list only the blocks whose work actually changes (see BLOCKS YOU CAN CHANGE); each entry REPLACES its block entirely, so include every movement the revised block should contain. request_to_keep carries the athlete's request into weeks that are not written yet. edits may be empty when no written block is involved and request_to_keep is given.",
     input_schema: {
       type: "object",
       properties: {
@@ -332,15 +404,14 @@ export function buildChangeBlocksTool(units: "lbs" | "kg", blocks: DayBlockRef[]
         scope: {
           type: "string",
           enum: [...EDIT_SCOPES],
-          description: "What the athlete meant: 'today' (this one day), 'this_week' (the written days only, nothing saved for later), or 'from_now_on' (the written days AND later weeks: give standing_request).",
+          description: "How long the athlete means, in the PROGRAM's weeks and months: 'today' (this one day), 'this_week' (the rest of their training week), 'next_week' (the training week after), 'this_month' (the rest of this program month), 'forever' (this month and every month after).",
         },
-        standing_request: {
+        request_to_keep: {
           type: "string",
-          description: "ONLY with scope from_now_on: what the athlete asked for, as they said it, in one short sentence. It is saved as a standing note that every later week is written from. Record what they asked and NOTHING else: no replacements, no suggestions, no reasons of your own.",
+          description: "With scope next_week, this_month or forever: what the athlete asked for, as they said it, in one short sentence. It is saved and the weeks not written yet are written from it, for exactly that long. Record what they asked and NOTHING else: no replacements, no suggestions, no reasons of your own.",
         },
-        edits: {
+        ...(blocks.length === 0 ? {} : { edits: {
           type: "array",
-          minItems: 1,
           maxItems: Math.max(1, Math.min(blocks.length, MAX_EDITS_PER_CARD)),
           items: {
             type: "object",
@@ -358,9 +429,9 @@ export function buildChangeBlocksTool(units: "lbs" | "kg", blocks: DayBlockRef[]
             },
             required: ["block_id", "rationale", "block"],
           },
-        },
+        } }),
       },
-      required: ["title", "scope", "edits"],
+      required: ["title", "scope"],
     },
   };
 }

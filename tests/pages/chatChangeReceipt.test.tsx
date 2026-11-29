@@ -15,7 +15,7 @@ import { programTables } from './fixtures';
 import { APPLY_BLOCK_EDIT_ENDPOINT, CHAT_ENDPOINT } from '../../src/lib/supabase';
 
 const CHANGE = {
-  type: 'change_applied', title: 'Toes-to-bar out', scope: 'from_now_on', note_id: 'n1',
+  type: 'change_applied', title: 'Toes-to-bar out', scope: 'forever', note_id: 'n1', kept: 'until_removed',
   items: [
     { ai_edit_log_id: 'e1', block_id: 'b1', block_type: 'metcon', week_num: 1, day_num: 1 },
     { ai_edit_log_id: 'e2', block_id: 'b2', block_type: 'skills', week_num: 1, day_num: 3 },
@@ -32,7 +32,7 @@ function coachReplies(event: Record<string, unknown>, undone?: string[]) {
     if (String(url) === APPLY_BLOCK_EDIT_ENDPOINT) {
       const body = JSON.parse(String(init?.body));
       calls.push(body);
-      return new Response(JSON.stringify({ ok: true, outcome: 'undone', undone: undone ?? body.ai_edit_log_ids, skipped: [] }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, outcome: 'undone', undone: undone ?? body.ai_edit_log_ids, skipped: [], note_removed: !!body.note_id }), { status: 200 });
     }
     return new Response('{}', { status: 200 });
   }) as unknown as typeof fetch;
@@ -54,7 +54,7 @@ describe('The change receipt', () => {
     const box = await waitFor(() => page.container.querySelector('textarea') as HTMLElement, { timeout: 4000 });
     const receipt = await ask(page, box, () => page.container.querySelector('.send-btn') as HTMLElement);
 
-    expect(receipt.textContent).toContain('✓ Changed: Week 1 · Day 1 · Metcon, Week 1 · Day 3 · Skills');
+    expect(receipt.textContent).toContain('✓ Changed: Week 1 · Day 1 · Metcon, Week 1 · Day 3 · Skills. Saved for every week from now on');
     await waitFor(() => expect(page.container.textContent).toContain('Toes-to-bar is out of Day 1 and Day 3'));
     // No approval step anywhere on the screen, and the member has asked the server for nothing.
     for (const gone of ['Apply', 'Keep as is', 'Keep original', 'Proposed', 'Save', 'Not now']) expect(page.queryByText(gone)).toBeNull();
@@ -79,8 +79,21 @@ describe('The change receipt', () => {
     expectNoCrash(page);
   });
 
+  it('Chat tab: a request for next week changes no block; the receipt is the saved request, and Undo removes it', async () => {
+    const calls = coachReplies({ type: 'change_applied', title: 'Easier next week', scope: 'next_week', note_id: 'n7', kept: 'next_week', items: [] });
+    const page = await openPage({ data: { userId: USER, tables: member() }, path: '/chat', route: '/chat', element: (s) => <ChatPage session={s} /> });
+    const box = await waitFor(() => page.container.querySelector('textarea') as HTMLElement, { timeout: 4000 });
+    const receipt = await ask(page, box, () => page.container.querySelector('.send-btn') as HTMLElement);
+    expect(receipt.textContent).toContain('✓ Saved for next week');
+    for (const gone of ['Save', 'Not now', 'Apply']) expect(page.queryByText(gone)).toBeNull();
+    fireEvent.click(page.getByText('Undo'));
+    await waitFor(() => expect(receipt.textContent).toContain('Undone'));
+    expect(calls).toEqual([{ ai_edit_log_ids: [], note_id: 'n7', action: 'undo' }]);
+    expectNoCrash(page);
+  });
+
   it('Program-day chat: the day refreshes when the change lands, and again on Undo', async () => {
-    const calls = coachReplies({ ...CHANGE, scope: 'today', note_id: null, items: [CHANGE.items[0]] });
+    const calls = coachReplies({ ...CHANGE, scope: 'today', note_id: null, kept: null, items: [CHANGE.items[0]] });
     const refreshed = vi.fn();
     const page = await openPage({ data: { userId: USER, tables: member() }, path: '/x', route: '/x', element: (s) => <CoachChat session={s} workoutId="m1w1d1" onDayChanged={refreshed} /> });
     const box = await waitFor(() => page.container.querySelector('input[type="text"]') as HTMLElement, { timeout: 4000 });
