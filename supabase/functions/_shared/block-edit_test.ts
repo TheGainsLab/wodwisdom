@@ -9,12 +9,13 @@ import type { BlockPrescription } from "./v2-output-schema.ts";
 import {
   applyBlockProposal,
   blockRefLines,
-  buildProposeBlockEditTool,
+  buildChangeBlocksTool,
   editListProblems,
   editsOf,
   MAX_EDITS_PER_CARD,
   openDays,
   requestedIds,
+  sameWork,
   purposeAfterEdit,
   reconcileReps,
   validateBlockProposal,
@@ -66,21 +67,52 @@ const REFS = [
 ];
 const okBlock = () => proposal([{ movement: "Plank Hold", sets: 3, time_seconds: 40 }]);
 
-Deno.test("the tool takes a LIST of blocks, each fenced to the blocks the coach was given, with a title and a scope", () => {
-  const tool = buildProposeBlockEditTool("lbs", REFS);
-  assertEquals(tool.name, "propose_block_edit");
+Deno.test("the tool CHANGES blocks: a list fenced to the blocks the coach was given, a scope, and the athlete's own words for later weeks", () => {
+  const tool = buildChangeBlocksTool("lbs", REFS);
+  assertEquals(tool.name, "change_blocks");
+  assert(tool.description.includes("SAVED AT ONCE"));
+  assert(tool.description.includes("no approval step"));
   // deno-lint-ignore no-explicit-any
   const schema = tool.input_schema as any;
   assertEquals(schema.required, ["title", "scope", "edits"]);
   assertEquals(schema.properties.scope.enum, ["today", "this_week", "from_now_on"]);
+  // The standing note records what the athlete asked and nothing the coach adds.
+  assert(schema.properties.standing_request.description.includes("NOTHING else: no replacements, no suggestions"));
   const edit = schema.properties.edits.items;
   assertEquals(edit.properties.block_id.enum, ["b1", "b2", "b3"]);
   assertEquals(edit.required, ["block_id", "rationale", "block"]);
   assert(edit.properties.block.properties.movements != null);
   assertEquals(schema.properties.edits.maxItems, 3); // never more than there are blocks
-  const many = buildProposeBlockEditTool("lbs", Array.from({ length: 30 }, (_, k) => ({ ...REFS[0], id: `x${k}` })));
+  const many = buildChangeBlocksTool("lbs", Array.from({ length: 30 }, (_, k) => ({ ...REFS[0], id: `x${k}` })));
   // deno-lint-ignore no-explicit-any
   assertEquals((many.input_schema as any).properties.edits.maxItems, MAX_EDITS_PER_CARD);
+});
+
+Deno.test("a block sent back with the work it already has is not a change", () => {
+  // The stored block (reps reconciled) and the same work as the coach writes it.
+  const stored = proposal([
+    { movement: "Ring Muscle Up Transition", sets: 4, reps: 12, rep_scheme: [3, 3, 3, 3] },
+    { movement: "Ring Muscle Up", sets: 5, reps: 10, rep_scheme: [2, 2, 2, 2, 2], rpe: 7 },
+  ]);
+  const resent = { ...proposal([
+    { movement: "Ring Muscle Up Transition", sets: 4, rep_scheme: [3, 3, 3, 3], counts_toward: "none" },
+    { movement: "Ring Muscle Up", sets: 5, rep_scheme: [2, 2, 2, 2, 2], rpe: 7, counts_toward: "muscle_ups" },
+  ]), scheme_format: { format: "work_sets", rest_seconds: 60 }, block_scheme: undefined } as BlockPrescription;
+  assert(sameWork(stored, resent), "a different format label or counts_toward tag is not different work");
+  // One notation or another, 3x10 is 3x10; a time cap or scaling note left out is not a difference.
+  const noted = { ...proposal([{ movement: "Dumbbell Row", sets: 3, reps: 30, rep_scheme: [10, 10, 10], weight: 55, weight_unit: "lbs", scaling_note: "Brace on the bench" }]), time_cap_seconds: 600 };
+  assert(sameWork(noted, proposal([{ movement: "Dumbbell Row", sets: 3, rep_scheme: [10], weight: 55, weight_unit: "lbs" }])));
+  assert(sameWork(noted, proposal([{ movement: "Dumbbell Row", sets: 3, reps: 10, weight: 55, weight_unit: "lbs" }])));
+  assert(!sameWork(noted, proposal([{ movement: "Dumbbell Row", sets: 3, reps: 10, weight: 55, weight_unit: "lbs", scaling_note: "Use a band" }])));
+  assert(!sameWork(noted, { ...proposal([{ movement: "Dumbbell Row", sets: 3, reps: 10, weight: 55, weight_unit: "lbs" }]), time_cap_seconds: 480 }));
+  assert(!sameWork(noted, proposal([{ movement: "Dumbbell Row", sets: 4, reps: 10, weight: 55, weight_unit: "lbs" }])));
+  // Any real difference is a change: a movement out, a load, a rep, the order.
+  const [a, b] = stored.movements!;
+  assert(!sameWork(stored, proposal([a])));
+  assert(!sameWork(stored, proposal([a, { ...b, rep_scheme: [3, 3, 3, 3, 3], reps: 15 }])));
+  assert(!sameWork(stored, proposal([a, { ...b, weight: 20, weight_unit: "lbs" }])));
+  assert(!sameWork(stored, proposal([b, a])));
+  assert(!sameWork(stored, proposal([a, { ...b, movement: "Bar Muscle Up" }])));
 });
 
 Deno.test("open days: written days of the current month that have not been trained, in order", () => {
@@ -99,6 +131,8 @@ Deno.test("open days: written days of the current month that have not been train
 Deno.test("the block list the coach reads says which day each block is on, and which day is open", () => {
   const text = blockRefLines(REFS);
   assert(text.includes("b1 · Week 2 Day 1 (the day open now) · strength · 4x5"));
+  // The block's format is shown so an edit can keep it.
+  assertEquals(blockRefLines([{ ...REFS[2], format: "rft" }]), "  - b3 · Week 2 Day 3 · metcon · format rft · Grind · 5 RFT");
   assert(text.includes("b3 · Week 2 Day 3 · metcon · Grind · 5 RFT"));
   // A ref with no day (the shape before 2026-11-28) still renders.
   assertEquals(blockRefLines([{ id: "z", block_type: "skills", block_label: null, block_scheme: null }]), "  - z · skills");
@@ -113,11 +147,11 @@ Deno.test("editsOf reads the list, and the one-block shape the tool had before",
 
 Deno.test("a card's form: every edit names a given block once, with a well-formed block; nothing about WHAT was chosen is judged", () => {
   assertEquals(editListProblems([{ block_id: "b2", block: okBlock() }, { block_id: "b3", block: okBlock() }], REFS), []);
-  assert(editListProblems([], REFS)[0].includes("no blocks"));
+  assert(editListProblems([], REFS)[0].includes("No blocks were listed"));
   assert(editListProblems([{ block_id: "nope", block: okBlock() }], REFS)[0].includes("BLOCKS YOU CAN CHANGE"));
   assert(editListProblems([{ block_id: "b2" }], REFS)[0].includes("BLOCKS YOU CAN CHANGE"));
   assert(editListProblems([{ block_id: "b2", block: okBlock() }, { block_id: "b2", block: okBlock() }], REFS)
-    .some((p) => p === "Week 2 Day 1 metcon is on the card twice."));
+    .some((p) => p === "Week 2 Day 1 metcon is listed twice."));
   // A malformed block is reported with where it is.
   assert(editListProblems([{ block_id: "b3", block: proposal([{ movement: "Strict Press" }]) }], REFS)
     .some((p) => p.startsWith("Week 2 Day 3 metcon: ") && p.includes("no work specified")));

@@ -59,6 +59,8 @@ export interface DayBlockRef {
   day_num?: number;
   /** True for the day the athlete has open in the day chat. */
   open_now?: boolean;
+  /** The block's typed format (work_sets, amrap, ...), so an edit can keep it. */
+  format?: string | null;
 }
 
 /** How many blocks one card may carry. A full replacement block is a few
@@ -134,11 +136,11 @@ export async function loadOpenBlocks(
   if (days.length === 0) return [];
   const { data: blocks } = await supa
     .from("program_blocks_v2")
-    .select("id, program_workout_id, block_type, block_label, block_scheme, sort_order")
+    .select("id, program_workout_id, block_type, block_label, block_scheme, scheme_format, sort_order")
     .in("program_workout_id", days.map((d) => d.id))
     .order("sort_order");
   const dayOf = new Map(days.map((d) => [d.id, d]));
-  type Row = DayBlockRef & { program_workout_id: string; sort_order: number };
+  type Row = DayBlockRef & { program_workout_id: string; sort_order: number; scheme_format?: { format?: string } | null };
   return ((blocks ?? []) as Row[])
     .filter((b) => EDITABLE_BLOCK_TYPES.has(b.block_type) && dayOf.has(b.program_workout_id))
     .sort((a, b) => {
@@ -150,6 +152,7 @@ export async function loadOpenBlocks(
       return {
         id: b.id, block_type: b.block_type, block_label: b.block_label, block_scheme: b.block_scheme,
         week_num: d.week_num, day_num: d.day_num,
+        format: b.scheme_format?.format ?? null,
         ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}),
       };
     });
@@ -161,7 +164,7 @@ export function blockRefLines(blocks: DayBlockRef[]): string {
     const where = b.week_num != null && b.day_num != null
       ? `Week ${b.week_num} Day ${b.day_num}${b.open_now ? " (the day open now)" : ""} · `
       : "";
-    return `  - ${b.id} · ${where}${b.block_type}${b.block_label ? ` · ${b.block_label}` : ""}${b.block_scheme ? ` · ${b.block_scheme}` : ""}`;
+    return `  - ${b.id} · ${where}${b.block_type}${b.format ? ` · format ${b.format}` : ""}${b.block_label ? ` · ${b.block_label}` : ""}${b.block_scheme ? ` · ${b.block_scheme}` : ""}`;
   }).join("\n");
 }
 
@@ -188,6 +191,8 @@ function rowToMovement(m: any): MovementPrescription {
   if (Array.isArray(m.cal_scheme)) mv.cal_scheme = m.cal_scheme;
   if (Array.isArray(m.distance_scheme)) mv.distance_scheme = m.distance_scheme;
   if (m.max_effort === true) mv.max_effort = true;
+  // Kept so an undo puts the block back exactly (2026-11-29).
+  if (m.counts_toward != null) mv.counts_toward = m.counts_toward;
   return mv;
 }
 
@@ -200,11 +205,15 @@ export async function loadOwnedBlock(
   blockId: string,
   userId: string,
 ): Promise<{ original: BlockPrescription; programWorkoutId: string } | null> {
-  const { data: block } = await supa
-    .from("program_blocks_v2")
-    .select("id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, cardio_modality")
-    .eq("id", blockId)
-    .maybeSingle();
+  const blockCols = "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, cardio_modality";
+  // The purpose line rides in the snapshot so an undo restores it. Before
+  // that column exists, read without it.
+  // deno-lint-ignore no-explicit-any
+  let { data: block, error: blockErr }: { data: any; error: any } = await supa
+    .from("program_blocks_v2").select(`${blockCols}, stimulus_note`).eq("id", blockId).maybeSingle();
+  if (blockErr && /stimulus_note/.test(blockErr.message ?? "")) {
+    ({ data: block } = await supa.from("program_blocks_v2").select(blockCols).eq("id", blockId).maybeSingle());
+  }
   if (!block) return null;
 
   const { data: workout } = await supa
@@ -215,11 +224,13 @@ export async function loadOwnedBlock(
   if (!program || program.user_id !== userId) return null;
   if (isArchived(program)) return null;
 
-  const { data: movementRows } = await supa
-    .from("program_movements_v2")
-    .select("movement, sets, reps, rep_scheme, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, calories, cal_scheme, max_effort, sort_order")
-    .eq("block_id", blockId)
-    .order("sort_order");
+  const movementCols = "movement, sets, reps, rep_scheme, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, calories, cal_scheme, max_effort, sort_order";
+  // deno-lint-ignore no-explicit-any
+  let { data: movementRows, error: mvErr }: { data: any; error: any } = await supa
+    .from("program_movements_v2").select(`${movementCols}, counts_toward`).eq("block_id", blockId).order("sort_order");
+  if (mvErr && /counts_toward/.test(mvErr.message ?? "")) {
+    ({ data: movementRows } = await supa.from("program_movements_v2").select(movementCols).eq("block_id", blockId).order("sort_order"));
+  }
 
   const original: BlockPrescription = {
     block_type: block.block_type,
@@ -229,8 +240,9 @@ export async function loadOwnedBlock(
     ...(block.time_cap_seconds != null ? { time_cap_seconds: block.time_cap_seconds } : {}),
     ...(block.block_notes != null ? { block_notes: block.block_notes } : {}),
     ...(block.cardio_modality != null ? { cardio_modality: block.cardio_modality } : {}),
+    ...(typeof block.stimulus_note === "string" && block.stimulus_note ? { stimulus_note: block.stimulus_note } : {}),
     movements: (movementRows ?? []).map(rowToMovement),
-  };
+  } as BlockPrescription;
   return { original, programWorkoutId: block.program_workout_id as string };
 }
 
@@ -297,23 +309,34 @@ export async function buildBlockEditContext(
 // The propose tool
 // ---------------------------------------------------------------------------
 
-export function buildProposeBlockEditTool(units: "lbs" | "kg", blocks: DayBlockRef[]) {
+/** The coach's tool for changing written blocks. Since 2026-11-29 it CHANGES
+ *  them: the athlete says what they want, the coach resolves it out of sight
+ *  and reports in one line, with an Undo (founder: "the resolution should
+ *  happen out of sight"; a coach in the gym is trusted to come up with the
+ *  answer). It used to put a before-and-after card up for approval. */
+export const CHANGE_BLOCKS_TOOL = "change_blocks";
+
+export function buildChangeBlocksTool(units: "lbs" | "kg", blocks: DayBlockRef[]) {
   const blockSchema = buildEmitBlockTool(units, null).input_schema;
   return {
-    name: "propose_block_edit",
+    name: CHANGE_BLOCKS_TOOL,
     description:
-      "Propose changes to one or more blocks of the athlete's written program, as ONE card. The card lists each block, before and after, with a tick box, and Apply / Keep buttons. Nothing changes until they tap Apply, and they can untick any block first. Put on the card every block the athlete's issue could involve (see BLOCKS YOU CAN CHANGE) and nothing else. Each entry REPLACES its block entirely.",
+      "Change one or more blocks of the athlete's written program. The change is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants. List only the blocks whose work actually changes (see BLOCKS YOU CAN CHANGE). Each entry REPLACES its block entirely: include every movement the revised block should contain.",
     input_schema: {
       type: "object",
       properties: {
         title: {
           type: "string",
-          description: "A few plain words the athlete reads at the top of the card: what is changing.",
+          description: "A few plain words: what changed.",
         },
         scope: {
           type: "string",
           enum: [...EDIT_SCOPES],
-          description: "What the athlete meant: 'today' (this one day), 'this_week' (the written days only, nothing saved for later), or 'from_now_on' (the written days AND later weeks; later weeks need the profile or note card as well).",
+          description: "What the athlete meant: 'today' (this one day), 'this_week' (the written days only, nothing saved for later), or 'from_now_on' (the written days AND later weeks: give standing_request).",
+        },
+        standing_request: {
+          type: "string",
+          description: "ONLY with scope from_now_on: what the athlete asked for, as they said it, in one short sentence. It is saved as a standing note that every later week is written from. Record what they asked and NOTHING else: no replacements, no suggestions, no reasons of your own.",
         },
         edits: {
           type: "array",
@@ -329,7 +352,7 @@ export function buildProposeBlockEditTool(units: "lbs" | "kg", blocks: DayBlockR
               },
               rationale: {
                 type: "string",
-                description: "One athlete-facing sentence: what changes in this block and why. It becomes the block's purpose line.",
+                description: "One athlete-facing sentence: what changed in this block and why. It becomes the block's purpose line.",
               },
               block: blockSchema,
             },
@@ -340,6 +363,43 @@ export function buildProposeBlockEditTool(units: "lbs" | "kg", blocks: DayBlockR
       required: ["title", "scope", "edits"],
     },
   };
+}
+
+/** Pure: one movement's work in one notation. 3x10 arrives as sets 3 +
+ *  reps 10, as sets 3 + rep_scheme [10], or as rep_scheme [10,10,10]; all
+ *  three are the same work. */
+function movementWork(m: MovementPrescription): unknown[] {
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const r = reconcileReps(m.reps, m.rep_scheme, m.sets);
+  const sets = n(m.sets);
+  const perSet = r.rep_scheme && r.rep_scheme.length > 1
+    ? r.rep_scheme
+    : r.reps != null ? Array.from({ length: sets && sets > 1 ? sets : 1 }, () => r.reps) : null;
+  const cal = reconcileScheme(m.calories, m.cal_scheme, 500);
+  const dist = reconcileScheme(m.distance, m.distance_scheme, 50000);
+  return [
+    (m.movement ?? "").trim().toLowerCase(), perSet ?? sets, n(m.weight), m.weight != null ? (m.weight_unit ?? null) : null,
+    n(m.rpe), n(m.time_seconds), dist.total, dist.scheme, dist.total != null ? (m.distance_unit ?? null) : null,
+    cal.total, cal.scheme, m.max_effort === true, n(m.target_pct_1rm),
+  ];
+}
+
+/** Pure: true when an edit asks for exactly the work the block already has
+ *  (same movements, sets, reps, loads, times, in the same order). Such an edit
+ *  changes nothing the athlete would do and is not saved. A time cap or a
+ *  scaling note the edit simply leaves out is not a difference; one it sets
+ *  to something else is. This compares structure; it judges nothing about
+ *  what the coach chose. */
+export function sameWork(original: BlockPrescription, proposal: BlockPrescription): boolean {
+  if (original.block_type !== proposal.block_type) return false;
+  if (proposal.time_cap_seconds != null && proposal.time_cap_seconds !== (original.time_cap_seconds ?? null)) return false;
+  const a = original.movements ?? [], b = proposal.movements ?? [];
+  if (a.length !== b.length) return false;
+  return a.every((m, k) => {
+    if (JSON.stringify(movementWork(m)) !== JSON.stringify(movementWork(b[k]))) return false;
+    const note = (b[k].scaling_note ?? "").trim();
+    return note === "" || note === (m.scaling_note ?? "").trim();
+  });
 }
 
 /** Pure: the proposal ids a request names, without repeats. */
@@ -363,9 +423,9 @@ export function editsOf(input: unknown): ProposedEdit[] {
  *  edit names a block the coach was given, once, with a well-formed
  *  replacement. It judges nothing about what was chosen. */
 export function editListProblems(edits: ProposedEdit[], blocks: DayBlockRef[]): string[] {
-  if (edits.length === 0) return ["The card has no blocks: edits must list at least one."];
+  if (edits.length === 0) return ["No blocks were listed: edits must name at least one."];
   if (edits.length > MAX_EDITS_PER_CARD) {
-    return [`A card carries at most ${MAX_EDITS_PER_CARD} blocks. Propose the nearest days now and tell the athlete the rest follow in the next message.`];
+    return [`One change covers at most ${MAX_EDITS_PER_CARD} blocks. Change the nearest days now and tell the athlete the rest follow in the next message.`];
   }
   const problems: string[] = [];
   const seen = new Set<string>();
@@ -376,7 +436,7 @@ export function editListProblems(edits: ProposedEdit[], blocks: DayBlockRef[]): 
       continue;
     }
     const where = ref.week_num != null ? `Week ${ref.week_num} Day ${ref.day_num} ${ref.block_type}` : ref.block_type;
-    if (seen.has(ref.id)) problems.push(`${where} is on the card twice.`);
+    if (seen.has(ref.id)) problems.push(`${where} is listed twice.`);
     seen.add(ref.id);
     for (const p of validateBlockProposal(e.block)) problems.push(`${where}: ${p}`);
   }

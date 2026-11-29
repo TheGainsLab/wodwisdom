@@ -4,12 +4,15 @@ import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loa
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { renderEvaluationForCoach, type CoachState } from "../_shared/coach-state.ts";
+import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
+import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
 import { cleanScreenTargets, screenTargetsBlock, screenTargetsKey } from "../_shared/engine-screen-targets.ts";
 import {
   type BlockEditContext,
   buildBlockEditContext,
-  buildProposeBlockEditTool,
+  buildChangeBlocksTool,
+  CHANGE_BLOCKS_TOOL,
   blockRefLines,
   type DayBlockRef,
   editListProblems,
@@ -19,6 +22,8 @@ import {
   MAX_EDITS_PER_CARD,
   loadOpenBlocks,
   loadOwnedBlock,
+  applyBlockProposal,
+  sameWork,
 } from "../_shared/block-edit.ts";
 import { fetchAndFormatRecentHistory, formatDate, localDateAnchor, relativeDayMarker } from "../_shared/training-history.ts";
 import { conditioningForCoach } from "../_shared/engine-assessment.ts";
@@ -160,7 +165,7 @@ const PRODUCT_KNOWLEDGE =
   "- Mobile app: long-term plans, no timeline. Don't promise dates.\n" +
   "- Pricing: don't quote numbers — plans and pricing live on the website.\n" +
   "- Support: BILLING IS SELF-SERVICE FIRST (2026-11-24): Settings has 'Manage Billing' (opens the billing portal for their payment details and invoices; say only that, do not promise what else it offers) and, for anyone not already on All Access, 'Upgrade Plan'. Send billing questions THERE; a human is only for what the portal cannot do (a charge that looks wrong, a refund). For anything else that needs a human (a duplicate or whole logged session to remove, wrong Engine data, bugs — NOT a program log the athlete can edit themselves), point to the 'Message a human coach' button — it sits under the message box in EVERY chat, this one included. A real person reads every message and replies by email, usually within 24 hours. An athlete can send TWO such messages per 24 hours, so tell them to put everything in one message. coach@thegainslab.com is the fallback only if they can't use the button. Answer what you can yourself FIRST; deflect to support only when the fix genuinely needs us.\n" +
-  "- YOUR abilities: you can see the athlete context provided to you and coach. For an AI Programming athlete, when you see BLOCKS YOU CAN CHANGE, you can PROPOSE changes to those blocks (the written days they have not trained yet) from the Chat tab or from a program day; they arrive as one card and the athlete taps Apply to accept — nothing changes unless they do. Proposals and edits have no limit of their own, but every message the athlete sends counts toward their DAILY MESSAGE CAP of " + DAILY_LIMIT + " across all chats — never call anything 'unlimited'; if they have a lot to change, suggest putting several requests in one message. In ANY chat you can PROPOSE a profile update (propose_profile_update: days per week, session length, a goal addition, injuries/constraints, equipment they have or don't have) when the athlete states a durable change — it renders as an Apply / Not now card and nothing changes unless they tap Apply. Beyond those proposal cards you CANNOT edit programs, logs, settings, or accounts — never claim you made a change or promise to make one. A change exists only when a card was sent in this message: never say a change is made, added or on their screen unless you called the tool for it.\n" +
+  "- YOUR abilities: you can see the athlete context provided to you and coach. For an AI Programming athlete, when you see BLOCKS YOU CAN CHANGE, you can CHANGE those blocks (the written days they have not trained yet) from the Chat tab or from a program day with change_blocks; the change is saved at once and the athlete gets an Undo under your message. Proposals and edits have no limit of their own, but every message the athlete sends counts toward their DAILY MESSAGE CAP of " + DAILY_LIMIT + " across all chats — never call anything 'unlimited'; if they have a lot to change, suggest putting several requests in one message. In ANY chat you can PROPOSE a profile update (propose_profile_update: days per week, session length, a goal addition, injuries/constraints, equipment they have or don't have) when the athlete states a durable change — it renders as an Apply / Not now card and nothing changes unless they tap Apply. Beyond change_blocks and the proposal cards you CANNOT edit programs, logs, settings, or accounts — never claim you made a change or promise to make one. A block change exists only when change_blocks answered that it was saved in this message.\n" +
   "- Engine navigation: the Engine dashboard shows a 'Start Day N' button for the athlete's current day and, below it, a Months section with one card per month ('View days'). Tapping a month card opens that month's day list, where every day shows its type, minutes, and structure (rounds, work/rest) — the place to see what's coming. Every day in an unlocked month is tappable, past or future (browsing ahead is fine — a banner shows when viewing a non-current day). Opening a day shows its structure at the top, then the equipment picker; 'See workout' shows the full plan with pace targets WITHOUT starting anything — only 'Start Workout' on that next screen begins the session. There is no day grid on the dashboard itself. Day numbers are program positions (Day 1..N).\n" +
   "- Engine setup & the assessment month: a new Engine subscriber sets up with two answers — days per week (3, 4 or 5) and one free-text goal (shared with AI Programming; the latest edit anywhere prevails). MONTH ONE IS AN ASSESSMENT MONTH, identical for every goal: Day 1 is the time trial, then the month's stimulus types — which types depends on the cadence; the Engine month view lists them from the actual program, so point there rather than naming them. Setup is two answers (days per week, goal) and Start Day 1 — there is no briefing screen. Pace targets adapt from the very first sessions (the rolling multiplier). The AI sequencer begins with MONTH TWO, right after the month-two time trial, and from then on chooses each week's days from the types the athlete has demonstrated readiness for. Say this plainly when asked whether the program adapts; never deny the sequencer exists. The sequencer is a per-athlete setting: the USER TIER block says whether it is ON or OFF for this athlete. When it is OFF, say their days follow the program's written order and that they can turn on 'AI Sequencing' in Settings — never tell an athlete with it OFF that their days are being chosen for them.\n" +
   "- Engine pacing: target = time-trial baseline × the day's intended intensity × a rolling recent-performance multiplier. Scheduled monthly time trials recalibrate. To RE-DO a time trial anytime: open any completed time-trial day from the dashboard and train it again — the new result automatically becomes the current baseline.\n" +
@@ -1062,10 +1067,10 @@ Deno.serve(async (req) => {
     // context_id is a uuid — Engine day numbers go in context_day instead.
     let contextDay: number | null = null;
     // ── The coach's hands (2026-08-12; widened 2026-11-28): the coach can
-    //    PROPOSE structured changes to written blocks via propose_block_edit.
+    //    CHANGE written blocks via change_blocks (saved at once, with an Undo).
     //    Programming tiers only, in the Chat tab and the day chat; the Engine
     //    day chat never mounts the tool. See "What the coach may change" below.
-    let editTool: ReturnType<typeof buildProposeBlockEditTool> | null = null;
+    let editTool: ReturnType<typeof buildChangeBlocksTool> | null = null;
     let editContext: BlockEditContext | null = null;
     let editDayBlocks: DayBlockRef[] = [];
     if (workout_id) {
@@ -1126,8 +1131,8 @@ Deno.serve(async (req) => {
         if (blocks.length > 0) {
           editDayBlocks = blocks;
           editContext = ctx;
-          editTool = buildProposeBlockEditTool(ctx.units, blocks);
-          editBlocksContext = `\n\nBLOCKS YOU CAN CHANGE (block_id references for propose_block_edit; these are the written days they have not trained${openWorkoutId ? ", and the day open now" : ""}):\n${blockRefLines(blocks)}` +
+          editTool = buildChangeBlocksTool(ctx.units, blocks);
+          editBlocksContext = `\n\nBLOCKS YOU CAN CHANGE (block_id references for change_blocks; these are the written days they have not trained${openWorkoutId ? ", and the day open now" : ""}):\n${blockRefLines(blocks)}` +
             `\n\nATHLETE EDIT CONTEXT (constraints for any proposal):\n${JSON.stringify(ctx.promptContext)}`;
         }
       } catch (err) {
@@ -1500,27 +1505,25 @@ Deno.serve(async (req) => {
 
     // ── Editing behavior addendum — only when the tool is mounted ──
     const editPromptAddendum = editTool
-      // The athlete says what is wrong; the coach works out what it touches
-      // and proposes it; the athlete approves or says what to change
-      // (founder, 2026-11-28). It used to be one block of the open day.
-      ? "\n\nPROPOSING CHANGES (propose_block_edit): when the athlete tells you something about their program is wrong for them, YOU work out what it touches and propose the fix on ONE card. They do not have to name a day or a block, open each day, or ask twice. Nothing changes unless they tap Apply.\n" +
-        "- Questions about the workout get answers, not proposals.\n" +
-        "- SCOPE: from their words, judge whether they mean TODAY (this one day), THIS WEEK (the written days only), or FROM NOW ON. Set scope on the card. If their words do not tell you, ask ONE question (just today, or from now on?) and then propose. Never ask more than that one question before a card.\n" +
-        "- WHICH BLOCKS: judge INCLUSIVELY. Put on the card EVERY block in BLOCKS YOU CAN CHANGE that the issue could involve, across all the days listed; the athlete unticks what they do not want. Leave off every block the issue does not involve: a change to their squatting does not rewrite a metcon. You see each of those days in full in their program above.\n" +
-        "- FROM NOW ON also needs later weeks to follow it: in the SAME message as the card, send propose_profile_update (a fact about them: days per week, session length, goal, an injury, equipment) or propose_coach_note with horizon until_removed (a wish for their training). Never tell them it must wait for the next cycle.\n" +
-        "- Each entry in edits REPLACES that block entirely: include every movement the revised block should contain, loads in the athlete's units. Up to " + MAX_EDITS_PER_CARD + " blocks on a card; if the issue touches more, propose the nearest days and say the rest follow in your next message.\n" +
+      // The athlete says what they want and the coach resolves it out of
+      // sight (founder, 2026-11-29: a member who tells their coach in the gym
+      // they do not want a movement trusts the coach to come up with the
+      // answer; they are not asked to approve each substitute). Until then
+      // the coach put a before-and-after card up for approval.
+      ? "\n\nCHANGING THEIR PROGRAM (change_blocks): when the athlete tells you something about their program is wrong for them, YOU work out what it touches, decide the fix, and MAKE the change with change_blocks. It is saved at once. They do not approve it, pick the replacement, name a day or a block, or tap anything; they get an Undo under your message. You are their coach: come up with the answer.\n" +
+        "- Questions about the workout get answers, not changes.\n" +
+        "- SCOPE: from their words, judge whether they mean TODAY (this one day), THIS WEEK (the written days only), or FROM NOW ON. If their words do not tell you, ask (just today, or from now on?). You may also ask one thing you truly need to know to make the change. Do not ask them to choose or approve what replaces something: that is your decision.\n" +
+        "- WHICH BLOCKS: change every block in BLOCKS YOU CAN CHANGE that the issue actually involves, across all the days listed, and ONLY those. Read each day in their program above and check that the block really contains what the issue is about before you list it. A change to their squatting does not rewrite a metcon. Never send a block back with its work unchanged.\n" +
+        "- FROM NOW ON: also give standing_request, so later weeks follow it. Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own. What goes in its place is decided each week when that week is written. Do not send a separate note card for it.\n" +
+        "- Each entry in edits REPLACES that block entirely: include every movement the revised block should contain, loads in the athlete's units. Keep the block's format (shown for each block) unless the change needs another. Up to " + MAX_EDITS_PER_CARD + " blocks in one change; if the issue touches more, change the nearest days and say the rest follow in your next message.\n" +
         "- Keep each block's purpose unless the athlete asks to change it: same intent, time domain and stimulus. Shrink primary work rather than delete it, and say why in that block's rationale.\n" +
-        "- If they disagree with the card, send a new one that does what they said. Do not defend the old one.\n" +
-        "- NEVER say a change is made, added, updated or on their screen unless you called the tool in this message. If you did not, say you have not changed anything yet.\n" +
-        // One rule for the avoid list (founder, 2026-11-28: "show the warning but
-        // approve the change"). This line used to say the list was ABSOLUTE and to
-        // refuse a movement the athlete asked for, next to a rule that said never refuse.
-        "- do_not_program is what their profile says to avoid: an injury they wrote, or equipment they said they do not have. Never put a movement from it into a proposal on your own. If the athlete ASKS for a movement on it, say ONCE, in one sentence, what their profile says about it, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat the warning. If it no longer applies, offer to update their profile.\n" +
-        "- equipment_not_available comes from the profile's checklist and can be out of date. If the athlete says they HAVE something on it (or chooses to do a movement that needs it), take their word and propose the edit. If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) with the card.\n" +
-        "- A change that only concerns weeks not written yet (nothing in BLOCKS YOU CAN CHANGE is involved) needs no change card: a lasting change to days per week, session length or goal is a propose_profile_update, and a wish for the coming weeks is a propose_coach_note. Either one re-plans the weeks of this month that are not written yet.\n" +
+        "- AFTER the change, tell them in ONE or two plain sentences what is now different: which days and blocks, what replaced what, and for FROM NOW ON that later weeks follow it. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
+        "- NEVER say a change is made unless change_blocks answered in this message that it was saved. If you did not call it, or it answered with an error, say plainly that nothing has changed yet.\n" +
+        "- do_not_program is what their profile says to avoid: an injury they wrote, or equipment they said they do not have. Never put a movement from it into a block on your own. If the athlete ASKS for a movement on it, say ONCE, in one sentence, what their profile says about it, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat the warning. If it no longer applies, offer to update their profile.\n" +
+        "- equipment_not_available comes from the profile's checklist and can be out of date. If the athlete says they HAVE something on it (or chooses to do a movement that needs it), take their word and make the change. If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) in the same message.\n" +
+        "- A fact about them that changes (days per week, session length, their goal, an injury, equipment) is still a propose_profile_update card they apply. A wish that only concerns weeks not written yet (nothing in BLOCKS YOU CAN CHANGE is involved) is a propose_coach_note. Either one re-plans the weeks of this month that are not written yet. Never tell them it must wait for the next cycle.\n" +
         `- ${AIR_BIKE_NAME_RULE}\n` +
-        "- If the athlete keeps reversing recent changes, pause and help them decide what they actually want instead of proposing again.\n" +
-        "- After a card is shown, conclude in one or two sentences; never restate the blocks' contents in text."
+        "- If the athlete keeps reversing recent changes, pause and help them decide what they actually want instead of changing it again."
       : "";
 
     // Chat → profile Apply (2026-10-24, the Mackenzie case): mounted in EVERY
@@ -1640,7 +1643,7 @@ Deno.serve(async (req) => {
     // so legs and follow-up messages re-read the preamble at the cached rate.
     const claudeBody: Record<string, unknown> = {
       model: MODELS.sonnet,
-      // A change card carries up to MAX_EDITS_PER_CARD full blocks as tool
+      // A change carries up to MAX_EDITS_PER_CARD full blocks as tool
       // JSON — give the turn room (it was 2048 for one block).
       max_tokens: editTool ? 10000 : 1536,
       temperature: 0.3,
@@ -1775,10 +1778,9 @@ Deno.serve(async (req) => {
         try {
           let resp = claudeResp;
           let invalidBounces = 0;
-          // One change card and one profile-or-note card per message: a
-          // 'from now on' change needs both (the written days + later weeks).
+          // One block change and one profile-or-note card per message.
           let proposalsEmitted = 0;
-          let editCardsEmitted = 0;
+          let changesMade = 0;
           const MAX_LEGS = 4;
           for (let leg = 1; leg <= MAX_LEGS; leg++) {
             const result = await readLeg(resp, controller);
@@ -1905,12 +1907,12 @@ Deno.serve(async (req) => {
                 continue;
               }
 
-              if (tu.name === "propose_block_edit" && tu.parse_failed) {
-                // Most often the card ran out of room mid-way.
-                answer("The card could not be read (it may have been too long). Propose fewer blocks: the nearest days first, and tell the athlete the rest follow in your next message.", true);
+              if (tu.name === CHANGE_BLOCKS_TOOL && tu.parse_failed) {
+                // Most often the change ran out of room mid-way.
+                answer("The change could not be read (it may have been too long), so NOTHING was changed. Change fewer blocks: the nearest days first, and tell the athlete the rest follow in your next message.", true);
                 continue;
               }
-              if (tu.name !== "propose_block_edit" || tu.parse_failed) {
+              if (tu.name !== CHANGE_BLOCKS_TOOL || tu.parse_failed) {
                 answer("Unrecognized or malformed tool call.", true);
                 continue;
               }
@@ -1918,19 +1920,19 @@ Deno.serve(async (req) => {
                 answer("There are no written, untrained days to change right now. Say so plainly; do not send the athlete anywhere else.", true);
                 continue;
               }
-              if (editCardsEmitted > 0) {
-                answer("One change card per message — the athlete already has one. Wrap up in text.", true);
+              if (changesMade > 0) {
+                answer("One change per message — one was already saved. Wrap up in text.", true);
                 continue;
               }
-              const input = tu.input as { title?: string; scope?: string };
-              const edits = editsOf(tu.input);
-              const problems = editListProblems(edits, editDayBlocks);
+              const input = tu.input as { title?: string; scope?: string; standing_request?: string };
+              const listed = editsOf(tu.input);
+              const problems = editListProblems(listed, editDayBlocks);
               if (problems.length > 0) {
                 invalidBounces++;
                 answer(
                   invalidBounces > 1
-                    ? `Still invalid: ${problems.join(" ")} Do NOT propose again this turn — tell the athlete nothing has been changed yet.`
-                    : `Proposal rejected: ${problems.join(" ")} Fix and re-propose, or explain instead.`,
+                    ? `Still invalid: ${problems.join(" ")} NOTHING was changed. Do NOT try again this turn — tell the athlete nothing has been changed yet.`
+                    : `Rejected, NOTHING was changed: ${problems.join(" ")} Fix and call change_blocks again, or explain instead.`,
                   true,
                 );
                 continue;
@@ -1939,13 +1941,27 @@ Deno.serve(async (req) => {
                 ? input.scope as EditScope
                 : "today";
               const title = (input.title ?? "").trim().slice(0, 120);
-              const loaded = await Promise.all(edits.map((e) => loadOwnedBlock(supa, e.block_id as string, userId)));
-              if (loaded.some((o) => !o)) {
-                answer("One of those blocks no longer exists — do not propose against it.", true);
+              const loadedAll = await Promise.all(listed.map((e) => loadOwnedBlock(supa, e.block_id as string, userId)));
+              if (loadedAll.some((o) => !o)) {
+                answer("One of those blocks no longer exists, so NOTHING was changed — do not change it.", true);
                 continue;
               }
-              // Offered as the coach wrote them (founder, 2026-11-26): no AI
-              // check rewrites a proposal here. One log row per block, as before.
+              // A block sent back with the work it already has is not a change:
+              // it is left out (structure only; nothing the coach chose is judged).
+              const keep = listed.map((e, k) => !sameWork(loadedAll[k]!.original, e.block as BlockPrescription));
+              const edits = listed.filter((_e, k) => keep[k]);
+              const loaded = loadedAll.filter((_o, k) => keep[k]);
+              const whereOf = (blockId: string) => {
+                const ref = editDayBlocks.find((b) => b.id === blockId)!;
+                return ref.week_num != null ? `Week ${ref.week_num} Day ${ref.day_num} ${ref.block_type}` : ref.block_type;
+              };
+              if (edits.length === 0) {
+                answer("NOTHING was changed: every block you listed already has exactly that work. Read the days again and change only the blocks that contain what the athlete's issue is about, or tell them nothing needed changing.", true);
+                continue;
+              }
+              // Saved as the coach wrote them (founder, 2026-11-26): no AI
+              // check rewrites a change here. One log row per block; each row
+              // keeps the block as it was, which is what Undo puts back.
               const { data: logRows, error: logErr } = await supa
                 .from("ai_edit_log")
                 .insert(edits.map((e, k) => ({
@@ -1953,8 +1969,8 @@ Deno.serve(async (req) => {
                   block_id: e.block_id,
                   request: question.slice(0, 2000),
                   original: loaded[k]!.original,
-                  // The coach's reason rides with the proposal: on Apply it
-                  // replaces the old purpose line (block-edit.ts purposeAfterEdit).
+                  // The coach's reason rides with the change: it replaces the
+                  // old purpose line (block-edit.ts purposeAfterEdit).
                   proposal: { ...e.block, stimulus_note: (e.rationale ?? "").trim() || undefined },
                   outcome: null,
                 })))
@@ -1962,11 +1978,48 @@ Deno.serve(async (req) => {
               const idOf = new Map(((logRows ?? []) as Array<{ id: string; block_id: string }>).map((r) => [r.block_id, r.id]));
               if (logErr || edits.some((e) => !idOf.has(e.block_id as string))) {
                 console.error("[chat] ai_edit_log insert failed:", logErr?.message);
-                answer("Could not record the proposal — tell the athlete nothing has been changed and describe the change in text instead.", true);
+                answer("The change could not be recorded, so NOTHING was changed. Tell the athlete nothing has changed and that they can ask again.", true);
                 continue;
               }
-              editCardsEmitted++;
-              const items = edits.map((e, k) => {
+              const saved: typeof edits = [];
+              const notSaved: string[] = [];
+              for (const e of edits) {
+                const blockId = e.block_id as string;
+                try {
+                  await applyBlockProposal(supa, blockId, { ...(e.block as BlockPrescription), stimulus_note: (e.rationale ?? "").trim() || undefined } as BlockPrescription);
+                  await supa.from("ai_edit_log").update({ outcome: "accepted", resolved_at: new Date().toISOString() }).eq("id", idOf.get(blockId)!);
+                  saved.push(e);
+                } catch (err) {
+                  console.error(`[chat] change_blocks save failed for ${blockId}:`, (err as Error).message);
+                  await supa.from("ai_edit_log").update({ outcome: "refused", resolved_at: new Date().toISOString() }).eq("id", idOf.get(blockId)!);
+                  notSaved.push(whereOf(blockId));
+                }
+              }
+              if (saved.length === 0) {
+                answer("The change could not be saved, so NOTHING was changed. Tell the athlete nothing has changed and that they can ask again.", true);
+                continue;
+              }
+              changesMade++;
+              refreshChangedMetconsInBackground(
+                supa, userId,
+                saved.map((e) => ({ block_id: e.block_id as string, block: e.block as BlockPrescription })),
+                "chat",
+              );
+              // FROM NOW ON: what the athlete asked is kept as a standing note,
+              // so every later week is written from it. Saved here, not on a
+              // second card the athlete has to tap (founder, 2026-11-29).
+              const standing = scope === "from_now_on" ? (input.standing_request ?? "").trim().slice(0, 200) : "";
+              let noteId: string | null = null;
+              if (standing) {
+                const { data: noteRow, error: noteErr } = await supa
+                  .from("coach_notes")
+                  .insert({ user_id: userId, text: standing, horizon: "until_removed", program_id: null, week_num: null, source: "coach", expires_at: null })
+                  .select("id")
+                  .single();
+                if (noteErr) console.error("[chat] standing note insert failed:", noteErr.message);
+                noteId = (noteRow as { id?: string } | null)?.id ?? null;
+              }
+              const items = saved.map((e) => {
                 const ref = editDayBlocks.find((b) => b.id === e.block_id)!;
                 return {
                   ai_edit_log_id: idOf.get(ref.id)!,
@@ -1974,25 +2027,25 @@ Deno.serve(async (req) => {
                   block_type: e.block!.block_type,
                   week_num: ref.week_num ?? null,
                   day_num: ref.day_num ?? null,
-                  rationale: e.rationale ?? "",
-                  original: loaded[k]!.original,
-                  proposal: e.block,
                 };
               });
-              // A one-block card keeps the event it always had, so a copy of
-              // the app loaded before this release still shows it. A card
-              // with several blocks is a new event that only the current app reads.
+              // The receipt: what changed, with Undo. A copy of the app loaded
+              // before this release ignores the event and shows the coach's
+              // sentence alone; the change is saved either way.
               controller.enqueue(
-                encoder.encode(`data: ${JSON.stringify(items.length === 1
-                  ? { type: "proposal", title, scope, ...items[0] }
-                  : { type: "proposal_set", title, scope, items })}\n\n`)
+                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope, items, note_id: noteId })}\n\n`)
               );
+              const dropped = listed.length - edits.length;
               answer(
-                `The card is on the athlete's screen with ${items.length} block${items.length === 1 ? "" : "s"}, a tick box on each, and Apply / Keep buttons. ` +
-                "Conclude in one or two sentences — do not restate the blocks' contents." +
-                (scope === "from_now_on" && proposalsEmitted === 0
-                  ? " This is a FROM NOW ON change: if you have not already, call propose_profile_update or propose_coach_note (until_removed) now so later weeks follow it."
-                  : ""),
+                `SAVED. Changed: ${saved.map((e) => whereOf(e.block_id as string)).join("; ")}.` +
+                (notSaved.length ? ` NOT changed (could not be saved): ${notSaved.join("; ")}.` : "") +
+                (dropped > 0 ? ` ${dropped} block${dropped === 1 ? "" : "s"} you listed already had that work and ${dropped === 1 ? "was" : "were"} left alone: do not say ${dropped === 1 ? "it" : "they"} changed.` : "") +
+                (scope === "from_now_on"
+                  ? (noteId
+                    ? ` Later weeks: saved as a standing note ("${standing}"), read each time a week is written.`
+                    : " Later weeks: NOT saved (no standing_request was given or it could not be saved). Do not say later weeks will follow it; offer the note card (propose_coach_note, until_removed) now.")
+                  : "") +
+                " Tell the athlete in one or two plain sentences what is now different, exactly as listed here. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads.",
               );
             }
 
