@@ -142,7 +142,7 @@ Deno.test("the avoid list: the coach warns once and makes the change the athlete
   const chat = read("../chat/index.ts");
   assert(chat.includes("If the athlete ASKS for a movement on it, say ONCE, in one sentence, what their profile says about it, then make the change they asked for."));
   assert(chat.includes("Do not refuse, do not ask them to justify it, and do not repeat the warning."));
-  assert(chat.includes("Never put a movement from it into a proposal on your own."));
+  assert(chat.includes("Never put a movement from it into a block on your own."));
   for (const gone of ["do_not_program list is ABSOLUTE", "even when asked by name", "offer the closest safe alternative"]) {
     assert(!chat.includes(gone), `chat still says "${gone}"`);
   }
@@ -163,9 +163,12 @@ Deno.test("stale lines are gone: a coaching plan's lift priorities, rearranging 
   assert(notes.includes("the Engine reads it only when this athlete's AI Sequencing is on"));
 });
 
-// ── Step 3: the coach works out what an issue touches (founder, 2026-11-28) ──
+// ── Step 3: the coach works out what an issue touches, and resolves it out of sight ──
+// Founder, 2026-11-28: the athlete says what is wrong and the coach works out
+// which blocks it touches. 2026-11-29: "the resolution should happen out of
+// sight" — the coach makes the change; the athlete approves nothing.
 
-Deno.test("the change card is offered in the Chat tab and the day chat, never the Engine day chat", () => {
+Deno.test("the coach can change blocks in the Chat tab and the day chat, never the Engine day chat", () => {
   const chat = read("../chat/index.ts");
   assert(chat.includes('if ((userTier === "ai_programming" || userTier === "all_access") && !engineCoachingMode) {'));
   assert(chat.includes("loadOpenBlocks(supa, user.id, openWorkoutId)"));
@@ -174,46 +177,82 @@ Deno.test("the change card is offered in the Chat tab and the day chat, never th
   assert(/workoutContext \+\s*\/\/[^\n]*\n\s*editBlocksContext \+/.test(chat));
 });
 
-Deno.test("the coach is told to judge the scope, include every block the issue could involve, and never claim a change without a card", () => {
+Deno.test("the coach is told to decide and make the change itself: no approval, no asking the athlete to pick a replacement", () => {
   const chat = read("../chat/index.ts");
   for (const must of [
-    "YOU work out what it touches and propose the fix on ONE card",
+    "YOU work out what it touches, decide the fix, and MAKE the change with change_blocks. It is saved at once.",
+    "They do not approve it, pick the replacement, name a day or a block, or tap anything",
+    "You are their coach: come up with the answer.",
     "judge whether they mean TODAY (this one day), THIS WEEK (the written days only), or FROM NOW ON",
-    "ask ONE question (just today, or from now on?)",
-    "judge INCLUSIVELY",
-    "the athlete unticks what they do not want",
-    "a change to their squatting does not rewrite a metcon",
-    "in the SAME message as the card, send propose_profile_update",
-    "If they disagree with the card, send a new one that does what they said. Do not defend the old one.",
-    "NEVER say a change is made, added, updated or on their screen unless you called the tool in this message.",
+    "Do not ask them to choose or approve what replaces something: that is your decision.",
+    "and ONLY those",
+    "check that the block really contains what the issue is about before you list it",
+    "Never send a block back with its work unchanged.",
+    "A change to their squatting does not rewrite a metcon",
+    "do not defend what you did",
+    "NEVER say a change is made unless change_blocks answered in this message that it was saved.",
   ]) assert(chat.includes(must), `chat is missing: ${must}`);
   for (const gone of [
     "tell the athlete to open that day and ask you there",
     "tell the athlete to open the day and ask there",
-    "You can propose a revision to ONE of today's blocks",
     "TODAY'S BLOCKS",
-    "One proposal per message, targeting one block_id",
+    "propose_block_edit",
+    "judge INCLUSIVELY",
+    "the athlete unticks what they do not want",
+    "Apply / Keep buttons",
+    "Nothing changes unless they tap Apply.\\n\" +\n        \"- Questions",
   ]) assert(!chat.includes(gone), `chat still says "${gone}"`);
 });
 
-Deno.test("a 'from now on' change may carry two cards: the change card and one profile-or-note card", () => {
+Deno.test("from now on: the note is the athlete's own request, saved with the change, with nothing the coach adds", () => {
   const chat = read("../chat/index.ts");
-  assert(chat.includes("let editCardsEmitted = 0;"));
-  assert(chat.includes("if (editCardsEmitted > 0) {"));
-  // The profile and note cards keep their own one-per-message count.
-  assertEquals(chat.split("if (proposalsEmitted > 0) {").length - 1, 2);
+  assert(chat.includes("Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own."));
+  assert(chat.includes("What goes in its place is decided each week when that week is written."));
+  assert(chat.includes("Do not send a separate note card for it."));
+  // Saved by the server in the same step, as a standing note.
+  assert(chat.includes('.insert({ user_id: userId, text: standing, horizon: "until_removed", program_id: null, week_num: null, source: "coach", expires_at: null })'));
+  assert(chat.includes('const standing = scope === "from_now_on" ?'));
 });
 
-Deno.test("a one-block card keeps the event older copies of the app read; several blocks are one new event", () => {
+Deno.test("a change is saved at once, the answer to the coach says exactly what was saved, and the screen gets a receipt", () => {
   const chat = read("../chat/index.ts");
-  assert(chat.includes('? { type: "proposal", title, scope, ...items[0] }'));
-  assert(chat.includes(': { type: "proposal_set", title, scope, items }'));
+  const from = chat.indexOf("if (tu.name !== CHANGE_BLOCKS_TOOL || tu.parse_failed) {");
+  const to = chat.indexOf("// Continue the turn: assistant leg", from);
+  const handler = chat.slice(from, to);
+  assert(from > 0 && to > from);
+  assert(handler.includes("await applyBlockProposal(supa, blockId,"));
+  assert(handler.includes('.update({ outcome: "accepted"'));
+  assert(handler.includes('type: "change_applied", title, scope, items, note_id: noteId'));
+  assert(handler.includes("`SAVED. Changed: ${saved.map((e) => whereOf(e.block_id as string)).join(\"; \")}.`"));
+  // Blocks the coach listed that already had that work are left out and named to it.
+  assert(handler.includes("!sameWork(loadedAll[k]!.original, e.block as BlockPrescription)"));
+  assert(handler.includes("already had that work"));
+  // Every way it can fail tells the coach nothing changed.
+  for (const fail of ["could not be recorded, so NOTHING was changed", "could not be saved, so NOTHING was changed", "Rejected, NOTHING was changed"]) {
+    assert(handler.includes(fail), fail);
+  }
+  // No approval event is sent any more.
+  assert(!chat.includes('type: "proposal_set"'));
+  assert(!/type: "proposal",/.test(handler));
 });
 
-Deno.test("apply checks every block before any is written, and takes one id or a list", () => {
+Deno.test("undo puts each block back as the log recorded it, leaves a block changed again since, and removes the note", () => {
+  const apply = read("../apply-block-edit/index.ts");
+  assert(apply.includes('if (action === "undo") {'));
+  assert(apply.includes('if (row.outcome !== "accepted")'));
+  assert(apply.includes('if (newest?.id !== row.id) { skipped.push({ ai_edit_log_id: row.id, reason: "changed again since" }); continue; }'));
+  assert(apply.includes("await applyBlockProposal(supa, row.block_id, row.original as BlockPrescription);"));
+  assert(apply.includes('.from("coach_notes").delete().eq("id", noteId).eq("user_id", user.id).eq("source", "coach")'));
+  // The snapshot Undo restores carries the purpose line and each movement's tag.
+  const edit = read("./block-edit.ts");
+  assert(edit.includes("{ stimulus_note: block.stimulus_note }"));
+  assert(edit.includes("if (m.counts_toward != null) mv.counts_toward = m.counts_toward;"));
+});
+
+Deno.test("an old card's Apply still works: one id or a list, every block checked before any is written", () => {
   const apply = read("../apply-block-edit/index.ts");
   const check = apply.indexOf("const owned = await loadOwnedBlock(");
-  const write = apply.indexOf("await applyBlockProposal(");
+  const write = apply.indexOf("await applyBlockProposal(supa, logRow.block_id");
   assert(check > 0 && write > check);
   assert(apply.includes("requestedIds(body)"));
   assert(apply.includes("decline_ids"));

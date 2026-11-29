@@ -15,8 +15,8 @@ import CoachContactModal from '../components/CoachContactModal';
 import ProfileUpdateCard, { type ProfileProposalData, type ProfileCardStatus } from '../components/ProfileUpdateCard';
 import CoachNoteCard, { type NoteProposalData, type NoteCardStatus } from '../components/CoachNoteCard';
 import { addCoachNote } from '../lib/coachNotes';
-import ChangeCard from '../components/ChangeCard';
-import { changeCardFromEvent, type ChangeCardData } from '../lib/coachCards';
+import ChangeReceipt from '../components/ChangeReceipt';
+import { changeReceiptFromEvent, type ChangeReceiptData } from '../lib/coachCards';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -28,9 +28,9 @@ interface Message {
   /** When set, this message renders as a "note for your coach" card. */
   noteProposal?: NoteProposalData;
   noteStatus?: NoteCardStatus;
-  /** When set, this message renders as the change card (blocks the coach
-   *  proposes to change). The card owns its own status and save. */
-  changeCard?: ChangeCardData;
+  /** When set, this message renders as the change receipt: the blocks the
+   *  coach changed, with Undo. */
+  changeCard?: ChangeReceiptData;
   sources?: { title: string; author: string; source: string }[];
   message_id?: string;
   bookmarked?: boolean;
@@ -99,8 +99,8 @@ export default function ChatPage({ session }: { session: Session }) {
 
   // Cache messages whenever they change (skip empty/streaming)
   useEffect(() => {
-    // A change card is not kept: reloaded, it would offer Apply again for a
-    // change that was already applied or declined.
+    // A change receipt is not kept: reloaded, it would offer Undo for a
+    // change that may already have been undone or changed again.
     const settled = messages.filter(m => !m.streaming && !m.changeCard);
     if (settled.length > 0) {
       cacheSet(chatHistoryKey(session.user.id), settled.slice(-20));
@@ -272,9 +272,9 @@ export default function ChatPage({ session }: { session: Session }) {
               }
 
               {
-                // The change card (2026-11-28): the Chat tab used to have
-                // none, so the coach sent members to open a day and ask there.
-                const change = changeCardFromEvent(event);
+                // The change receipt (2026-11-29): the coach changed blocks
+                // of the program; this is the line that says which, with Undo.
+                const change = changeReceiptFromEvent(event);
                 if (change) {
                   const card: Message = { role: 'assistant', content: '', changeCard: change };
                   const closedContent = accumulatedContent;
@@ -465,7 +465,7 @@ export default function ChatPage({ session }: { session: Session }) {
         ) : (
           <div className="messages" ref={messagesRef}>
             {messages.map((m, i) => m.changeCard ? (
-              <ChangeCard key={m.changeCard.items[0].ai_edit_log_id} data={m.changeCard} />
+              <ChangeReceipt key={m.changeCard.items[0].ai_edit_log_id} data={m.changeCard} />
             ) : m.noteProposal ? (
               <CoachNoteCard
                 key={i}

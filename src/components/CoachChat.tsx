@@ -5,13 +5,13 @@ import ProfileUpdateCard, { type ProfileProposalData, type ProfileCardStatus } f
 import type { NoteProposalData } from './CoachNoteCard';
 import { NoteCardHost } from './CoachCards';
 import HumanCoachButton from './HumanCoachButton';
-import { changeCardFromEvent, noteProposalFromEvent, type ChangeCardData } from '../lib/coachCards';
-import ChangeCard from './ChangeCard';
+import { changeReceiptFromEvent, noteProposalFromEvent, type ChangeReceiptData } from '../lib/coachCards';
+import ChangeReceipt from './ChangeReceipt';
 
 type CoachMessage =
   | { kind: 'text'; role: 'user' | 'assistant'; content: string; streaming?: boolean }
-  // The change card owns its own status and save (components/ChangeCard.tsx).
-  | { kind: 'proposal'; data: ChangeCardData }
+  // What the coach changed, with Undo (components/ChangeReceipt.tsx).
+  | { kind: 'change'; data: ChangeReceiptData }
   | { kind: 'profile_proposal'; data: ProfileProposalData; status: ProfileCardStatus; effect?: string }
   // The note card (2026-11-24): this chat used to drop it, so the coach asked
   // the member to tap Save on a card that was not there. See lib/coachCards.ts.
@@ -35,11 +35,9 @@ function formatMarkdown(text: string): string {
  * (context_type='workout', context_id=workout.id). Shared by the standalone
  * Coach page and the inline day surface.
  *
- * The coach's hands (2026-08-12; widened 2026-11-28): the coach can propose
- * changes to one or more written blocks. They arrive as an SSE `proposal`
- * (one block) or `proposal_set` (several) event and render as one change card
- * with Apply / Keep as is — nothing changes unless the athlete taps Apply,
- * which resolves through the apply-block-edit fn and then bumps
+ * The coach's hands (2026-08-12; out of sight since 2026-11-29): the coach
+ * changes written blocks itself. A `change_applied` event says which blocks
+ * changed; it renders as a one-line receipt with Undo, and bumps
  * `onDayChanged` so the page refetches its blocks. Cards are in-session
  * only (the thread rehydrates text; the applied change lives in the day).
  */
@@ -235,11 +233,13 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
                 });
               }
             }
-            const change = changeCardFromEvent(event);
+            const change = changeReceiptFromEvent(event);
             if (change) {
-              // Card lands after the current text; the coach's wrap-up keeps
-              // streaming into a fresh bubble beneath it.
-              const card: CoachMessage = { kind: 'proposal', data: change };
+              // The change is already saved: refresh the day now. The receipt
+              // lands after the current text; the coach's sentence about what
+              // changed streams into a fresh bubble beneath it.
+              onDayChanged?.();
+              const card: CoachMessage = { kind: 'change', data: change };
               fullText = '';
               setMessages(prev => {
                 const updated = [...prev];
@@ -278,7 +278,7 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
       setMessages(prev => [...prev, { kind: 'text', role: 'assistant', content: 'Failed to connect.' }]);
     }
     setIsLoading(false);
-  }, [input, isLoading, messages, workoutId]);
+  }, [input, isLoading, messages, workoutId, onDayChanged]);
 
   return (
     <div style={{ marginTop: 24, borderTop: '1px solid var(--border)', paddingTop: 20 }}>
@@ -313,7 +313,7 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
               <div dangerouslySetInnerHTML={{ __html: formatMarkdown(m.content || '...') }} />
             </div>
           ) : (
-            <ChangeCard key={m.data.items[0].ai_edit_log_id} data={m.data} onApplied={onDayChanged} />
+            <ChangeReceipt key={m.data.items[0].ai_edit_log_id} data={m.data} onChanged={onDayChanged} />
           ))}
           <div ref={messagesEndRef} />
         </div>

@@ -39,76 +39,55 @@ export function noteProposalFromEvent(event: ChatEvent): NoteProposalData | null
   };
 }
 
-// ── The change card (2026-11-28) ─────────────────────────────────────────────
-// The member says what is wrong; the coach lists every block it touches and
-// proposes them on ONE card. It used to be one block, in the day chat only.
+// ── The change receipt (2026-11-29) ──────────────────────────────────────────
+// The member says what they want; the coach changes the blocks out of sight
+// and says so in a sentence. This is the line under that sentence: which
+// blocks changed, and Undo. (For one day, 2026-11-28, this was a
+// before-and-after card with tick boxes and an Apply button.)
 
-export interface ChangeCardBlock {
-  movements: Array<Record<string, unknown> & { movement: string }>;
-  block_scheme?: string | null;
-  [k: string]: unknown;
-}
-
-export interface ChangeCardItem {
+export interface ChangeReceiptItem {
   ai_edit_log_id: string;
-  block_id: string;
   block_type: string;
   /** Which day the block is on; null when the server did not say. */
   week_num: number | null;
   day_num: number | null;
-  rationale: string;
-  original: ChangeCardBlock;
-  proposal: ChangeCardBlock;
 }
 
 export type ChangeScope = 'today' | 'this_week' | 'from_now_on';
 
-export interface ChangeCardData {
+export interface ChangeReceiptData {
   title: string;
   scope: ChangeScope | null;
-  items: ChangeCardItem[];
+  items: ChangeReceiptItem[];
+  /** The standing note saved with a "from now on" change; Undo removes it. */
+  note_id: string | null;
 }
 
-function changeItem(raw: unknown): ChangeCardItem | null {
-  const e = (raw ?? {}) as Record<string, unknown>;
-  if (typeof e.ai_edit_log_id !== 'string' || !e.ai_edit_log_id) return null;
-  const block = (b: unknown): ChangeCardBlock | null => {
-    const o = b as ChangeCardBlock | null;
-    return o && Array.isArray(o.movements) ? o : null;
-  };
-  const original = block(e.original), proposal = block(e.proposal);
-  if (!original || !proposal) return null;
-  return {
-    ai_edit_log_id: e.ai_edit_log_id,
-    block_id: typeof e.block_id === 'string' ? e.block_id : '',
-    block_type: typeof e.block_type === 'string' ? e.block_type : '',
-    week_num: typeof e.week_num === 'number' ? e.week_num : null,
-    day_num: typeof e.day_num === 'number' ? e.day_num : null,
-    rationale: typeof e.rationale === 'string' ? e.rationale : '',
-    original,
-    proposal,
-  };
-}
-
-/** A `proposal` (one block) or `proposal_set` (several) event → the change
- *  card's data, or null for any other event. */
-export function changeCardFromEvent(event: ChatEvent): ChangeCardData | null {
-  if (!event || (event.type !== 'proposal' && event.type !== 'proposal_set')) return null;
-  const raw = event.type === 'proposal_set' ? (Array.isArray(event.items) ? event.items : []) : [event];
-  const items = raw.map(changeItem).filter((i): i is ChangeCardItem => i !== null);
+/** A `change_applied` event → the receipt's data, or null for any other event. */
+export function changeReceiptFromEvent(event: ChatEvent): ChangeReceiptData | null {
+  if (!event || event.type !== 'change_applied' || !Array.isArray(event.items)) return null;
+  const items = (event.items as unknown[]).map((raw): ChangeReceiptItem | null => {
+    const e = (raw ?? {}) as Record<string, unknown>;
+    if (typeof e.ai_edit_log_id !== 'string' || !e.ai_edit_log_id) return null;
+    return {
+      ai_edit_log_id: e.ai_edit_log_id,
+      block_type: typeof e.block_type === 'string' ? e.block_type : '',
+      week_num: typeof e.week_num === 'number' ? e.week_num : null,
+      day_num: typeof e.day_num === 'number' ? e.day_num : null,
+    };
+  }).filter((i): i is ChangeReceiptItem => i !== null);
   if (items.length === 0) return null;
   const scope = event.scope === 'today' || event.scope === 'this_week' || event.scope === 'from_now_on' ? event.scope : null;
-  return { title: typeof event.title === 'string' ? event.title : '', scope, items };
+  return {
+    title: typeof event.title === 'string' ? event.title : '',
+    scope,
+    items,
+    note_id: typeof event.note_id === 'string' && event.note_id ? event.note_id : null,
+  };
 }
 
-/** "Week 2 · Day 3 · Metcon" — where a block on the card is. */
-export function changeItemWhere(item: Pick<ChangeCardItem, 'week_num' | 'day_num' | 'block_type'>): string {
+/** "Week 2 · Day 3 · Metcon" — where a changed block is. */
+export function changeItemWhere(item: Pick<ChangeReceiptItem, 'week_num' | 'day_num' | 'block_type'>): string {
   const type = item.block_type ? item.block_type.charAt(0).toUpperCase() + item.block_type.slice(1) : 'Block';
   return item.week_num != null && item.day_num != null ? `Week ${item.week_num} · Day ${item.day_num} · ${type}` : type;
 }
-
-export const CHANGE_SCOPE_LABEL: Record<ChangeScope, string> = {
-  today: 'Today only',
-  this_week: 'This week',
-  from_now_on: 'From now on',
-};
