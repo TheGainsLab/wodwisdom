@@ -159,6 +159,15 @@ function buildAthleteContext(
  * equipment changes "apply to the next generation", or left session length
  * with no lever, were corrected to match.
  */
+/** What the coach is for, said to the coach itself (founder, 2026-11-29).
+ *  Until now only a separate filter kept the chat on topic, and it could not
+ *  tell a request to change a program from an off-topic question. The coach
+ *  sees the conversation, so it can. */
+const COACH_SCOPE =
+  "\n\nWHAT YOU ARE FOR: you coach training, nutrition, recovery and health, and you answer questions about this app and the athlete's own account, program and profile. " +
+  "If the athlete asks about something unrelated to all of that, say in one sentence that it is outside what you coach and offer to help with their training; do not answer it. " +
+  "A request to change their program, and a reply to a question you asked, are never off-topic.";
+
 const PRODUCT_KNOWLEDGE =
   "\n\nPRODUCT KNOWLEDGE (about the app/product — answer ONLY from these facts; NEVER invent navigation paths, features, integrations, or company details not listed here):\n" +
   "- We are The Gains Lab — a web app at thegainslab.com (works great in any phone browser). Products: Year of the Engine (conditioning), AI Programming (personalized monthly programs), AI Coach (this chat), AI Nutrition; All Access bundles everything. We are NOT affiliated with CrossFit Inc — never direct anyone to crossfit.com — and NEVER name any other company's app as ours or recommend competitor apps.\n" +
@@ -1027,9 +1036,15 @@ Deno.serve(async (req) => {
       .join("\n");
 
     // ── Topic classifier: block off-topic questions before RAG ──
-    // Skip classification for workout coaching and engine-day coaching
-    // (always relevant — the scoped context is the topic).
-    if (!workout_id && !engineCoachingMode) {
+    // FREE ACCOUNTS ONLY (founder, 2026-11-29). It used to run for every
+    // member in the Chat tab, and it blocked a paying member's plain request
+    // to change their program ("Remove toes to bar from the whole week and
+    // going forward") because it sorts QUESTIONS into topics and a request is
+    // neither. A blocked message was answered with a canned line and never
+    // reached the coach. Paying members' messages now go to the coach, which
+    // sees the whole conversation and has its own scope line (COACH_SCOPE).
+    // Skipped, as before, for workout coaching and engine-day coaching.
+    if (isFreeTier && !workout_id && !engineCoachingMode) {
       try {
         const classifyResp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
           method: "POST",
@@ -1041,7 +1056,7 @@ Deno.serve(async (req) => {
           body: JSON.stringify({
             model: MODELS.haiku,
             max_tokens: 10,
-            system: "Classify the user's question as either 'allow' or 'block'. Reply with ONLY that one word.\n\nallow: fitness, exercise, training, programming, coaching, nutrition, diet, recipes, meal planning, health, wellness, recovery, sleep, stress management, injury prevention, mobility, anatomy, physiology, supplements, body composition, weight management, athletic performance, competition prep, CrossFit, weightlifting, conditioning, endurance, strength, flexibility, mental health as it relates to training, questions about the user's own program or workout plan, questions about the Engine program or any named training program, energy systems, pacing, aerobic or anaerobic training, anything about the user's own account with this coach — their profile, goals, notes they have left for the coach, settings, subscriptions, what the coach knows or has been told.\n\nblock: anything completely unrelated to health, fitness, or wellness — homework, coding, business, legal, financial, creative writing, travel, entertainment, politics, relationships (non-health), technology (computers/software, not training technology), etc.\n\nYou may be shown the recent conversation before the latest message. Judge the LATEST message in that conversation: a reply to the coach's own question, or a continuation of an allowed topic, is 'allow' even when the message on its own names no topic. A latest message that starts a new topic from the block list is still 'block'.",
+            system: "Classify the user's latest message as either 'allow' or 'block'. Reply with ONLY that one word. It may be a question, a request, or a reply to the coach.\n\nallow: fitness, exercise, training, programming, coaching, nutrition, diet, recipes, meal planning, health, wellness, recovery, sleep, stress management, injury prevention, mobility, anatomy, physiology, supplements, body composition, weight management, athletic performance, competition prep, CrossFit, weightlifting, conditioning, endurance, strength, flexibility, mental health as it relates to training, questions about the user's own program or workout plan, questions about the Engine program or any named training program, energy systems, pacing, aerobic or anaerobic training, anything about the user's own account with this coach — their profile, goals, notes they have left for the coach, settings, subscriptions, what the coach knows or has been told; any request to change, remove, swap, add or adjust something in their own training.\n\nblock: anything completely unrelated to health, fitness, or wellness — homework, coding, business, legal, financial, creative writing, travel, entertainment, politics, relationships (non-health), technology (computers/software, not training technology), etc.\n\nYou may be shown the recent conversation before the latest message. Judge the LATEST message in that conversation: a reply to the coach's own question, or a continuation of an allowed topic, is 'allow' even when the message on its own names no topic. A latest message that starts a new topic from the block list is still 'block'.",
             messages: [{
               role: "user",
               content: recentTurnsForClassifier
@@ -1055,6 +1070,17 @@ Deno.serve(async (req) => {
           const classifyData = await classifyResp.json();
           const classification = classifyData.content?.[0]?.text?.trim()?.toLowerCase();
           if (classification === "block") {
+            // Recorded, so blocks can be counted and read (they used to leave
+            // no trace at all). Best-effort: a failed write never blocks the reply.
+            try {
+              await supa.from("app_events").insert({
+                user_id: user.id,
+                event: "chat_topic_blocked",
+                props: { question: question.substring(0, 300), had_conversation: recentTurnsForClassifier !== "" },
+              });
+            } catch (e) {
+              console.warn("[chat] could not record a topic block:", (e as Error).message);
+            }
             // Return a polite decline as a streaming SSE response for consistency
             const decline = "I'm your fitness and wellness coach — I'm best at helping with training, nutrition, recovery, and everything related to being a healthier, fitter human. That question is a bit outside my lane. What can I help you with on the fitness side?";
             const encoder = new TextEncoder();
@@ -1657,7 +1683,8 @@ Deno.serve(async (req) => {
           coachNotesContext +
           // Profile-update behavior — mounted in every signed-in chat
           PROFILE_UPDATE_PROMPT +
-          COACH_NOTE_PROMPT;
+          COACH_NOTE_PROMPT +
+          COACH_SCOPE;
 
     // Request body shared by every leg of the turn; `messages` grows when the
     // coach proposes an edit (tool_use → tool_result → continuation leg).
