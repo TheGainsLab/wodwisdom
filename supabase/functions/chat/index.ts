@@ -1009,6 +1009,23 @@ Deno.serve(async (req) => {
       .map((m: { role: string; content: string }) => `${m.role.toUpperCase()}: ${(m.content || "").substring(0, 500)}`)
       .join("\n");
 
+    // The topic classifier reads the latest message IN the conversation
+    // (founder, 2026-11-29: the coach asked "just today, or going forward?",
+    // the member answered "remove from the whole week and going forward", and
+    // the classifier, shown that one line alone, blocked it as off-topic).
+    // Six messages = three exchanges: enough for a short answer to the coach's
+    // question and for a follow-up a few messages later.
+    // The app sends the message being asked as the last entry of history, and
+    // cards as entries with no text: neither is a prior turn.
+    const priorTurns = (history || [])
+      .filter((m: { role: string; content: string }) => (m.role === "user" || m.role === "assistant") && (m.content || "").trim() !== "");
+    const lastPrior = priorTurns[priorTurns.length - 1];
+    if (lastPrior && lastPrior.role === "user" && (lastPrior.content || "").trim() === question.trim()) priorTurns.pop();
+    const recentTurnsForClassifier = priorTurns
+      .slice(-6)
+      .map((m: { role: string; content: string }) => `${m.role === "assistant" ? "COACH" : "USER"}: ${(m.content || "").substring(0, 300)}`)
+      .join("\n");
+
     // ── Topic classifier: block off-topic questions before RAG ──
     // Skip classification for workout coaching and engine-day coaching
     // (always relevant — the scoped context is the topic).
@@ -1024,8 +1041,13 @@ Deno.serve(async (req) => {
           body: JSON.stringify({
             model: MODELS.haiku,
             max_tokens: 10,
-            system: "Classify the user's question as either 'allow' or 'block'. Reply with ONLY that one word.\n\nallow: fitness, exercise, training, programming, coaching, nutrition, diet, recipes, meal planning, health, wellness, recovery, sleep, stress management, injury prevention, mobility, anatomy, physiology, supplements, body composition, weight management, athletic performance, competition prep, CrossFit, weightlifting, conditioning, endurance, strength, flexibility, mental health as it relates to training, questions about the user's own program or workout plan, questions about the Engine program or any named training program, energy systems, pacing, aerobic or anaerobic training, anything about the user's own account with this coach — their profile, goals, notes they have left for the coach, settings, subscriptions, what the coach knows or has been told.\n\nblock: anything completely unrelated to health, fitness, or wellness — homework, coding, business, legal, financial, creative writing, travel, entertainment, politics, relationships (non-health), technology (computers/software, not training technology), etc.",
-            messages: [{ role: "user", content: question.substring(0, 500) }],
+            system: "Classify the user's question as either 'allow' or 'block'. Reply with ONLY that one word.\n\nallow: fitness, exercise, training, programming, coaching, nutrition, diet, recipes, meal planning, health, wellness, recovery, sleep, stress management, injury prevention, mobility, anatomy, physiology, supplements, body composition, weight management, athletic performance, competition prep, CrossFit, weightlifting, conditioning, endurance, strength, flexibility, mental health as it relates to training, questions about the user's own program or workout plan, questions about the Engine program or any named training program, energy systems, pacing, aerobic or anaerobic training, anything about the user's own account with this coach — their profile, goals, notes they have left for the coach, settings, subscriptions, what the coach knows or has been told.\n\nblock: anything completely unrelated to health, fitness, or wellness — homework, coding, business, legal, financial, creative writing, travel, entertainment, politics, relationships (non-health), technology (computers/software, not training technology), etc.\n\nYou may be shown the recent conversation before the latest message. Judge the LATEST message in that conversation: a reply to the coach's own question, or a continuation of an allowed topic, is 'allow' even when the message on its own names no topic. A latest message that starts a new topic from the block list is still 'block'.",
+            messages: [{
+              role: "user",
+              content: recentTurnsForClassifier
+                ? `Recent conversation:\n${recentTurnsForClassifier}\n\nLatest message:\n${question.substring(0, 500)}`
+                : question.substring(0, 500),
+            }],
           }),
         }, 5_000);
 

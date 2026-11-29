@@ -257,3 +257,13 @@ Deno.test("an old card's Apply still works: one id or a list, every block checke
   assert(apply.includes("requestedIds(body)"));
   assert(apply.includes("decline_ids"));
 });
+
+Deno.test("the topic filter reads the latest message in the conversation, not alone: a short answer to the coach's question is not off-topic", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes(".slice(-6)"), "six messages (three exchanges) of conversation");
+  assert(chat.includes("`Recent conversation:\\n${recentTurnsForClassifier}\\n\\nLatest message:\\n${question.substring(0, 500)}`"));
+  assert(chat.includes("a reply to the coach's own question, or a continuation of an allowed topic, is 'allow' even when the message on its own names no topic"));
+  assert(chat.includes("A latest message that starts a new topic from the block list is still 'block'."));
+  // With no conversation yet, the message goes alone, as before.
+  assert(chat.includes(": question.substring(0, 500),"));
+});
