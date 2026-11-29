@@ -257,3 +257,33 @@ Deno.test("an old card's Apply still works: one id or a list, every block checke
   assert(apply.includes("requestedIds(body)"));
   assert(apply.includes("decline_ids"));
 });
+
+Deno.test("the topic filter reads the latest message in the conversation, not alone: a short answer to the coach's question is not off-topic", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes(".slice(-6)"), "six messages (three exchanges) of conversation");
+  assert(chat.includes("`Recent conversation:\\n${recentTurnsForClassifier}\\n\\nLatest message:\\n${question.substring(0, 500)}`"));
+  assert(chat.includes("a reply to the coach's own question, or a continuation of an allowed topic, is 'allow' even when the message on its own names no topic"));
+  assert(chat.includes("A latest message that starts a new topic from the block list is still 'block'."));
+  // With no conversation yet, the message goes alone, as before.
+  assert(chat.includes(": question.substring(0, 500),"));
+});
+
+Deno.test("the topic filter runs for FREE accounts only; a paying member's message always reaches the coach", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes("if (isFreeTier && !workout_id && !engineCoachingMode) {"));
+  assert(!chat.includes("\n    if (!workout_id && !engineCoachingMode) {\n      try {\n        const classifyResp"));
+  // It classifies a message (a question, a request or a reply), and a request to change training is allowed.
+  assert(chat.includes("Classify the user's latest message as either 'allow' or 'block'."));
+  assert(chat.includes("any request to change, remove, swap, add or adjust something in their own training"));
+  assert(!chat.includes("Classify the user's question as"));
+});
+
+Deno.test("a blocked message is recorded, and the coach itself is told what it is for", () => {
+  const chat = read("../chat/index.ts");
+  assert(chat.includes('event: "chat_topic_blocked",'));
+  assert(chat.includes("props: { question: question.substring(0, 300), had_conversation: recentTurnsForClassifier !== \"\" },"));
+  assert(chat.includes("WHAT YOU ARE FOR: you coach training, nutrition, recovery and health"));
+  assert(chat.includes("A request to change their program, and a reply to a question you asked, are never off-topic."));
+  // Every chat gets the scope line.
+  assert(/COACH_NOTE_PROMPT \+\s*COACH_SCOPE;/.test(chat));
+});
