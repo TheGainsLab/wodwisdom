@@ -320,7 +320,7 @@ Deno.test("the coach decides a change and the program's own writer writes the bl
   const from = chat.indexOf("if (tu.name !== CHANGE_BLOCKS_TOOL || tu.parse_failed) {");
   const handler = chat.slice(from, chat.indexOf("// Continue the turn: assistant leg", from));
   assert(handler.includes("let out = await writeBlock(input);"));
-  assert(handler.includes("loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month })"));
+  assert(handler.includes("loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun })"));
   // A malformed block goes back to the writer once; a block that is still malformed is not saved.
   assert(handler.includes("out = await writeBlock({ ...input, retryProblems: formProblems });"));
   // The writer is given the plan's day, the rest of the day, and the composer's piece for a metcon.

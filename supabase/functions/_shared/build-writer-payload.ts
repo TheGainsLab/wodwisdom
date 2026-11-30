@@ -751,6 +751,11 @@ export interface BuildWriterPayloadOptions {
    */
   programId?: string | null;
   /**
+   * Build the file without saving anything (a dry run). The athlete model is
+   * built the same way but not stored as a new version.
+   */
+  readOnly?: boolean;
+  /**
    * Surface the coaching evaluations (profile_evaluation always; training_
    * evaluation for month >= 2) in the payload. ONLY the program GENERATOR
    * should set this. The profile EVALUATOR (profile-analysis-v2) also builds
@@ -1083,8 +1088,10 @@ export async function buildWriterPayload(
     created_at: new Date().toISOString(),
   };
   try {
-    const persisted = await persistAthleteModel(supa, userId, modelContent, profileStatic);
-    athlete_model = persisted.model;
+    if (!options.readOnly) {
+      const persisted = await persistAthleteModel(supa, userId, modelContent, profileStatic);
+      athlete_model = persisted.model;
+    }
   } catch (err) {
     console.warn(
       `[build-writer-payload] athlete model persistence failed for ${userId} (using unpersisted v0):`,

@@ -788,10 +788,29 @@ Deno.serve(async (req) => {
     const authHeader = req.headers.get("Authorization");
     const supa = createClient(SUPABASE_URL!, SUPABASE_SERVICE_KEY!);
     const token = authHeader!.replace("Bearer ", "");
-    const {
-      data: { user },
-      error: authErr,
-    } = await supa.auth.getUser(token);
+    // The body is read once, here, so the dry run below can see it.
+    // deno-lint-ignore no-explicit-any
+    const body: any = await req.json().catch(() => ({}));
+    // ── DRY RUN (founder, 2026-11-30: "testing needs to mirror what users do
+    // and test everything"). The whole chat runs for a real member — same
+    // coach, same instructions, same block writer, same steps before a save —
+    // and SAVES NOTHING: no message, no usage, no change to a block, no kept
+    // request, no proposal. What would have been saved is sent back instead.
+    // Only for a caller holding this project's service key itself (this
+    // function does not have its tokens checked by the gateway, so the key is
+    // compared whole; nothing is read out of an unverified token).
+    const dryRun = !!SUPABASE_SERVICE_KEY && token === SUPABASE_SERVICE_KEY && typeof body?.dry_run_user_id === "string" && body.dry_run_user_id !== "";
+    let user: { id: string } | null = null;
+    let authErr: unknown = null;
+    if (dryRun) {
+      const { data, error } = await supa.auth.admin.getUserById(body.dry_run_user_id);
+      user = data?.user ? { id: data.user.id } : null;
+      authErr = error;
+    } else {
+      const res = await supa.auth.getUser(token);
+      user = res.data.user ? { id: res.data.user.id } : null;
+      authErr = res.error;
+    }
 
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
@@ -821,7 +840,7 @@ Deno.serve(async (req) => {
     // (Decision 10(b)), so its tier follows Engine access — not `ai_chat`. This applies
     // ONLY to day-scoped requests; a request without engine_program_day (the standalone
     // coach) is tiered exactly as before.
-    const { question, history = [], source_filter, workout_id, engine_program_day, engine_sequence_position, engine_modality, engine_units, engine_screen_targets, engine_target_pace } = await req.json();
+    const { question, history = [], source_filter, workout_id, engine_program_day, engine_sequence_position, engine_modality, engine_units, engine_screen_targets, engine_target_pace } = body;
     // SEQUENCE IDENTITY: the day scope is a program-sequence position.
     // engine_sequence_position is the current contract; engine_program_day is
     // the legacy field from pre-refactor cached bundles, which sent CATALOG
@@ -905,7 +924,7 @@ Deno.serve(async (req) => {
 
       totalCount = count || 0;
 
-      if (totalCount >= FREE_LIMIT) {
+      if (totalCount >= FREE_LIMIT && !dryRun) {
         return new Response(
           JSON.stringify({ error: "Free limit reached", code: "FREE_LIMIT" }),
           { status: 402, headers: { ...cors, "Content-Type": "application/json" } }
@@ -920,7 +939,7 @@ Deno.serve(async (req) => {
         });
         dailyCount = dc || 0;
 
-        if (dailyCount >= DAILY_LIMIT) {
+        if (dailyCount >= DAILY_LIMIT && !dryRun) {
           return new Response(
             JSON.stringify({ error: "Daily limit reached" }),
             { status: 429, headers: { ...cors, "Content-Type": "application/json" } }
@@ -1079,7 +1098,7 @@ Deno.serve(async (req) => {
             // Recorded, so blocks can be counted and read (they used to leave
             // no trace at all). Best-effort: a failed write never blocks the reply.
             try {
-              await supa.from("app_events").insert({
+              if (!dryRun) await supa.from("app_events").insert({
                 user_id: user.id,
                 event: "chat_topic_blocked",
                 props: { question: question.substring(0, 300), had_conversation: recentTurnsForClassifier !== "" },
@@ -1941,17 +1960,20 @@ Deno.serve(async (req) => {
                   ...(cleanEquipmentKeys(pInput.equipment_have).length > 0 ? { equipment_have: cleanEquipmentKeys(pInput.equipment_have) } : {}),
                   ...(cleanEquipmentKeys(pInput.equipment_dont_have).length > 0 ? { equipment_dont_have: cleanEquipmentKeys(pInput.equipment_dont_have) } : {}),
                 };
-                const { data: pRow, error: pErr } = await supa
-                  .from("profile_update_proposals")
-                  .insert({
-                    user_id: userId,
-                    request: question.slice(0, 2000),
-                    rationale: pInput.rationale ?? "",
-                    current: profileCurrent,
-                    proposal: pProposal,
-                  })
-                  .select("id")
-                  .single();
+                // A dry run records no proposal; the card's content is sent as usual.
+                const { data: pRow, error: pErr } = dryRun
+                  ? { data: { id: "dry-run" }, error: null }
+                  : await supa
+                    .from("profile_update_proposals")
+                    .insert({
+                      user_id: userId,
+                      request: question.slice(0, 2000),
+                      rationale: pInput.rationale ?? "",
+                      current: profileCurrent,
+                      proposal: pProposal,
+                    })
+                    .select("id")
+                    .single();
                 if (pErr || !pRow) {
                   console.error("[chat] profile_update_proposals insert failed:", pErr?.message);
                   answer("Could not record the proposal — explain the change in text instead.", true);
@@ -2037,7 +2059,7 @@ Deno.serve(async (req) => {
                   try { controller.enqueue(encoder.encode(": writing\n\n")); } catch { /* stream closed */ }
                 }, 8000);
                 try {
-                  const ctx = await loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month });
+                  const ctx = await loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun });
                   // The rest of each day, one line per block, so the writer
                   // does not repeat what another block already does.
                   const dayIds = [...new Set(loadedAll.map((o) => o!.programWorkoutId))];
@@ -2106,7 +2128,9 @@ Deno.serve(async (req) => {
               // block after it. One log row per block; each row keeps the
               // block as it was, which is what Undo puts back.
               const idOf = new Map<string, string>();
-              if (edits.length > 0) {
+              if (dryRun) {
+                for (const e of edits) idOf.set(e.block_id as string, `dry-run-${e.block_id}`);
+              } else if (edits.length > 0) {
                 const { data: logRows, error: logErr } = await supa
                   .from("ai_edit_log")
                   .insert(edits.map((e, k) => ({
@@ -2131,6 +2155,9 @@ Deno.serve(async (req) => {
               const notSaved: string[] = [];
               for (const e of edits) {
                 const blockId = e.block_id as string;
+                // A dry run changes no block: it is counted as saved so the
+                // coach is answered exactly as it would be.
+                if (dryRun) { saved.push(e); continue; }
                 try {
                   await applyBlockProposal(supa, blockId, { ...(e.block as BlockPrescription), stimulus_note: (e.rationale ?? "").trim() || undefined } as BlockPrescription);
                   await supa.from("ai_edit_log").update({ outcome: "accepted", resolved_at: new Date().toISOString() }).eq("id", idOf.get(blockId)!);
@@ -2145,7 +2172,7 @@ Deno.serve(async (req) => {
                 answer("The change could not be saved, so NOTHING was changed. Tell the athlete nothing has changed and that they can ask again.", true);
                 continue;
               }
-              refreshChangedMetconsInBackground(
+              if (!dryRun) refreshChangedMetconsInBackground(
                 supa, userId,
                 saved.map((e) => ({ block_id: e.block_id as string, block: e.block as BlockPrescription })),
                 "chat",
@@ -2164,7 +2191,8 @@ Deno.serve(async (req) => {
               const keepIt = !!request && !(horizon === "next_week" && nextWeekIsWritten);
               let noteId: string | null = null;
               let noteErrText = "";
-              if (keepIt && horizon) {
+              if (keepIt && horizon && dryRun) noteId = "dry-run";
+              if (keepIt && horizon && !dryRun) {
                 const { data: noteRow, error: noteErr } = await supa
                   .from("coach_notes")
                   .insert({
@@ -2214,6 +2242,27 @@ Deno.serve(async (req) => {
               controller.enqueue(
                 encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope, items, note_id: noteId, kept: noteId ? horizon : null })}\n\n`)
               );
+              // A dry run sends back everything a real change would have
+              // saved: what the coach asked for in each block, the block
+              // before and after, and the request it would have kept.
+              if (dryRun) {
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({
+                  type: "dry_run_change",
+                  scope,
+                  title,
+                  request_to_keep: request || null,
+                  would_keep: noteId ? horizon : null,
+                  listed: listed.map((e, k) => ({
+                    where: whereOf(e.block_id as string),
+                    block_id: e.block_id,
+                    change: (e.change ?? "").trim(),
+                    outcome: !written[k]?.block ? `not written: ${written[k]?.note ?? ""}` : keep[k] ? "would be saved" : "left alone (same work)",
+                    purpose: written[k]?.purpose ?? "",
+                    before: loadedAll[k]!.original,
+                    after: written[k]?.block ?? null,
+                  })),
+                })}\n\n`));
+              }
               const dropped = listed.length - edits.length - unwritten.length;
               const keptLine = !horizon
                 ? ""
@@ -2261,8 +2310,8 @@ Deno.serve(async (req) => {
             }
           }
 
-          // Persist message to database
-          const { data: msgRow } = await supa
+          // Persist message to database (a dry run saves nothing)
+          const { data: msgRow } = dryRun ? { data: null } : await supa
             .from("chat_messages")
             .insert({
               user_id: userId,
@@ -2278,7 +2327,7 @@ Deno.serve(async (req) => {
             .select("id")
             .single();
 
-          await supa.rpc("increment_usage", {
+          if (!dryRun) await supa.rpc("increment_usage", {
             p_user_id: userId,
             p_input_tokens: inputTokens,
             p_output_tokens: outputTokens,
@@ -2286,7 +2335,7 @@ Deno.serve(async (req) => {
 
           // Store the quick-action chip answer so re-taps serve instantly/free.
           // engine_program_day column holds SEQUENCE positions post-migration.
-          if (cacheKey && fullAnswer) {
+          if (cacheKey && fullAnswer && !dryRun) {
             await supa.from("engine_coach_cache").upsert({
               user_id: userId,
               engine_program_day: engineSeq,
