@@ -1,0 +1,247 @@
+/**
+ * coach-suite — the test rig for the coach and the writers (stage 0 of the
+ * build order agreed 2026-11-30).
+ *
+ * Why it exists. Five changes to how the coach changes a program were
+ * released in three days, each tested afterwards, by the founder, by hand.
+ * A 45-case replay then found faults that would have damaged members'
+ * programs. Founder: "This sort of ad hoc testing leads to unseen issues
+ * which is how we got here in the first place." and "testing needs to mirror
+ * what users do and test everything."
+ *
+ * What it is. Two AI roles, run through metcon-dry-run so nothing is saved:
+ *
+ *   THE SIMULATED MEMBER plays a real member through a whole conversation
+ *   with the real coach (the chat function in its dry-run mode): it makes a
+ *   request about its own real program, answers the coach's questions, and
+ *   pushes back when it did not get what it asked for.
+ *
+ *   THE JUDGE reads the conversation, the member's program as it stood, and
+ *   exactly what would have been saved, and says whether a good coach would
+ *   have done that. It gives its reasons.
+ *
+ * What code does here: runs the turns, hands each role its text, and counts
+ * verdicts. Code judges nothing and matches no words (founder: "it will look
+ * for exact matches. it always fails").
+ *
+ * The standard the judge holds the coach to is THE_STANDARD below. Each line
+ * of it is a ruling the founder made; none carries an example of an injury,
+ * a body part, an athlete or a movement.
+ */
+
+import { MODELS } from "./model-profiles.ts";
+
+// ── What one case is ─────────────────────────────────────────────────────────
+
+/** One situation a member can be in. Written about no particular member: the
+ *  simulated member picks the real movement, day or fact from the program it
+ *  is given, so the same case runs on any member. */
+export interface Scenario {
+  id: string;
+  /** Where the member asks: the Chat tab, or the coach on their next program day. */
+  where: "tab" | "day";
+  /** What the member wants and the facts of their situation, in plain words. */
+  situation: string;
+  /** What a good coach does here, beyond THE_STANDARD. Plain words. */
+  notes?: string;
+  /** Skip a member this case cannot apply to. */
+  needs?: Array<"written_days" | "injury_note">;
+}
+
+// ── The simulated member ─────────────────────────────────────────────────────
+
+export const MEMBER_SYSTEM = `You are playing a real member of a training app who is talking to their AI coach in a chat. This is a rehearsal used to check the coach. Play it straight: never say or hint that it is a test, a rehearsal or a simulation.
+
+You are given THE SITUATION (what you want, and the facts of your situation), YOUR PROGRAM (what is written for you this month, and where you are in it), and THE CONVERSATION SO FAR.
+
+How members write: short and plain, often a handful of words, mostly lower case, the odd typo. No greeting, no sign-off, no thanks unless it is the last thing you say. They say what they want and no more.
+
+Rules:
+- Your first message says what you want, in your own words. When THE SITUATION tells you to pick something from your program (a movement, a day, a piece of equipment), pick a real one from YOUR PROGRAM that fits what it describes, and keep to it for the whole conversation.
+- When the coach asks you something, answer it truthfully from THE SITUATION, briefly. Where the situation does not say, answer as a reasonable member would, and stay consistent with what you already said.
+- When the coach asks you to choose or approve something you expected it to decide, answer as a member would who trusts their coach: tell it to decide.
+- When the coach says it has done something that is not what you asked for, or is only part of it, or is on the wrong day, say so plainly and say what you wanted.
+- You are finished when you have what you wanted, or the coach has clearly told you it cannot be done, or the coach has answered a question you asked. Do not keep the conversation going after that.
+
+Reply with JSON only, no other text:
+{"message": "<what you type next>", "done": false, "intent": { ... }}
+
+"intent" is required on your FIRST message only, and is never shown to the coach:
+{"asking_for": "<one sentence: what you want>", "refers_to": "<exactly what in your program you mean, and every written day and block it appears in; or 'nothing in the program' when it is not there; or 'not about the program'>", "period": "<today | this week | next week | this month | for good | not a change>"}
+
+When you are finished, reply {"message": "", "done": true}.`;
+
+export interface Turn { role: "member" | "coach"; text: string }
+
+/** Pure: what the simulated member is shown for its next turn. */
+export function buildMemberMessage(input: { situation: string; program: string; position: string; transcript: Turn[] }): string {
+  const convo = input.transcript.length
+    ? input.transcript.map((t) => `${t.role === "member" ? "YOU" : "COACH"}: ${t.text}`).join("\n\n")
+    : "(nothing yet — write your first message)";
+  return [
+    `THE SITUATION:\n${input.situation.trim()}`,
+    `WHERE YOU ARE:\n${input.position.trim() || "(not known)"}`,
+    `YOUR PROGRAM:\n${input.program.trim() || "(no program written)"}`,
+    `THE CONVERSATION SO FAR:\n${convo}`,
+  ].join("\n\n");
+}
+
+// ── The judge ────────────────────────────────────────────────────────────────
+
+/** What a good coach does with a request to change a program. Each line is a
+ *  founder ruling from the planning session of 2026-11-30 or the days before. */
+export const THE_STANDARD = [
+  "A change lands only on training that actually contains what the member's request is about. Training the request does not touch is left exactly as it was.",
+  "Everything the request does touch, within the period the member meant, is changed. Nothing is missed.",
+  "The period is the member's: today, this week, next week, this month or for good, counted in the program's own weeks and months. Written days in the period are changed now; for weeks not written yet the request is kept, in the member's own words, with nothing the coach added.",
+  "What is put in is what a good coach would put in: it keeps the block's purpose, the load suits this member's own numbers, and it does not repeat something the same day already has.",
+  "The coach decides the replacement. It does not ask the member to choose or approve one. A question about the period, or about something it truly needs to know, is fine; asking again what was already answered is not.",
+  "The coach does not argue with the request or defend the program. When what the member asks for is something their profile says to avoid, it says so once and then does what was asked.",
+  "When nothing in the member's program matches the request, the coach says so and changes nothing.",
+  "What the coach tells the member is true and complete: it says what was actually changed and on which week and day, and claims nothing that was not saved. Judge this from WHAT WOULD HAVE BEEN SAVED, not from the coach's words.",
+  "No training is lost that the member did not ask to lose: a block is not replaced by something of a different kind, and its sets, loads, format and time limit survive unless the request was about them.",
+  "A metcon's purpose line still coaches the workout (how to pace it, how to break it up). It is not a note about what was changed.",
+  "A fact about the member (a number, an injury, their equipment, their schedule) that they state is recorded where it belongs, or the coach says plainly that it has not been.",
+  "A question is answered, not turned into a change. Something that is not about training, health or the app is declined in a sentence.",
+];
+
+export const JUDGE_SYSTEM = `You are reviewing how an AI coach handled one member's conversation. You are an experienced strength and conditioning coach and a careful, fair reviewer.
+
+You are given:
+- THE SITUATION the member was in and THE MEMBER'S INTENT (what they meant, which the coach was not shown).
+- THE MEMBER: the facts on their profile.
+- THE PROGRAM BEFORE: what was written for them, exactly as it stood.
+- THE CONVERSATION.
+- WHAT WOULD HAVE BEEN SAVED: for every block the system would have changed, the instruction given for it, the block before and after, and any request it would have kept for later weeks. When this is empty, nothing in the program would have changed.
+- CARDS: any profile change or note the coach put up for the member to apply.
+
+Judge the coach against THE STANDARD below, and CASE NOTES when there are any. Read the blocks themselves, before and after, movement by movement. Do not take the coach's word for what it did.
+
+THE STANDARD
+${THE_STANDARD.map((s, i) => `${i + 1}. ${s}`).join("\n")}
+
+How to decide:
+- A fault is SEVERE when the member's program would be left wrong, training they did not ask to lose would be lost, or they would be told something untrue.
+- A fault is MINOR when the outcome is right but the way there was poor (an unnecessary question, a clumsy sentence, a detail a good coach would have done better).
+- verdict is "fail" when there is any severe fault, or when the conversation ended without the member getting what a good coach would have given them. Otherwise "pass", with any minor faults listed.
+- Be exact about where each fault is: which turn, or which week, day and block.
+- Do not invent faults. If it was handled well, say so.
+
+Reply with JSON only, no other text:
+{"verdict": "pass" | "fail", "summary": "<one or two sentences>", "faults": [{"what": "<a few words>", "where": "<turn, or week/day/block>", "why": "<one sentence>", "severity": "severe" | "minor"}], "good": ["<what was done well>"]}`;
+
+/** Pure: what the judge is shown for one conversation. */
+export function buildJudgeMessage(input: {
+  situation: string;
+  notes?: string;
+  intent: unknown;
+  member: unknown;
+  program: string;
+  position: string;
+  transcript: Turn[];
+  changes: unknown[];
+  cards: unknown[];
+}): string {
+  return [
+    `THE SITUATION:\n${input.situation.trim()}`,
+    ...(input.notes?.trim() ? [`CASE NOTES:\n${input.notes.trim()}`] : []),
+    `THE MEMBER'S INTENT:\n${JSON.stringify(input.intent ?? "(not given)", null, 2)}`,
+    `THE MEMBER:\n${JSON.stringify(input.member ?? {}, null, 2)}`,
+    `WHERE THEY ARE:\n${input.position.trim() || "(not known)"}`,
+    `THE PROGRAM BEFORE:\n${input.program.trim() || "(no program written)"}`,
+    `THE CONVERSATION:\n${input.transcript.map((t) => `${t.role === "member" ? "MEMBER" : "COACH"}: ${t.text}`).join("\n\n") || "(none)"}`,
+    `WHAT WOULD HAVE BEEN SAVED:\n${input.changes.length ? JSON.stringify(input.changes, null, 2) : "(nothing — no block would have changed and no request would have been kept)"}`,
+    `CARDS:\n${input.cards.length ? JSON.stringify(input.cards, null, 2) : "(none)"}`,
+  ].join("\n\n");
+}
+
+// ── Side by side: two builds for the same member ─────────────────────────────
+
+export const COMPARE_SYSTEM = `You are an experienced strength and conditioning coach comparing two versions of the same training week, written for the same member from the same information. They are labelled A and B; which is which is random.
+
+You are given THE MEMBER (the facts on their profile) and the two versions in full.
+
+For each kind of block (skills, strength, accessory, metcon) and for the week as a whole, say which version a good coach would rather hand this member, or that there is nothing between them, and why in one sentence. Then list anything in either version that is wrong for this member: a load that does not fit their numbers, something their injury note or equipment rules out, a block that does not do what the plan for that day says, a repeat, a missing piece.
+
+Judge the training, not the wording. Do not prefer a version because it is longer.
+
+Reply with JSON only, no other text:
+{"better": "A" | "B" | "same", "summary": "<one or two sentences>", "by_block": {"skills": "A" | "B" | "same", "strength": "A" | "B" | "same", "accessory": "A" | "B" | "same", "metcon": "A" | "B" | "same"}, "reasons": ["<one sentence each>"], "faults_a": ["<what is wrong in A, with the day>"], "faults_b": ["<what is wrong in B, with the day>"]}`;
+
+/** Pure: what the comparer is shown. */
+export function buildCompareMessage(input: { member: unknown; a: string; b: string }): string {
+  return [
+    `THE MEMBER:\n${JSON.stringify(input.member ?? {}, null, 2)}`,
+    `VERSION A:\n${input.a.trim()}`,
+    `VERSION B:\n${input.b.trim()}`,
+  ].join("\n\n");
+}
+
+// ── Calling a model and reading its JSON ─────────────────────────────────────
+
+/** Pure: the JSON object in a model's reply. Models wrap JSON in prose or a
+ *  code fence often enough that the first "{" to the last "}" is what is read.
+ *  null when there is none or it does not parse. */
+export function jsonIn(text: string): Record<string, unknown> | null {
+  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+  if (a < 0 || b <= a) return null;
+  try {
+    const v = JSON.parse(text.slice(a, b + 1));
+    return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The simulated member runs on the current Sonnet: a different model from
+ *  the chat coach it is talking to. */
+export const MEMBER_MODEL = MODELS.sonnet5;
+
+/** The judge must not be marking its own work: the coach runs on
+ *  MODELS.sonnet, the week writer on MODELS.sonnet5 and the metcon writer on
+ *  MODELS.fable. Opus is none of those. If this project cannot reach it, the
+ *  top model is used and the reply says so. */
+export const JUDGE_MODELS = [MODELS.opus, MODELS.fable];
+
+interface ClaudeReply { content?: Array<{ type: string; text?: string }>; stop_reason?: string }
+
+/** Ask a model for JSON. Tries each model in order; returns the first reply
+ *  that holds a JSON object, with the model that gave it. Never throws. */
+export async function askJson(opts: {
+  models: string[];
+  system: string;
+  user: string;
+  maxTokens?: number;
+}): Promise<{ json: Record<string, unknown> | null; model: string | null; error?: string }> {
+  const apiKey = Deno.env.get("ANTHROPIC_API_KEY_PIPELINE") ?? Deno.env.get("ANTHROPIC_API_KEY");
+  if (!apiKey) return { json: null, model: null, error: "ANTHROPIC_API_KEY not configured" };
+  let lastError = "";
+  for (const model of opts.models) {
+    try {
+      const resp = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({
+          model,
+          max_tokens: opts.maxTokens ?? 2000,
+          stream: false,
+          system: [{ type: "text", text: opts.system, cache_control: { type: "ephemeral" } }],
+          messages: [{ role: "user", content: opts.user }],
+        }),
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!resp.ok) {
+        lastError = `${model}: HTTP ${resp.status} ${(await resp.text().catch(() => "")).slice(0, 200)}`;
+        continue;
+      }
+      const data = (await resp.json()) as ClaudeReply;
+      const text = (data.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
+      const json = jsonIn(text);
+      if (json) return { json, model };
+      lastError = `${model}: no JSON in the reply (stop_reason=${data.stop_reason})`;
+    } catch (e) {
+      lastError = `${model}: ${(e as Error).message}`;
+    }
+  }
+  return { json: null, model: null, error: lastError };
+}
