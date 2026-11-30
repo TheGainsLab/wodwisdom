@@ -247,7 +247,7 @@ Deno.test("a change is saved at once, the answer to the coach says exactly what 
   assert(handler.includes("` Changed: ${saved.map((e) => whereOf(e.block_id as string)).join(\"; \")}.`"));
   assert(handler.includes('"SAVED." +'));
   // Blocks the coach listed that already had that work are left out and named to it.
-  assert(handler.includes("!sameWork(loadedAll[k]!.original, e.block as BlockPrescription)"));
+  assert(handler.includes("!sameWork(loadedAll[k]!.original, written[k]!.block as BlockPrescription)"));
   assert(handler.includes("already had that work"));
   // Every way it can fail tells the coach nothing changed.
   for (const fail of ["could not be recorded, so NOTHING was changed", "could not be saved, so NOTHING was changed", "Rejected, NOTHING was changed", "NOTHING was changed: no block was listed and there is no request_to_keep", "NOTHING was changed or saved"]) {
@@ -311,4 +311,28 @@ Deno.test("a blocked message is recorded, and the coach itself is told what it i
   assert(chat.includes("A request to change their program, and a reply to a question you asked, are never off-topic."));
   // Every chat gets the scope line.
   assert(/COACH_NOTE_PROMPT \+\s*COACH_SCOPE;/.test(chat));
+});
+
+// ── One writer (founder, 2026-11-30: "we can't have multiple writers doing different things") ──
+
+Deno.test("the coach decides a change and the program's own writer writes the block", () => {
+  const chat = read("../chat/index.ts");
+  const from = chat.indexOf("if (tu.name !== CHANGE_BLOCKS_TOOL || tu.parse_failed) {");
+  const handler = chat.slice(from, chat.indexOf("// Continue the turn: assistant leg", from));
+  assert(handler.includes("let out = await writeBlock(input);"));
+  assert(handler.includes("loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month })"));
+  // A malformed block goes back to the writer once; a block that is still malformed is not saved.
+  assert(handler.includes("out = await writeBlock({ ...input, retryProblems: formProblems });"));
+  // The writer is given the plan's day, the rest of the day, and the composer's piece for a metcon.
+  assert(handler.includes("planDay: ctx.planDay(ref.week_num, ref.day_num),"));
+  assert(handler.includes('composed: ref.block_type === "metcon" ? ctx.composed(ref.week_num, ref.day_num) : null,'));
+  // The coach is told what each block now holds, and when the writer could not rewrite one.
+  assert(handler.includes("As rewritten by the program's writer"));
+  assert(handler.includes("NOT changed (the writer could not rewrite)"));
+  // The stream is kept open while the writer works.
+  assert(handler.includes('controller.enqueue(encoder.encode(": writing\\n\\n"))'));
+  // The coach is told it does not write the block.
+  assert(chat.includes("YOU DECIDE, THE PROGRAM'S WRITER WRITES"));
+  assert(chat.includes("You do NOT write sets, reps or loads"));
+  assert(!chat.includes("Each entry in edits REPLACES that block entirely"));
 });

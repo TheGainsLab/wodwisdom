@@ -10,6 +10,7 @@ import {
   applyBlockProposal,
   blockRefLines,
   buildChangeBlocksTool,
+  changeListProblems,
   EDIT_SCOPES,
   keptAs,
   positionLine,
@@ -90,8 +91,11 @@ Deno.test("the tool CHANGES blocks: a list fenced to the blocks the coach was gi
   assertEquals("edits" in (buildChangeBlocksTool("lbs", []).input_schema as any).properties, false);
   const edit = schema.properties.edits.items;
   assertEquals(edit.properties.block_id.enum, ["b1", "b2", "b3"]);
-  assertEquals(edit.required, ["block_id", "rationale", "block"]);
-  assert(edit.properties.block.properties.movements != null);
+  // The coach names the block and says what must change. It does not write the block:
+  // the program's own writer does (block-writer.ts).
+  assertEquals(edit.required, ["block_id", "change"]);
+  assertEquals(Object.keys(edit.properties).sort(), ["block_id", "change"]);
+  assert(tool.description.includes("You do not write the block."));
   assertEquals(schema.properties.edits.maxItems, 3); // never more than there are blocks
   const many = buildChangeBlocksTool("lbs", Array.from({ length: 30 }, (_, k) => ({ ...REFS[0], id: `x${k}` })));
   // deno-lint-ignore no-explicit-any
@@ -206,6 +210,16 @@ Deno.test("a card's form: every edit names a given block once, with a well-forme
     .some((p) => p.startsWith("Week 2 Day 3 metcon: ") && p.includes("no work specified")));
   const tooMany = Array.from({ length: MAX_EDITS_PER_CARD + 1 }, () => ({ block_id: "b1", block: okBlock() }));
   assert(editListProblems(tooMany, REFS)[0].includes(`at most ${MAX_EDITS_PER_CARD}`));
+});
+
+Deno.test("the coach's list of changes: each names a given block once and says what must change", () => {
+  assertEquals(changeListProblems([{ block_id: "b2", change: "Take out the sit-ups; put a midline movement in their place." }, { block_id: "b3", change: "Same." }], REFS), []);
+  assertEquals(changeListProblems([], REFS), []); // a request for weeks not written yet names no block
+  assert(changeListProblems([{ block_id: "nope", change: "x" }], REFS)[0].includes("BLOCKS YOU CAN CHANGE"));
+  assert(changeListProblems([{ block_id: "b2", change: "  " }], REFS)[0] === "Week 2 Day 1 metcon: say in change what must change in this block.");
+  assert(changeListProblems([{ block_id: "b2", change: "x" }, { block_id: "b2", change: "y" }], REFS).some((p) => p === "Week 2 Day 1 metcon is listed twice."));
+  const tooMany = Array.from({ length: MAX_EDITS_PER_CARD + 1 }, () => ({ block_id: "b1", change: "x" }));
+  assert(changeListProblems(tooMany, REFS)[0].includes(`at most ${MAX_EDITS_PER_CARD}`));
 });
 
 Deno.test("apply: one id or a list, without repeats or junk", () => {

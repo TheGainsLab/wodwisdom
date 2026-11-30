@@ -33,6 +33,7 @@ import { athleteFileForWriter, athleteWordsElsewhere, restrictionsForPrompt } fr
 import { normalizeMetconTimeDomains } from "../metcon-composer.ts";
 import { buildLiftsBrief } from "../strength-plan.ts";
 import { DISPLAY_TO_LIFT_KEY } from "../lift-key.ts";
+import { WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "../writer-rules.ts";
 
 /** Failure list shape from a hard-audit run (type-only; erased at runtime). */
 type AuditFailures = ReturnType<typeof runAudits>["failures"];
@@ -328,11 +329,11 @@ export async function callWeekFill(
     `- All weights in ${units}.`,
     "- Honor THIS WEEK's skeleton: each day's block_types, primary_lift, strength_scheme, metcon time domain, skill_focus are already decided. Fill in movement-level prescriptions only.",
     ...(payload.vocabulary_by_block
-      ? ["- MOVEMENT LIST BY BLOCK: the payload's vocabulary_by_block gives, for each block type (warm-up, skills, strength, accessory, metcon), the movements we use in that block and how each is spelled. Use it for the block you are writing. It is a guide: you may use a movement that is not on it when it is the right choice."]
+      ? [WRITER_RULE_MOVEMENT_LIST]
       : []),
-    "- Prescribed barbell weight ≤ athlete's 1RM for that lift, unless the block's notes mark it a 1RM attempt.",
+    WRITER_RULE_BARBELL_MAX,
     "- At most one metcon block per day.",
-    "- Every movement in strength / accessory / metcon / skills blocks must populate at least one of {sets, reps, weight, time_seconds, distance} > 0.",
+    WRITER_RULE_WORK,
     // The athlete's restrictions, in their own words, stated as an absolute
     // (2026-11-23): the old one-line "substitute or scale" let an easy run
     // into the cool-downs of an athlete who wrote "runner's knee".
@@ -355,7 +356,7 @@ export async function callWeekFill(
     // from the name's spelling, and the profile and the catalogue spell the
     // same skill differently. The writer says it; code reads it.
     "- EVERY movement carries " + COUNTS_TOWARD_INSTRUCTION,
-    "- EVERY movement that has a weight also carries on_barbell: true when the weight is loaded on a barbell, false for a fixed implement or a machine (dumbbell, kettlebell, wall ball, medicine ball, sandbag, vest, sled, machine). Barbell weights are rounded to loadable plates after you. Implement weights are kept EXACTLY, so write a size that exists — a 24 kg or 53 lb kettlebell, a 9 kg or 20 lb wall ball — never a barbell-style number for an implement.",
+    WRITER_RULE_ON_BARBELL,
     // Session-budget phase: honor the skeleton's time allocation when it
     // emitted one. Guidance only — nothing checks or enforces it.
     ...((payload.training_context.session_length_minutes ?? 0) > 0
