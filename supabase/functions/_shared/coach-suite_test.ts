@@ -1,0 +1,53 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  buildCompareMessage, buildJudgeMessage, buildMemberMessage, JUDGE_MODELS, JUDGE_SYSTEM, jsonIn,
+  MEMBER_MODEL, MEMBER_SYSTEM, THE_STANDARD,
+} from "./coach-suite.ts";
+import { MODELS } from "./model-profiles.ts";
+
+Deno.test("jsonIn reads the object out of prose or a code fence, and gives null for none", () => {
+  assertEquals(jsonIn('Here you go:\n```json\n{"message":"hi","done":false}\n```'), { message: "hi", done: false });
+  assertEquals(jsonIn("no json here"), null);
+  assertEquals(jsonIn("{broken"), null);
+  assertEquals(jsonIn("[1,2]"), null);
+});
+
+Deno.test("the simulated member is shown its situation, position, program and the conversation", () => {
+  const first = buildMemberMessage({ situation: "S1", program: "P1", position: "W1", transcript: [] });
+  for (const part of ["THE SITUATION:\nS1", "WHERE YOU ARE:\nW1", "YOUR PROGRAM:\nP1", "write your first message"]) assert(first.includes(part), part);
+  const later = buildMemberMessage({ situation: "S1", program: "P1", position: "W1", transcript: [{ role: "member", text: "m1" }, { role: "coach", text: "c1" }] });
+  assert(later.includes("YOU: m1") && later.includes("COACH: c1"));
+});
+
+Deno.test("the judge is shown the intent, the program before, the conversation and what would have been saved", () => {
+  const msg = buildJudgeMessage({
+    situation: "S1", notes: "N1", intent: { asking_for: "x" }, member: { units: "lbs" }, program: "P1", position: "W1",
+    transcript: [{ role: "member", text: "m1" }, { role: "coach", text: "c1" }], changes: [{ scope: "today" }], cards: [],
+  });
+  for (const part of ["CASE NOTES:\nN1", '"asking_for": "x"', "THE PROGRAM BEFORE:\nP1", "MEMBER: m1", "COACH: c1", '"scope": "today"', "CARDS:\n(none)"]) assert(msg.includes(part), part);
+  const nothing = buildJudgeMessage({ situation: "S1", intent: null, member: null, program: "", position: "", transcript: [], changes: [], cards: [] });
+  assert(nothing.includes("no block would have changed"));
+  assert(!nothing.includes("CASE NOTES"));
+});
+
+Deno.test("the judge's instructions carry every line of the standard", () => {
+  assert(THE_STANDARD.length >= 10);
+  for (const line of THE_STANDARD) assert(JUDGE_SYSTEM.includes(line));
+});
+
+Deno.test("the judge is not a model that wrote what it is judging", () => {
+  // The coach runs on MODELS.sonnet and the week writer on MODELS.sonnet5.
+  assertEquals(JUDGE_MODELS[0], MODELS.opus);
+  assert(!JUDGE_MODELS.includes(MODELS.sonnet) && !JUDGE_MODELS.includes(MODELS.sonnet5));
+  assert(MEMBER_MODEL !== MODELS.sonnet, "the simulated member is not the coach's model");
+});
+
+Deno.test("the simulated member never tells the coach it is a rehearsal, and its intent is asked for once", () => {
+  assert(MEMBER_SYSTEM.includes("never say or hint that it is a test"));
+  assert(MEMBER_SYSTEM.includes('"intent" is required on your FIRST message only'));
+});
+
+Deno.test("two versions are shown to the comparer with the member's facts", () => {
+  const msg = buildCompareMessage({ member: { units: "kg" }, a: "week a", b: "week b" });
+  assert(msg.includes("VERSION A:\nweek a") && msg.includes("VERSION B:\nweek b") && msg.includes('"units": "kg"'));
+});

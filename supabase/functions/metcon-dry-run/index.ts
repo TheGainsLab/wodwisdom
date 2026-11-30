@@ -31,6 +31,11 @@
  *     → the block as the program's block writer rewrites it (block-writer.ts),
  *       with what it was, the model, the seconds taken. Saves nothing.
  *
+ *   POST { "user_id": "...", "step": "member" | "judge" | "compare", ... }
+ *     → the test rig (coach-suite.ts): a simulated member's next message, a
+ *       judge's verdict on a whole conversation, or two weeks side by side.
+ *       Run by scripts/coach-suite/run.mjs. Saves nothing.
+ *
  *   POST { "user_id": "...", "step": "write", "skeleton": <from plan>,
  *          "week": 1, "pieces": <from compose>, "prior_weeks": [] }
  *     → { text, checks_would_flag, week_written }
@@ -60,8 +65,13 @@ import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { loadMonthStore } from "../_shared/weekly-fill.ts";
 
-import { loadOwnedBlock, sameWork, validateBlockProposal } from "../_shared/block-edit.ts";
+import { loadEditView, loadOwnedBlock, positionLine, sameWork, validateBlockProposal } from "../_shared/block-edit.ts";
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
+import { fetchAndFormatProgramContext } from "../_shared/training-program.ts";
+import {
+  askJson, buildCompareMessage, buildJudgeMessage, buildMemberMessage, COMPARE_SYSTEM,
+  JUDGE_MODELS, JUDGE_SYSTEM, MEMBER_MODEL, MEMBER_SYSTEM, type Turn,
+} from "../_shared/coach-suite.ts";
 import { writeBlock } from "../_shared/block-writer.ts";
 import { composedOf, planDayOf } from "../_shared/block-writer-context.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
@@ -127,8 +137,9 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  if (!userId || (step !== "plan" && step !== "compose" && step !== "write" && step !== "block" && step !== "chat")) {
-    return json({ error: 'send { "user_id": "...", "step": "plan" | "compose" | "write" | "block" | "chat" }' }, 400);
+  const STEPS = ["plan", "compose", "write", "block", "chat", "member", "judge", "compare"];
+  if (!userId || !STEPS.includes(step)) {
+    return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
 
   // ── The whole chat, as a member would use it, saving nothing (2026-11-30) ──
@@ -177,6 +188,85 @@ Deno.serve(async (req) => {
     }
   }
   const supa = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+
+  // ── The test rig: a simulated member, a judge, a comparer (2026-11-30) ──
+  // See _shared/coach-suite.ts. Each is one short AI call that reads the
+  // member's real program and profile and saves nothing; the conversation
+  // itself runs through the chat step above, one turn per request.
+  //   POST { user_id, step: "member", situation, transcript: [{role, text}], where: "tab" | "day" }
+  //     → { message, done, intent, model, workout_id, position, has_written_days, has_injury_note }
+  //   POST { user_id, step: "judge", situation, notes?, intent, transcript, changes, cards }
+  //     → { verdict, summary, faults, good, model }
+  //   POST { user_id, step: "compare", a, b }
+  //     → { better, summary, by_block, reasons, faults_a, faults_b, model }
+  if (step === "member" || step === "judge" || step === "compare") {
+    try {
+      const transcript: Turn[] = (Array.isArray(body.transcript) ? body.transcript : [])
+        // deno-lint-ignore no-explicit-any
+        .filter((t: any) => (t?.role === "member" || t?.role === "coach") && typeof t?.text === "string");
+      const situation = typeof body.situation === "string" ? body.situation : "";
+      const { data: profile } = await supa
+        .from("athlete_profiles")
+        .select("lifts, skills, conditioning, bodyweight, units, gender, age, days_per_week, goal, injuries_constraints, session_length_minutes, height, equipment, injuries_structured")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (step === "compare") {
+        if (typeof body.a !== "string" || typeof body.b !== "string") return json({ error: 'compare needs "a" and "b"' }, 400);
+        const out = await askJson({ models: JUDGE_MODELS, system: COMPARE_SYSTEM, user: buildCompareMessage({ member: profile, a: body.a, b: body.b }), maxTokens: 3000 });
+        return json({ ...(out.json ?? {}), model: out.model, error: out.error ?? null });
+      }
+
+      if (!situation.trim()) return json({ error: `${step} needs "situation"` }, 400);
+      const [program, view] = await Promise.all([fetchAndFormatProgramContext(supa, userId), loadEditView(supa, userId)]);
+      const position = view.position ? positionLine(view.position) : "";
+
+      if (step === "member") {
+        // The day chat opens on the member's next session.
+        let workoutId: string | null = null;
+        const p = view.position;
+        if (p && p.trainingWeek != null && p.nextDay != null) {
+          const { data: day } = await supa
+            .from("program_workouts").select("id")
+            .eq("program_id", p.programId).eq("week_num", p.trainingWeek).eq("day_num", p.nextDay)
+            .neq("status", "outline").limit(1).maybeSingle();
+          workoutId = (day as { id?: string } | null)?.id ?? null;
+        }
+        const out = await askJson({ models: [MEMBER_MODEL], system: MEMBER_SYSTEM, user: buildMemberMessage({ situation, program, position, transcript }), maxTokens: 800 });
+        return json({
+          message: typeof out.json?.message === "string" ? out.json.message : "",
+          done: out.json?.done === true,
+          intent: out.json?.intent ?? null,
+          model: out.model,
+          error: out.error ?? null,
+          workout_id: workoutId,
+          position,
+          has_written_days: view.blocks.length > 0,
+          has_injury_note: !!String((profile as { injuries_constraints?: string | null } | null)?.injuries_constraints ?? "").trim(),
+        });
+      }
+
+      const out = await askJson({
+        models: JUDGE_MODELS,
+        system: JUDGE_SYSTEM,
+        user: buildJudgeMessage({
+          situation,
+          notes: typeof body.notes === "string" ? body.notes : undefined,
+          intent: body.intent ?? null,
+          member: profile,
+          program,
+          position,
+          transcript,
+          changes: Array.isArray(body.changes) ? body.changes : [],
+          cards: Array.isArray(body.cards) ? body.cards : [],
+        }),
+        maxTokens: 3000,
+      });
+      return json({ ...(out.json ?? {}), model: out.model, error: out.error ?? null });
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
 
   try {
     const build = await loadLastBuild(supa, userId);
