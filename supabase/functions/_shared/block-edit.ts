@@ -449,14 +449,14 @@ function movementWork(m: MovementPrescription): unknown[] {
   return [
     (m.movement ?? "").trim().toLowerCase(), perSet ?? sets, n(m.weight), m.weight != null ? (m.weight_unit ?? null) : null,
     n(m.rpe), n(m.time_seconds), dist.total, dist.scheme, dist.total != null ? (m.distance_unit ?? null) : null,
-    cal.total, cal.scheme, m.max_effort === true, n(m.target_pct_1rm),
+    cal.total, cal.scheme, m.max_effort === true,
   ];
 }
 
 /** Pure: true when an edit asks for exactly the work the block already has
  *  (same movements, sets, reps, loads, times, in the same order). Such an edit
- *  changes nothing the athlete would do and is not saved. A time cap or a
- *  scaling note the edit simply leaves out is not a difference; one it sets
+ *  changes nothing the athlete would do and is not saved. A time cap, a
+ *  percentage or a scaling note the edit simply leaves out is not a difference; one it sets
  *  to something else is. This compares structure; it judges nothing about
  *  what the coach chose. */
 export function sameWork(original: BlockPrescription, proposal: BlockPrescription): boolean {
@@ -466,6 +466,9 @@ export function sameWork(original: BlockPrescription, proposal: BlockPrescriptio
   if (a.length !== b.length) return false;
   return a.every((m, k) => {
     if (JSON.stringify(movementWork(m)) !== JSON.stringify(movementWork(b[k]))) return false;
+    // A percentage the edit leaves out is not a difference; one it sets to something else is.
+    const pct = b[k].target_pct_1rm;
+    if (typeof pct === "number" && pct !== (m.target_pct_1rm ?? null)) return false;
     const note = (b[k].scaling_note ?? "").trim();
     return note === "" || note === (m.scaling_note ?? "").trim();
   });

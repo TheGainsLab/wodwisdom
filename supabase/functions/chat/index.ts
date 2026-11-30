@@ -2231,6 +2231,7 @@ Deno.serve(async (req) => {
                 (notSaved.length ? ` NOT changed (could not be saved): ${notSaved.join("; ")}.` : "") +
                 (dropped > 0 ? ` ${dropped} block${dropped === 1 ? "" : "s"} you listed already had that work and ${dropped === 1 ? "was" : "were"} left alone: do not say ${dropped === 1 ? "it" : "they"} changed.` : "") +
                 keptLine +
+                " The writer rewrote these blocks from the plan, so loads and details can differ from any earlier version: NEVER say a block is 'as it was', 'restored' or 'as originally written'; say what it holds now." +
                 " Tell the athlete in one or two plain sentences what is now different and for how long, exactly as listed here, naming the week. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads.",
               );
             }

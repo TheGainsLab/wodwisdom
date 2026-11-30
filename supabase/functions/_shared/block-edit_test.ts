@@ -120,6 +120,10 @@ Deno.test("a block sent back with the work it already has is not a change", () =
   assert(!sameWork(noted, proposal([{ movement: "Dumbbell Row", sets: 3, reps: 10, weight: 55, weight_unit: "lbs", scaling_note: "Use a band" }])));
   assert(!sameWork(noted, { ...proposal([{ movement: "Dumbbell Row", sets: 3, reps: 10, weight: 55, weight_unit: "lbs" }]), time_cap_seconds: 480 }));
   assert(!sameWork(noted, proposal([{ movement: "Dumbbell Row", sets: 4, reps: 10, weight: 55, weight_unit: "lbs" }])));
+  // A percentage left out is not a difference (found 2026-11-30: an untouched block was "changed" and lost its 60%); a different one is.
+  const pct = proposal([{ movement: "Romanian Deadlift", sets: 3, reps: 8, weight: 320, weight_unit: "lbs", target_pct_1rm: 60 }]);
+  assert(sameWork(pct, proposal([{ movement: "Romanian Deadlift", sets: 3, reps: 8, weight: 320, weight_unit: "lbs" }])));
+  assert(!sameWork(pct, proposal([{ movement: "Romanian Deadlift", sets: 3, reps: 8, weight: 320, weight_unit: "lbs", target_pct_1rm: 70 }])));
   // Any real difference is a change: a movement out, a load, a rep, the order.
   const [a, b] = stored.movements!;
   assert(!sameWork(stored, proposal([a])));

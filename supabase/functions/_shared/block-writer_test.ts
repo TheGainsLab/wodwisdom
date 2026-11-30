@@ -13,6 +13,7 @@ import {
   blockWriterSystemPrompt,
   buildBlockWriterMessage,
   buildBlockWriterTool,
+  roundBarbellWeights,
 } from "./block-writer.ts";
 import { composedOf, planDayOf } from "./block-writer-context.ts";
 import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
@@ -48,7 +49,8 @@ Deno.test("the frame: change only what was asked, write it by the same rules, an
     "you are rewriting ONE block",
     "Leave the rest of the block as it stands",
     "exactly as if you were writing this block for the first time",
-    "never a note about what was changed",
+    "Start from the composer's stimulus_note in THE COMPOSER'S PIECE and alter only what your rewrite made untrue",
+    "It is NEVER a note about what was changed, restored, swapped or replaced",
   ]) assert(BLOCK_WRITER_FRAME.includes(must), must);
 });
 
@@ -111,4 +113,22 @@ Deno.test("the plan's day and the composer's piece are found by week and day; a 
   assertEquals((composedOf(pieces, 2, 3) as unknown as { stimulus_note: string }).stimulus_note, "grind");
   assertEquals(composedOf(pieces, 2, 1), null);
   assertEquals(composedOf(null, 2, 3), null);
+});
+
+Deno.test("barbell weights are rounded to plates as a program build rounds them; an implement keeps its exact size", () => {
+  // Found 2026-11-30: the writers write the exact percentage because code rounds after them; a rewritten block was saved unrounded.
+  const b = roundBarbellWeights({ block_type: "strength", movements: [
+    { movement: "Bench Press", weight: 187.5, weight_unit: "lbs", on_barbell: true },
+    { movement: "Clean", weight: 234, weight_unit: "lbs", on_barbell: true },
+    { movement: "Strict Press", weight: 131, weight_unit: "lbs" },                     // not said: rounded, as on a build
+    { movement: "Kettlebell Swing", weight: 53, weight_unit: "lbs", on_barbell: false },
+    { movement: "Kettlebell Snatch", weight: 24, weight_unit: "kg", on_barbell: false },
+    { movement: "Air Squat" },
+  ] } as unknown as BlockPrescription);
+  const w = b.movements!.map((m) => m.weight ?? null);
+  for (const lbs of [w[0], w[1], w[2]]) assertEquals((lbs as number) % 5, 0, `${lbs} is not a loadable lbs weight`);
+  assert(Math.abs((w[0] as number) - 187.5) <= 2.5 && Math.abs((w[1] as number) - 234) <= 2.5 && Math.abs((w[2] as number) - 131) <= 2.5);
+  assertEquals([w[3], w[4], w[5]], [53, 24, null]);
+  // It is done inside writeBlock, so every caller gets it.
+  assert(read("./block-writer.ts").includes("const block = roundBarbellWeights(raw as BlockPrescription);"));
 });

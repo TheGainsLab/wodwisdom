@@ -30,6 +30,7 @@ import { MODELS } from "./model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "./counts-toward.ts";
 import { athleteFileForWriter, athleteWordsElsewhere, restrictionsForPrompt } from "./athlete-file-text.ts";
 import { DISPLAY_TO_LIFT_KEY } from "./lift-key.ts";
+import { weightToStore } from "./save-program-v3.ts";
 import { WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
 
 /** The model that writes this kind of block in the original program. */
@@ -49,7 +50,8 @@ Everything above is how this athlete's program is written, and all of it still a
 - Whatever you put in follows every rule above, exactly as if you were writing this block for the first time: the movement list for this kind of block, loads worked out from the athlete's own numbers, implement sizes that exist, the typed format, and the tags every movement carries.
 - Keep the block's purpose and the day's plan, unless WHAT MUST CHANGE says otherwise. Do not repeat what another block of the day already does.
 - WHAT MUST CHANGE may name the replacement or may leave it to you. Where it leaves it to you, choose as you would when writing the program.
-- purpose: for a metcon, the purpose line as it is written for any metcon (how to pace it, how to break it up, what it should feel like), true of the block as you have rewritten it; never a note about what was changed. For any other block, one plain sentence to the athlete: what changed and why.
+- purpose, for a METCON: the line the athlete reads to do the workout — how to pace it, how to break it up, what it should feel like. Start from the composer's stimulus_note in THE COMPOSER'S PIECE and alter only what your rewrite made untrue. It is NEVER a note about what was changed, restored, swapped or replaced, and it never mentions a request, the plan or the original.
+- purpose, for any other block: one plain sentence to the athlete saying what the block holds now and why.
 - Emit the rewritten block with the emit_block tool, and nothing else.`;
 
 export interface BlockWriteInput {
@@ -157,6 +159,24 @@ export function buildBlockWriterTool(units: "lbs" | "kg", sessionLengthMinutes: 
   };
 }
 
+/** Pure: barbell weights rounded to loadable plates, as the program's save
+ *  step rounds them (save-program-v3.ts weightToStore). The writers are told
+ *  "barbell weights are rounded to loadable plates after you" and write the
+ *  exact percentage; a program build rounds on save. A rewritten block is
+ *  saved by a different path that stores a weight as given, so it is rounded
+ *  here (found 2026-11-30: a bench press saved at 187.5 lbs, a clean at 234).
+ *  An implement (on_barbell: false) keeps its weight exactly. */
+export function roundBarbellWeights(block: BlockPrescription): BlockPrescription {
+  return {
+    ...block,
+    movements: (block.movements ?? []).map((m) => (
+      typeof m.weight === "number"
+        ? { ...m, weight: weightToStore(m.weight, m.weight_unit ?? null, (m as { on_barbell?: boolean }).on_barbell) ?? m.weight }
+        : m
+    )),
+  };
+}
+
 export interface BlockWriteResult {
   /** The rewritten block, or null when the writer could not produce one. */
   block: BlockPrescription | null;
@@ -209,8 +229,9 @@ export async function writeBlock(input: BlockWriteInput): Promise<BlockWriteResu
       return { block: null, purpose: "", model, error: `no emit_block in the reply (stop_reason=${data.stop_reason})` };
     }
     console.log(`[block-writer] ${type} ${model} usage: input=${data.usage?.input_tokens} output=${data.usage?.output_tokens}`);
-    const { purpose, ...block } = toolUse.input as BlockPrescription & { purpose?: unknown };
-    return { block: block as BlockPrescription, purpose: typeof purpose === "string" ? purpose.trim().slice(0, 500) : "", model };
+    const { purpose, ...raw } = toolUse.input as BlockPrescription & { purpose?: unknown };
+    const block = roundBarbellWeights(raw as BlockPrescription);
+    return { block, purpose: typeof purpose === "string" ? purpose.trim().slice(0, 500) : "", model };
   } catch (e) {
     return { block: null, purpose: "", model, error: (e as Error).message };
   }
