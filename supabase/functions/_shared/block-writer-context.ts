@@ -35,6 +35,7 @@ export async function loadBlockWriterContext(
   supa: SupabaseClient,
   userId: string,
   at: { programId: string; month: number },
+  opts: { readOnly?: boolean } = {},
 ): Promise<BlockWriterContext> {
   const [payload, byBlock, { data: month }] = await Promise.all([
     buildWriterPayload(supa, userId, {
@@ -42,6 +43,8 @@ export async function loadBlockWriterContext(
       includeEvaluations: false,
       monthNumber: at.month,
       programId: at.programId,
+      // A dry run reads the athlete's file without saving a new version of it.
+      readOnly: opts.readOnly === true,
     }),
     fetchMovementsByBlock(supa).catch(() => null),
     supa.from("program_month_skeletons")

@@ -61,6 +61,7 @@ import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES
 import { loadMonthStore } from "../_shared/weekly-fill.ts";
 
 import { loadOwnedBlock, sameWork, validateBlockProposal } from "../_shared/block-edit.ts";
+import { readChatEvents } from "../_shared/chat-dry-run.ts";
 import { writeBlock } from "../_shared/block-writer.ts";
 import { composedOf, planDayOf } from "../_shared/block-writer-context.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
@@ -126,8 +127,54 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  if (!userId || (step !== "plan" && step !== "compose" && step !== "write" && step !== "block")) {
-    return json({ error: 'send { "user_id": "...", "step": "plan" | "compose" | "write" | "block" }' }, 400);
+  if (!userId || (step !== "plan" && step !== "compose" && step !== "write" && step !== "block" && step !== "chat")) {
+    return json({ error: 'send { "user_id": "...", "step": "plan" | "compose" | "write" | "block" | "chat" }' }, 400);
+  }
+
+  // ── The whole chat, as a member would use it, saving nothing (2026-11-30) ──
+  //   POST { "user_id": "...", "step": "chat", "question": "...",
+  //          "history": [{role, content}...]?, "workout_id": "..."? }
+  //     → { reply, changes, cards, receipt, seconds }
+  // Founder: "testing needs to mirror what users do and test everything."
+  // The block step above tests the block writer alone; the faults it missed
+  // were in what the coach asked the writer for, in the steps before a save,
+  // and in what the coach then told the member. This runs the real chat
+  // function for the member in its dry-run mode: the same coach, the same
+  // instructions, the same block writer, and no save of any kind.
+  // "history" is the conversation so far, the new question last, as the app
+  // sends it; "workout_id" makes it the coach on that program day.
+  if (step === "chat") {
+    const question = typeof body.question === "string" ? body.question : "";
+    if (!question.trim()) return json({ error: 'chat needs "question"' }, 400);
+    const started = Date.now();
+    try {
+      const resp = await fetch(`${SUPABASE_URL}/functions/v1/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, apikey: SUPABASE_SERVICE_KEY },
+        body: JSON.stringify({
+          dry_run_user_id: userId,
+          question,
+          history: Array.isArray(body.history) ? body.history : [{ role: "user", content: question }],
+          ...(typeof body.workout_id === "string" && body.workout_id ? { workout_id: body.workout_id } : {}),
+        }),
+        signal: AbortSignal.timeout(140_000),
+      });
+      const text = await resp.text();
+      if (!resp.ok) return json({ error: `chat answered ${resp.status}`, body: text.slice(0, 500) }, 502);
+      const events = readChatEvents(text);
+      return json({
+        seconds: Math.round((Date.now() - started) / 1000),
+        question,
+        reply: events.reply,
+        receipt: events.byType("change_applied"),
+        changes: events.byType("dry_run_change"),
+        cards: [...events.byType("profile_proposal"), ...events.byType("note_proposal")],
+        errors: events.byType("error"),
+        saved: "nothing",
+      });
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e), seconds: Math.round((Date.now() - started) / 1000) }, 500);
+    }
   }
   const supa = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
