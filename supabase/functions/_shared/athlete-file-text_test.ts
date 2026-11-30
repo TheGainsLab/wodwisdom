@@ -38,7 +38,7 @@ Deno.test("the build: nothing changes the written week between the checks stage 
   for (const gone of ["await ", "logGenerationAudit", "renderWeekSchemesInPlace", "fetch("]) assert(!stage.includes(gone), `${gone} in the stage`);
 });
 
-Deno.test("the coach's change: the block is saved as the coach wrote it", () => {
+Deno.test("the coach's change: the block is saved as the program's writer wrote it; nothing rewrites it afterwards", () => {
   const chat = read("chat/index.ts");
   // From reading the coach's edits to recording them (a card may now carry several blocks).
   const from = chat.indexOf("const listed = editsOf(tu.input);");

@@ -27,7 +27,6 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
-  buildEmitBlockTool,
   type BlockPrescription,
   type MovementPrescription,
 } from "./v2-output-schema.ts";
@@ -389,11 +388,11 @@ export async function buildBlockEditContext(
 export const CHANGE_BLOCKS_TOOL = "change_blocks";
 
 export function buildChangeBlocksTool(units: "lbs" | "kg", blocks: DayBlockRef[]) {
-  const blockSchema = buildEmitBlockTool(units, null).input_schema;
+  void units; // the block writer works in the athlete's units; the coach sends no numbers
   return {
     name: CHANGE_BLOCKS_TOOL,
     description:
-      "Change the athlete's program. It is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants and for how long. edits changes written blocks: list only the blocks whose work actually changes (see BLOCKS YOU CAN CHANGE); each entry REPLACES its block entirely, so include every movement the revised block should contain. request_to_keep carries the athlete's request into weeks that are not written yet. edits may be empty when no written block is involved and request_to_keep is given.",
+      "Change the athlete's program. It is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants and for how long. edits names the written blocks to change and says what must change in each: you DECIDE the change, and the program's own writer rewrites each block from your instruction, with the same rules the program was written with. You do not write the block. request_to_keep carries the athlete's request into weeks that are not written yet. edits may be empty when no written block is involved and request_to_keep is given.",
     input_schema: {
       type: "object",
       properties: {
@@ -421,13 +420,12 @@ export function buildChangeBlocksTool(units: "lbs" | "kg", blocks: DayBlockRef[]
                 enum: blocks.map((b) => b.id),
                 description: "The id of the block being revised (from BLOCKS YOU CAN CHANGE).",
               },
-              rationale: {
+              change: {
                 type: "string",
-                description: "One athlete-facing sentence: what changed in this block and why. It becomes the block's purpose line.",
+                description: "What must change in THIS block and what should take its place, in one or two plain sentences, as you would tell another coach. Name the replacement when it matters to you; otherwise say what it has to do and leave the choice to the writer. Say nothing about the blocks you are not changing.",
               },
-              block: blockSchema,
             },
-            required: ["block_id", "rationale", "block"],
+            required: ["block_id", "change"],
           },
         } }),
       },
@@ -479,7 +477,7 @@ export function requestedIds(body: { ai_edit_log_id?: unknown; ai_edit_log_ids?:
   return [...new Set(raw.filter((v): v is string => typeof v === "string" && v.length > 0))].slice(0, 24);
 }
 
-export interface ProposedEdit { block_id?: string; rationale?: string; block?: BlockPrescription }
+export interface ProposedEdit { block_id?: string; rationale?: string; block?: BlockPrescription; change?: string }
 
 /** Pure: the edits of a tool call, as a list. Accepts the one-block shape
  *  the tool had before 2026-11-28 ({block_id, rationale, block}). */
@@ -488,6 +486,29 @@ export function editsOf(input: unknown): ProposedEdit[] {
   if (Array.isArray(i.edits)) return i.edits as ProposedEdit[];
   if (i.block_id || i.block) return [{ block_id: i.block_id, rationale: i.rationale, block: i.block }];
   return [];
+}
+
+/** Pure: what is wrong with the list of blocks the coach asked to change
+ *  (empty = fine): each names a block it was given, once, and says what must
+ *  change. It judges nothing about the change itself. */
+export function changeListProblems(edits: ProposedEdit[], blocks: DayBlockRef[]): string[] {
+  if (edits.length > MAX_EDITS_PER_CARD) {
+    return [`One change covers at most ${MAX_EDITS_PER_CARD} blocks. Change the nearest days now and tell the athlete the rest follow in the next message.`];
+  }
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const e of edits) {
+    const ref = blocks.find((b) => b.id === e.block_id);
+    if (!ref) {
+      problems.push("Every edit needs a block_id from BLOCKS YOU CAN CHANGE.");
+      continue;
+    }
+    const where = ref.week_num != null ? `Week ${ref.week_num} Day ${ref.day_num} ${ref.block_type}` : ref.block_type;
+    if (seen.has(ref.id)) problems.push(`${where} is listed twice.`);
+    seen.add(ref.id);
+    if (!(e.change ?? "").trim()) problems.push(`${where}: say in change what must change in this block.`);
+  }
+  return problems;
 }
 
 /** Pure: what is wrong with a card's FORM (empty = fine). It checks that each
