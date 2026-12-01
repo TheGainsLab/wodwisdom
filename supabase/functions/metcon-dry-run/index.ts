@@ -355,6 +355,9 @@ Deno.serve(async (req) => {
       const started = Date.now();
       const out = await writeBlock({
         payload: build.payload,
+        memberFile: (await buildMemberFile(supa, userId)).text,
+        memberWords: typeof body.member_words === "string" ? [body.member_words] : [],
+        period: typeof body.period === "string" ? body.period : "today only",
         planDay: planDayOf(stored.skeleton, d.week_num, d.day_num),
         weekNum: d.week_num ?? null,
         dayNum: d.day_num ?? null,

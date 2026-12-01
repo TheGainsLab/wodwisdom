@@ -10,6 +10,8 @@ import {
   BLOCK_WRITER_FRAME,
   blockWriterModel,
   blockWriterRules,
+  HOW_TO_READ_THE_FILE,
+  THE_REQUEST_AND_THE_FILE,
   blockWriterSystemPrompt,
   buildBlockWriterMessage,
   buildBlockWriterTool,
@@ -79,21 +81,55 @@ Deno.test("the per-athlete rules are the very sentences the week writer is sent"
   assert(pipeline.includes('from "../writer-rules.ts";'));
 });
 
-Deno.test("the message: where, the plan, the block as it stands, what must change, and the movement list for that kind of block", () => {
+const ask = { memberFile: "=== THEIR PROFILE ===\n- Days per week: 5", memberWords: ["take the burpees out today"], period: "today only" };
+
+Deno.test("the message: where, the plan, the block, the member's request in their words, their file, and the movement list for that kind of block", () => {
   const msg = buildBlockWriterMessage({
-    payload, planDay: { day_num: 2, metcon_time_domain: "medium" }, weekNum: 3, dayNum: 2, original: block,
+    payload, ...ask, planDay: { day_num: 2, metcon_time_domain: "medium" }, weekNum: 3, dayNum: 2, original: block,
     restOfDay: ["strength: Back Squat"], change: "Take the burpees out.", composed: null,
   });
   assert(msg.includes("LOCATION: Week 3, Day 2 — the metcon block."));
   assert(msg.includes('"metcon_time_domain": "medium"'));
   assert(msg.includes("THE REST OF THE DAY AS WRITTEN"));
-  assert(msg.includes("WHAT MUST CHANGE:\nTake the burpees out."));
+  assert(msg.includes('What they said, in their words:\n  "take the burpees out today"'));
+  assert(msg.includes("What the coach decided, for this block: Take the burpees out."));
+  assert(msg.includes("For how long: today only"));
+  assert(msg.includes("=== THE MEMBER'S FILE ===\n=== THEIR PROFILE ===\n- Days per week: 5"));
   // The metcon part of the list, not the whole list and not another block's.
-  assert(msg.includes('"movement_list": [\n    "Air Squat",\n    "Burpee"\n  ]'));
-  assert(!msg.includes('"Back Squat"\n  ]'));
+  assert(msg.includes('THE MOVEMENT LIST FOR A METCON BLOCK:\n["Air Squat","Burpee"]'));
   assert(!msg.includes("YOUR FIRST ATTEMPT"));
-  const retry = buildBlockWriterMessage({ payload, planDay: null, weekNum: 3, dayNum: 2, original: block, change: "x", retryProblems: ["no work specified"] });
+  const retry = buildBlockWriterMessage({ payload, ...ask, planDay: null, weekNum: 3, dayNum: 2, original: block, change: "x", retryProblems: ["no work specified"] });
   assert(retry.startsWith("YOUR FIRST ATTEMPT AT THIS BLOCK HAD THESE PROBLEMS"));
+});
+
+Deno.test("the member's file is the only thing the change writer is told about the member", () => {
+  const p = { ...payload, lifts: { back_squat: 987 }, training_context: { ...payload.training_context, goal_text: "GOAL-FROM-PAYLOAD", injuries_constraints_text: "NOTE-FROM-PAYLOAD", coach_notes: ["SAVED-FROM-PAYLOAD"], injuries_structured: { do_not_program: ["LISTED-FROM-PAYLOAD"] } } } as unknown as WriterPayload;
+  const msg = buildBlockWriterMessage({ payload: p, ...ask, planDay: null, weekNum: 1, dayNum: 1, original: block, change: "x" });
+  for (const leaked of ["987", "GOAL-FROM-PAYLOAD", "NOTE-FROM-PAYLOAD", "SAVED-FROM-PAYLOAD", "LISTED-FROM-PAYLOAD"]) assert(!msg.includes(leaked), leaked);
+  // The two blocks it was sent before are gone from it, not left beside the file.
+  for (const gone of ["ABSOLUTE RESTRICTIONS", "THIS ATHLETE'S FILE", "Never program:", "outrank every other rule", "ATHLETE:\n{"]) assert(!msg.includes(gone), gone);
+  const src = read("./block-writer.ts");
+  for (const gone of ["restrictionsForPrompt", "athleteFileForWriter", "athleteWordsElsewhere"]) assert(!src.includes(gone), gone);
+});
+
+Deno.test("when the request and the file disagree the request wins, and what the old blocks were for is still said", () => {
+  const msg = buildBlockWriterMessage({ payload, ...ask, planDay: null, weekNum: 1, dayNum: 1, original: block, change: "x" });
+  assert(msg.includes("Where the two disagree (their injury note, a request they saved earlier, equipment they have unticked), do what the request asks."));
+  assert(msg.includes("Change only what the request touches."));
+  assert(msg.includes("If nothing in this block is touched by the request, emit the block unchanged."));
+  assert(msg.includes("take it out and add nothing"));
+  // What "absolute restrictions" and "this athlete's file" were added for.
+  assert(msg.includes("Write around what they said."));
+  assert(msg.includes("Equipment they have unticked is not used."));
+  assert(msg.includes("gets no weight and no percentage"));
+  assert(msg.includes("Add no injury, limit or restriction they did not state."));
+});
+
+Deno.test("nothing the change writer is told about a member names a movement, a body part or an injury", () => {
+  const text = (HOW_TO_READ_THE_FILE + THE_REQUEST_AND_THE_FILE).toLowerCase();
+  for (const word of ["squat", "deadlift", "press", "pull-up", "pull up", "toes to bar", "muscle", "run", "row", "bike", "knee", "shoulder", "back pain", "wrist", "ankle", "hip", "elbow", "e.g.", "for example", "such as"]) {
+    assert(!new RegExp(`\\b${word}`).test(text), word);
+  }
 });
 
 Deno.test("the tool is the program's own block schema plus the purpose line", () => {
