@@ -47,7 +47,7 @@ def run_case(scenario, user_id):
     for n in range(MAX_MEMBER_TURNS):
         m = call({**base, "step": "member", "transcript": out["transcript"], "where": scenario["where"]})
         if m.get("error") and not m.get("message"):
-            out["errors"].append({"step": "member", "turn": n + 1, "error": m.get("error")})
+            out["errors"].append({"step": "member", "turn": n + 1, "error": m.get("error"), "said_instead": m.get("said_instead")})
             break
         if n == 0:
             if "written_days" in scenario.get("needs", []) and not m.get("has_written_days"):
