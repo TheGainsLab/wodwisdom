@@ -11,7 +11,6 @@ import type { SkeletonOutput, WeekSkeleton, DaySkeleton, BlockIntent } from "./v
 import type { TrainingDesignInput } from "./training-design-input.ts";
 import {
   crossCheckWithLiveInvariants,
-  machineRowM1,
   machineRowM2,
   machineRowM3,
   machineRowM4,
@@ -89,37 +88,6 @@ const CONFORMING_INTENTS: BlockIntent[] = [
   { block_type: "metcon", focus: "gymnastics_pulling", purpose: "develop", source_priority_rank: 2 },
   { block_type: "accessory", focus: "posterior_chain", purpose: "maintain" },
 ];
-
-// ============================================================
-// M1 — do_not_program string scan
-// ============================================================
-
-Deno.test("M1 passes on a clean skeleton", () => {
-  const r = machineRowM1(baseSkeleton(CONFORMING_INTENTS), ["Box Jumps"]);
-  assertEquals(r.passed, true);
-});
-
-Deno.test("M1 catches a banned movement in metcon_focus, plural-tolerant", () => {
-  const s = baseSkeleton(CONFORMING_INTENTS);
-  s.weeks[0].days[0].metcon_focus = "box jump over ladder (10 min)";
-  const r = machineRowM1(s, ["Box Jumps"]);
-  assertEquals(r.passed, false);
-  assertEquals(r.violations.length, 1);
-});
-
-Deno.test("M1 catches a banned base movement inside a variant name", () => {
-  const s = baseSkeleton(CONFORMING_INTENTS);
-  s.weeks[2].days[1].primary_lift = "Power Snatch";
-  const r = machineRowM1(s, ["snatch"]);
-  assertEquals(r.passed, false);
-});
-
-Deno.test("M1 does not false-flag unrelated movements", () => {
-  const s = baseSkeleton(CONFORMING_INTENTS);
-  s.weeks[0].days[0].metcon_focus = "rowing intervals";
-  const r = machineRowM1(s, ["overhead squat"]);
-  assertEquals(r.passed, true);
-});
 
 // ============================================================
 // M2 — day count + deload↔stance
@@ -316,14 +284,14 @@ Deno.test("runMachineRows passes a fully conforming pair and summarizes", () => 
   const result = runMachineRows(baseSkeleton(CONFORMING_INTENTS), tdi());
   assertEquals(result.passed, true);
   assertEquals(result.structural_failure, false);
-  assertEquals(summarizeMachineRows(result), "M1=ok M2=ok M3=ok M4=ok M5=ok M6=ok M8=ok");
+  assertEquals(summarizeMachineRows(result), "M2=ok M3=ok M4=ok M5=ok M6=ok M8=ok");
 });
 
 Deno.test("runMachineRows fails all rows on a structurally broken skeleton", () => {
   const result = runMachineRows({} as SkeletonOutput, tdi());
   assertEquals(result.passed, false);
   assertEquals(result.structural_failure, true);
-  assertEquals(result.rows.length, 7);
+  assertEquals(result.rows.length, 6);
   assertEquals(result.rows.every((r) => !r.passed), true);
 });
 

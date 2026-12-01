@@ -10,7 +10,6 @@ import {
   BLOCK_WRITER_FRAME,
   blockWriterModel,
   blockWriterRules,
-  HOW_TO_READ_THE_FILE,
   THE_REQUEST_AND_THE_FILE,
   blockWriterSystemPrompt,
   buildBlockWriterMessage,
@@ -21,7 +20,7 @@ import { composedOf, planDayOf } from "./block-writer-context.ts";
 import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
 import { METCON_COMPOSER_SYSTEM_PROMPT } from "./metcon-composer-prompt.ts";
 import { MODELS } from "./model-profiles.ts";
-import { WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
+import { HOW_TO_READ_THE_FILE, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
 import type { WriterPayload } from "./build-writer-payload.ts";
 import type { BlockPrescription } from "./v2-output-schema.ts";
 

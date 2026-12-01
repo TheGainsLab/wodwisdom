@@ -28,9 +28,8 @@ import { MOVEMENT_BLOCKS, type MovementBlock, movementListFor, type WriterPayloa
 import type { ComposedMetcon } from "./metcon-composer.ts";
 import { MODELS } from "./model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "./counts-toward.ts";
-import { EFFORT_NOTE } from "./athlete-file-text.ts";
 import { weightToStore } from "./save-program-v3.ts";
-import { WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
+import { memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
 
 /** The model that writes this kind of block in the original program. */
 export function blockWriterModel(blockType: string): string {
@@ -102,34 +101,14 @@ export function blockWriterRules(payload: WriterPayload): string[] {
 }
 
 /**
- * How the writer reads the member's file, and what it does when the member's
- * request and the file disagree (founder, 2026-12-01).
- *
- * This replaces two blocks the change writer was sent until then: "THIS
- * ATHLETE'S FILE" and "ABSOLUTE RESTRICTIONS — these outrank every other
- * rule". The second was written on 2026-11-23 so that an injury note is never
- * ignored, and it was also handed to the change writer, where it outranked
- * the member's own request: a member who asked for a movement their saved
- * note left out was given something else, five times in one conversation; a
- * member at a gym with a rower was refused it because their profile has none.
- *
- * What the old blocks were for is still said here: write around what the
- * member said about their body; do not use equipment they do not have; no
- * invented load or pace. What is new is who wins a disagreement: the request.
- *
- * No movement, body part or injury is named, here or anywhere an AI is told
- * about a member (founder, 2026-11-26). A test fails if one is added.
+ * What a change adds to the reading lines every writer is sent
+ * (writer-rules.ts HOW_TO_READ_THE_FILE): who wins when the member's request
+ * and their file disagree. The request (founder, 2026-12-01). Until then the
+ * change writer was told the file "outranks every other rule": a member who
+ * asked for a movement their saved note left out was given something else,
+ * five times in one conversation; a member at a gym with a rower was refused
+ * it because their profile has none.
  */
-export const HOW_TO_READ_THE_FILE = [
-  "=== HOW TO READ THE MEMBER'S FILE ===",
-  "- It is everything the member has told us and everything they have done. Read all of it. Add no injury, limit or restriction they did not state.",
-  "- Their injury note and sign-up answers are in their own words. Write around what they said.",
-  "- Equipment they have unticked is not used.",
-  `- A lift with no max on file gets no weight and no percentage: set rpe 8 and the note "${EFFORT_NOTE}"`,
-  "- No conditioning benchmark on file: prescribe by effort. Do not invent a pace.",
-  "- The session length is the whole session, warm-up to cool-down.",
-].join("\n");
-
 export const THE_REQUEST_AND_THE_FILE = [
   "=== THE REQUEST AND THE FILE ===",
   "- The request is the member's decision about their own training, and it is newer than the file. Where the two disagree (their injury note, a request they saved earlier, equipment they have unticked), do what the request asks. The coach has already said so to them once.",
@@ -160,8 +139,7 @@ export function buildBlockWriterMessage(input: BlockWriteInput): string {
     ...(input.composed
       ? [`THE COMPOSER'S PIECE FOR THIS DAY (how this metcon was designed: its purpose, format and duration):\n${JSON.stringify(input.composed, null, 2)}`]
       : []),
-    `=== THE MEMBER'S FILE ===\n${input.memberFile.trim()}`,
-    HOW_TO_READ_THE_FILE,
+    memberFileBlock(input.memberFile),
     THE_REQUEST_AND_THE_FILE,
     `THE MOVEMENT LIST FOR A ${type.toUpperCase()} BLOCK:\n${JSON.stringify(movementList)}`,
     blockWriterRules(payload).join("\n"),

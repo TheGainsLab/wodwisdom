@@ -481,17 +481,13 @@ export function computeMergedAvoidance(profile: {
   const equipment = hydrateEquipment(profile.equipment);
   const equipmentBlocked = computeEquipmentBlockedMovements(equipment);
 
-  const base: InjuryConstraints = profile.injuries_structured ?? {
-    summary: "No injury constraints.",
-    do_not_program: [],
-    suggested_subs: [],
-  };
-  const confirmed = profile.injuries_avoidance_confirmed ?? null;
-  const confirmationValid =
-    confirmed != null &&
-    profile.injuries_constraints_hash != null &&
-    confirmed.confirmed_against_hash === profile.injuries_constraints_hash;
-  const injuryBlocked = confirmationValid ? confirmed!.do_not_program : base.do_not_program;
+  // The list an AI made from the injury note is retired (founder,
+  // 2026-12-01): every writer reads the member's own words in their file
+  // instead. Whatever a profile still holds in injuries_structured or
+  // injuries_avoidance_confirmed is not read. The avoid list is the equipment
+  // list and nothing else.
+  const base: InjuryConstraints = { summary: "", do_not_program: [], suggested_subs: [] };
+  const injuryBlocked: string[] = [];
 
   const injurySet = new Set(injuryBlocked);
   const equipSet = new Set(equipmentBlocked);

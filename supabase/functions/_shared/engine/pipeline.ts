@@ -29,11 +29,9 @@ import type { DomainPack } from "../domain-packs/types.ts";
 import type { ComposedMetcon } from "../metcon-composer.ts";
 import { MODELS } from "../model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "../counts-toward.ts";
-import { athleteFileForWriter, athleteWordsElsewhere, restrictionsForPrompt } from "../athlete-file-text.ts";
 import { normalizeMetconTimeDomains } from "../metcon-composer.ts";
 import { buildLiftsBrief } from "../strength-plan.ts";
-import { DISPLAY_TO_LIFT_KEY } from "../lift-key.ts";
-import { WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "../writer-rules.ts";
+import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "../writer-rules.ts";
 
 /** Failure list shape from a hard-audit run (type-only; erased at runtime). */
 type AuditFailures = ReturnType<typeof runAudits>["failures"];
@@ -315,6 +313,11 @@ export async function callWeekFill(
   // fill TRANSCRIBES each piece (movements/scheme/format as given) and its job
   // shrinks to exact loads, calories/distances, and typed fields.
   composedMetcons?: ComposedMetcon[],
+  // The member's file (member-file.ts): what the writer is told about the
+  // member, the same text every other writer reads. Null for a gym class,
+  // which is written for a cohort and has no member: the class payload is
+  // then what it reads.
+  memberFile: string | null = null,
 ): Promise<WeekPrescription> {
   if (!ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY not configured");
 
@@ -334,21 +337,10 @@ export async function callWeekFill(
     WRITER_RULE_BARBELL_MAX,
     "- At most one metcon block per day.",
     WRITER_RULE_WORK,
-    // The athlete's restrictions, in their own words, stated as an absolute
-    // (2026-11-23): the old one-line "substitute or scale" let an easy run
-    // into the cool-downs of an athlete who wrote "runner's knee".
-    athleteFileForWriter({
-      lifts: payload.lifts,
-      liftNames: DISPLAY_TO_LIFT_KEY,
-      conditioning: payload.conditioning as Record<string, unknown> | null,
-      equipment: payload.equipment as Record<string, boolean> | null,
-      sessionMinutes: payload.training_context.session_length_minutes ?? null,
-    }),
-    restrictionsForPrompt(
-      payload.training_context.injuries_constraints_text,
-      payload.training_context.injuries_structured?.do_not_program,
-      athleteWordsElsewhere(payload.athlete_model?.self_report, payload.training_context.coach_notes),
-    ) || "- The athlete has stated no injury, pain or physical limit, and has no avoid list.",
+    // What the writer is told about the member is their file, with how to
+    // read it (writer-rules.ts), sent in the message below. The two blocks
+    // that stood here until 2026-12-01, "THIS ATHLETE'S FILE" and "ABSOLUTE
+    // RESTRICTIONS", are gone for every writer.
     // Which weights are barbell weights (2026-11-24): plate rounding used to
     // hit every weight, turning a 24 kg kettlebell into 25 kg. The writer says
     // which is which; code only rounds what it is told is a barbell.
@@ -373,8 +365,8 @@ export async function callWeekFill(
         `When a WHAT THE ATHLETE ACTUALLY DID block is present above, it OUTRANKS the prior weeks as written: progress from the loads ` +
         `that were lifted and the results that were logged; do not progress from a day or block that was not done.`
       : `- This is week 1 — set the cycle's opening baseline.`,
-    ...((payload.training_context.coach_notes ?? []).length > 0
-      ? [`- ATHLETE'S NOTES FOR THEIR COACH (honour within the skeleton's day types and the composed metcons — emphasis, volume and movement choice, never day count, never over an injury): ${(payload.training_context.coach_notes ?? []).map((n) => `"${n}"`).join("; ")}`]
+    ...(memberFile
+      ? ["- WHAT THEY HAVE ASKED THE COACH TO KEEP, in their file, applies to this week: honour each request inside the skeleton's day types and the composed metcons (emphasis, volume and movement choice, never the day count)."]
       : []),
   ].join("\n");
 
@@ -400,7 +392,11 @@ export async function callWeekFill(
   // every block: a goblet squat in a metcon).
   const { vocabulary: _flatList, ...fillPayloadByBlock } = fillPayloadAll;
   const fillPayload = payload.vocabulary_by_block ? fillPayloadByBlock : fillPayloadAll;
-  const payloadBlock = `ATHLETE PAYLOAD (JSON):\n${JSON.stringify(fillPayload, null, 2)}`;
+  // A member: their file, how to read it, and the movement list. A gym class:
+  // the class payload, read by the same lines.
+  const payloadBlock = memberFile
+    ? `${memberFileBlock(memberFile)}\n\nTHE MOVEMENT LIST:\n${JSON.stringify(payload.vocabulary_by_block ?? payload.vocabulary)}`
+    : `ATHLETE PAYLOAD (JSON):\n${JSON.stringify(fillPayload, null, 2)}\n\n${HOW_TO_READ_THE_FILE}`;
   // Accessory supports the strength work (founder, 2026-11-28). When the plan
   // names what each accessory block supports, the writer is also shown where
   // each of the athlete's lifts stands, as plain facts, so it can find the
@@ -639,6 +635,8 @@ export async function applySurgicalFixes(
    *  (2026-11-26): the rewrite used to work from the planner's one line and
    *  could return a different workout from the one the composer designed. */
   composedMetcons: ComposedMetcon[] = [],
+  /** The member's file (member-file.ts). Null for a gym class. */
+  memberFile: string | null = null,
 ): Promise<{ rewritten: number; failed: number; locations: BlockLocation[]; rewrites: BlockRewrite[] }> {
   const groups = groupBlockLocalFailures(blockLocalFailures);
   const rewrites: BlockRewrite[] = [];
@@ -658,7 +656,7 @@ export async function applySurgicalFixes(
       ? composedMetcons.find((m) => m.week_num === g.week && m.day_num === g.day) ?? null
       : null;
     const corrected = await pack.recovery.surgicallyRewriteBlock(
-      payload, skeleton, g.week, g.day, g.blockIdx, block, g.violations, composed,
+      payload, skeleton, g.week, g.day, g.blockIdx, block, g.violations, composed, memberFile,
     );
     if (!corrected) { failed++; continue; }
     // The composed piece's purpose stays on the block: the rewrite emits a new

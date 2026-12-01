@@ -20,7 +20,6 @@ import {
 
 import { movementListFor, type WriterPayload } from "./build-writer-payload.ts";
 import type { TrainingDesignInput } from "./training-design-input.ts";
-import { athleteWordsElsewhere } from "./athlete-file-text.ts";
 
 /**
  * Everything the composer is given about the athlete, from the build's
@@ -31,24 +30,11 @@ import { athleteWordsElsewhere } from "./athlete-file-text.ts";
 export function buildComposerInputs(
   payload: WriterPayload,
   tdi: TrainingDesignInput,
-  library: { examples: string; articles: string; previousCycleMetcons: string[] },
+  library: { examples: string; articles: string; previousCycleMetcons: string[]; memberFile: string },
 ): Omit<MetconComposerInputs, "slots"> {
   return {
-    goal_text: payload.training_context.goal_text ?? null,
-    basics: {
-      age: payload.basics.age ?? null,
-      sex: payload.basics.gender ?? null,
-      bodyweight: payload.basics.bodyweight ?? null,
-    },
+    member_file: library.memberFile,
     units: payload.basics.units === "kg" ? "kg" : "lbs",
-    lifts: tdi.lifts,
-    skills: payload.skills,
-    conditioning_benchmarks: payload.conditioning,
-    equipment: tdi.equipment,
-    injuries_text: payload.training_context.injuries_constraints_text ?? null,
-    do_not_program: tdi.do_not_program,
-    athlete_words: athleteWordsElsewhere(payload.athlete_model?.self_report, []),
-    coach_notes: payload.training_context.coach_notes ?? [],
     // The metcon part of the movement list (the whole list when it has no block marks).
     vocabulary: movementListFor(payload, ["metcon"]),
     previous_cycle_metcons: library.previousCycleMetcons,

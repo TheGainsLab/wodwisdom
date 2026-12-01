@@ -428,7 +428,7 @@ Deno.serve(async (req) => {
       const week = Number.isInteger(body.week) ? body.week : 1;
       const pieces: ComposedMetcon[] = (Array.isArray(body.pieces) ? body.pieces : []).filter((p: ComposedMetcon) => p.week_num === week);
       const priorWeeks = Array.isArray(body.prior_weeks) ? body.prior_weeks : [];
-      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, "", PACK, pieces);
+      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, "", PACK, pieces, (await buildMemberFile(supa, userId)).text);
       renderWeekSchemesInPlace(wk);
       // As a build does: the composer's purpose goes on the metcon block.
       for (const m of pieces) {
@@ -461,7 +461,7 @@ Deno.serve(async (req) => {
       previousCycleMetcons = (last?.composed_metcons ?? []).map(describeComposedPiece);
     }
     const composed = await composeMetconsForSlots({
-      inputs: buildComposerInputs(build.payload, build.tdi, { examples, articles, previousCycleMetcons }),
+      inputs: buildComposerInputs(build.payload, build.tdi, { examples, articles, previousCycleMetcons, memberFile: (await buildMemberFile(supa, userId)).text }),
       slots: slots.filter((s) => s.week_num === week),
       priorSlots: slots.filter((s) => s.week_num < week),
       priorPieces: priorPieces.filter((p) => p.week_num < week),

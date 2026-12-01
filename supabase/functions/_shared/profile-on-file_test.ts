@@ -57,15 +57,16 @@ Deno.test("the Engine goal is shown only when it differs from the goal", () => {
   assert(!buildProfileOnFileBlock({ ...FULL, engine_goal: null, engine_program_version: null }).includes("Engine goal"));
 });
 
-Deno.test("the avoid list says which movements come from the injury note and which from missing equipment", () => {
+Deno.test("the avoid list is the equipment list only: nothing made from the injury note is shown", () => {
   const b = buildProfileOnFileBlock(FULL);
-  const injuryLine = b.split("\n").find((l) => l.startsWith("- Avoid list, from their injury note:"))!;
+  assert(!b.includes("Avoid list, from their injury note"));
   const equipLine = b.split("\n").find((l) => l.startsWith("- Avoid list, from equipment they don't have:"))!;
-  assert(injuryLine.includes("Running") && injuryLine.includes("Strict Press"));
-  assert(!equipLine.includes("Strict Press"));
-  // No rower and no rope: the movements that need them are on the equipment line, not the injury line.
+  // No rower and no rope: the movements that need them are on the equipment line.
   assert(/row/i.test(equipLine) && /rope climb/i.test(equipLine), equipLine);
-  assert(!/rope climb/i.test(injuryLine));
+  // What an AI made from the injury note, and what the member confirmed, are not read.
+  assert(!equipLine.includes("Strict Press") && !equipLine.includes("Running"), equipLine);
+  // Their own words are still there.
+  assert(b.includes("- Injury note (whole, their words):"));
 });
 
 Deno.test("an empty session length is said to be 60 (what the generator uses), and empties are stated, not dumped", () => {
@@ -77,7 +78,6 @@ Deno.test("an empty session length is said to be 60 (what the generator uses), a
   assert(b.includes("- Goal (whole, their words): none saved"));
   assert(b.includes("- Injury note (whole, their words): none saved"));
   assert(b.includes("- Equipment: checklist not reviewed yet"));
-  assert(b.includes("- Avoid list, from their injury note: none"));
   assert(b.includes("- Signup answers: none saved"));
   assert(!b.includes("null") && !b.includes("{") && !b.includes("undefined"));
 });

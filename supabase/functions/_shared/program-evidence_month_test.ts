@@ -34,18 +34,14 @@ Deno.test("the month is passed through from the week being written", async () =>
 });
 
 const COMPOSER_BASE: Any = {
-  slots: [], goal_text: null, basics: { age: null, sex: null, bodyweight: 80 }, vocabulary: [], equipment: {},
-  injuries_text: null, do_not_program: [], skills: {},
-  lifts: { back_squat: 120 }, conditioning_benchmarks: {}, previous_cycle_metcons: [],
+  slots: [], member_file: "=== THEIR NUMBERS ===\n- Lifts: back squat 120", vocabulary: [], previous_cycle_metcons: [],
   examples: "", articles: "", engine_training: null,
 };
 
-Deno.test("conditioning is sized in the athlete's own unit: a kilo athlete's lifts are labelled kg", () => {
+Deno.test("conditioning is sized in the athlete's own unit: a kilo athlete is given every weight in kg", () => {
   const kg = buildComposerUserMessage({ ...COMPOSER_BASE, units: "kg" });
-  assertEquals(kg.includes("1RM LIFTS (kg;"), true);
   assertEquals(kg.includes("Give every weight in kg"), true);
-  assertEquals(kg.includes("bodyweight 80 kg"), true);
   const lbs = buildComposerUserMessage({ ...COMPOSER_BASE, units: "lbs" });
-  assertEquals(lbs.includes("1RM LIFTS (lbs;"), true);
-  assertEquals(buildComposerUserMessage(COMPOSER_BASE).includes("1RM LIFTS (lbs;"), true); // unset stays lbs
+  assertEquals(lbs.includes("Give every weight in lbs"), true);
+  assertEquals(buildComposerUserMessage(COMPOSER_BASE).includes("Give every weight in lbs"), true); // unset stays lbs
 });

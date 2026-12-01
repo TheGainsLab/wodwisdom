@@ -65,7 +65,7 @@ import {
 } from "../_shared/audit-runner.ts";
 import { stripInternalMarkers, enforceNoLabelOnCoachedBlocks } from "../_shared/programmatic-fixes.ts";
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
-import { refreshAvoidListForBuild } from "../_shared/injury-refresh.ts";
+import { buildMemberFile } from "../_shared/member-file.ts";
 import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-block-benchmark.ts";
 // Engine core — the extracted generation pipeline. This function now CONSUMES the
 // Engine (payload -> skeleton -> audits -> fill -> audit suite -> recovery)
@@ -102,75 +102,15 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const FUNCTION_NAME = "generate-program-v3";
 
-// Injury-confirmation generation guard (handoff 1.3). FLAG-GATED enforcement:
-// stays observability-only (logs a would-block) until the show-back UI (1.1) and
-// the existing-user one-time show-back (1.5 / ticket T6) ship — otherwise every
-// existing injury-having user would be blocked with no way to confirm. Flip
-// INJURY_CONFIRMATION_ENFORCED=true once those land.
-const INJURY_CONFIRMATION_ENFORCED =
-  Deno.env.get("INJURY_CONFIRMATION_ENFORCED") === "true";
-// Mirrors the "no injuries" sentinels in parse-injuries-constraints.
-const NO_INJURY_RE = /^(none|no|nothing|no injuries|n\/a)$/i;
-
-/** SHA-256 hex of `text`. Byte-identical to parse-injuries-constraints.sha256Hex and
- *  the client's confirm hash, so a confirmation's confirmed_against_hash computed on
- *  any of the three matches here. */
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+/** The member's file, as every writer in this build is sent it
+ *  (member-file.ts). Read fresh at each stage. A build never writes for a
+ *  member whose file could not be read: the stage fails and is retried. */
+async function memberFileFor(supa: SupabaseClient, userId: string): Promise<string> {
+  const file = await buildMemberFile(supa, userId);
+  if (!file.text.trim()) throw new Error("the member's file came back empty");
+  return file.text;
 }
 
-/**
- * Generation guard (handoff 1.3): an athlete with non-empty injuries text but no
- * VALID confirmation must not silently generate with missing/partial injury
- * protection. A confirmation is valid only for the CURRENT text. We hash the current
- * text OURSELVES rather than trust injuries_constraints_hash (which only a successful
- * parse updates) — so an edited-but-unparsed note reads as unconfirmed even if the
- * parse refresh failed, closing the silent-stale-protection gap and making the guard
- * independent of parse-service health. When enforced and the check fails, THROW — the
- * dispatcher marks the job failed (no reaper re-roll) and the message surfaces to the
- * athlete via program-job-status.
- */
-async function enforceInjuryConfirmationGuard(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<void> {
-  const { data, error } = await supa
-    .from("athlete_profiles")
-    .select("injuries_constraints, injuries_avoidance_confirmed")
-    .eq("user_id", userId)
-    .maybeSingle<{
-      injuries_constraints: string | null;
-      injuries_avoidance_confirmed: { confirmed_against_hash?: string } | null;
-    }>();
-  // Best-effort read: a guard-read failure must not brick generation — the payload
-  // read applies the same confirmed-or-fallback rule regardless. Log and proceed.
-  if (error) {
-    console.warn("[generate-program-v3] injury guard read failed (skipping guard):", error.message);
-    return;
-  }
-
-  const text = (data?.injuries_constraints ?? "").trim();
-  const hasInjuries = text !== "" && !NO_INJURY_RE.test(text);
-  if (!hasInjuries) return;
-
-  const confirmed = data?.injuries_avoidance_confirmed ?? null;
-  const currentHash = await sha256Hex(text);
-  const confirmationValid =
-    confirmed != null && confirmed.confirmed_against_hash === currentHash;
-  if (confirmationValid) return;
-
-  if (INJURY_CONFIRMATION_ENFORCED) {
-    throw new Error(
-      "Your injury notes need review before we generate your program. Open your " +
-        "profile and confirm the movements we'll avoid, then try again.",
-    );
-  }
-  console.warn(
-    `[generate-program-v3] injury guard WOULD BLOCK user ${userId} (non-empty injuries, ` +
-      "no valid confirmation) — enforcement off (rollout window before 1.1/T6)",
-  );
-}
 // wodwisdom is the first Engine consumer; it pins the CrossFit pack. The Engine
 // core is sport-agnostic — the pack supplies all sport-coupled content.
 const PACK = getDomainPack("crossfit@3");
@@ -216,19 +156,9 @@ async function stagePayloadBuilding(
   const userId = job.user_id;
   const monthNumber = rs.continuation.monthNumber;
 
-  // Ensure free-text injuries are parsed into injuries_structured.do_not_program
-  // BEFORE building the payload (hash-guarded no-op when current). No longer blind:
-  // check the response so a parse HTTP failure is visible rather than silently
-  // proceeding on a stale/null list. The parse refresh itself stays non-fatal — the
-  // confirmation guard below is the actual gate.
-  // Three tries (2026-11-24: it was one, and a single failed call left the
-  // build on the old list). Still non-fatal: after three failures the old
-  // list is kept; the writer is also given the athlete's own words.
-  await refreshAvoidListForBuild(userId, "generate-program-v3.refresh", { url: SUPABASE_URL, serviceKey: SUPABASE_SERVICE_KEY });
-
-  // Guard (handoff 1.3): block generation past a non-empty-but-unconfirmed injury
-  // note. Flag-gated — observability-only until 1.1/T6 ship (see the helper).
-  await enforceInjuryConfirmationGuard(supa, userId);
+  // The injury note is not turned into a list any more (2026-12-01): no
+  // parser call and no confirmation guard here. Every writer reads the
+  // member's own words in their file.
 
   const payload = await buildWriterPayload(supa, userId, {
     includeAllResults: false,
@@ -708,7 +638,8 @@ async function stageMetcons(
       console.warn("[generate-program-v3] last month's metcons could not be read (continuing without):", e instanceof Error ? e.message : String(e));
     }
   }
-  const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons });
+  const memberFile = await memberFileFor(supa, job.user_id);
+  const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons, memberFile });
   const auditOpts = {
     slots,
     engineActive: payload.engine_training != null,
@@ -786,7 +717,7 @@ async function stageFillWeek(
   const evidence = await buildProgramEvidenceContext(
     supa, job.user_id, rs.continuation.programId ?? null, weekNum, rs.continuation.monthNumber,
   );
-  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, evidence, PACK, weekMetcons);
+  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, evidence, PACK, weekMetcons, await memberFileFor(supa, job.user_id));
   // Render every header from scheme_format + rows BEFORE audits/benchmarks —
   // downstream stages read block_scheme text and must see the final strings.
   renderWeekSchemesInPlace(wk);
@@ -918,7 +849,7 @@ async function stageSurgical(
   // ONE surgical pass this invocation (fresh wall-clock). Each block ~30s,
   // sequential. A killed pass persists nothing → the reaper redoes it from the
   // last clean state.
-  const sg = await applySurgicalFixes(output, byKind["block-local"], payload, skeleton, PACK, rs.composedMetcons ?? []);
+  const sg = await applySurgicalFixes(output, byKind["block-local"], payload, skeleton, PACK, rs.composedMetcons ?? [], await memberFileFor(supa, job.user_id));
   console.log(`[generate-program-v3] surgical pass ${pass}: rewritten=${sg.rewritten} failed=${sg.failed}`);
   // Every rewrite is recorded: what the block was, what it became, and why
   // (founder, 2026-11-26 — rewrites used to leave no record). Changes nothing.
@@ -994,7 +925,7 @@ async function stageSafetyReview(
   // NOTHING CHANGES THE WRITTEN WEEK HERE (founder, 2026-11-26). This stage
   // held two AI checks built on 2026-11-23 — the restriction gate and the fit
   // gate — that read the finished week and swapped, trimmed or removed
-  // movements. Both are removed (see _shared/athlete-file-text.ts for why).
+  // movements. Both are removed: they took movements out for a member with no injury.
   // The week goes to the save exactly as the writer and the earlier stages
   // left it. The stage itself stays so the job's stage order is unchanged.
   return {

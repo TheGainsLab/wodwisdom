@@ -31,7 +31,13 @@
 
 import type { CoachStateContent, FocusArea } from "./coach-state.ts";
 import type { TrainingDesignInput } from "./training-design-input.ts";
-import { hasInjuryText } from "./athlete-file-text.ts";
+
+/** An injury box holding nothing, or a word that means nothing. */
+const NO_INJURY_RE = /^(none|no|nothing|no injuries|n\/a|none\.)$/i;
+export function hasInjuryText(text: string | null | undefined): boolean {
+  const t = (text ?? "").trim();
+  return t !== "" && !NO_INJURY_RE.test(t);
+}
 
 /** The focus areas that used to rank the strength block. */
 export const STRENGTH_AREAS: readonly FocusArea[] = [
