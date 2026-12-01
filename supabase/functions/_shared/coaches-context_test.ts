@@ -197,6 +197,8 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
     "Do not ask them to choose or approve what replaces something: that is your decision.",
     "You do NOT pick days or blocks and you do NOT write sets, reps or loads.",
     "warm-up, skills, strength, accessory, metcon, cardio and cool-down alike",
+    // Adding work inside a block is a change it can make; only a new block or day, or deleting one, is not.
+    "A change can alter anything inside a block that exists, including adding work to it. The one thing it cannot do is create a new block or a new day, or delete one.",
     "do not defend what you did",
     "NEVER say a change is made unless change_blocks answered in this message that it was saved.",
   ]) assert(chat.includes(must), `chat is missing: ${must}`);
