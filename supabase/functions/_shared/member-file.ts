@@ -156,7 +156,7 @@ export async function buildMemberFile(supa: SupabaseClient, userId: string, opts
   const columns = [...PROFILE_ON_FILE_COLUMNS, "lifts", "skills", "conditioning", "gender", "age", "engine_current_day"].join(", ");
   const [{ data: profileRow }, view] = await Promise.all([
     supa.from("athlete_profiles").select(columns).eq("user_id", userId).maybeSingle(),
-    loadEditView(supa, userId).catch(() => ({ blocks: [], position: null })),
+    loadEditView(supa, userId).catch(() => ({ days: [], position: null })),
   ]);
   const profile = (profileRow ?? null) as NumbersRow | null;
   const position = view.position;

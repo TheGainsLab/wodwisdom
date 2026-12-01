@@ -6,8 +6,7 @@ import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { renderEvaluationForCoach, type CoachState } from "../_shared/coach-state.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
-import { writeBlock } from "../_shared/block-writer.ts";
-import { loadBlockWriterContext } from "../_shared/block-writer-context.ts";
+import { loadDayWriterPayload, writeDayChange } from "../_shared/day-writer.ts";
 import { buildMemberFile } from "../_shared/member-file.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
 import { cleanScreenTargets, screenTargetsBlock, screenTargetsKey } from "../_shared/engine-screen-targets.ts";
@@ -16,18 +15,16 @@ import {
   buildBlockEditContext,
   buildChangeBlocksTool,
   CHANGE_BLOCKS_TOOL,
-  blockRefLines,
-  type DayBlockRef,
-  changeListProblems,
-  editsOf,
+  type ChangeDay,
+  dayList,
+  daysInScope,
+  loadDaysBlocks,
   type EditScope,
   keptAs,
   loadEditView,
   positionLine,
   type ProgramPosition,
   scopeOf,
-  MAX_EDITS_PER_CARD,
-  loadOwnedBlock,
   applyBlockProposal,
   sameWork,
   validateBlockProposal,
@@ -190,7 +187,7 @@ const PRODUCT_KNOWLEDGE =
   "- Mobile app: long-term plans, no timeline. Don't promise dates.\n" +
   "- Pricing: don't quote numbers — plans and pricing live on the website.\n" +
   "- Support: BILLING IS SELF-SERVICE FIRST (2026-11-24): Settings has 'Manage Billing' (opens the billing portal for their payment details and invoices; say only that, do not promise what else it offers) and, for anyone not already on All Access, 'Upgrade Plan'. Send billing questions THERE; a human is only for what the portal cannot do (a charge that looks wrong, a refund). For anything else that needs a human (a duplicate or whole logged session to remove, wrong Engine data, bugs — NOT a program log the athlete can edit themselves), point to the 'Message a human coach' button — it sits under the message box in EVERY chat, this one included. A real person reads every message and replies by email, usually within 24 hours. An athlete can send TWO such messages per 24 hours, so tell them to put everything in one message. coach@thegainslab.com is the fallback only if they can't use the button. Answer what you can yourself FIRST; deflect to support only when the fix genuinely needs us.\n" +
-  "- YOUR abilities: you can see the athlete context provided to you and coach. For an AI Programming athlete, when you see BLOCKS YOU CAN CHANGE, you can CHANGE those blocks (the written days they have not trained yet) from the Chat tab or from a program day with change_blocks; the change is saved at once and the athlete gets an Undo under your message. Proposals and edits have no limit of their own, but every message the athlete sends counts toward their DAILY MESSAGE CAP of " + DAILY_LIMIT + " across all chats — never call anything 'unlimited'; if they have a lot to change, suggest putting several requests in one message. In ANY chat you can PROPOSE a profile update (propose_profile_update: days per week, session length, a goal addition, injuries/constraints, equipment they have or don't have) when the athlete states a durable change — it renders as an Apply / Not now card and nothing changes unless they tap Apply. Beyond change_blocks and the proposal cards you CANNOT edit programs, logs, settings, or accounts — never claim you made a change or promise to make one. A block change exists only when change_blocks answered that it was saved in this message.\n" +
+  "- YOUR abilities: you can see the athlete context provided to you and coach. For an AI Programming athlete, when you see DAYS A CHANGE CAN REACH, you can CHANGE the training on those days (the written days they have not trained yet) from the Chat tab or from a program day with change_blocks; the change is saved at once and the athlete gets an Undo under your message. Proposals and edits have no limit of their own, but every message the athlete sends counts toward their DAILY MESSAGE CAP of " + DAILY_LIMIT + " across all chats — never call anything 'unlimited'; if they have a lot to change, suggest putting several requests in one message. In ANY chat you can PROPOSE a profile update (propose_profile_update: days per week, session length, a goal addition, injuries/constraints, equipment they have or don't have) when the athlete states a durable change — it renders as an Apply / Not now card and nothing changes unless they tap Apply. Beyond change_blocks and the proposal cards you CANNOT edit programs, logs, settings, or accounts — never claim you made a change or promise to make one. A block change exists only when change_blocks answered that it was saved in this message.\n" +
   "- Engine navigation: the Engine dashboard shows a 'Start Day N' button for the athlete's current day and, below it, a Months section with one card per month ('View days'). Tapping a month card opens that month's day list, where every day shows its type, minutes, and structure (rounds, work/rest) — the place to see what's coming. Every day in an unlocked month is tappable, past or future (browsing ahead is fine — a banner shows when viewing a non-current day). Opening a day shows its structure at the top, then the equipment picker; 'See workout' shows the full plan with pace targets WITHOUT starting anything — only 'Start Workout' on that next screen begins the session. There is no day grid on the dashboard itself. Day numbers are program positions (Day 1..N).\n" +
   "- Engine setup & the assessment month: a new Engine subscriber sets up with two answers — days per week (3, 4 or 5) and one free-text goal (shared with AI Programming; the latest edit anywhere prevails). MONTH ONE IS AN ASSESSMENT MONTH, identical for every goal: Day 1 is the time trial, then the month's stimulus types — which types depends on the cadence; the Engine month view lists them from the actual program, so point there rather than naming them. Setup is two answers (days per week, goal) and Start Day 1 — there is no briefing screen. Pace targets adapt from the very first sessions (the rolling multiplier). The AI sequencer begins with MONTH TWO, right after the month-two time trial, and from then on chooses each week's days from the types the athlete has demonstrated readiness for. Say this plainly when asked whether the program adapts; never deny the sequencer exists. The sequencer is a per-athlete setting: the USER TIER block says whether it is ON or OFF for this athlete. When it is OFF, say their days follow the program's written order and that they can turn on 'AI Sequencing' in Settings — never tell an athlete with it OFF that their days are being chosen for them.\n" +
   "- Engine pacing: target = time-trial baseline × the day's intended intensity × a rolling recent-performance multiplier. Scheduled monthly time trials recalibrate. To RE-DO a time trial anytime: open any completed time-trial day from the dashboard and train it again — the new result automatically becomes the current baseline.\n" +
@@ -1155,7 +1152,8 @@ Deno.serve(async (req) => {
     //    day chat never mounts the tool. See "What the coach may change" below.
     let editTool: ReturnType<typeof buildChangeBlocksTool> | null = null;
     let editContext: BlockEditContext | null = null;
-    let editDayBlocks: DayBlockRef[] = [];
+    // The written days a change can reach (see loadEditView).
+    let editDays: ChangeDay[] = [];
     // Where they are in the program, in its own weeks (see positionLine).
     let editPosition: ProgramPosition | null = null;
     if (workout_id) {
@@ -1198,13 +1196,13 @@ Deno.serve(async (req) => {
       }
     }
 
-    // ── What the coach may change (founder, 2026-11-28) ──
-    // The athlete says what is wrong, the coach lists every block it touches
-    // and proposes them on one card. That used to be the open day's blocks,
-    // in the day chat only; the Chat tab sent the athlete away to open a day.
-    // Now: the coached blocks of every written day they have not trained, in
-    // the Chat tab and the day chat alike. Kept out of workoutContext so the
-    // Chat tab keeps its own base prompt.
+    // ── What a change can reach (2026-12-01) ──
+    // The coach says what the athlete wants changed and for how long. It is
+    // told which written days they have not trained, so it can say what a
+    // period covers; it does not pick days or blocks. The day writer reads
+    // each day in the period whole (day-writer.ts). In the Chat tab and the
+    // day chat alike. Kept out of workoutContext so the Chat tab keeps its
+    // own base prompt.
     let editBlocksContext = "";
     if ((userTier === "ai_programming" || userTier === "all_access") && !engineCoachingMode) {
       try {
@@ -1213,18 +1211,17 @@ Deno.serve(async (req) => {
           loadEditView(supa, user.id, openWorkoutId),
           buildBlockEditContext(supa, user.id),
         ]);
-        const blocks = view.blocks;
         editPosition = view.position;
         // Mounted whenever they have a program: with no written day left to
         // change, a request can still be kept for the weeks to come.
         if (view.position) {
-          editDayBlocks = blocks;
+          editDays = view.days;
           editContext = ctx;
-          editTool = buildChangeBlocksTool(ctx.units, blocks);
+          editTool = buildChangeBlocksTool();
           editBlocksContext = `\n\n${positionLine(view.position)}` +
-            (blocks.length > 0
-              ? `\n\nBLOCKS YOU CAN CHANGE (block_id references for change_blocks; these are the written days they have not trained${openWorkoutId ? ", and the day open now" : ""}):\n${blockRefLines(blocks)}`
-              : "\n\nBLOCKS YOU CAN CHANGE: none. Every written day is trained, so there is nothing written to change; a request can still be kept for the weeks to come (change_blocks with request_to_keep and no edits).") +
+            (view.days.length > 0
+              ? `\n\nDAYS A CHANGE CAN REACH (written, and not trained yet${openWorkoutId ? "; plus the day open now" : ""}): ${dayList(view.days)}. A change reaches these and no others: a day they have trained is finished.`
+              : "\n\nDAYS A CHANGE CAN REACH: none. Every written day is trained, so there is nothing written to change; a request can still be kept for the weeks to come (change_blocks with request_to_keep).") +
             `\n\nATHLETE EDIT CONTEXT (constraints for any change):\n${JSON.stringify(ctx.promptContext)}`;
         }
       } catch (err) {
@@ -1602,14 +1599,15 @@ Deno.serve(async (req) => {
       // they do not want a movement trusts the coach to come up with the
       // answer; they are not asked to approve each substitute). Until then
       // the coach put a before-and-after card up for approval.
-      ? "\n\nCHANGING THEIR PROGRAM (change_blocks): when the athlete tells you something about their program is wrong for them, YOU work out what it touches, decide the fix, and MAKE the change with change_blocks. It is saved at once. They do not approve it, pick the replacement, name a day or a block, or tap anything; they get an Undo under your message. You are their coach: come up with the answer.\n" +
+      ? "\n\nCHANGING THEIR PROGRAM (change_blocks): when the athlete tells you something about their program is wrong for them, YOU decide the fix and how long it lasts, and MAKE the change with change_blocks. It is saved at once. They do not approve it, pick the replacement, name a day or a block, or tap anything; they get an Undo under your message. You are their coach: come up with the answer.\n" +
         "- Questions about the workout get answers, not changes.\n" +
         "- HOW LONG: members think of a change as TODAY, THIS WEEK, THIS MONTH or FOREVER, and may say NEXT WEEK. These are the PROGRAM's weeks and months, not the calendar's: this week is their training week (see WHERE THEY ARE IN THE PROGRAM), next week is the training week after, this month is the rest of this program month. Turn whatever they say into one of the five and set scope. A date they give ('until Sunday', 'back on the 10th') is turned into weeks using TODAY'S DATE. If their words do not tell you, ask (just today, this week, this month, or for good?). You may also ask one thing you truly need to know to make the change. Do not ask them to choose or approve what replaces something: that is your decision.\n" +
-        "- WHICH BLOCKS: change every block in BLOCKS YOU CAN CHANGE that the issue actually involves, across all the days listed, and ONLY those. Read each day in their program above and check that the block really contains what the issue is about before you list it. A change to their squatting does not rewrite a metcon. Never send a block back with its work unchanged.\n" +
         "- WEEKS NOT WRITTEN YET: with next_week, this_month or forever, also give request_to_keep, so those weeks are written from it for exactly that long. Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own. What goes in its place is decided when each week is written. If no written block is involved (a request about next week when it is not written yet), call change_blocks with request_to_keep and no edits. Do not use propose_coach_note for a change to their training.\n" +
-        "- YOU DECIDE, THE PROGRAM'S WRITER WRITES: for each block, say in change what must change and what should take its place, in a sentence or two, as you would tell another coach. Name the replacement when it matters; otherwise say what it has to do. You do NOT write sets, reps or loads: the same writer that wrote their program rewrites each block from your instruction, with the same rules, and change_blocks tells you what each block now holds. Up to " + MAX_EDITS_PER_CARD + " blocks in one change; if the issue touches more, change the nearest days and say the rest follow in your next message.\n" +
+        // One owner for each decision (founder, 2026-12-01). The coach used
+        // to pick the blocks from a list and write an instruction per block.
+        "- YOU DECIDE WHAT AND FOR HOW LONG; THE PROGRAM'S WRITER DOES THE REST: in request, say what the athlete wants changed, in a sentence or two, as you would tell another coach. Name the replacement when it matters; otherwise say what it has to do and leave the choice to the writer. You do NOT pick days or blocks and you do NOT write sets, reps or loads. The writer is given every day in the period you set that DAYS A CHANGE CAN REACH lists, whole (warm-up, skills, strength, accessory, metcon, cardio and cool-down alike), changes what the request touches on each, leaves the rest, and change_blocks tells you exactly what it changed on which day. A change can alter what is in a block; it cannot add a block or a day, or remove one.\n" +
         "- Keep each block's purpose unless the athlete asks to change it: same intent, time domain and stimulus. Shrink primary work rather than delete it.\n" +
-        "- AFTER the change, tell them in ONE or two plain sentences what is now different: which week and days, what replaced what (as change_blocks reports each block now holds, not as you planned it), and how long it lasts. Name the week ('the rest of Week 2') so they can see which week you took them to mean. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
+        "- AFTER the change, tell them in ONE or two plain sentences what is now different: which week and days, what replaced what (as change_blocks reports it, not as you planned it), and how long it lasts. Name the week ('the rest of Week 2') so they can see which week you took them to mean. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
         "- NEVER say a change is made unless change_blocks answered in this message that it was saved. If you did not call it, or it answered with an error, say plainly that nothing has changed yet.\n" +
         // One rule for every case where what they ask for goes against what is
         // on file (founder, 2026-12-01). It was two: one for the avoid list and
@@ -1745,7 +1743,7 @@ Deno.serve(async (req) => {
     const claudeBody: Record<string, unknown> = {
       model: MODELS.sonnet,
       // The coach names blocks and says what must change; the program's
-      // writer writes them (block-writer.ts), so the turn needs little room.
+      // writer writes them (day-writer.ts), so the turn needs little room.
       max_tokens: editTool ? 4096 : 1536,
       temperature: 0.3,
       stream: true,
@@ -1881,7 +1879,6 @@ Deno.serve(async (req) => {
           let invalidBounces = 0;
           // One block change and one profile-or-note card per message.
           let proposalsEmitted = 0;
-          let changesMade = 0;
           const MAX_LEGS = 4;
           for (let leg = 1; leg <= MAX_LEGS; leg++) {
             const result = await readLeg(resp, controller);
@@ -2013,7 +2010,7 @@ Deno.serve(async (req) => {
 
               if (tu.name === CHANGE_BLOCKS_TOOL && tu.parse_failed) {
                 // Most often the change ran out of room mid-way.
-                answer("The change could not be read (it may have been too long), so NOTHING was changed. Change fewer blocks: the nearest days first, and tell the athlete the rest follow in your next message.", true);
+                answer("The change could not be read, so NOTHING was changed. Call change_blocks again with a short request, or tell the athlete nothing has changed yet.", true);
                 continue;
               }
               if (tu.name !== CHANGE_BLOCKS_TOOL || tu.parse_failed) {
@@ -2024,59 +2021,46 @@ Deno.serve(async (req) => {
                 answer("There are no written, untrained days to change right now. Say so plainly; do not send the athlete anywhere else.", true);
                 continue;
               }
-              if (changesMade > 0) {
-                answer("One change per message — one was already saved. Wrap up in text.", true);
-                continue;
-              }
-              const input = tu.input as { title?: string; scope?: string; request_to_keep?: string; standing_request?: string };
+              const input = tu.input as { title?: string; scope?: string; request?: string; request_to_keep?: string; standing_request?: string };
               const scope: EditScope = scopeOf(input.scope);
               const title = (input.title ?? "").trim().slice(0, 120);
+              // What the athlete wants changed, as the coach put it.
+              const change = (input.request ?? "").trim().slice(0, 800);
               // What the athlete asked, kept for the weeks not written yet.
               // Today and this week keep nothing: they are only the written days.
               const horizon = keptAs(scope);
               const request = horizon ? (input.request_to_keep ?? input.standing_request ?? "").trim().slice(0, 200) : "";
-              const listed = editsOf(tu.input);
-              if (listed.length === 0 && !request) {
-                answer("NOTHING was changed: no block was listed and there is no request_to_keep. Change the blocks the issue involves, or for next_week / this_month / forever give request_to_keep.", true);
+              if (!change && !request) {
+                answer("NOTHING was changed: say in request what the athlete wants changed.", true);
                 continue;
               }
-              const problems = listed.length > 0 ? changeListProblems(listed, editDayBlocks) : [];
-              if (problems.length > 0) {
-                invalidBounces++;
-                answer(
-                  invalidBounces > 1
-                    ? `Still invalid: ${problems.join(" ")} NOTHING was changed. Do NOT try again this turn — tell the athlete nothing has been changed yet.`
-                    : `Rejected, NOTHING was changed: ${problems.join(" ")} Fix and call change_blocks again, or explain instead.`,
-                  true,
-                );
-                continue;
-              }
-              const loadedAll = await Promise.all(listed.map((e) => loadOwnedBlock(supa, e.block_id as string, userId)));
-              if (loadedAll.some((o) => !o)) {
-                answer("One of those blocks no longer exists, so NOTHING was changed — do not change it.", true);
-                continue;
-              }
-              const whereOf = (blockId: string) => {
-                const ref = editDayBlocks.find((b) => b.id === blockId)!;
-                return ref.week_num != null ? `Week ${ref.week_num} Day ${ref.day_num} ${ref.block_type}` : ref.block_type;
-              };
-              // ── The coach decided; the program's own writer writes ──────────
-              // (founder, 2026-11-30: "we can't have multiple writers doing
-              // different things"). Each block is rewritten by block-writer.ts
-              // with the rules and the model the program was written with.
-              // The calls run side by side; a quiet line keeps the stream
-              // open while they do.
-              const written: Array<{ block: BlockPrescription | null; purpose: string; note: string }> = [];
-              if (listed.length > 0) {
+              // ── Which days: decided here, from where they are in the program ──
+              // (founder, 2026-12-01). No movement is looked for: the writer
+              // reads each day whole and finds what the request touches.
+              const days = change ? daysInScope(editDays, editPosition, scope) : [];
+              const dayName = (d: ChangeDay) => `Week ${d.week_num} Day ${d.day_num}`;
+              const whereOf = (d: ChangeDay, blockType: string) => `${dayName(d)} ${blockType}`;
+              interface ChangedBlock { day: ChangeDay; block_id: string; original: BlockPrescription; block: BlockPrescription; purpose: string; what: string }
+              const changedBlocks: ChangedBlock[] = [];
+              /** Days the writer read and left alone, with its reason. */
+              const untouched: string[] = [];
+              /** Days the writer could not be read for: nothing on them changes. */
+              const failedDays: string[] = [];
+              /** A dry run's record of every block the writer sent back. */
+              const dryListed: Array<Record<string, unknown>> = [];
+              if (days.length > 0) {
+                // The days are written side by side; a quiet line keeps the
+                // stream open while they are.
                 const keepOpen = setInterval(() => {
                   try { controller.enqueue(encoder.encode(": writing\n\n")); } catch { /* stream closed */ }
                 }, 8000);
                 try {
                   // What the writer is told about the member: their file,
                   // what they said in this conversation, and for how long.
-                  const [ctx, memberFile] = await Promise.all([
-                    loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun }),
+                  const [payload, memberFile, blocksByDay] = await Promise.all([
+                    loadDayWriterPayload(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun }),
                     buildMemberFile(supa, userId),
+                    loadDaysBlocks(supa, days.map((d) => d.id)),
                   ]);
                   const memberWords = [...(history || []), { role: "user", content: question }]
                     .filter((m: { role?: string; content?: unknown }) => m?.role === "user" && typeof m.content === "string" && m.content.trim() !== "")
@@ -2084,68 +2068,59 @@ Deno.serve(async (req) => {
                     .filter((w: string, i: number, all: string[]) => all.indexOf(w) === i)
                     .slice(-6);
                   const period = PERIOD_WORDS[scope];
-                  // The rest of each day, one line per block, so the writer
-                  // does not repeat what another block already does.
-                  const dayIds = [...new Set(loadedAll.map((o) => o!.programWorkoutId))];
-                  const { data: dayRows } = await supa
-                    .from("program_blocks_v2")
-                    .select("id, program_workout_id, block_type, block_scheme, sort_order, program_movements_v2(movement, sort_order)")
-                    .in("program_workout_id", dayIds)
-                    .order("sort_order");
-                  type DayRow = { id: string; program_workout_id: string; block_type: string; block_scheme: string | null; program_movements_v2: Array<{ movement: string; sort_order: number }> | null };
-                  const restOf = (workoutId: string, blockId: string) => ((dayRows ?? []) as DayRow[])
-                    .filter((b) => b.program_workout_id === workoutId && b.id !== blockId)
-                    .map((b) => `${b.block_type}: ${[...(b.program_movements_v2 ?? [])].sort((x, y) => x.sort_order - y.sort_order).map((m) => m.movement).join(", ")}${b.block_scheme ? ` (${b.block_scheme})` : ""}`);
-                  const writeOne = async (e: typeof listed[number], k: number) => {
-                    const ref = editDayBlocks.find((b) => b.id === e.block_id)!;
-                    // The line the member reads under the block is shown beside it, not inside its work.
-                    const { stimulus_note: purposeNow, ...original } = loadedAll[k]!.original as BlockPrescription & { stimulus_note?: string };
-                    const input = {
-                      payload: ctx.payload,
-                      memberFile: memberFile.text,
-                      memberWords,
-                      period,
-                      weekNum: ref.week_num ?? null,
-                      dayNum: ref.day_num ?? null,
-                      original: original as BlockPrescription,
-                      purposeNow: purposeNow ?? "",
-                      restOfDay: restOf(loadedAll[k]!.programWorkoutId, ref.id),
-                      change: (e.change ?? "").trim(),
-                    };
-                    let out = await writeBlock(input);
-                    // A malformed block goes back to the writer once, with what is wrong.
-                    const formProblems = out.block ? validateBlockProposal(out.block) : [];
-                    if (out.block && formProblems.length > 0) out = await writeBlock({ ...input, retryProblems: formProblems });
-                    if (!out.block) return { block: null, purpose: "", note: out.error ?? "the writer returned no block" };
-                    const still = validateBlockProposal(out.block);
-                    if (still.length > 0) return { block: null, purpose: "", note: still.join(" ") };
-                    // The block stays the kind of block it was.
-                    return { block: { ...out.block, block_type: ref.block_type } as BlockPrescription, purpose: out.purpose, note: "" };
+                  const writeDay = async (d: ChangeDay) => {
+                    const dayBlocks = (blocksByDay.get(d.id) ?? []).map((b) => {
+                      // The line the member reads under a block is shown beside it, not inside its work.
+                      const { stimulus_note: purposeNow, ...original } = b.original as BlockPrescription & { stimulus_note?: string };
+                      return { id: b.id, original: original as BlockPrescription, purposeNow: purposeNow ?? "", stored: b.original };
+                    });
+                    if (dayBlocks.length === 0) return { d, dayBlocks, out: null, problems: [] as string[] };
+                    const dayInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, weekNum: d.week_num, dayNum: d.day_num, blocks: dayBlocks };
+                    let out = await writeDayChange(dayInput);
+                    // A malformed block sends the day back to the writer once, with what is wrong.
+                    const formProblems = (o: typeof out) => o.changed.flatMap((c) => validateBlockProposal(c.block).map((p) => `${c.block.block_type}: ${p}`));
+                    let problems = out.error ? [] : formProblems(out);
+                    if (problems.length > 0) {
+                      out = await writeDayChange({ ...dayInput, retryProblems: problems });
+                      problems = out.error ? [] : formProblems(out);
+                    }
+                    return { d, dayBlocks, out, problems };
                   };
-                  written.push(...await Promise.all(listed.map(writeOne)));
+                  for (const r of await Promise.all(days.map(writeDay))) {
+                    if (!r.out || r.out.error) {
+                      if (r.out?.error) console.warn(`[chat] day writer failed for ${dayName(r.d)}: ${r.out.error}`);
+                      failedDays.push(dayName(r.d));
+                      continue;
+                    }
+                    let any = false;
+                    for (const c of r.out.changed) {
+                      const before = r.dayBlocks.find((b) => b.id === c.block_id)!;
+                      const stillMalformed = validateBlockProposal(c.block);
+                      // A block that came back with the work it already had is
+                      // not a change (structure only; nothing chosen is judged).
+                      const same = sameWork(before.stored, c.block);
+                      const outcome = stillMalformed.length > 0 ? `not saved: ${stillMalformed.join(" ")}` : same ? "left alone (same work)" : "would be saved";
+                      dryListed.push({ where: whereOf(r.d, before.original.block_type), block_id: c.block_id, change, what_changed: c.what_changed, outcome, purpose: c.purpose, before: before.stored, after: c.block });
+                      if (stillMalformed.length > 0 || same) continue;
+                      any = true;
+                      changedBlocks.push({ day: r.d, block_id: c.block_id, original: before.stored, block: c.block, purpose: c.purpose, what: c.what_changed });
+                    }
+                    if (!any) untouched.push(`${dayName(r.d)}${r.out.nothing ? ` (${r.out.nothing})` : ""}`);
+                  }
                 } catch (err) {
-                  console.error("[chat] block writer failed:", (err as Error).message);
-                  for (const _e of listed) written.push({ block: null, purpose: "", note: (err as Error).message });
+                  console.error("[chat] day writer failed:", (err as Error).message);
+                  for (const d of days) if (!failedDays.includes(dayName(d))) failedDays.push(dayName(d));
                 } finally {
                   clearInterval(keepOpen);
                 }
               }
-              const unwritten = listed.filter((_e, k) => !written[k]?.block).map((e) => whereOf(e.block_id as string));
-              for (const [k, w] of written.entries()) {
-                if (!w.block) console.warn(`[chat] block writer gave no block for ${whereOf(listed[k].block_id as string)}: ${w.note}`);
-              }
-              // A block that came back with the work it already had is not a
-              // change: it is left out (structure only; nothing chosen is judged).
-              const keep = listed.map((_e, k) => !!written[k]?.block && !sameWork(loadedAll[k]!.original, written[k]!.block as BlockPrescription));
-              const edits = listed
-                .map((e, k) => ({ ...e, block: written[k]?.block ?? undefined, rationale: written[k]?.purpose ?? "" }))
-                .filter((_e, k) => keep[k]);
-              const loaded = loadedAll.filter((_o, k) => keep[k]);
-              if (edits.length === 0 && !request) {
+              if (changedBlocks.length === 0 && !request) {
                 answer(
-                  unwritten.length === listed.length
-                    ? "The program's writer could not rewrite those blocks, so NOTHING was changed. Tell the athlete nothing has changed yet and that they can ask again."
-                    : "NOTHING was changed: every block you listed already has exactly that work. Read the days again and change only the blocks that contain what the athlete's issue is about, or tell them nothing needed changing.",
+                  days.length === 0
+                    ? `NOTHING was changed: there is no written, untrained day in that period (${PERIOD_WORDS[scope]}). ${editDays.length ? `The days a change can reach are: ${dayList(editDays)}.` : "Every written day is trained."} Tell the athlete so plainly, or set the period they meant.`
+                    : failedDays.length === days.length
+                      ? "The program's writer could not be reached, so NOTHING was changed. Tell the athlete nothing has changed yet and that they can ask again."
+                      : `NOTHING was changed. The writer read ${days.map(dayName).join(", ")} and found nothing the request touches: ${untouched.join("; ")}.${failedDays.length ? ` It could not read: ${failedDays.join(", ")}.` : ""} Tell the athlete what it found; do not say anything changed.`,
                   true,
                 );
                 continue;
@@ -2155,52 +2130,51 @@ Deno.serve(async (req) => {
               // block as it was, which is what Undo puts back.
               const idOf = new Map<string, string>();
               if (dryRun) {
-                for (const e of edits) idOf.set(e.block_id as string, `dry-run-${e.block_id}`);
-              } else if (edits.length > 0) {
+                for (const c of changedBlocks) idOf.set(c.block_id, `dry-run-${c.block_id}`);
+              } else if (changedBlocks.length > 0) {
                 const { data: logRows, error: logErr } = await supa
                   .from("ai_edit_log")
-                  .insert(edits.map((e, k) => ({
+                  .insert(changedBlocks.map((c) => ({
                     user_id: userId,
-                    block_id: e.block_id,
+                    block_id: c.block_id,
                     request: question.slice(0, 2000),
-                    original: loaded[k]!.original,
-                    // The purpose line the writer wrote for the rewritten
-                    // block replaces the old one (block-edit.ts purposeAfterEdit).
-                    proposal: { ...e.block, stimulus_note: (e.rationale ?? "").trim() || undefined },
+                    original: c.original,
+                    // The purpose line the writer wrote for the changed block
+                    // replaces the old one (block-edit.ts purposeAfterEdit).
+                    proposal: { ...c.block, stimulus_note: c.purpose || undefined },
                     outcome: null,
                   })))
                   .select("id, block_id");
                 for (const r of ((logRows ?? []) as Array<{ id: string; block_id: string }>)) idOf.set(r.block_id, r.id);
-                if (logErr || edits.some((e) => !idOf.has(e.block_id as string))) {
+                if (logErr || changedBlocks.some((c) => !idOf.has(c.block_id))) {
                   console.error("[chat] ai_edit_log insert failed:", logErr?.message);
                   answer("The change could not be recorded, so NOTHING was changed. Tell the athlete nothing has changed and that they can ask again.", true);
                   continue;
                 }
               }
-              const saved: typeof edits = [];
+              const saved: ChangedBlock[] = [];
               const notSaved: string[] = [];
-              for (const e of edits) {
-                const blockId = e.block_id as string;
+              for (const c of changedBlocks) {
                 // A dry run changes no block: it is counted as saved so the
                 // coach is answered exactly as it would be.
-                if (dryRun) { saved.push(e); continue; }
+                if (dryRun) { saved.push(c); continue; }
                 try {
-                  await applyBlockProposal(supa, blockId, { ...(e.block as BlockPrescription), stimulus_note: (e.rationale ?? "").trim() || undefined } as BlockPrescription);
-                  await supa.from("ai_edit_log").update({ outcome: "accepted", resolved_at: new Date().toISOString() }).eq("id", idOf.get(blockId)!);
-                  saved.push(e);
+                  await applyBlockProposal(supa, c.block_id, { ...c.block, stimulus_note: c.purpose || undefined } as BlockPrescription);
+                  await supa.from("ai_edit_log").update({ outcome: "accepted", resolved_at: new Date().toISOString() }).eq("id", idOf.get(c.block_id)!);
+                  saved.push(c);
                 } catch (err) {
-                  console.error(`[chat] change_blocks save failed for ${blockId}:`, (err as Error).message);
-                  await supa.from("ai_edit_log").update({ outcome: "refused", resolved_at: new Date().toISOString() }).eq("id", idOf.get(blockId)!);
-                  notSaved.push(whereOf(blockId));
+                  console.error(`[chat] change_blocks save failed for ${c.block_id}:`, (err as Error).message);
+                  await supa.from("ai_edit_log").update({ outcome: "refused", resolved_at: new Date().toISOString() }).eq("id", idOf.get(c.block_id)!);
+                  notSaved.push(whereOf(c.day, c.block.block_type));
                 }
               }
-              if (edits.length > 0 && saved.length === 0) {
+              if (changedBlocks.length > 0 && saved.length === 0) {
                 answer("The change could not be saved, so NOTHING was changed. Tell the athlete nothing has changed and that they can ask again.", true);
                 continue;
               }
               if (!dryRun) refreshChangedMetconsInBackground(
                 supa, userId,
-                saved.map((e) => ({ block_id: e.block_id as string, block: e.block as BlockPrescription })),
+                saved.map((c) => ({ block_id: c.block_id, block: c.block })),
                 "chat",
               );
               // The weeks not written yet: the athlete's request is kept for as
@@ -2244,24 +2218,18 @@ Deno.serve(async (req) => {
               }
               if (saved.length === 0 && !noteId) {
                 answer(
-                  horizon === "next_week" && nextWeekIsWritten
-                    ? `NOTHING was changed: Week ${nextWeek} is already written, so a request for next week changes its blocks. List the blocks of Week ${nextWeek} that the request involves in edits.`
-                    : `NOTHING was changed or saved${noteErrText ? " (the request could not be saved)" : ""}. Tell the athlete nothing has changed and that they can ask again.`,
+                  `NOTHING was changed or saved${noteErrText ? " (the request could not be saved)" : ""}. Tell the athlete nothing has changed and that they can ask again.`,
                   true,
                 );
                 continue;
               }
-              changesMade++;
-              const items = saved.map((e) => {
-                const ref = editDayBlocks.find((b) => b.id === e.block_id)!;
-                return {
-                  ai_edit_log_id: idOf.get(ref.id)!,
-                  block_id: ref.id,
-                  block_type: e.block!.block_type,
-                  week_num: ref.week_num ?? null,
-                  day_num: ref.day_num ?? null,
-                };
-              });
+              const items = saved.map((c) => ({
+                ai_edit_log_id: idOf.get(c.block_id)!,
+                block_id: c.block_id,
+                block_type: c.block.block_type,
+                week_num: c.day.week_num,
+                day_num: c.day.day_num,
+              }));
               // The receipt: what changed and what was kept, with Undo. A copy
               // of the app loaded before this release ignores the event and
               // shows the coach's sentence alone; the change is saved either way.
@@ -2269,45 +2237,42 @@ Deno.serve(async (req) => {
                 encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope, items, note_id: noteId, kept: noteId ? horizon : null })}\n\n`)
               );
               // A dry run sends back everything a real change would have
-              // saved: what the coach asked for in each block, the block
-              // before and after, and the request it would have kept.
+              // saved: the request, the days read, every block the writer
+              // sent back before and after, and the request it would have kept.
               if (dryRun) {
                 controller.enqueue(encoder.encode(`data: ${JSON.stringify({
                   type: "dry_run_change",
                   scope,
                   title,
+                  request: change,
                   request_to_keep: request || null,
                   would_keep: noteId ? horizon : null,
-                  listed: listed.map((e, k) => ({
-                    where: whereOf(e.block_id as string),
-                    block_id: e.block_id,
-                    change: (e.change ?? "").trim(),
-                    outcome: !written[k]?.block ? `not written: ${written[k]?.note ?? ""}` : keep[k] ? "would be saved" : "left alone (same work)",
-                    purpose: written[k]?.purpose ?? "",
-                    before: loadedAll[k]!.original,
-                    after: written[k]?.block ?? null,
-                  })),
+                  days_read: days.map(dayName),
+                  days_untouched: untouched,
+                  days_failed: failedDays,
+                  listed: dryListed,
                 })}\n\n`));
               }
-              const dropped = listed.length - edits.length - unwritten.length;
               const keptLine = !horizon
                 ? ""
                 : noteId
                   ? ` Weeks not written yet: the request is saved ("${request}") ${horizon === "next_week" ? `for Week ${nextWeek ?? "next"} only` : horizon === "this_month" ? `for the rest of Month ${editPosition?.month ?? ""}, and stops when the next month is built` : "until they remove it"}.`
                   : horizon === "next_week" && nextWeekIsWritten
-                    ? ` Week ${nextWeek} is already written, so nothing was saved for later: only the blocks listed changed.`
+                    ? ` Week ${nextWeek} is already written, so nothing was saved for later: only what is listed here changed.`
                     : " Weeks not written yet: NOT saved (no request_to_keep was given, or it could not be saved). Do not say later weeks will follow it.";
+              // The coach reports from this and nothing else: what the writer
+              // changed, block by block, in the writer's own words.
               answer(
                 "SAVED." +
-                (saved.length ? ` Changed: ${saved.map((e) => whereOf(e.block_id as string)).join("; ")}.` : " No written block was changed.") +
-                // The program's writer chose the details: say what each block now holds, so the coach reports that and not its own plan.
-                (saved.length ? ` As rewritten by the program's writer — ${saved.map((e) => `${whereOf(e.block_id as string)}: ${(e.block?.movements ?? []).map((m) => m.movement).join(", ")}`).join("; ")}.` : "") +
-                (unwritten.length ? ` NOT changed (the writer could not rewrite): ${unwritten.join("; ")}.` : "") +
+                (days.length ? ` The writer read: ${days.map(dayName).join(", ")}.` : "") +
+                (saved.length
+                  ? ` CHANGED — ${saved.map((c) => `${whereOf(c.day, c.block.block_type)}: ${c.what || `now ${(c.block.movements ?? []).map((m) => m.movement).join(", ")}`}`).join(" | ")}.`
+                  : " No written block was changed.") +
+                (untouched.length ? ` NOTHING the request touches on: ${untouched.join("; ")}.` : "") +
+                (failedDays.length ? ` NOT changed (the writer could not be reached): ${failedDays.join(", ")}.` : "") +
                 (notSaved.length ? ` NOT changed (could not be saved): ${notSaved.join("; ")}.` : "") +
-                (dropped > 0 ? ` ${dropped} block${dropped === 1 ? "" : "s"} you listed already had that work and ${dropped === 1 ? "was" : "were"} left alone: do not say ${dropped === 1 ? "it" : "they"} changed.` : "") +
                 keptLine +
-                " The writer rewrote these blocks from the plan, so loads and details can differ from any earlier version: NEVER say a block is 'as it was', 'restored' or 'as originally written'; say what it holds now." +
-                " Tell the athlete in one or two plain sentences what is now different and for how long, exactly as listed here, naming the week. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads.",
+                " Tell the athlete in one or two plain sentences what is now different and for how long, from THIS report and nothing else, naming the week. Say nothing changed on a day or in a block that is not under CHANGED. NEVER say a block is 'as it was', 'restored' or 'as originally written'; say what it holds now. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads.",
               );
             }
 

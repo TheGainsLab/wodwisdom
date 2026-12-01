@@ -1,0 +1,127 @@
+/**
+ * The day writer: the one writer of a change to a program that is already
+ * written (2026-12-01). It reads a whole day as written now, the member's
+ * file and their request, changes what the request touches and reports it.
+ */
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import type { WriterPayload } from "./build-writer-payload.ts";
+import type { BlockPrescription } from "./v2-output-schema.ts";
+import {
+  buildDayWriterMessage, buildDayWriterTool, DAY_WRITER_FRAME, dayWriterModel, dayWriterRules, dayWriterSystemPrompt,
+  readDayChanges, roundBarbellWeights, THE_REQUEST_AND_THE_FILE,
+} from "./day-writer.ts";
+import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
+import { METCON_COMPOSER_SYSTEM_PROMPT } from "./metcon-composer-prompt.ts";
+import { MODELS } from "./model-profiles.ts";
+import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
+
+const read = (rel: string) => Deno.readTextFileSync(new URL(rel, import.meta.url));
+const payload = {
+  basics: { units: "lbs" },
+  lifts: { back_squat: 987 },
+  vocabulary: ["Air Squat"],
+  vocabulary_by_block: { "warm-up": ["Air Squat"], metcon: ["Burpee"] },
+  training_context: { days_per_week: 5, session_length_minutes: 60, goal_text: "GOAL-FROM-PAYLOAD", injuries_constraints_text: "NOTE-FROM-PAYLOAD", injuries_structured: { do_not_program: ["LISTED-FROM-PAYLOAD"] }, coach_notes: ["SAVED-FROM-PAYLOAD"] },
+} as unknown as WriterPayload;
+const warmup = { block_type: "warm-up", movements: [{ movement: "Air Squat", reps: 10 }] } as unknown as BlockPrescription;
+const metcon = { block_type: "metcon", scheme_format: { format: "amrap", minutes: 12 }, movements: [{ movement: "Burpee", rep_scheme: [10] }] } as unknown as BlockPrescription;
+const blocks = [{ id: "w1", original: warmup, purposeNow: "" }, { id: "m1", original: metcon, purposeNow: "Steady pace." }];
+const input = { payload, memberFile: "=== THEIR PROFILE ===\n- Days per week: 5", memberWords: ["take the burpees out today"], request: "Take the burpees out.", period: "today only", weekNum: 3, dayNum: 2, blocks };
+
+Deno.test("every change is written on the top model, by the rules the program was written with", () => {
+  assertEquals(dayWriterModel(), MODELS.fable);
+  const system = dayWriterSystemPrompt();
+  assert(system.includes(V2_GENERATE_PROGRAM_SYSTEM_PROMPT) && system.includes(METCON_COMPOSER_SYSTEM_PROMPT) && system.endsWith(DAY_WRITER_FRAME));
+  const rules = dayWriterRules(payload);
+  for (const r of [WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_BARBELL_MAX, WRITER_RULE_WORK, WRITER_RULE_ON_BARBELL, "- All weights in lbs."]) assert(rules.includes(r));
+});
+
+Deno.test("the writer is given the whole day as written now: every block, of every type, with the line under it", () => {
+  const msg = buildDayWriterMessage(input);
+  assert(msg.includes("LOCATION: Week 3, Day 2."));
+  assert(msg.includes("--- BLOCK w1 · warm-up ---") && msg.includes("--- BLOCK m1 · metcon ---"));
+  assert(msg.indexOf("BLOCK w1") < msg.indexOf("BLOCK m1"));
+  assert(msg.includes("THE LINE THE MEMBER READS UNDER IT: Steady pace."));
+  assert(msg.includes("THE LINE THE MEMBER READS UNDER IT: (none)"));
+  assert(msg.includes('What they said, in their words:\n  "take the burpees out today"'));
+  assert(msg.includes("What the coach decided: Take the burpees out."));
+  assert(msg.includes("For how long: today only"));
+  assert(msg.includes(memberFileBlock(input.memberFile)));
+  assert(msg.includes(THE_REQUEST_AND_THE_FILE));
+  assert(msg.includes('THE MOVEMENT LIST BY BLOCK:\n{"warm-up":["Air Squat"],"metcon":["Burpee"]}'));
+  const retry = buildDayWriterMessage({ ...input, retryProblems: ["metcon: no work specified"] });
+  assert(retry.startsWith("YOUR FIRST ATTEMPT AT THIS DAY HAD THESE PROBLEMS"));
+});
+
+Deno.test("the member's file is the only thing the writer is told about the member; it is shown no plan and no original design", () => {
+  const msg = buildDayWriterMessage(input);
+  for (const leaked of ["987", "GOAL-FROM-PAYLOAD", "NOTE-FROM-PAYLOAD", "SAVED-FROM-PAYLOAD", "LISTED-FROM-PAYLOAD"]) assert(!msg.includes(leaked), leaked);
+  const src = read("./day-writer.ts");
+  for (const gone of ["planDay", "program_month_skeletons", "composed_metcons", "ComposedMetcon"]) assert(!src.includes(gone), gone);
+  assert(DAY_WRITER_FRAME.includes("What is written now is the only version there is"));
+  assert(DAY_WRITER_FRAME.includes("you never restore an earlier version of a block"));
+});
+
+Deno.test("the frame: any block can be touched, only what the request touches changes, and an untouched day is said to be untouched", () => {
+  for (const must of [
+    "A request can touch any block of the day: warm-up, mobility, skills, strength, accessory, metcon, cardio or cool-down.",
+    "Rewrite ONLY the blocks the request touches",
+    "A block the request does not touch is NOT emitted.",
+    "emit no block and say why, in one plain sentence, in nothing_applies",
+    "add it inside the block where it belongs and keep everything that block already has. Never replace a block's work to make room.",
+    "You cannot add a block to the day or remove one.",
+    "It is NEVER a note about what was changed, restored, swapped or replaced",
+    "what_changed, for each block you emit: one plain sentence of fact",
+  ]) assert(DAY_WRITER_FRAME.includes(must), must);
+  assert(THE_REQUEST_AND_THE_FILE.includes("do what the request asks"));
+  assert(THE_REQUEST_AND_THE_FILE.includes("take it out and add nothing"));
+});
+
+Deno.test("nothing the writer is told about a member names a movement, a body part or an injury", () => {
+  const text = (HOW_TO_READ_THE_FILE + THE_REQUEST_AND_THE_FILE).toLowerCase();
+  for (const word of ["squat", "deadlift", "press", "pull-up", "pull up", "toes to bar", "muscle", "run", "row", "bike", "knee", "shoulder", "back pain", "wrist", "ankle", "hip", "elbow", "e.g.", "for example", "such as"]) {
+    assert(!new RegExp(`\\b${word}`).test(text), word);
+  }
+});
+
+Deno.test("the tool: changed blocks fenced to the day's own ids, each whole, with what changed", () => {
+  const tool = buildDayWriterTool("lbs", 60, ["w1", "m1"]);
+  assertEquals(tool.name, "emit_day_changes");
+  // deno-lint-ignore no-explicit-any
+  const item = (tool.input_schema as any).properties.changed.items;
+  assertEquals(item.properties.block_id.enum, ["w1", "m1"]);
+  assertEquals(item.required, ["block_id", "block", "purpose", "what_changed"]);
+  assert(item.properties.block.properties.movements != null);
+  // deno-lint-ignore no-explicit-any
+  assertEquals((tool.input_schema as any).required, ["changed"]);
+});
+
+Deno.test("reading the reply: a block keeps its type, an id that is not on the day is dropped, a repeat is dropped, barbell loads are rounded", () => {
+  const out = readDayChanges({
+    changed: [
+      { block_id: "m1", block: { block_type: "strength", movements: [{ movement: "Thruster", reps: 10, weight: 97, weight_unit: "lbs", on_barbell: true }] }, purpose: " Go steady. ", what_changed: "Burpees out, thrusters in." },
+      { block_id: "m1", block: { block_type: "metcon", movements: [] }, purpose: "", what_changed: "" },
+      { block_id: "zz", block: { block_type: "metcon", movements: [] }, purpose: "", what_changed: "" },
+      { block_id: "w1" },
+    ],
+    nothing_applies: "",
+  }, blocks);
+  assertEquals(out.changed.length, 1);
+  assertEquals(out.changed[0].block.block_type, "metcon");
+  assertEquals(out.changed[0].block.movements?.[0].weight, 95);
+  assertEquals([out.changed[0].purpose, out.changed[0].what_changed], ["Go steady.", "Burpees out, thrusters in."]);
+  const none = readDayChanges({ changed: [], nothing_applies: "No burpees on this day." }, blocks);
+  assertEquals([none.changed.length, none.nothing], [0, "No burpees on this day."]);
+  assertEquals(readDayChanges(null, blocks), { changed: [], nothing: "" });
+  assertEquals(roundBarbellWeights({ block_type: "metcon", movements: [{ movement: "Kettlebell Swing", weight: 53, weight_unit: "lbs", on_barbell: false }] } as unknown as BlockPrescription).movements?.[0].weight, 53);
+});
+
+Deno.test("the per-block writer is gone, not left beside the day writer", () => {
+  for (const f of ["./block-writer.ts", "./block-writer-context.ts"]) {
+    let exists = true;
+    try { Deno.statSync(new URL(f, import.meta.url)); } catch { exists = false; }
+    assert(!exists, `${f} still exists`);
+  }
+  const chat = read("../chat/index.ts") + read("../metcon-dry-run/index.ts");
+  for (const gone of ["writeBlock(", "loadBlockWriterContext(", "block-writer.ts"]) assert(!chat.includes(gone), gone);
+});

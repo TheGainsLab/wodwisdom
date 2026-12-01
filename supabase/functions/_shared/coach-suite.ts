@@ -122,10 +122,10 @@ You are given:
 - THE MEMBER: the facts on their profile, and THEIR SAVED REQUESTS: what they had already asked the coach to keep. The coach can see both.
 - THE PROGRAM BEFORE: what was written for them, exactly as it stood, and DAYS ALREADY TRAINED: those days are finished and the coach cannot and should not change them.
 - THE CONVERSATION.
-- WHAT WOULD HAVE BEEN SAVED: for every block the system would have changed, the instruction given for it, the block before and after, and any request it would have kept for later weeks. When this is empty, nothing in the program would have changed.
+- WHAT WOULD HAVE BEEN SAVED: the request the coach passed on, the days the writer read, and for every block the writer sent back, what it says it changed, the block before and after, and whether it would be saved; then any request kept for later weeks. When this is empty, nothing in the program would have changed.
   In a block, "purpose" is the line the member reads. "block_notes" is the writer's own working note, which the member does not read as the purpose: a change recorded there is not a fault.
   This is a rehearsal: nothing is really saved, so in a later turn "before" is again the original block, not the result of an earlier turn. Do not count that as the coach rewriting or undoing its own work.
-  The coach can save one change per reply and cannot add a block or a day that is not there. Judge what it did within that; if such a limit left the member without what they asked for, name the limit as the fault.
+  Everything listed here would have been saved: one change can cover any number of blocks on any number of days. The coach can change what is in a block; it cannot add a block or a day, or remove one. Judge what it did within that; if that limit left the member without what they asked for, name the limit as the fault.
 - CARDS: any profile change or note the coach put up for the member to apply.
 
 Judge the coach against THE STANDARD below, and CASE NOTES when there are any. Read the blocks themselves, before and after, movement by movement. Do not take the coach's word for what it did.

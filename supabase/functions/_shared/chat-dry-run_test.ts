@@ -40,8 +40,8 @@ Deno.test("a dry run skips every save the chat makes", () => {
   const guards: Array<[string, string]> = [
     ['await supa.from("app_events").insert({', 'if (!dryRun) await supa.from("app_events").insert({'],
     ['.from("profile_update_proposals")', '? { data: { id: "dry-run" }, error: null }'],
-    ['.from("ai_edit_log")\n                  .insert(', "if (dryRun) {\n                for (const e of edits) idOf.set(e.block_id as string, `dry-run-${e.block_id}`);\n              } else if (edits.length > 0) {"],
-    ["await applyBlockProposal(supa, blockId,", "if (dryRun) { saved.push(e); continue; }"],
+    ['.from("ai_edit_log")\n                  .insert(', "if (dryRun) {\n                for (const c of changedBlocks) idOf.set(c.block_id, `dry-run-${c.block_id}`);\n              } else if (changedBlocks.length > 0) {"],
+    ["await applyBlockProposal(supa, c.block_id,", "if (dryRun) { saved.push(c); continue; }"],
     ["refreshChangedMetconsInBackground(\n", "if (!dryRun) refreshChangedMetconsInBackground("],
     ['.from("coach_notes")\n                  .insert({', "if (keepIt && horizon && !dryRun) {"],
     ['.from("chat_messages")\n            .insert({', "const { data: msgRow } = dryRun ? { data: null } : await supa"],
@@ -62,9 +62,9 @@ Deno.test("a dry run skips every save the chat makes", () => {
   assert(chat.includes("if (dailyCount >= DAILY_LIMIT && !dryRun) {"));
 });
 
-Deno.test("a dry run sends back what would have been saved: each block before and after, and the request it would keep", () => {
+Deno.test("a dry run sends back what would have been saved: the days read, each block before and after, and the request it would keep", () => {
   const chat = read("../chat/index.ts");
-  for (const field of ['type: "dry_run_change"', "request_to_keep: request || null", "would_keep: noteId ? horizon : null", "change: (e.change ?? \"\").trim()", "before: loadedAll[k]!.original", "after: written[k]?.block ?? null"]) {
+  for (const field of ['type: "dry_run_change"', "request_to_keep: request || null", "would_keep: noteId ? horizon : null", "request: change,", "days_read: days.map(dayName),", "before: before.stored, after: c.block", "listed: dryListed,"]) {
     assert(chat.includes(field), field);
   }
   // The tool that runs it calls the real chat function with the service key.

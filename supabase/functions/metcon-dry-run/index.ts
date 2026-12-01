@@ -27,9 +27,9 @@
  *   For week 2+, pass the earlier weeks' pieces as prior_pieces: the composer
  *   is shown them as the month so far, as in a real weekly job.
  *
- *   POST { "user_id": "...", "step": "block", "block_id": "...", "change": "..." }
- *     → the block as the program's block writer rewrites it (block-writer.ts),
- *       with what it was, the model, the seconds taken. Saves nothing.
+ *   POST { "user_id": "...", "step": "day", "week": 1, "day": 2, "request": "..." }
+ *     → what the program's day writer changes on that day for that request
+ *       (day-writer.ts): the blocks it touched, before and after. Saves nothing.
  *
  *   POST { "user_id": "...", "step": "member" | "judge" | "compare", ... }
  *     → the test rig (coach-suite.ts): a simulated member's next message, a
@@ -65,7 +65,7 @@ import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { loadMonthStore } from "../_shared/weekly-fill.ts";
 
-import { loadEditView, loadOwnedBlock, positionLine, sameWork, validateBlockProposal } from "../_shared/block-edit.ts";
+import { loadDaysBlocks, loadEditView, positionLine, sameWork, validateBlockProposal } from "../_shared/block-edit.ts";
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
 import { loadTrainedDayLogs } from "../_shared/day-trained.ts";
@@ -75,7 +75,7 @@ import {
   askJson, buildCompareMessage, buildJudgeMessage, buildMemberMessage, COMPARE_SYSTEM,
   JUDGE_MODELS, JUDGE_SYSTEM, MEMBER_MODEL, MEMBER_SYSTEM, type Turn,
 } from "../_shared/coach-suite.ts";
-import { writeBlock } from "../_shared/block-writer.ts";
+import { loadDayWriterPayload, writeDayChange } from "../_shared/day-writer.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -139,7 +139,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  const STEPS = ["plan", "compose", "write", "block", "chat", "member", "judge", "compare", "member_file"];
+  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file"];
   if (!userId || !STEPS.includes(step)) {
     return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
@@ -202,6 +202,64 @@ Deno.serve(async (req) => {
         sections: file.sections.map((x) => ({ key: x.key, title: x.title, characters: x.text.length })),
         characters: file.text.length,
         text: file.text,
+        saved: "nothing",
+      });
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
+
+  // ── One day, changed by the program's day writer (2026-12-01) ──
+  //   POST { user_id, step: "day", week: 1, day: 2, request: "...", member_words?: "...", period?: "today only" }
+  //     → { where, model, seconds, changed: [{ where, what_changed, was, now, purpose, form_problems, same_work }], nothing, error }
+  // The same call a member's change makes (day-writer.ts), on a real day of
+  // their current month. Nothing is saved.
+  if (step === "day") {
+    try {
+      const request = typeof body.request === "string" ? body.request.trim() : "";
+      if (!request || typeof body.week !== "number" || typeof body.day !== "number") return json({ error: 'day needs "week", "day" and "request"' }, 400);
+      const view = await loadEditView(supa, userId);
+      if (!view.position) return json({ error: "this member has no program" }, 404);
+      const { data: rows } = await supa.from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", view.position.programId);
+      const dayRow = ((rows ?? []) as Array<{ id: string; week_num: number; day_num: number; month_number: number | null; status: string | null }>)
+        .find((r) => (r.month_number ?? 1) === view.position!.month && r.week_num === body.week && r.day_num === body.day && r.status !== "outline");
+      if (!dayRow) return json({ error: "that day is not written in this member's current month" }, 404);
+      const [payload, file, blocksByDay] = await Promise.all([
+        loadDayWriterPayload(supa, userId, { programId: view.position.programId, month: view.position.month }, { readOnly: true }),
+        buildMemberFile(supa, userId),
+        loadDaysBlocks(supa, [dayRow.id]),
+      ]);
+      const stored = blocksByDay.get(dayRow.id) ?? [];
+      const blocks = stored.map((b) => {
+        const { stimulus_note: purposeNow, ...original } = b.original as BlockPrescription & { stimulus_note?: string };
+        return { id: b.id, original: original as BlockPrescription, purposeNow: purposeNow ?? "" };
+      });
+      const started = Date.now();
+      const out = await writeDayChange({
+        payload, memberFile: file.text, request,
+        memberWords: typeof body.member_words === "string" ? [body.member_words] : [],
+        period: typeof body.period === "string" ? body.period : "today only",
+        weekNum: dayRow.week_num, dayNum: dayRow.day_num, blocks,
+      });
+      const line = (b: BlockPrescription | null | undefined) => (b?.movements ?? []).map((m) => {
+        const r = Array.isArray(m.rep_scheme) && m.rep_scheme.length ? m.rep_scheme.join("-") : m.reps ?? m.calories ?? (m.distance != null ? `${m.distance}${m.distance_unit ?? ""}` : m.time_seconds != null ? `${m.time_seconds}s` : "");
+        return `${m.movement}${m.sets ? ` ${m.sets}x` : " "}${r}${m.weight != null ? ` @ ${m.weight}${m.weight_unit ?? ""}` : ""}`;
+      });
+      return json({
+        where: `Week ${dayRow.week_num} Day ${dayRow.day_num}`,
+        model: out.model,
+        seconds: Math.round((Date.now() - started) / 1000),
+        request,
+        day_as_written: stored.map((b) => ({ block_type: b.original.block_type, movements: line(b.original) })),
+        changed: out.changed.map((c) => {
+          const before = stored.find((b) => b.id === c.block_id)!.original;
+          return {
+            where: before.block_type, what_changed: c.what_changed, was: line(before), now: line(c.block), purpose: c.purpose,
+            form_problems: validateBlockProposal(c.block), same_work: sameWork(before, c.block), block: c.block,
+          };
+        }),
+        nothing: out.nothing || null,
+        error: out.error ?? null,
         saved: "nothing",
       });
     } catch (e) {
@@ -280,7 +338,7 @@ Deno.serve(async (req) => {
           said_instead: out.text ?? null,
           workout_id: workoutId,
           position,
-          has_written_days: view.blocks.length > 0,
+          has_written_days: view.days.length > 0,
         });
       }
 
@@ -324,62 +382,6 @@ Deno.serve(async (req) => {
     // or the strength emphasis. (A build stored before 2026-11-28 holds them.)
     build.tdi = tdiForPlanner(build.tdi);
     const from = { job_id: build.job_id, built_at: build.built_at, month_number: build.monthNumber };
-
-    // ── One block, rewritten by the program's block writer (2026-11-30) ──
-    //   POST { "user_id": "...", "step": "block", "block_id": "...", "change": "what must change" }
-    //     → { where, model, was, now, purpose, form_problems, same_work, block }
-    // The same call a coach's change makes (block-writer.ts), on a real block
-    // of the member's program, with the stored plan and composed metcon.
-    // Nothing is saved: the block in the program is left as it is.
-    if (step === "block") {
-      const blockId = typeof body.block_id === "string" ? body.block_id : "";
-      const change = typeof body.change === "string" ? body.change.trim() : "";
-      if (!blockId || !change) return json({ error: 'block needs "block_id" and "change"' }, 400);
-      const owned = await loadOwnedBlock(supa, blockId, userId);
-      if (!owned) return json({ error: "that block is not in this member's current program" }, 404);
-      const { data: day } = await supa
-        .from("program_workouts").select("id, program_id, week_num, day_num, month_number").eq("id", owned.programWorkoutId).maybeSingle();
-      const d = (day ?? {}) as { program_id?: string; week_num?: number; day_num?: number; month_number?: number | null };
-      const { data: dayBlocks } = await supa
-        .from("program_blocks_v2")
-        .select("id, block_type, block_scheme, sort_order, program_movements_v2(movement, sort_order)")
-        .eq("program_workout_id", owned.programWorkoutId).order("sort_order");
-      type DayRow = { id: string; block_type: string; block_scheme: string | null; program_movements_v2: Array<{ movement: string; sort_order: number }> | null };
-      const names = (b: DayRow) => [...(b.program_movements_v2 ?? [])].sort((x, y) => x.sort_order - y.sort_order).map((m) => m.movement).join(", ");
-      const { stimulus_note: purposeNow, ...original } = owned.original as BlockPrescription & { stimulus_note?: string };
-      const started = Date.now();
-      const out = await writeBlock({
-        payload: build.payload,
-        memberFile: (await buildMemberFile(supa, userId)).text,
-        memberWords: typeof body.member_words === "string" ? [body.member_words] : [],
-        period: typeof body.period === "string" ? body.period : "today only",
-        weekNum: d.week_num ?? null,
-        dayNum: d.day_num ?? null,
-        original: original as BlockPrescription,
-        purposeNow: purposeNow ?? "",
-        restOfDay: ((dayBlocks ?? []) as DayRow[]).filter((b) => b.id !== blockId).map((b) => `${b.block_type}: ${names(b)}${b.block_scheme ? ` (${b.block_scheme})` : ""}`),
-        change,
-      });
-      const line = (b: BlockPrescription | null) => (b?.movements ?? []).map((m) => {
-        const r = Array.isArray(m.rep_scheme) && m.rep_scheme.length ? m.rep_scheme.join("-") : m.reps ?? m.calories ?? (m.distance != null ? `${m.distance}${m.distance_unit ?? ""}` : m.time_seconds != null ? `${m.time_seconds}s` : "");
-        return `${m.movement}${m.sets ? ` ${m.sets}x` : " "}${r}${m.weight != null ? ` @ ${m.weight}${m.weight_unit ?? ""}` : ""}${m.counts_toward ? ` [${m.counts_toward}]` : ""}`;
-      });
-      return json({
-        from,
-        where: `Week ${d.week_num} Day ${d.day_num} ${original.block_type}`,
-        model: out.model,
-        seconds: Math.round((Date.now() - started) / 1000),
-        change,
-        was: line(original as BlockPrescription),
-        now: line(out.block),
-        purpose: out.purpose,
-        error: out.error ?? null,
-        form_problems: out.block ? validateBlockProposal(out.block) : [],
-        same_work: out.block ? sameWork(original as BlockPrescription, out.block) : null,
-        block: out.block,
-        saved: "nothing",
-      });
-    }
 
     if (step === "plan") {
       // As a build does: the coach state without its skill areas, the
