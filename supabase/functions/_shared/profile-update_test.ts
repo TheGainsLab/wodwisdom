@@ -220,3 +220,16 @@ Deno.test("the coach is offered the profile's own lifts, skills and benchmarks, 
   const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
   for (const f of ["lifts: (athleteProfile?.lifts", "skills: (athleteProfile?.skills", "conditioning: (athleteProfile?.conditioning", "bodyweight: (athleteProfile?.bodyweight", "units: (athleteProfile?.units"]) assert(chat.includes(f), f);
 });
+
+Deno.test("every field the card can carry is copied from the coach's proposal onto the card", () => {
+  // 2026-12-01: the four number fields were added to the tool and to the apply
+  // step but not to the one place the chat builds the card from. The member
+  // got an empty card. Each field of ProfileProposal has to appear there.
+  const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
+  const built = chat.slice(chat.indexOf("const pProposal: ProfileProposal = {"), chat.indexOf("// A dry run records no proposal"));
+  const src = Deno.readTextFileSync(new URL("./profile-update.ts", import.meta.url));
+  const iface = src.slice(src.indexOf("export interface ProfileProposal {"), src.indexOf("/** A proposal's equipment list, cleaned"));
+  const fields = [...iface.matchAll(/^  ([a-z_]+)\?:/gm)].map((m) => m[1]);
+  assertEquals(fields.length, 10);
+  for (const f of fields) assert(built.includes(`${f}:`), `the card is not given ${f}`);
+});
