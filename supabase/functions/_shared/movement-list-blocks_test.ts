@@ -65,7 +65,8 @@ Deno.test("the composer is shown the metcon part, the planner strength and skill
   const inputs = buildComposerInputs(payload, tdi, { examples: "", articles: "", previousCycleMetcons: [] });
   assertEquals(inputs.vocabulary, ["Back Squat", "Pull Up", "Thruster"]);
   const gen = read("../generate-program-v3/index.ts");
-  assert(gen.includes('vocabulary: movementListFor(payloadForBuild, ["strength", "skills"]),'));
+  assert(gen.includes("const trainingDesignInput = plannerInputFor(payloadForBuild);"));
+  assert(read("./planner-inputs.ts").includes('vocabulary: movementListFor(payload, ["strength", "skills"]),'));
   assert(gen.includes("resumeState: { ...rs, payload: payloadForBuild, trainingDesignInput },"));
   // The evaluation and the chat coach are not sent it: the shared payload builder does not set it.
   assert(!read("./build-writer-payload.ts").includes("vocabulary_by_block,"));

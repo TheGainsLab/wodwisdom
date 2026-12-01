@@ -4,12 +4,31 @@
  * (generate-program-v3) and the dry run (metcon-dry-run), so the dry run
  * shows the planner exactly what a build would.
  */
-import type { WriterPayload } from "./build-writer-payload.ts";
+import { movementListFor, type WriterPayload } from "./build-writer-payload.ts";
+import { buildTrainingDesignInput, type TrainingDesignInput } from "./training-design-input.ts";
 import type { SkeletonOutput } from "./v3-output-schema.ts";
 import { auditSkeletonMetconMix, type SkeletonAuditResult } from "./v3-skeleton-audits.ts";
 import { auditSkeletonSkillNames, buildSkillsBrief } from "./skills-plan.ts";
 import { buildLiftsBrief } from "./strength-plan.ts";
 import { memberFileBlock } from "./writer-rules.ts";
+
+/** The planner's typed input for one member: their training constraints,
+ *  taken from a payload built now. ONE place, so a dry run sends the planner
+ *  what a build sends it. */
+export function plannerInputFor(payload: WriterPayload): TrainingDesignInput {
+  return buildTrainingDesignInput({
+    days_per_week: payload.training_context.days_per_week,
+    // Null when the member never stated a session length.
+    session_length_minutes: payload.training_context.session_length_minutes ?? null,
+    equipment: payload.equipment,
+    do_not_program: payload.training_context.injuries_structured?.do_not_program ?? [],
+    // The planner names a movement only for the main lift and the skill
+    // focus, so it is shown the strength and skills part of the list.
+    vocabulary: movementListFor(payload, ["strength", "skills"]),
+    lifts: payload.lifts,
+    previous_cycle: payload.previous_cycle,
+  });
+}
 
 /** What the planner reads besides its typed input: the member's file (the
  *  same text every writer reads), where each lift stands, the skill ratings
