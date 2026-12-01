@@ -42,7 +42,7 @@ test('goal and injury note sit under the coach card, in the page voice', () => {
   const n = saveEffectNotes({ ...none, goal: true, injuries: true }, weekly);
   assert.equal(n.coach.length, 2);
   assert.match(n.coach[0], /re-planned from it when your next week is written/);
-  assert.equal(n.coach[1], 'Every week written from now on is checked against it. Weeks already written stay as they are; to change one of those days, open it and ask the coach there.');
+  assert.equal(n.coach[1], 'Every week written from now on is written from it. Weeks already written stay as they are; to change one of those days, open it and ask the coach there.');
 });
 
 test('equipment: new weeks are written without what they lack', () => {

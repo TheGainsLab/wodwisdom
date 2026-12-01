@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/profile-update_test.ts --no-check --allow-env
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { applyEquipmentChange, applyProposalToProfile, buildProposeProfileUpdateTool, PROFILE_UPDATE_PROMPT, validateProfileProposal } from "./profile-update.ts";
+import { applyEquipmentChange, applyProposalToProfile, buildProposeProfileUpdateTool, numbersOf, PROFILE_UPDATE_PROMPT, validateProfileProposal } from "./profile-update.ts";
 import { ALL_EQUIPMENT_KEYS } from "./tier-status.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -12,7 +12,7 @@ function fakeSupa(row: Any | null) {
     from(_t: string) {
       let op = "select"; let payload: Any = null;
       const run = () => {
-        if (op === "select") return { data: db.row ? { goal: db.row.goal, equipment: db.row.equipment } : null, error: null };
+        if (op === "select") return { data: db.row ? { goal: db.row.goal, equipment: db.row.equipment, lifts: db.row.lifts, skills: db.row.skills, conditioning: db.row.conditioning } : null, error: null };
         if (op === "update") { db.writes.push({ op, payload }); if (!db.row) return { data: [], error: null }; Object.assign(db.row, payload); return { data: [{ user_id: "u" }], error: null }; }
         db.writes.push({ op, payload }); db.row = { ...(db.row ?? {}), ...payload }; return { data: [{ user_id: "u" }], error: null };
       };
@@ -170,4 +170,53 @@ Deno.test("the coach is shown the WHOLE goal: text past character 400 (where add
   const d = buildProposeProfileUpdateTool({ ...SNAPSHOT, goal }).description;
   assert(d.includes("Nov 2026 update: strict HSPU first."));
   assert(d.includes(goal.slice(0, 60)));
+});
+
+// ── The member's numbers (2026-12-01) ──
+
+Deno.test("a number goes in its own field: only fields the profile has, in a form it can hold", () => {
+  assertEquals(validateProfileProposal({ lifts: { back_squat: 425 } }), []);
+  assertEquals(validateProfileProposal({ skills: { toes_to_bar: "advanced" }, conditioning: { "2k_row": "7:15", "1min_bike_cals": 24 }, bodyweight: 195 }), []);
+  assert(validateProfileProposal({ lifts: { zercher_squat: 300 } } as Any).some((p) => p.includes("is not a lift on the profile")));
+  assert(validateProfileProposal({ lifts: { back_squat: 0 } }).some((p) => p.includes("must be a weight above 0")));
+  assert(validateProfileProposal({ skills: { toes_to_bar: "elite" } }).some((p) => p.includes("must be one of: none, beginner, intermediate, advanced")));
+  assert(validateProfileProposal({ conditioning: { marathon: "3:10:00" } } as Any).some((p) => p.includes("is not a benchmark on the profile")));
+  assert(validateProfileProposal({ bodyweight: -3 }).some((p) => p.includes("bodyweight must be a weight above 0")));
+  // Nothing judges whether a number is a good one.
+  assertEquals(numbersOf({ lifts: { deadlift: 900 } }).problems, []);
+});
+
+Deno.test("a new max is written to the lift, beside the lifts already there, and never to the goal", async () => {
+  const { supa, db } = fakeSupa({ goal: "Get stronger", lifts: { back_squat: 400, deadlift: 500 }, skills: { toes_to_bar: "beginner" }, conditioning: {} });
+  const r = await applyProposalToProfile(supa, "u", {} as Any, { lifts: { back_squat: 425 }, skills: { toes_to_bar: "advanced" }, conditioning: { "2k_row": "7:15" }, bodyweight: 195 });
+  assertEquals(r.error, null);
+  assertEquals(r.changed, { numbers: true });
+  assertEquals(db.row.lifts, { back_squat: 425, deadlift: 500 });
+  assertEquals(db.row.skills, { toes_to_bar: "advanced" });
+  assertEquals(db.row.conditioning, { "2k_row": "7:15" });
+  assertEquals(db.row.bodyweight, 195);
+  assertEquals(db.row.goal, "Get stronger");
+  // A number that slipped past validation is refused at apply, nothing written.
+  const bad = fakeSupa({ lifts: { back_squat: 400 } });
+  const rb = await applyProposalToProfile(bad.supa, "u", {} as Any, { lifts: { back_squat: -1 } });
+  assert(rb.error != null);
+  assertEquals(bad.db.writes, []);
+});
+
+Deno.test("the coach is offered the profile's own lifts, skills and benchmarks, shown what is stored, and told a number never goes in the goal", () => {
+  const tool = buildProposeProfileUpdateTool({ days_per_week: 4, goal: null, injuries_constraints: null, units: "kg", bodyweight: 80, lifts: { back_squat: 120 }, skills: { hspu: "beginner" }, conditioning: { "2k_row": "7:30" } });
+  const props = (tool.input_schema as Any).properties;
+  assertEquals(Object.keys(props.lifts.properties).length, 14);
+  assertEquals(Object.keys(props.skills.properties).length, 20);
+  assertEquals(Object.keys(props.conditioning.properties).length, 7);
+  assertEquals(props.skills.properties.hspu.enum, ["none", "beginner", "intermediate", "advanced"]);
+  assertEquals(props.lifts.additionalProperties, false);
+  for (const shown of ['units=kg', 'bodyweight=80', 'lifts={"back_squat":120}', 'skills={"hspu":"beginner"}', 'conditioning={"2k_row":"7:30"}']) assert(tool.description.includes(shown), shown);
+  assert(PROFILE_UPDATE_PROMPT.includes("NEVER write a number or a rating into goal_append, and never send the athlete to the profile page for it."));
+  assert(PROFILE_UPDATE_PROMPT.includes("weeks already written keep their loads"));
+  // What they say against what is on file (founder, 2026-12-01).
+  assert(PROFILE_UPDATE_PROMPT.includes("say what is on file and ask which is right before you propose anything"));
+  // The chat hands the card the stored numbers, so it can show old → new.
+  const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
+  for (const f of ["lifts: (athleteProfile?.lifts", "skills: (athleteProfile?.skills", "conditioning: (athleteProfile?.conditioning", "bodyweight: (athleteProfile?.bodyweight", "units: (athleteProfile?.units"]) assert(chat.includes(f), f);
 });

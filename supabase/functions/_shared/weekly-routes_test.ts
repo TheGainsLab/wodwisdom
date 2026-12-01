@@ -52,7 +52,7 @@ Deno.test("a failed re-plan is carried to the save, which then keeps the old bui
   const failed = SKELETON.slice(SKELETON.indexOf("re-plan failed, filling from the stored skeleton"));
   assert(failed.includes("replan = { failed: true, notesNeededIt }"));
   assert(SKELETON.includes("priorWrittenWeeks: prior.weeks, replan,"));
-  assert(SAVING.includes("builtFromForWeekSave(rs.replan?.failed === true, builtFromOf(rs.payload!.training_context))"));
+  assert(SAVING.includes("builtFromForWeekSave(rs.replan?.failed === true, builtFromOf(rs.payload!.training_context, rs.payload!.equipment))"));
 });
 
 Deno.test("after a save only the notes the job read are marked used — on every route", () => {

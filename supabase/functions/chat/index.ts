@@ -1629,6 +1629,12 @@ Deno.serve(async (req) => {
       // Shown on the card as old → new (2026-11-23).
       session_length_minutes: (athleteProfile?.session_length_minutes as number | null) ?? null,
       equipment: (athleteProfile?.equipment as Record<string, unknown> | null) ?? null,
+      // Their numbers, shown on the card as old → new (2026-12-01).
+      lifts: (athleteProfile?.lifts as Record<string, unknown> | null) ?? null,
+      skills: (athleteProfile?.skills as Record<string, unknown> | null) ?? null,
+      conditioning: (athleteProfile?.conditioning as Record<string, unknown> | null) ?? null,
+      bodyweight: (athleteProfile?.bodyweight as number | null) ?? null,
+      units: (athleteProfile?.units as string | null) ?? null,
     };
     const profileTool = buildProposeProfileUpdateTool(profileCurrent);
     // "Tell your coach" notes (founder, 2026-11-12): the Coach is the second

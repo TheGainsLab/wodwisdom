@@ -26,13 +26,24 @@ export interface BuiltFrom {
   days_per_week: number;
   goal: string | null;
   session_length_minutes: number | null;
+  /** The injury note and the equipment they do not have (founder,
+   *  2026-12-01: a change to either re-plans the weeks not written yet).
+   *  Absent on a month built before that: nothing is compared for it, so no
+   *  month is re-planned because its record is missing. */
+  injuries?: string | null;
+  equipment_lacking?: string[];
 }
 
-export function builtFromOf(tc: { days_per_week: number; goal_text?: string | null; session_length_minutes?: number | null }): BuiltFrom {
+export function builtFromOf(
+  tc: { days_per_week: number; goal_text?: string | null; session_length_minutes?: number | null; injuries_constraints_text?: string | null },
+  equipment?: Record<string, boolean> | null,
+): BuiltFrom {
   return {
     days_per_week: tc.days_per_week,
     goal: (tc.goal_text ?? "").trim() || null,
     session_length_minutes: tc.session_length_minutes ?? null,
+    injuries: (tc.injuries_constraints_text ?? "").trim() || null,
+    equipment_lacking: Object.entries(equipment ?? {}).filter(([, v]) => v === false).map(([k]) => k).sort(),
   };
 }
 
@@ -50,6 +61,14 @@ export function profileDrift(built: BuiltFrom | null | undefined, now: BuiltFrom
   }
   if ((built.session_length_minutes ?? null) !== (now.session_length_minutes ?? null)) {
     out.push(`session length changed from ${built.session_length_minutes ?? "unset"} to ${now.session_length_minutes ?? "unset"} minutes`);
+  }
+  // Compared only when the month recorded them (see BuiltFrom).
+  if (built.injuries !== undefined && now.injuries !== undefined && (built.injuries ?? "") !== (now.injuries ?? "")) {
+    out.push(`what they wrote under injuries changed from "${built.injuries ?? "nothing"}" to "${now.injuries ?? "nothing"}"`);
+  }
+  if (built.equipment_lacking !== undefined && now.equipment_lacking !== undefined &&
+      built.equipment_lacking.join(",") !== now.equipment_lacking.join(",")) {
+    out.push(`the equipment they do not have changed from [${built.equipment_lacking.join(", ") || "none"}] to [${now.equipment_lacking.join(", ") || "none"}]`);
   }
   return out;
 }

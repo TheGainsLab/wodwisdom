@@ -24,6 +24,8 @@ export interface AppliedChange {
   injuries?: boolean;
   session?: boolean;
   equipment?: boolean;
+  /** A max, a skill rating, a benchmark or bodyweight. */
+  numbers?: boolean;
 }
 
 /** Sentences for the athlete, in order. Never empty when something changed. */
@@ -43,8 +45,13 @@ export function describeEffect(change: AppliedChange, f: EffectFacts, voice: "co
     }
     if (change.injuries) {
       out.push(f.program
-        ? `Every week written from now on is checked against it. Weeks already written stay as they are; to change one of those days, ${ask}.`
+        ? `Every week written from now on is written from it. Weeks already written stay as they are; to change one of those days, ${ask}.`
         : "Your program will be built around it.");
+    }
+    if (change.numbers) {
+      out.push(f.program
+        ? `Weeks written from now on use the new number. Weeks already written keep their loads; to bring one up to date, ${ask}.`
+        : "Your program will be built from it.");
     }
     if (change.equipment) {
       out.push(f.program

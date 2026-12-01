@@ -18,7 +18,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { ALL_EQUIPMENT_KEYS, hydrateEquipment } from "./tier-status.ts";
+import { ALL_CONDITIONING_KEYS, ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS, hydrateEquipment } from "./tier-status.ts";
 import { EQUIPMENT_LABELS, equipmentLabel } from "./equipment-labels.ts";
 import { goalForPrompt } from "./goal-text.ts";
 
@@ -36,9 +36,26 @@ export interface ProfileCurrent {
   session_length_minutes?: number | null;
   /** The stored equipment record as it is (may be empty or partial). */
   equipment?: Record<string, unknown> | null;
+  /** The member's numbers as stored (2026-12-01), so the card shows old → new. */
+  lifts?: Record<string, unknown> | null;
+  skills?: Record<string, unknown> | null;
+  conditioning?: Record<string, unknown> | null;
+  bodyweight?: number | null;
+  units?: string | null;
 }
 
+/** A skill rating, as the profile page offers it. */
+export const SKILL_LEVELS = ["none", "beginner", "intermediate", "advanced"] as const;
+
 export interface ProfileProposal {
+  /** The member's own numbers (2026-12-01). Each goes where the profile page
+   *  writes it. Until then the card had no field for a number: a member who
+   *  said "my squat is 425 now" was told to edit their profile themselves, or
+   *  the number was written into their goal text and reported as updated. */
+  lifts?: Record<string, number>;
+  skills?: Record<string, string>;
+  conditioning?: Record<string, string | number>;
+  bodyweight?: number;
   days_per_week?: number;
   goal_append?: string;
   injuries_replace?: string;
@@ -78,6 +95,13 @@ export const PROFILE_UPDATE_PROMPT =
   "only the items you name change). Use it for a LASTING change ('I sold my rower', 'my gym got a ski erg'). " +
   "'No rower this week' is week-scale — a propose_coach_note. Never put equipment into goal_append or " +
   "injuries_replace, and never send the athlete to the profile page or a human for it.\n" +
+  "- THEIR NUMBERS: a 1-rep max, a skill rating, a conditioning benchmark or their bodyweight that the athlete states " +
+  "goes in its own field (lifts, skills, conditioning, bodyweight), in their units and in the form their profile shows. " +
+  "NEVER write a number or a rating into goal_append, and never send the athlete to the profile page for it. " +
+  "Weeks written after they apply it use the new number; weeks already written keep their loads, so say that in a " +
+  "sentence, and if they want a written week brought up to date, change it with change_blocks when they ask.\n" +
+  "- WHAT THEY SAY AND WHAT IS ON FILE: when the athlete states something about themselves that their profile " +
+  "contradicts (they say five days and it says three), say what is on file and ask which is right before you propose anything.\n" +
   "- One proposal per message, after you understand the change — a clarifying question first is often right.\n" +
   "- WHEN IT TAKES EFFECT (say this, and only this): AI Programming is written a week at a time. A change to " +
   "days per week, goal or session length RE-PLANS the weeks of the current month that are not written yet, when the next week is " +
@@ -100,7 +124,7 @@ export function buildProposeProfileUpdateTool(current: ProfileCurrent) {
   return {
     name: "propose_profile_update",
     description:
-      "Propose a durable update to the athlete's profile (training days per week, minutes per session, goal text " +
+      "Propose a durable update to the athlete's profile (a 1-rep max, a skill rating, a conditioning benchmark, bodyweight, training days per week, minutes per session, goal text " +
       "to append, injuries/constraints, equipment they have or don't have). Renders as an Apply / Not now card — nothing changes unless the athlete taps Apply. " +
       `Their profile now: days_per_week=${current.days_per_week ?? "unset"}; ` +
       // Session length: an empty value is built as 60, so say 60 (2026-11-23).
@@ -111,13 +135,35 @@ export function buildProposeProfileUpdateTool(current: ProfileCurrent) {
       `equipment they have UNTICKED (everything else on the checklist counts as owned)=${JSON.stringify(untickedLabels(current.equipment))}; ` +
       // The FULL note: the card replaces it whole, so a truncated view meant
       // everything past the cut was silently dropped on Apply (2026-11-23).
-      `injuries (their FULL current note)=${JSON.stringify(current.injuries_constraints ?? "")}.`,
+      `injuries (their FULL current note)=${JSON.stringify(current.injuries_constraints ?? "")}; ` +
+      `units=${current.units === "kg" ? "kg" : "lbs"}; bodyweight=${current.bodyweight ?? "unset"}; ` +
+      `lifts=${JSON.stringify(current.lifts ?? {})}; skills=${JSON.stringify(current.skills ?? {})}; ` +
+      `conditioning=${JSON.stringify(current.conditioning ?? {})}.`,
     input_schema: {
       type: "object",
       properties: {
         rationale: {
           type: "string",
           description: "One sentence, athlete-facing: why this update, in plain words.",
+        },
+        lifts: {
+          type: "object", additionalProperties: false,
+          properties: Object.fromEntries(ALL_LIFT_KEYS.map((k) => [k, { type: "number", exclusiveMinimum: 0 }])),
+          description: "1-rep maxes the athlete stated, in their units. Only the lifts they named.",
+        },
+        skills: {
+          type: "object", additionalProperties: false,
+          properties: Object.fromEntries(ALL_SKILL_KEYS.map((k) => [k, { type: "string", enum: [...SKILL_LEVELS] }])),
+          description: "Skill ratings the athlete stated. Only the skills they named.",
+        },
+        conditioning: {
+          type: "object", additionalProperties: false,
+          properties: Object.fromEntries(ALL_CONDITIONING_KEYS.map((k) => [k, { type: ["string", "number"] }])),
+          description: "Conditioning benchmarks the athlete stated, written the way their profile shows the others (a time as m:ss, calories as a number). Only the ones they named.",
+        },
+        bodyweight: {
+          type: "number", exclusiveMinimum: 0,
+          description: "Their bodyweight, in their units, only if they stated a new one.",
         },
         days_per_week: {
           type: "integer", minimum: 2, maximum: 6,
@@ -154,14 +200,17 @@ export function validateProfileProposal(input: ProfileProposal & { rationale?: s
   const problems: string[] = [];
   const have = cleanEquipmentKeys(input.equipment_have);
   const dontHave = cleanEquipmentKeys(input.equipment_dont_have);
-  const hasAny = input.days_per_week !== undefined ||
+  const numbers = numbersOf(input);
+  const hasAny = numbers.any || input.days_per_week !== undefined ||
     input.session_length_minutes !== undefined ||
     have.length > 0 || dontHave.length > 0 ||
     (typeof input.goal_append === "string" && input.goal_append.trim().length > 0) ||
     (typeof input.injuries_replace === "string" && input.injuries_replace.trim().length > 0);
   if (!hasAny) {
-    problems.push("Propose at least one change (days_per_week, session_length_minutes, goal_append, injuries_replace, equipment_have or equipment_dont_have).");
+    problems.push("Propose at least one change (lifts, skills, conditioning, bodyweight, days_per_week, session_length_minutes, goal_append, injuries_replace, equipment_have or equipment_dont_have).");
   }
+  // The athlete's numbers: each must be a field the profile has, in a form it can hold.
+  problems.push(...numbers.problems);
   if (input.session_length_minutes !== undefined &&
       !(SESSION_LENGTH_OPTIONS as readonly number[]).includes(input.session_length_minutes)) {
     problems.push("session_length_minutes must be one of 30, 45, 60, 75, 90, 105, 120 (the profile's slider).");
@@ -192,10 +241,54 @@ export function validateProfileProposal(input: ProfileProposal & { rationale?: s
   return problems;
 }
 
+/** Pure: the athlete's numbers in a proposal, cleaned, with what is wrong
+ *  with them. A field the profile does not have, or a value it cannot hold,
+ *  is a problem; nothing judges whether the number is a good one. */
+export function numbersOf(input: ProfileProposal): {
+  any: boolean;
+  problems: string[];
+  lifts: Record<string, number>;
+  skills: Record<string, string>;
+  conditioning: Record<string, string | number>;
+  bodyweight: number | null;
+} {
+  const problems: string[] = [];
+  const entries = (v: unknown, name: string): Array<[string, unknown]> => {
+    if (v === undefined || v === null) return [];
+    if (typeof v !== "object" || Array.isArray(v)) { problems.push(`${name} must be an object of profile fields.`); return []; }
+    return Object.entries(v as Record<string, unknown>);
+  };
+  const lifts: Record<string, number> = {};
+  for (const [k, v] of entries(input.lifts, "lifts")) {
+    if (!(ALL_LIFT_KEYS as readonly string[]).includes(k)) problems.push(`"${k}" is not a lift on the profile. Use only: ${ALL_LIFT_KEYS.join(", ")}.`);
+    else if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) problems.push(`${k} must be a weight above 0.`);
+    else lifts[k] = v;
+  }
+  const skills: Record<string, string> = {};
+  for (const [k, v] of entries(input.skills, "skills")) {
+    if (!(ALL_SKILL_KEYS as readonly string[]).includes(k)) problems.push(`"${k}" is not a skill on the profile. Use only: ${ALL_SKILL_KEYS.join(", ")}.`);
+    else if (typeof v !== "string" || !(SKILL_LEVELS as readonly string[]).includes(v)) problems.push(`${k} must be one of: ${SKILL_LEVELS.join(", ")}.`);
+    else skills[k] = v;
+  }
+  const conditioning: Record<string, string | number> = {};
+  for (const [k, v] of entries(input.conditioning, "conditioning")) {
+    if (!(ALL_CONDITIONING_KEYS as readonly string[]).includes(k)) problems.push(`"${k}" is not a benchmark on the profile. Use only: ${ALL_CONDITIONING_KEYS.join(", ")}.`);
+    else if (typeof v === "number" ? !(Number.isFinite(v) && v > 0) : !(typeof v === "string" && v.trim() !== "" && v.length <= 20)) problems.push(`${k} must be a time or a number.`);
+    else conditioning[k] = typeof v === "string" ? v.trim() : v as number;
+  }
+  let bodyweight: number | null = null;
+  if (input.bodyweight !== undefined && input.bodyweight !== null) {
+    if (typeof input.bodyweight !== "number" || !Number.isFinite(input.bodyweight) || input.bodyweight <= 0) problems.push("bodyweight must be a weight above 0.");
+    else bodyweight = input.bodyweight;
+  }
+  const any = Object.keys(lifts).length > 0 || Object.keys(skills).length > 0 || Object.keys(conditioning).length > 0 || bodyweight != null;
+  return { any, problems, lifts, skills, conditioning, bodyweight };
+}
+
 /** What an apply did. `changed` names the fields actually written. */
 export interface ApplyResult {
   error: string | null;
-  changed: { days?: boolean; goal?: boolean; injuries?: boolean; session?: boolean; equipment?: boolean };
+  changed: { days?: boolean; goal?: boolean; injuries?: boolean; session?: boolean; equipment?: boolean; numbers?: boolean };
 }
 
 /**
@@ -238,10 +331,19 @@ export async function applyProposalToProfile(
 ): Promise<ApplyResult> {
   const changed: ApplyResult["changed"] = {};
   const { data: live, error: readErr } = await supa
-    .from("athlete_profiles").select("goal, equipment").eq("user_id", userId).maybeSingle();
+    .from("athlete_profiles").select("goal, equipment, lifts, skills, conditioning").eq("user_id", userId).maybeSingle();
   if (readErr) return { error: readErr.message, changed };
 
   const update: Record<string, unknown> = {};
+  // The athlete's numbers: only the named fields change, on the record AS IT
+  // IS NOW, each where the profile page writes it.
+  const numbers = numbersOf(proposal);
+  if (numbers.problems.length > 0) return { error: numbers.problems.join(" "), changed: {} };
+  const merged = (stored: unknown, add: Record<string, unknown>) => ({ ...((stored && typeof stored === "object") ? stored as Record<string, unknown> : {}), ...add });
+  if (Object.keys(numbers.lifts).length > 0) { update.lifts = merged(live?.lifts, numbers.lifts); changed.numbers = true; }
+  if (Object.keys(numbers.skills).length > 0) { update.skills = merged(live?.skills, numbers.skills); changed.numbers = true; }
+  if (Object.keys(numbers.conditioning).length > 0) { update.conditioning = merged(live?.conditioning, numbers.conditioning); changed.numbers = true; }
+  if (numbers.bodyweight != null) { update.bodyweight = numbers.bodyweight; changed.numbers = true; }
   if (proposal.days_per_week !== undefined) { update.days_per_week = proposal.days_per_week; changed.days = true; }
   if (proposal.goal_append?.trim()) {
     const base = ((live?.goal as string | null) ?? "").trim();

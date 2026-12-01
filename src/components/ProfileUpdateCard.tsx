@@ -7,7 +7,7 @@
  * Shared by the main AI Coach chat and the day-scoped coach.
  */
 import { equipmentLabel } from '../../supabase/functions/_shared/equipment-labels.ts';
-import { DEFAULT_SESSION_LENGTH_SHOWN, equipmentChangeLines } from '../lib/profileCardLines';
+import { DEFAULT_SESSION_LENGTH_SHOWN, equipmentChangeLines, numberChangeLines } from '../lib/profileCardLines';
 
 export interface ProfileProposalData {
   proposal_id: string;
@@ -15,10 +15,14 @@ export interface ProfileProposalData {
   current: {
     days_per_week: number | null; goal: string | null; injuries_constraints: string | null;
     session_length_minutes?: number | null; equipment?: Record<string, unknown> | null;
+    lifts?: Record<string, unknown> | null; skills?: Record<string, unknown> | null;
+    conditioning?: Record<string, unknown> | null; bodyweight?: number | null; units?: string | null;
   };
   proposal: {
     days_per_week?: number; goal_append?: string; injuries_replace?: string;
     session_length_minutes?: number; equipment_have?: string[]; equipment_dont_have?: string[];
+    lifts?: Record<string, number>; skills?: Record<string, string>;
+    conditioning?: Record<string, string | number>; bodyweight?: number;
   };
 }
 
@@ -37,6 +41,8 @@ export default function ProfileUpdateCard({ data, status, effect, onResolve }: {
   const c = data.current;
   const done = status === 'applied' || status === 'declined';
   const equipLines = equipmentChangeLines(c.equipment, p.equipment_have, p.equipment_dont_have);
+  // Their numbers (a max, a skill rating, a benchmark, bodyweight), old → new.
+  const numberLines = numberChangeLines(c, p);
   return (
     <div style={{
       border: '1px solid var(--accent)', borderRadius: 12, background: 'var(--surface)',
@@ -49,6 +55,13 @@ export default function ProfileUpdateCard({ data, status, effect, onResolve }: {
         <p style={{ fontSize: 13, color: 'var(--text-dim)', margin: '0 0 10px', lineHeight: 1.5 }}>{data.rationale}</p>
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13.5, lineHeight: 1.5 }}>
+        {numberLines.map(line => (
+          <div key={line.key}>
+            <span style={{ color: 'var(--text-muted)' }}>{line.label}: </span>
+            <span style={{ textDecoration: 'line-through', color: 'var(--text-muted)' }}>{line.was}</span>
+            <span style={{ fontWeight: 700 }}> → {line.now}</span>
+          </div>
+        ))}
         {p.days_per_week !== undefined && (
           <div>
             <span style={{ color: 'var(--text-muted)' }}>Training days/week: </span>

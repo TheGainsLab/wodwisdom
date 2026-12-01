@@ -22,8 +22,8 @@ Deno.test("no program yet: it will be built from it", () => {
   assertEquals(describeEffect({ goal: true }, { ...base, program: null }), ["Your program will be built from it."]);
 });
 
-Deno.test("an injury change: every week from now on is checked against it", () => {
-  assert(all({ injuries: true }, base).includes("Every week written from now on is checked against it"));
+Deno.test("an injury change: every week from now on is written from it", () => {
+  assert(all({ injuries: true }, base).includes("Every week written from now on is written from it"));
 });
 
 Deno.test("Engine-only: a days change is said plainly to change nothing on the Engine", () => {
@@ -76,4 +76,9 @@ Deno.test("All Access: session length and equipment are answered for Programming
   const t = describeEffect({ session: true, equipment: true }, { ...base, hasEngine: true, engineSequencing: true });
   assertEquals(t.length, 2);
   assert(!t.join(" ").includes("Engine"));
+});
+
+Deno.test("a new number: weeks from now on use it, written weeks keep their loads", () => {
+  const t = all({ numbers: true }, base);
+  assert(t.includes("Weeks written from now on use the new number.") && t.includes("Weeks already written keep their loads"));
 });
