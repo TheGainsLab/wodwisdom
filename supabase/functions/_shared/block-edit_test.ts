@@ -8,17 +8,14 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import type { BlockPrescription } from "./v2-output-schema.ts";
 import {
   applyBlockProposal,
-  blockRefLines,
   buildChangeBlocksTool,
-  changeListProblems,
   EDIT_SCOPES,
   keptAs,
   positionLine,
   programPosition,
   scopeOf,
-  editListProblems,
-  editsOf,
-  MAX_EDITS_PER_CARD,
+  dayList,
+  daysInScope,
   openDays,
   requestedIds,
   sameWork,
@@ -73,33 +70,51 @@ const REFS = [
 ];
 const okBlock = () => proposal([{ movement: "Plank Hold", sets: 3, time_seconds: 40 }]);
 
-Deno.test("the tool CHANGES blocks: a list fenced to the blocks the coach was given, a scope, and the athlete's own words for later weeks", () => {
-  const tool = buildChangeBlocksTool("lbs", REFS);
+Deno.test("the tool: the coach says what and for how long; it names no day and no block", () => {
+  const tool = buildChangeBlocksTool();
   assertEquals(tool.name, "change_blocks");
   assert(tool.description.includes("SAVED AT ONCE"));
   assert(tool.description.includes("no approval step"));
+  assert(tool.description.includes("You do not pick days or blocks and you do not write a block"));
   // deno-lint-ignore no-explicit-any
   const schema = tool.input_schema as any;
-  // edits is not required: a request about weeks not written yet changes no block.
-  assertEquals(schema.required, ["title", "scope"]);
+  assertEquals(schema.required, ["title", "scope", "request"]);
+  assertEquals(Object.keys(schema.properties).sort(), ["request", "request_to_keep", "scope", "title"]);
   assertEquals(schema.properties.scope.enum, ["today", "this_week", "next_week", "this_month", "forever"]);
   // The kept request records what the athlete asked and nothing the coach adds.
   assert(schema.properties.request_to_keep.description.includes("NOTHING else: no replacements, no suggestions"));
-  assertEquals(schema.properties.edits.minItems, undefined);
-  // With no written block to change, there is no edits field at all (an empty list of ids is not a valid schema).
-  // deno-lint-ignore no-explicit-any
-  assertEquals("edits" in (buildChangeBlocksTool("lbs", []).input_schema as any).properties, false);
-  const edit = schema.properties.edits.items;
-  assertEquals(edit.properties.block_id.enum, ["b1", "b2", "b3"]);
-  // The coach names the block and says what must change. It does not write the block:
-  // the program's own writer does (block-writer.ts).
-  assertEquals(edit.required, ["block_id", "change"]);
-  assertEquals(Object.keys(edit.properties).sort(), ["block_id", "change"]);
-  assert(tool.description.includes("You do not write the block."));
-  assertEquals(schema.properties.edits.maxItems, 3); // never more than there are blocks
-  const many = buildChangeBlocksTool("lbs", Array.from({ length: 30 }, (_, k) => ({ ...REFS[0], id: `x${k}` })));
-  // deno-lint-ignore no-explicit-any
-  assertEquals((many.input_schema as any).properties.edits.maxItems, MAX_EDITS_PER_CARD);
+  assert(schema.properties.request.description.includes("Say nothing about days or blocks"));
+});
+
+Deno.test("which days a change covers is worked out from where they are, not from what is in them", () => {
+  const days = [
+    { id: "a", week_num: 2, day_num: 2 }, { id: "b", week_num: 2, day_num: 3 },
+    { id: "c", week_num: 3, day_num: 1 }, { id: "d", week_num: 3, day_num: 2 },
+  ];
+  const pos = { programId: "p", month: 1, trainingWeek: 2, nextDay: 2, writtenWeeks: [1, 2, 3], unwrittenWeeks: [4] };
+  const ids = (scope: Parameters<typeof daysInScope>[2], ds = days) => daysInScope(ds, pos, scope).map((d) => d.id);
+  // Chat tab: today is their next session. Day chat: the day they have open.
+  assertEquals(ids("today"), ["a"]);
+  assertEquals(ids("today", [{ ...days[0] }, { ...days[1], open_now: true }, days[2], days[3]]), ["b"]);
+  assertEquals(ids("this_week"), ["a", "b"]);
+  assertEquals(ids("next_week"), ["c", "d"]);
+  assertEquals(ids("this_month"), ["a", "b", "c", "d"]);
+  assertEquals(ids("forever"), ["a", "b", "c", "d"]);
+  // No program position, or no next session: nothing is guessed.
+  assertEquals(daysInScope(days, null, "this_week"), []);
+  assertEquals(daysInScope(days, { ...pos, nextDay: null }, "today"), []);
+  assertEquals(dayList([{ ...days[0], open_now: true }, days[2]]), "Week 2 Day 2 (the day open now), Week 3 Day 1");
+  // Nothing in the code that picks days reads a movement.
+  const src = Deno.readTextFileSync(new URL("./block-edit.ts", import.meta.url));
+  const fn = src.slice(src.indexOf("export function daysInScope("), src.indexOf("export function dayList("));
+  assert(!/movement/i.test(fn));
+});
+
+Deno.test("no block type is shut out of a change, and there is no limit on how many blocks one change covers", () => {
+  const src = Deno.readTextFileSync(new URL("./block-edit.ts", import.meta.url)) + Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
+  for (const gone of ["EDITABLE_BLOCK_TYPES", "MAX_EDITS_PER_CARD", "One change per message", "BLOCKS YOU CAN CHANGE", "changesMade"]) {
+    assert(!src.includes(gone), gone);
+  }
 });
 
 Deno.test("a block sent back with the work it already has is not a change", () => {
@@ -185,46 +200,9 @@ Deno.test("open days: written days of the current month that have not been train
   assertEquals(openDays([], []), []);
 });
 
-Deno.test("the block list the coach reads says which day each block is on, and which day is open", () => {
-  const text = blockRefLines(REFS);
-  assert(text.includes("b1 · Week 2 Day 1 (the day open now) · strength · 4x5"));
-  // The block's format is shown so an edit can keep it.
-  assertEquals(blockRefLines([{ ...REFS[2], format: "rft" }]), "  - b3 · Week 2 Day 3 · metcon · format rft · Grind · 5 RFT");
-  assert(text.includes("b3 · Week 2 Day 3 · metcon · Grind · 5 RFT"));
-  // A ref with no day (the shape before 2026-11-28) still renders.
-  assertEquals(blockRefLines([{ id: "z", block_type: "skills", block_label: null, block_scheme: null }]), "  - z · skills");
-});
 
-Deno.test("editsOf reads the list, and the one-block shape the tool had before", () => {
-  assertEquals(editsOf({ edits: [{ block_id: "b1" }, { block_id: "b2" }] }).length, 2);
-  assertEquals(editsOf({ block_id: "b1", rationale: "r", block: okBlock() }).map((e) => e.block_id), ["b1"]);
-  assertEquals(editsOf({}), []);
-  assertEquals(editsOf(null), []);
-});
 
-Deno.test("a card's form: every edit names a given block once, with a well-formed block; nothing about WHAT was chosen is judged", () => {
-  assertEquals(editListProblems([{ block_id: "b2", block: okBlock() }, { block_id: "b3", block: okBlock() }], REFS), []);
-  assert(editListProblems([], REFS)[0].includes("No blocks were listed"));
-  assert(editListProblems([{ block_id: "nope", block: okBlock() }], REFS)[0].includes("BLOCKS YOU CAN CHANGE"));
-  assert(editListProblems([{ block_id: "b2" }], REFS)[0].includes("BLOCKS YOU CAN CHANGE"));
-  assert(editListProblems([{ block_id: "b2", block: okBlock() }, { block_id: "b2", block: okBlock() }], REFS)
-    .some((p) => p === "Week 2 Day 1 metcon is listed twice."));
-  // A malformed block is reported with where it is.
-  assert(editListProblems([{ block_id: "b3", block: proposal([{ movement: "Strict Press" }]) }], REFS)
-    .some((p) => p.startsWith("Week 2 Day 3 metcon: ") && p.includes("no work specified")));
-  const tooMany = Array.from({ length: MAX_EDITS_PER_CARD + 1 }, () => ({ block_id: "b1", block: okBlock() }));
-  assert(editListProblems(tooMany, REFS)[0].includes(`at most ${MAX_EDITS_PER_CARD}`));
-});
 
-Deno.test("the coach's list of changes: each names a given block once and says what must change", () => {
-  assertEquals(changeListProblems([{ block_id: "b2", change: "Take out the sit-ups; put a midline movement in their place." }, { block_id: "b3", change: "Same." }], REFS), []);
-  assertEquals(changeListProblems([], REFS), []); // a request for weeks not written yet names no block
-  assert(changeListProblems([{ block_id: "nope", change: "x" }], REFS)[0].includes("BLOCKS YOU CAN CHANGE"));
-  assert(changeListProblems([{ block_id: "b2", change: "  " }], REFS)[0] === "Week 2 Day 1 metcon: say in change what must change in this block.");
-  assert(changeListProblems([{ block_id: "b2", change: "x" }, { block_id: "b2", change: "y" }], REFS).some((p) => p === "Week 2 Day 1 metcon is listed twice."));
-  const tooMany = Array.from({ length: MAX_EDITS_PER_CARD + 1 }, () => ({ block_id: "b1", change: "x" }));
-  assert(changeListProblems(tooMany, REFS)[0].includes(`at most ${MAX_EDITS_PER_CARD}`));
-});
 
 Deno.test("apply: one id or a list, without repeats or junk", () => {
   assertEquals(requestedIds({ ai_edit_log_id: "a" }), ["a"]);
@@ -283,5 +261,5 @@ Deno.test("before the purpose column exists, the edit still saves", async () => 
 
 Deno.test("the coach's reason is stored with the proposal it applies to", () => {
   const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
-  assert(chat.includes('proposal: { ...e.block, stimulus_note: (e.rationale ?? "").trim() || undefined },'));
+  assert(chat.includes("proposal: { ...c.block, stimulus_note: c.purpose || undefined },"));
 });

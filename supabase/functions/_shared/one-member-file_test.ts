@@ -19,7 +19,7 @@ Deno.test("every writer is sent the member's file followed by the same reading l
   assert(block.startsWith("=== THE MEMBER'S FILE ===\n=== THEIR PROFILE ==="));
   assert(block.endsWith(HOW_TO_READ_THE_FILE));
   // The four writers all build it with the one function.
-  for (const f of ["./engine/pipeline.ts", "./metcon-composer.ts", "./surgical-block-fix.ts", "./block-writer.ts"]) {
+  for (const f of ["./engine/pipeline.ts", "./metcon-composer.ts", "./surgical-block-fix.ts", "./day-writer.ts"]) {
     assert(read(f).includes("memberFileBlock("), `${f} does not send the member's file`);
   }
 });

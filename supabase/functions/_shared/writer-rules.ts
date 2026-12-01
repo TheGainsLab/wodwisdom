@@ -6,7 +6,7 @@
  * change to it was written by another AI from another set, so a changed block
  * came out with loads, tags and names the original writer would not have
  * produced. The week writer (engine/pipeline.ts callWeekFill) and the block
- * writer (block-writer.ts) both read these.
+ * writer for changes (day-writer.ts) both read these.
  *
  * These are the exact sentences callWeekFill has always sent; moving them
  * here changes no prompt.

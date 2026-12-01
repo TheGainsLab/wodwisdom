@@ -48,23 +48,14 @@ import { loadTrainedDayLogs } from "./day-trained.ts";
 // Day blocks — what the coach may reference
 // ---------------------------------------------------------------------------
 
-export interface DayBlockRef {
+/** A written day the member has not trained (or the day they have open). */
+export interface ChangeDay {
   id: string;
-  block_type: string;
-  block_label: string | null;
-  block_scheme: string | null;
-  /** Which day the block is on. Absent on refs built before 2026-11-28. */
-  week_num?: number;
-  day_num?: number;
+  week_num: number;
+  day_num: number;
   /** True for the day the athlete has open in the day chat. */
   open_now?: boolean;
-  /** The block's typed format (work_sets, amrap, ...), so an edit can keep it. */
-  format?: string | null;
 }
-
-/** How many blocks one card may carry. A full replacement block is a few
- *  hundred tokens of tool JSON; this keeps a card inside one model turn. */
-export const MAX_EDITS_PER_CARD = 12;
 
 /** How long a change lasts (founder, 2026-11-29): members think of a change
  *  as today, this week, this month or forever, and may also say "next week".
@@ -86,24 +77,6 @@ export function scopeOf(raw: unknown): EditScope {
  *  only the written days. */
 export function keptAs(scope: EditScope): "next_week" | "this_month" | "until_removed" | null {
   return scope === "next_week" ? "next_week" : scope === "this_month" ? "this_month" : scope === "forever" ? "until_removed" : null;
-}
-
-/** The coached block types the tool may target. Warm-up/cool-down edits are
- *  conversation, not proposals — nobody negotiates their warm-up card. */
-const EDITABLE_BLOCK_TYPES = new Set(["strength", "metcon", "skills", "accessory"]);
-
-export async function loadDayBlocks(
-  supa: SupabaseClient,
-  programWorkoutId: string,
-): Promise<DayBlockRef[]> {
-  const { data } = await supa
-    .from("program_blocks_v2")
-    .select("id, block_type, block_label, block_scheme, sort_order")
-    .eq("program_workout_id", programWorkoutId)
-    .order("sort_order");
-  return ((data ?? []) as (DayBlockRef & { sort_order: number })[])
-    .filter((b) => EDITABLE_BLOCK_TYPES.has(b.block_type))
-    .map(({ id, block_type, block_label, block_scheme }) => ({ id, block_type, block_label, block_scheme }));
 }
 
 interface OpenDayRow { id: string; week_num: number; day_num: number; status?: string | null; month_number?: number | null }
@@ -164,16 +137,16 @@ export function positionLine(p: ProgramPosition): string {
     `Weeks written: ${list(p.writtenWeeks)}. Weeks of this month not written yet: ${list(p.unwrittenWeeks)}.`;
 }
 
-/** Every block the coach may change for this athlete (founder, 2026-11-28:
- *  the coach reads the issue, lists the blocks it touches, the athlete
- *  approves): the coached blocks of each written day of the current program
- *  that has not been trained. `openWorkoutId` is the day open in the day
- *  chat; it is always included, trained or not, as it was before. */
+/** Where the athlete is, and the days a change can reach: the written days
+ *  of the current month they have not trained, plus the day open in the day
+ *  chat. Which of them a change covers is daysInScope's to say; what changes
+ *  on each is the day writer's (day-writer.ts). Nothing here looks at a
+ *  movement. */
 export async function loadEditView(
   supa: SupabaseClient,
   userId: string,
   openWorkoutId?: string | null,
-): Promise<{ blocks: DayBlockRef[]; position: ProgramPosition | null }> {
+): Promise<{ days: ChangeDay[]; position: ProgramPosition | null }> {
   const { data: program } = await supa
     .from("programs")
     .select("id")
@@ -182,7 +155,7 @@ export async function loadEditView(
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (!program) return { blocks: [], position: null };
+  if (!program) return { days: [], position: null };
   const { data: rows } = await supa
     .from("program_workouts")
     .select("id, week_num, day_num, status, month_number")
@@ -191,52 +164,37 @@ export async function loadEditView(
   const written = all.filter((r) => r.status !== "outline");
   const trained = await loadTrainedDayLogs(supa, userId, written.map((r) => r.id));
   const position = programPosition(program.id as string, all, trained.keys());
-  const days = openDays(all, trained.keys());
+  const open = openDays(all, trained.keys());
   const openDay = openWorkoutId ? all.find((r) => r.id === openWorkoutId) : undefined;
-  if (openDay && !days.some((d) => d.id === openDay.id)) days.push(openDay);
-  if (days.length === 0) return { blocks: [], position };
-  const { data: blocks } = await supa
-    .from("program_blocks_v2")
-    .select("id, program_workout_id, block_type, block_label, block_scheme, scheme_format, sort_order")
-    .in("program_workout_id", days.map((d) => d.id))
-    .order("sort_order");
-  const dayOf = new Map(days.map((d) => [d.id, d]));
-  type Row = DayBlockRef & { program_workout_id: string; sort_order: number; scheme_format?: { format?: string } | null };
-  const refs = ((blocks ?? []) as Row[])
-    .filter((b) => EDITABLE_BLOCK_TYPES.has(b.block_type) && dayOf.has(b.program_workout_id))
-    .sort((a, b) => {
-      const da = dayOf.get(a.program_workout_id)!, db = dayOf.get(b.program_workout_id)!;
-      return da.week_num - db.week_num || da.day_num - db.day_num || a.sort_order - b.sort_order;
-    })
-    .map((b) => {
-      const d = dayOf.get(b.program_workout_id)!;
-      return {
-        id: b.id, block_type: b.block_type, block_label: b.block_label, block_scheme: b.block_scheme,
-        week_num: d.week_num, day_num: d.day_num,
-        format: b.scheme_format?.format ?? null,
-        ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}),
-      };
-    });
-  return { blocks: refs, position };
+  if (openDay && !open.some((d) => d.id === openDay.id)) open.push(openDay);
+  const days = open
+    .sort((x, y) => x.week_num - y.week_num || x.day_num - y.day_num)
+    .map((d) => ({ id: d.id, week_num: d.week_num, day_num: d.day_num, ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}) }));
+  return { days, position };
 }
 
-/** The blocks alone (see loadEditView). */
-export async function loadOpenBlocks(
-  supa: SupabaseClient,
-  userId: string,
-  openWorkoutId?: string | null,
-): Promise<DayBlockRef[]> {
-  return (await loadEditView(supa, userId, openWorkoutId)).blocks;
+/** Pure: the days a change of this length covers, from where the athlete is.
+ *    today      — the day open in the day chat; in the Chat tab, their next session
+ *    this_week  — the days left in their training week
+ *    next_week  — the days of the training week after, when it is written
+ *    this_month, forever — every written day they have not trained
+ *  Weeks not written yet are not here: the request is kept for those. */
+export function daysInScope(days: ChangeDay[], position: ProgramPosition | null, scope: EditScope): ChangeDay[] {
+  const week = position?.trainingWeek ?? null;
+  if (scope === "today") {
+    const open = days.find((d) => d.open_now);
+    if (open) return [open];
+    const next = days.find((d) => week != null && d.week_num === week && d.day_num === position?.nextDay);
+    return next ? [next] : [];
+  }
+  if (scope === "this_week") return days.filter((d) => week != null && d.week_num === week);
+  if (scope === "next_week") return days.filter((d) => week != null && d.week_num === week + 1);
+  return days;
 }
 
-/** Pure: the block list as the coach reads it, one line per block. */
-export function blockRefLines(blocks: DayBlockRef[]): string {
-  return blocks.map((b) => {
-    const where = b.week_num != null && b.day_num != null
-      ? `Week ${b.week_num} Day ${b.day_num}${b.open_now ? " (the day open now)" : ""} · `
-      : "";
-    return `  - ${b.id} · ${where}${b.block_type}${b.format ? ` · format ${b.format}` : ""}${b.block_label ? ` · ${b.block_label}` : ""}${b.block_scheme ? ` · ${b.block_scheme}` : ""}`;
-  }).join("\n");
+/** Pure: the days as one line, for the coach. */
+export function dayList(days: ChangeDay[]): string {
+  return days.map((d) => `Week ${d.week_num} Day ${d.day_num}${d.open_now ? " (the day open now)" : ""}`).join(", ");
 }
 
 // ---------------------------------------------------------------------------
@@ -271,12 +229,53 @@ function rowToMovement(m: any): MovementPrescription {
  *  program. Returns null when missing, not owned, or in an ARCHIVED program —
  *  archived programs are view only, so no edit can be proposed against or
  *  applied to one (2026-11-21). */
+const BLOCK_COLS = "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, cardio_modality";
+const MOVEMENT_COLS = "movement, sets, reps, rep_scheme, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, calories, cal_scheme, max_effort, sort_order";
+
+/** Every block of the given days, whole, in order: what the day writer is
+ *  shown. The days come from loadEditView, so they are the athlete's own. */
+export async function loadDaysBlocks(
+  supa: SupabaseClient,
+  workoutIds: string[],
+): Promise<Map<string, Array<{ id: string; original: BlockPrescription }>>> {
+  const out = new Map<string, Array<{ id: string; original: BlockPrescription }>>();
+  if (workoutIds.length === 0) return out;
+  const { data: blocks, error } = await supa
+    .from("program_blocks_v2").select(`${BLOCK_COLS}, stimulus_note, sort_order`).in("program_workout_id", workoutIds).order("sort_order");
+  if (error) throw new Error(`reading the days' blocks failed: ${error.message}`);
+  // deno-lint-ignore no-explicit-any
+  const rows = (blocks ?? []) as any[];
+  if (rows.length === 0) return out;
+  const { data: movementRows, error: mvErr } = await supa
+    .from("program_movements_v2").select(`block_id, ${MOVEMENT_COLS}, counts_toward`).in("block_id", rows.map((b) => b.id)).order("sort_order");
+  if (mvErr) throw new Error(`reading the days' movements failed: ${mvErr.message}`);
+  // deno-lint-ignore no-explicit-any
+  const byBlock = new Map<string, any[]>();
+  // deno-lint-ignore no-explicit-any
+  for (const m of (movementRows ?? []) as any[]) byBlock.set(m.block_id, [...(byBlock.get(m.block_id) ?? []), m]);
+  for (const block of rows) {
+    const original = {
+      block_type: block.block_type,
+      ...(block.block_label != null ? { block_label: block.block_label } : {}),
+      ...(block.block_scheme != null ? { block_scheme: block.block_scheme } : {}),
+      ...(block.scheme_format != null ? { scheme_format: block.scheme_format } : {}),
+      ...(block.time_cap_seconds != null ? { time_cap_seconds: block.time_cap_seconds } : {}),
+      ...(block.block_notes != null ? { block_notes: block.block_notes } : {}),
+      ...(block.cardio_modality != null ? { cardio_modality: block.cardio_modality } : {}),
+      ...(typeof block.stimulus_note === "string" && block.stimulus_note ? { stimulus_note: block.stimulus_note } : {}),
+      movements: (byBlock.get(block.id) ?? []).map(rowToMovement),
+    } as BlockPrescription;
+    out.set(block.program_workout_id, [...(out.get(block.program_workout_id) ?? []), { id: block.id as string, original }]);
+  }
+  return out;
+}
+
 export async function loadOwnedBlock(
   supa: SupabaseClient,
   blockId: string,
   userId: string,
 ): Promise<{ original: BlockPrescription; programWorkoutId: string } | null> {
-  const blockCols = "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, cardio_modality";
+  const blockCols = BLOCK_COLS;
   // The purpose line rides in the snapshot so an undo restores it. Before
   // that column exists, read without it.
   // deno-lint-ignore no-explicit-any
@@ -295,7 +294,7 @@ export async function loadOwnedBlock(
   if (!program || program.user_id !== userId) return null;
   if (isArchived(program)) return null;
 
-  const movementCols = "movement, sets, reps, rep_scheme, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, calories, cal_scheme, max_effort, sort_order";
+  const movementCols = MOVEMENT_COLS;
   // deno-lint-ignore no-explicit-any
   let { data: movementRows, error: mvErr }: { data: any; error: any } = await supa
     .from("program_movements_v2").select(`${movementCols}, counts_toward`).eq("block_id", blockId).order("sort_order");
@@ -387,12 +386,11 @@ export async function buildBlockEditContext(
  *  answer). It used to put a before-and-after card up for approval. */
 export const CHANGE_BLOCKS_TOOL = "change_blocks";
 
-export function buildChangeBlocksTool(units: "lbs" | "kg", blocks: DayBlockRef[]) {
-  void units; // the block writer works in the athlete's units; the coach sends no numbers
+export function buildChangeBlocksTool() {
   return {
     name: CHANGE_BLOCKS_TOOL,
     description:
-      "Change the athlete's program. It is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants and for how long. edits names the written blocks to change and says what must change in each: you DECIDE the change, and the program's own writer rewrites each block from your instruction, with the same rules the program was written with. You do not write the block. request_to_keep carries the athlete's request into weeks that are not written yet. edits may be empty when no written block is involved and request_to_keep is given.",
+      "Change the athlete's program. It is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants and for how long. You say WHAT they want changed and FOR HOW LONG. You do not pick days or blocks and you do not write a block: the program's own writer is given every written day in that period, whole, changes what the request touches on each, leaves the rest, and tells you what it changed. request_to_keep carries the athlete's request into weeks that are not written yet.",
     input_schema: {
       type: "object",
       properties: {
@@ -405,31 +403,16 @@ export function buildChangeBlocksTool(units: "lbs" | "kg", blocks: DayBlockRef[]
           enum: [...EDIT_SCOPES],
           description: "How long the athlete means, in the PROGRAM's weeks and months: 'today' (this one day), 'this_week' (the rest of their training week), 'next_week' (the training week after), 'this_month' (the rest of this program month), 'forever' (this month and every month after).",
         },
+        request: {
+          type: "string",
+          description: "What the athlete wants changed, in one or two plain sentences, as you would tell another coach. Name the replacement when it matters to you; otherwise say what it has to do and leave the choice to the writer. Say nothing about days or blocks: the writer reads each day and finds what the request touches.",
+        },
         request_to_keep: {
           type: "string",
           description: "With scope next_week, this_month or forever: what the athlete asked for, as they said it, in one short sentence. It is saved and the weeks not written yet are written from it, for exactly that long. Record what they asked and NOTHING else: no replacements, no suggestions, no reasons of your own.",
         },
-        ...(blocks.length === 0 ? {} : { edits: {
-          type: "array",
-          maxItems: Math.max(1, Math.min(blocks.length, MAX_EDITS_PER_CARD)),
-          items: {
-            type: "object",
-            properties: {
-              block_id: {
-                type: "string",
-                enum: blocks.map((b) => b.id),
-                description: "The id of the block being revised (from BLOCKS YOU CAN CHANGE).",
-              },
-              change: {
-                type: "string",
-                description: "What must change in THIS block and what should take its place, in one or two plain sentences, as you would tell another coach. Name the replacement when it matters to you; otherwise say what it has to do and leave the choice to the writer. Say nothing about the blocks you are not changing.",
-              },
-            },
-            required: ["block_id", "change"],
-          },
-        } }),
       },
-      required: ["title", "scope"],
+      required: ["title", "scope", "request"],
     },
   };
 }
@@ -479,68 +462,6 @@ export function requestedIds(body: { ai_edit_log_id?: unknown; ai_edit_log_ids?:
   const raw = Array.isArray(body?.ai_edit_log_ids) ? body!.ai_edit_log_ids as unknown[] : [body?.ai_edit_log_id];
   return [...new Set(raw.filter((v): v is string => typeof v === "string" && v.length > 0))].slice(0, 24);
 }
-
-export interface ProposedEdit { block_id?: string; rationale?: string; block?: BlockPrescription; change?: string }
-
-/** Pure: the edits of a tool call, as a list. Accepts the one-block shape
- *  the tool had before 2026-11-28 ({block_id, rationale, block}). */
-export function editsOf(input: unknown): ProposedEdit[] {
-  const i = (input ?? {}) as { edits?: unknown; block_id?: string; rationale?: string; block?: BlockPrescription };
-  if (Array.isArray(i.edits)) return i.edits as ProposedEdit[];
-  if (i.block_id || i.block) return [{ block_id: i.block_id, rationale: i.rationale, block: i.block }];
-  return [];
-}
-
-/** Pure: what is wrong with the list of blocks the coach asked to change
- *  (empty = fine): each names a block it was given, once, and says what must
- *  change. It judges nothing about the change itself. */
-export function changeListProblems(edits: ProposedEdit[], blocks: DayBlockRef[]): string[] {
-  if (edits.length > MAX_EDITS_PER_CARD) {
-    return [`One change covers at most ${MAX_EDITS_PER_CARD} blocks. Change the nearest days now and tell the athlete the rest follow in the next message.`];
-  }
-  const problems: string[] = [];
-  const seen = new Set<string>();
-  for (const e of edits) {
-    const ref = blocks.find((b) => b.id === e.block_id);
-    if (!ref) {
-      problems.push("Every edit needs a block_id from BLOCKS YOU CAN CHANGE.");
-      continue;
-    }
-    const where = ref.week_num != null ? `Week ${ref.week_num} Day ${ref.day_num} ${ref.block_type}` : ref.block_type;
-    if (seen.has(ref.id)) problems.push(`${where} is listed twice.`);
-    seen.add(ref.id);
-    if (!(e.change ?? "").trim()) problems.push(`${where}: say in change what must change in this block.`);
-  }
-  return problems;
-}
-
-/** Pure: what is wrong with a card's FORM (empty = fine). It checks that each
- *  edit names a block the coach was given, once, with a well-formed
- *  replacement. It judges nothing about what was chosen. */
-export function editListProblems(edits: ProposedEdit[], blocks: DayBlockRef[]): string[] {
-  if (edits.length === 0) return ["No blocks were listed: edits must name at least one."];
-  if (edits.length > MAX_EDITS_PER_CARD) {
-    return [`One change covers at most ${MAX_EDITS_PER_CARD} blocks. Change the nearest days now and tell the athlete the rest follow in the next message.`];
-  }
-  const problems: string[] = [];
-  const seen = new Set<string>();
-  for (const e of edits) {
-    const ref = blocks.find((b) => b.id === e.block_id);
-    if (!ref || !e.block) {
-      problems.push("Every edit needs a block_id from BLOCKS YOU CAN CHANGE and a block.");
-      continue;
-    }
-    const where = ref.week_num != null ? `Week ${ref.week_num} Day ${ref.day_num} ${ref.block_type}` : ref.block_type;
-    if (seen.has(ref.id)) problems.push(`${where} is listed twice.`);
-    seen.add(ref.id);
-    for (const p of validateBlockProposal(e.block)) problems.push(`${where}: ${p}`);
-  }
-  return problems;
-}
-
-// ---------------------------------------------------------------------------
-// Validation — pure, tested
-// ---------------------------------------------------------------------------
 
 function hasVolumeSpecifier(m: MovementPrescription): boolean {
   // max_effort IS the volume specifier: "as many as possible in the window".
