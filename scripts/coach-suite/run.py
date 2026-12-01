@@ -50,9 +50,11 @@ def run_case(scenario, user_id):
             out["errors"].append({"step": "member", "turn": n + 1, "error": m.get("error")})
             break
         if n == 0:
-            needs = scenario.get("needs", [])
-            if ("written_days" in needs and not m.get("has_written_days")) or ("injury_note" in needs and not m.get("has_injury_note")):
-                out["skipped"] = "this case does not apply to this member"
+            if "written_days" in scenario.get("needs", []) and not m.get("has_written_days"):
+                out["skipped"] = "this member has no written days left to change"
+                return out
+            if m.get("not_applicable"):  # the simulated member's own call, with its reason
+                out["skipped"] = "does not apply to this member: " + m["not_applicable"]
                 return out
             out["intent"] = m.get("intent")
             out["position"] = m.get("position")

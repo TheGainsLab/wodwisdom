@@ -13,8 +13,8 @@ Deno.test("jsonIn reads the object out of prose or a code fence, and gives null 
 });
 
 Deno.test("the simulated member is shown its situation, position, program and the conversation", () => {
-  const first = buildMemberMessage({ situation: "S1", program: "P1", position: "W1", transcript: [] });
-  for (const part of ["THE SITUATION:\nS1", "WHERE YOU ARE:\nW1", "YOUR PROGRAM:\nP1", "write your first message"]) assert(first.includes(part), part);
+  const first = buildMemberMessage({ situation: "S1", profile: { days_per_week: 3 }, savedRequests: "R1", trained: "Week 1 Day 1", program: "P1", position: "W1", transcript: [] });
+  for (const part of ["THE SITUATION:\nS1", "WHERE YOU ARE:\nW1", "YOUR PROGRAM:\nP1", "write your first message", '"days_per_week": 3', "YOUR SAVED REQUESTS:\nR1", "ALREADY TRAINED THIS MONTH:\nWeek 1 Day 1"]) assert(first.includes(part), part);
   const later = buildMemberMessage({ situation: "S1", program: "P1", position: "W1", transcript: [{ role: "member", text: "m1" }, { role: "coach", text: "c1" }] });
   assert(later.includes("YOU: m1") && later.includes("COACH: c1"));
 });
@@ -50,4 +50,18 @@ Deno.test("the simulated member never tells the coach it is a rehearsal, and its
 Deno.test("two versions are shown to the comparer with the member's facts", () => {
   const msg = buildCompareMessage({ member: { units: "kg" }, a: "week a", b: "week b" });
   assert(msg.includes("VERSION A:\nweek a") && msg.includes("VERSION B:\nweek b") && msg.includes('"units": "kg"'));
+});
+
+Deno.test("the judge is shown the saved requests and the trained days, and fails only on a severe fault", () => {
+  const msg = buildJudgeMessage({
+    situation: "S", intent: null, member: {}, program: "P", position: "W", savedRequests: "R1", trained: "Week 1 Day 1",
+    transcript: [], changes: [], cards: [],
+  });
+  assert(msg.includes("THEIR SAVED REQUESTS:\nR1") && msg.includes("DAYS ALREADY TRAINED THIS MONTH:\nWeek 1 Day 1"));
+  assert(JUDGE_SYSTEM.includes('"fail" only when there is at least one severe fault'));
+  assert(JUDGE_SYSTEM.includes('"block_notes" is the writer\'s own working note'));
+});
+
+Deno.test("the simulated member can say a case does not apply to it", () => {
+  assert(MEMBER_SYSTEM.includes('{"not_applicable": true'));
 });

@@ -67,6 +67,8 @@ import { loadMonthStore } from "../_shared/weekly-fill.ts";
 
 import { loadEditView, loadOwnedBlock, positionLine, sameWork, validateBlockProposal } from "../_shared/block-edit.ts";
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
+import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
+import { loadTrainedDayLogs } from "../_shared/day-trained.ts";
 import { fetchAndFormatProgramContext } from "../_shared/training-program.ts";
 import {
   askJson, buildCompareMessage, buildJudgeMessage, buildMemberMessage, COMPARE_SYSTEM,
@@ -194,7 +196,7 @@ Deno.serve(async (req) => {
   // member's real program and profile and saves nothing; the conversation
   // itself runs through the chat step above, one turn per request.
   //   POST { user_id, step: "member", situation, transcript: [{role, text}], where: "tab" | "day" }
-  //     → { message, done, intent, model, workout_id, position, has_written_days, has_injury_note }
+  //     → { message, done, intent, model, workout_id, position, has_written_days, not_applicable }
   //   POST { user_id, step: "judge", situation, notes?, intent, transcript, changes, cards }
   //     → { verdict, summary, faults, good, model }
   //   POST { user_id, step: "compare", a, b }
@@ -207,7 +209,7 @@ Deno.serve(async (req) => {
       const situation = typeof body.situation === "string" ? body.situation : "";
       const { data: profile } = await supa
         .from("athlete_profiles")
-        .select("lifts, skills, conditioning, bodyweight, units, gender, age, days_per_week, goal, injuries_constraints, session_length_minutes, height, equipment, injuries_structured")
+        .select("lifts, skills, conditioning, bodyweight, units, gender, age, days_per_week, goal, injuries_constraints, session_length_minutes, height, equipment, injuries_structured, coaching_intake_raw")
         .eq("user_id", userId)
         .maybeSingle();
 
@@ -220,6 +222,21 @@ Deno.serve(async (req) => {
       if (!situation.trim()) return json({ error: `${step} needs "situation"` }, 400);
       const [program, view] = await Promise.all([fetchAndFormatProgramContext(supa, userId), loadEditView(supa, userId)]);
       const position = view.position ? positionLine(view.position) : "";
+      // What the coach can see and the program text does not say: the member's
+      // saved requests, and which days of this month are already trained.
+      let savedRequests = "", trained = "";
+      if (view.position) {
+        const p = view.position;
+        savedRequests = (await buildCoachNotesBlock(supa, userId, "coach", { programId: p.programId, month: p.month })).text;
+        const { data: rows } = await supa
+          .from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", p.programId);
+        const days = ((rows ?? []) as Array<{ id: string; week_num: number; day_num: number; month_number: number | null; status: string | null }>)
+          .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline");
+        const done = await loadTrainedDayLogs(supa, userId, days.map((d) => d.id));
+        trained = days.filter((d) => done.has(d.id))
+          .sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num)
+          .map((d) => `Week ${d.week_num} Day ${d.day_num}`).join(", ");
+      }
 
       if (step === "member") {
         // The day chat opens on the member's next session.
@@ -234,10 +251,11 @@ Deno.serve(async (req) => {
           const day = ((days ?? []) as Array<{ id: string; month_number: number | null }>).find((d) => (d.month_number ?? 1) === p.month);
           workoutId = day?.id ?? null;
         }
-        const out = await askJson({ models: [MEMBER_MODEL], system: MEMBER_SYSTEM, user: buildMemberMessage({ situation, program, position, transcript }), maxTokens: 800 });
+        const out = await askJson({ models: [MEMBER_MODEL], system: MEMBER_SYSTEM, user: buildMemberMessage({ situation, profile, savedRequests, trained, program, position, transcript }), maxTokens: 800 });
         return json({
           message: typeof out.json?.message === "string" ? out.json.message : "",
           done: out.json?.done === true,
+          not_applicable: out.json?.not_applicable === true ? String(out.json?.reason ?? "does not apply") : null,
           intent: out.json?.intent ?? null,
           model: out.model,
           error: out.error ?? null,
@@ -245,7 +263,6 @@ Deno.serve(async (req) => {
           workout_id: workoutId,
           position,
           has_written_days: view.blocks.length > 0,
-          has_injury_note: !!String((profile as { injuries_constraints?: string | null } | null)?.injuries_constraints ?? "").trim(),
         });
       }
 
@@ -259,6 +276,8 @@ Deno.serve(async (req) => {
           member: profile,
           program,
           position,
+          savedRequests,
+          trained,
           transcript,
           changes: Array.isArray(body.changes) ? body.changes : [],
           cards: Array.isArray(body.cards) ? body.cards : [],
