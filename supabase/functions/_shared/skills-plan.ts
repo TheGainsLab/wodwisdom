@@ -28,18 +28,7 @@
  * NO EXAMPLES of an athlete here (founder, 2026-11-26). Pure, no IO.
  */
 
-import type { FocusArea, CoachStateContent } from "./coach-state.ts";
-import type { TrainingDesignInput } from "./training-design-input.ts";
 import { SKILL_RATING_MEANINGS } from "./conditioning-definitions.ts";
-
-/** The four focus areas that used to steer the skills block. */
-export const SKILL_AREAS: readonly FocusArea[] = [
-  "gymnastics_pulling",
-  "gymnastics_pressing",
-  "midline",
-  "skill_coordination",
-] as FocusArea[];
-const isSkillArea = (f: unknown) => (SKILL_AREAS as readonly unknown[]).includes(f);
 
 /**
  * What a skills day may name. The profile's skills, with two differences:
@@ -98,26 +87,6 @@ export const MAINSITE_SKILL_FREQUENCY: Array<[PlanSkill, number]> = [
   ["Deficit HSPU", 22],
   ["Wall-Facing HSPU", 8],
 ];
-
-/** The plan inputs without the four skill areas. Ranks are left as they are. */
-export function stripSkillAreasFromTdi(tdi: TrainingDesignInput): TrainingDesignInput {
-  return {
-    ...tdi,
-    priorities: (tdi.priorities ?? []).filter((p) => !isSkillArea(p.focus)),
-    maintain: (tdi.maintain ?? []).filter((f) => !isSkillArea(f)),
-    deprioritize: (tdi.deprioritize ?? []).filter((f) => !isSkillArea(f)),
-  };
-}
-
-/** The coach state as the planner reads it: no decision on a skill area. */
-export function coachStateForPlanner<T extends Partial<CoachStateContent>>(cs: T): T {
-  return {
-    ...cs,
-    priorities: (cs.priorities ?? []).filter((p) => !isSkillArea(p.focus)),
-    maintain: (cs.maintain ?? []).filter((m) => !isSkillArea(m.focus)),
-    deprioritize: (cs.deprioritize ?? []).filter((d) => !isSkillArea(d.focus)),
-  } as T;
-}
 
 /**
  * What the planner is told about the athlete's skills. Only what the athlete

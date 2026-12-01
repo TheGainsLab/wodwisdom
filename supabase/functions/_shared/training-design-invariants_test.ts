@@ -28,8 +28,6 @@ function tdi(): TrainingDesignInput {
     vocabulary: [],
     lifts: {},
     previous_cycle: null,
-    coach_state_version: 4,
-    athlete_model_version: 2,
   };
 }
 

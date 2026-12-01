@@ -38,14 +38,14 @@ Deno.test("the repair step has a pass ceiling, checked before each pass", async 
   assertEquals(ceiling > 0 && ceiling < body.indexOf("await applySurgicalFixes("), true);
 });
 
-Deno.test("a re-planned month has cardio removed for an Engine member before it is stored", async () => {
+Deno.test("a re-planned month keeps its written weeks, and the mix is counted on the re-planned ones", async () => {
   const gen = await Deno.readTextFile(new URL("../generate-program-v3/index.ts", import.meta.url));
   const replan = gen.slice(gen.indexOf("const fresh = await generateSkeletonWithAudits(tdi, PACK, undefined, replanDoc);"));
-  // Applied to every plan the planner returns for the re-plan (the first and the mix send-back).
-  const strip = replan.indexOf("stripCardioBlocks(plan)");
-  assertEquals(strip > 0 && strip < replan.indexOf('.update({ skeleton, replanned_at'), true);
-  assertMatch(replan.slice(0, strip), /tdi\.cardio_allowed === false/);
+  const stored = replan.indexOf(".update({ skeleton, replanned_at");
+  assertMatch(replan.slice(0, stored), /\.\.\.store\.skeleton\.weeks\.filter\(\(w\) => w\.week_num < weekNum\)/);
   assertMatch(replan, /withMixCheck\(supa, job, rs, \{ skeleton: finish\(fresh\), tdi, doc: replanDoc, fromWeek: weekNum, finish \}\)/);
+  // No cardio block is planned for anyone, so there is nothing to strip.
+  assertEquals(gen.includes("stripCardioBlocks"), false);
 });
 
 Deno.test("every job tells the check how many weeks to expect", async () => {

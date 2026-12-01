@@ -780,7 +780,8 @@ export default function AthletePage({ session }: { session: Session }) {
   // "This cycle's plan" — the coach-state priorities, rendered next to the
   // evaluation (founder, 2026-10-13: the program page is for examining the
   // program; the reflective reading lives here with the eval).
-  const [cyclePlan, setCyclePlan] = useState<Array<{ rank: number; focus: string; athlete_facing_rationale: string }> | null>(null);
+  // What the planner told the member the newest month is built around.
+  const [monthSummary, setMonthSummary] = useState<{ month: number; text: string } | null>(null);
   const [cyclePlanOpen, setCyclePlanOpen] = useState(false);
   // Returner pause: set by the stripe webhook on a re-subscribe; the athlete
   // reviews their numbers and taps Build (which clears it server-side).
@@ -1155,26 +1156,27 @@ export default function AthletePage({ session }: { session: Session }) {
   const markDirty = () => { interactedRef.current = true; setIsDirty(true); };
 
 
-  // Latest coach-state priorities for the "This cycle's plan" section.
-  // Only meaningful once a generated program exists (the priorities ARE
-  // that program's build rationale).
+  // What the newest month of the current program is built around, in the
+  // planner's own words to the member (month_plan.for_the_member). It
+  // replaces the evaluation's ranked list that used to sit here: the program
+  // is planned from the member's profile, not from that list (2026-12-01).
+  // A month planned before the planner wrote this line shows nothing.
   useEffect(() => {
     if (!hasGeneratedProgram) return;
     let cancelled = false;
     (async () => {
       const { data } = await supabase
-        .from('coach_states')
-        .select('coach_state')
-        .eq('user_id', session.user.id)
-        .order('version', { ascending: false })
+        .from('program_month_skeletons')
+        .select('month_number, skeleton, programs!inner(archived_at)')
+        .is('programs.archived_at', null)
+        .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
       if (cancelled) return;
-      const pri = (data?.coach_state as { priorities?: Array<{ rank: number; focus: string; athlete_facing_rationale: string }> } | null)?.priorities;
-      if (Array.isArray(pri) && pri.length > 0) {
-        setCyclePlan([...pri].sort((a, b) => a.rank - b.rank));
-      }
-    })().catch(() => { /* the plan section is optional */ });
+      const row = data as { month_number?: number; skeleton?: { month_plan?: { for_the_member?: string | null } | null } | null } | null;
+      const text = (row?.skeleton?.month_plan?.for_the_member ?? '').trim();
+      setMonthSummary(text && row?.month_number ? { month: row.month_number, text } : null);
+    })().catch(() => { /* the section is optional */ });
     return () => { cancelled = true; };
   }, [hasGeneratedProgram, session.user.id]);
 
@@ -1831,7 +1833,7 @@ export default function AthletePage({ session }: { session: Session }) {
                   {hasProgramming ? 'AI Evaluation' : 'free AI Evaluation'}
                 </span>
               );
-              const tail = hasProgramming ? ' — your program is built from it.' : ' — about 5 minutes.';
+              const tail = hasProgramming ? '.' : ' — about 5 minutes.';
               return (
                 <div className="settings-card" style={{ borderColor: 'var(--accent)', background: 'var(--accent-glow)', fontSize: 14, color: 'var(--text-dim)', lineHeight: 1.55 }}>
                   {oneLeft
@@ -2828,7 +2830,7 @@ export default function AthletePage({ session }: { session: Session }) {
                   // Evaluation first, then step 3 — the same order the cards
                   // enforce (step 3 is held until an evaluation exists).
                   const genTitle = evalMissing
-                    ? (isReturner ? 'Run a new evaluation first — your new program is built from it.' : 'Run your evaluation first — your program is built from it.')
+                    ? (isReturner ? 'Run a new evaluation first.' : 'Run your evaluation first.')
                     : tierBlocked
                       ? 'Complete Step 3 to Generate.'
                       : undefined;
@@ -2931,8 +2933,8 @@ export default function AthletePage({ session }: { session: Session }) {
                       {!tierBlocked && evalMissing && (
                         <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: -6 }}>
                           {isReturner
-                            ? 'Run a new evaluation first — your new program is built from it. Your earlier program is kept under Archived programs.'
-                            : 'Run your free evaluation first — your program is built from it.'}
+                            ? 'Run a new evaluation first. Your earlier program is kept under Archived programs.'
+                            : 'Run your free evaluation first.'}
                         </span>
                       )}
                     </div>
@@ -3064,13 +3066,10 @@ export default function AthletePage({ session }: { session: Session }) {
                                     </div>
                                   );
                                 })}
-                                {/* Your training needs — the needs the latest evaluation
-                                    named (founder, 2026-11-28). It used to be titled "This
-                                    cycle's plan — what your program is built around" and to
-                                    say lower-ranked areas were "parked this cycle": the
-                                    program is no longer built from this ranking, so the card
-                                    lists needs and says nothing about the program. */}
-                                {key === months[0] && !group.earlier && cyclePlan && (
+                                {/* What this month is built around: the planner's own
+                                    words to the member. Shown under the month it was
+                                    written for. */}
+                                {!group.earlier && monthSummary && group.m === monthSummary.month && (
                                   <div style={{ border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
                                     <button
                                       type="button"
@@ -3089,22 +3088,14 @@ export default function AthletePage({ session }: { session: Session }) {
                                         fontSize: 14,
                                       }}
                                     >
-                                      <span style={{ fontWeight: 600 }}>Your training needs</span>
+                                      <span style={{ fontWeight: 600 }}>What this month is built around</span>
                                       <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{cyclePlanOpen ? '▲' : '▼'}</span>
                                     </button>
                                     {cyclePlanOpen && (
                                       <div style={{ padding: '16px', borderTop: '1px solid var(--border)' }}>
-                                        <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                          {cyclePlan.map((p) => (
-                                            <li key={p.rank} style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-dim)' }}>
-                                              <strong style={{ color: 'var(--text)' }}>
-                                                {(p.focus ?? '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
-                                              </strong>
-                                              {' — '}
-                                              {p.athlete_facing_rationale}
-                                            </li>
-                                          ))}
-                                        </ol>
+                                        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--text-dim)', whiteSpace: 'pre-line' }}>
+                                          {monthSummary.text}
+                                        </p>
                                         <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.6 }}>
                                           Want to adjust a day? Open it and ask the AI Coach there — it can
                                           rewrite a block with you. Bigger changes go through your human coach.

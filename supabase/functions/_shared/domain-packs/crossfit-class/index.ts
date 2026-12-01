@@ -22,7 +22,7 @@
 
 import type { DomainPack } from "../types.ts";
 import type { TrainingDesignInput } from "../../training-design-input.ts";
-import type { SkeletonOutput } from "../../v3-output-schema.ts";
+import { buildEmitSkeletonTool, type SkeletonOutput } from "../../v3-output-schema.ts";
 import {
   auditSkeletonAllocation,
   auditSkeletonBackToBack,
@@ -142,6 +142,8 @@ export const CROSSFIT_CLASS_PACK: DomainPack = {
     // A class has no athlete profile: it keeps the planner text as it was
     // before individual programs began planning skills from skill ratings.
     skeletonSystemPrompt: V3_SKELETON_SYSTEM_PROMPT_CLASS,
+    // The class form keeps the area tags: the areas are the owner's settings.
+    buildSkeletonTool: (daysPerWeek) => buildEmitSkeletonTool(daysPerWeek, "class"),
     skeletonRuleRecap: classSkeletonRuleRecap,
   },
   audits: {

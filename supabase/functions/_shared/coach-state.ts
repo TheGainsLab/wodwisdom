@@ -82,11 +82,8 @@ export type EvidenceKey = AthleteModelKey | (string & {});
 // fatigue requirement) reads the TYPED flag, never the prose — goal words like
 // "engine" can no longer implicitly zero out loading. Conditioning priorities
 // now explicitly describe time domain + dose, never modality.
-// v1.17 (Part D dedicated cardio, 2026-08-31): typed dedicated_cardio
-// authorization — set ONLY for an explicitly modality-specific goal (a named
-// race, "run 2x/week", a machine-specific target). Absent = the program never
-// emits a cardio block. Dose follows the linked priority's rank; the caps are
-// ceilings, reachable only at rank 1.
+// v1.17's typed cardio authorization was REMOVED 2026-12-01: no cardio block
+// is planned for anyone, and the evaluation is not an input to the program.
 // v1.18 (Engine-awareness, 2026-10-05): payload gains engine_training
 // (completed-session Engine evidence → minutes-in-zone + upcoming catalog)
 // and the ENGINE addendum rides the system prompt when it's non-null. The
@@ -274,18 +271,6 @@ export interface CoachStateContent {
   /** No longer written or read (2026-11-27). On older stored states only. */
   fatigue_skill_exclusions?: FocusArea[];
 
-  /** v1.17 (Part D) — typed authorization for DEDICATED cardio blocks (plain
-   *  monostructural aerobic work as its own block). Set ONLY when the athlete's
-   *  goal is explicitly modality-specific (a named race or event, a stated
-   *  frequency for one modality, a target on one machine) — never from generic engine/conditioning language
-   *  (that shapes metcon time domains instead). Absent = zero cardio blocks.
-   *  source_priority_rank links the dose to the plan: rank 1 may approach the
-   *  ceilings (3/week); lower ranks earn 1–2 short blocks. */
-  dedicated_cardio?: {
-    modality: "run" | "row" | "bike" | "ski" | "swim" | "mixed";
-    source_priority_rank: number;
-    reason: string;
-  } | null;
 }
 
 /** The persisted, versioned snapshot. References the Athlete Model version it
@@ -485,18 +470,6 @@ export const EMIT_COACH_STATE_TOOL = {
         maxLength: 2500,
         description:
           "Athlete-facing review of the PREVIOUS training cycle — emit ONLY when the payload has a non-null previous_cycle. Second person, concrete: cite the real logged numbers (top lifts, hit rates, session counts, metcon coverage), name what moved and what held, connect it forward to this cycle's plan. Sparse logging is NEUTRAL — never scold or infer decline from absence. Omit this field entirely for a first cycle.",
-      },
-      dedicated_cardio: {
-        type: "object",
-        description:
-          "Authorization for DEDICATED cardio blocks (standalone monostructural aerobic work). Emit ONLY when the athlete's goal is EXPLICITLY modality-specific — a named race or event, a stated frequency for one modality, or a target on one machine or modality. Generic engine/conditioning/aerobic goal language NEVER qualifies — that shapes metcon time domains, not program structure. Omit in every other case: without this field the program contains zero cardio blocks. source_priority_rank = the rank of the priority this serves; dose scales with it (rank 1 may approach 3 blocks/week; lower ranks earn 1-2 short blocks). reason cites the athlete's own goal words.",
-        properties: {
-          modality: { type: "string", enum: ["run", "row", "bike", "ski", "swim", "mixed"] },
-          source_priority_rank: { type: "integer", minimum: 1, maximum: 5 },
-          reason: { type: "string", minLength: 10, maxLength: 300 },
-        },
-        required: ["modality", "source_priority_rank", "reason"],
-        additionalProperties: false,
       },
     },
     required: [

@@ -113,11 +113,11 @@ export function draftFieldsToRestore(draft: StoredDraft, server: DraftFields): P
 // evaluation months ago would otherwise build their first program from it.
 
 export const FRESH_EVALUATION_NOTE =
-  'Your Programming plan includes one fresh evaluation. Review and update your profile first, then tap Run New. Your program is built from it.';
+  'Your Programming plan includes one fresh evaluation. Review and update your profile first, then tap Run New. Your program is built from your profile.';
 export const GENERATE_REMINDER_WITH_FRESH_EVALUATION =
-  'Before you generate: review and update your profile, then run your fresh evaluation above. Your program is built from it.';
+  'Before you generate: review and update your profile, then run your fresh evaluation above. Your program is built from your profile.';
 export const GENERATE_REMINDER =
-  'Before you generate: review your profile and update anything that has changed. Your program is built from it.';
+  'Before you generate: review your profile and update anything that has changed. Your program is built from your profile.';
 
 export interface FirstBuildFacts {
   /** Holds Programming access (not counting admin override). */

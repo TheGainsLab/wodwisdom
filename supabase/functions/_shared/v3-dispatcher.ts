@@ -28,7 +28,6 @@ import type { WriterPayload } from "./build-writer-payload.ts";
 import type { SkeletonOutput } from "./v3-output-schema.ts";
 import type { WriterOutput, WeekPrescription } from "./v2-output-schema.ts";
 import type { BlockLocation } from "./compute-block-benchmark.ts";
-import type { CoachState } from "./coach-state.ts";
 import type { TrainingDesignInput } from "./training-design-input.ts";
 import { ALERT_EMAIL, buildGenerationFailedAlert, sendViaResend } from "./checkout-emails.ts";
 
@@ -153,11 +152,8 @@ export interface ResumeState {
   /** Built once in payload_building — rebuilding re-fires parse-injuries +
    *  re-hits the DB and can drift. */
   payload?: WriterPayload;
-  /** CoachState (judgment) — reuse-if-current by (athlete_model_version,
-   *  coach_state_builder_version), built/persisted in the coach_state stage. */
-  coachState?: CoachState;
-  /** The execution CONTRACT projected from CoachState — the ONLY intent the
-   *  skeleton + week-fill consume (Step 3). Decision-data is stripped. */
+  /** The planner's typed input: the member's training constraints. Nothing
+   *  from the evaluation (2026-12-01). */
   trainingDesignInput?: TrainingDesignInput;
   /** Also mirrored to program_jobs.skeleton_json for the admin panel. */
   skeleton?: SkeletonOutput;

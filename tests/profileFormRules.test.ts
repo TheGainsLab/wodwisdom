@@ -123,8 +123,8 @@ test('a failed build is described in plain words, and says the team was notified
 });
 
 test("a refusal the server worded for the member is shown as written", () => {
-  assert.equal(generateOutcomeMessage({ kind: 'refused', code: 'EVALUATION_REQUIRED', message: 'Run your evaluation first — your new program is built from it.' }),
-    'Run your evaluation first — your new program is built from it.');
+  assert.equal(generateOutcomeMessage({ kind: 'refused', code: 'EVALUATION_REQUIRED', message: 'Run a new evaluation first.' }),
+    'Run a new evaluation first.');
 });
 
 test('any other refusal never shows internal text, and does not claim the team was notified', () => {

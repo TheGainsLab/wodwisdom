@@ -28,7 +28,7 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import { buildWriterPayload, daysPerWeekLogLine, fetchMovementsByBlock, movementListFor, type WriterPayload } from "../_shared/build-writer-payload.ts";
 import { generateAndPersistCoachState } from "../_shared/generate-coach-state.ts";
 import { deriveMetconSlots, describeComposedPiece } from "../_shared/metcon-composer.ts";
-import { planCounts, plannerDocument, tdiForPlanner } from "../_shared/planner-inputs.ts";
+import { planCounts, plannerDocument } from "../_shared/planner-inputs.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-metcons.ts";
 import {
@@ -71,9 +71,7 @@ import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-bl
 // Engine (payload -> skeleton -> audits -> fill -> audit suite -> recovery)
 // instead of inlining it. See _shared/engine/pipeline.ts.
 import {
-  auditCardioPlan,
   formatSkeletonViolationsForRetry,
-  stripCardioBlocks,
 } from "../_shared/v3-skeleton-audits.ts";
 import {
   generateSkeletonWithAudits,
@@ -229,23 +227,30 @@ async function stageCoachState(
 ): Promise<StageOutcome> {
   const payload = rs.payload!;
 
-  let result: Awaited<ReturnType<typeof generateAndPersistCoachState>> | undefined;
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      result = await generateAndPersistCoachState(supa, job.user_id, payload);
-      break;
-    } catch (e) {
-      lastErr = e;
-      console.warn(`[generate-program-v3] coach_state attempt ${attempt}/2 failed:`, e);
+  // The evaluation is a document the member reads. It is not an input to the
+  // program (founder, 2026-12-01): the planner reads the member's file and
+  // decides the month itself. A MONTH build still runs it here, because its
+  // month_in_review is that month's training evaluation. A WEEK job has no
+  // use for it and does not run it.
+  let coachState: Awaited<ReturnType<typeof generateAndPersistCoachState>>["coach_state"] | null = null;
+  if (!rs.weeklyFill) {
+    let result: Awaited<ReturnType<typeof generateAndPersistCoachState>> | undefined;
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        result = await generateAndPersistCoachState(supa, job.user_id, payload);
+        break;
+      } catch (e) {
+        lastErr = e;
+        console.warn(`[generate-program-v3] coach_state attempt ${attempt}/2 failed:`, e);
+      }
     }
+    if (!result) throw lastErr ?? new Error("coach_state generation failed");
+    coachState = result.coach_state;
+    console.log(
+      `[generate-program-v3] coach_state v${result.version} (reused=${result.reused}, refs AM v${payload.athlete_model.version})`,
+    );
   }
-  if (!result) throw lastErr ?? new Error("coach_state generation failed");
-
-  const coachState = result.coach_state;
-  console.log(
-    `[generate-program-v3] coach_state v${result.version} (reused=${result.reused}, refs AM v${payload.athlete_model.version})`,
-  );
 
   // v1.7: the CoachState's month_in_review IS the training evaluation — one
   // judgment, rendered for both audiences (replaces the separate Sonnet
@@ -259,7 +264,7 @@ async function stageCoachState(
   // successful save: a week job that failed in between left the athlete
   // without their evaluation until a later week succeeded. Only a month build
   // writes (and, in saving, reveals) evaluations.
-  const review = typeof coachState.month_in_review === "string" ? coachState.month_in_review.trim() : "";
+  const review = typeof coachState?.month_in_review === "string" ? coachState.month_in_review.trim() : "";
   if (review && !rs.weeklyFill) {
     try {
       // Keyed by user + month NUMBER: a returner's new Month 1 must not wipe
@@ -284,43 +289,15 @@ async function stageCoachState(
     }
   }
 
-  // Part D entitlement fact: an active Engine entitlement (All Access grants
-  // it too) disables dedicated cardio blocks entirely — Engine IS the
-  // dedicated conditioning product. Fail CLOSED on a read error: no cardio is
-  // always safe; unwanted cardio for an Engine athlete is the failure mode.
-  let cardioAllowed = true;
-  try {
-    const { data: engineEnt, error: entErr } = await supa
-      .from("user_entitlements")
-      .select("feature")
-      .eq("user_id", job.user_id)
-      .eq("feature", "engine")
-      .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
-      .limit(1);
-    if (entErr) {
-      console.warn("[generate-program-v3] entitlement read failed (cardio disabled defensively):", entErr);
-      cardioAllowed = false;
-    } else {
-      cardioAllowed = (engineEnt ?? []).length === 0;
-    }
-  } catch (e) {
-    console.warn("[generate-program-v3] entitlement read failed (cardio disabled defensively):", e);
-    cardioAllowed = false;
-  }
-
   // The movement list by training block, for the planner, composer, writer
   // and rewriter. Added here, after the coach state: the evaluation does not
   // need it. Null (no block marks, or unreadable) = everyone gets the whole list.
   const payloadForBuild: WriterPayload = { ...payload, vocabulary_by_block: await fetchMovementsByBlock(supa) };
 
-  // The planner is not given a skill area, a strength area or the strength
-  // emphasis (founder, 2026-11-28): it plans the skills and strength blocks
-  // from the athlete's own ratings, lifts and goal.
-  const trainingDesignInput = tdiForPlanner(buildTrainingDesignInput(coachState, {
+  // The planner's typed input: the member's training constraints only.
+  const trainingDesignInput = buildTrainingDesignInput({
     days_per_week: payload.training_context.days_per_week,
-    // Session-budget observe phase (2026-08-31): thread the athlete's stated
-    // time budget to the skeleton. Null when never stated — the skeleton then
-    // gets no budget guidance and behaves exactly as before.
+    // Null when the member never stated a session length.
     session_length_minutes: payload.training_context.session_length_minutes ?? null,
     equipment: payload.equipment,
     do_not_program: payload.training_context.injuries_structured?.do_not_program ?? [],
@@ -329,12 +306,11 @@ async function stageCoachState(
     vocabulary: movementListFor(payloadForBuild, ["strength", "skills"]),
     lifts: payload.lifts,
     previous_cycle: payload.previous_cycle,
-    cardio_allowed: cardioAllowed,
-  }));
+  });
 
   return {
     next: "skeleton",
-    resumeState: { ...rs, payload: payloadForBuild, coachState, trainingDesignInput },
+    resumeState: { ...rs, payload: payloadForBuild, trainingDesignInput },
     displayStage: "coach_state_done",
   };
 }
@@ -410,15 +386,13 @@ async function stageSkeleton(
   job: ProgramJobRow,
   rs: ResumeState,
 ): Promise<StageOutcome> {
-  // The skeleton consumes the TrainingDesignInput CONTRACT (the locked plan)
-  // PLUS the full CoachState document (2026-08 full-document channel) — the
-  // letter the athlete reads. The typed decisions bind; the document refines
-  // execution; the audit loop enforces the boundary.
+  // The planner reads its typed input (the member's training constraints)
+  // and the member's file, the same text every writer after it reads.
   const tdi = rs.trainingDesignInput!;
   // The planner also reads the Theoretical Template article (founder,
   // 2026-11-27). "" when the library cannot be read: the build goes on.
   const plannerArticles = await loadArticleBlock(supa, PLANNER_ARTICLES);
-  const intentDocument = plannerDocument(rs.coachState ?? null, rs.payload!, plannerArticles);
+  const intentDocument = plannerDocument(await memberFileFor(supa, job.user_id), rs.payload!, plannerArticles);
 
   // WEEK JOB (PR 4): the month's skeleton already exists. Load it; if the
   // athlete's notes touch what the skeleton owns (which lifts, how much
@@ -457,14 +431,8 @@ async function stageSkeleton(
       try {
         const fresh = await generateSkeletonWithAudits(tdi, PACK, undefined, replanDoc);
         // Applied to every plan the planner returns for this re-plan:
-        //  - an Engine-entitled athlete never receives a cardio block (this
-        //    used to be applied on a first build only; 2026-11-24);
-        //  - written weeks are kept from the stored plan whatever came back.
+        // written weeks are kept from the stored plan whatever came back.
         const finish = (plan: SkeletonOutput): SkeletonOutput => {
-          if (tdi.cardio_allowed === false) {
-            const strippedOnReplan = stripCardioBlocks(plan);
-            if (strippedOnReplan.length) console.log(`[generate-program-v3] week ${weekNum}: re-plan cardio removed from ${strippedOnReplan.join(", ")} (athlete holds an Engine entitlement)`);
-          }
           return {
             ...plan,
             weeks: [
@@ -526,37 +494,6 @@ async function stageSkeleton(
 
   // Metcon time-domain mix: one send-back, then accept and log.
   skeleton = await withMixCheck(supa, job, rs, { skeleton, tdi, doc: intentDocument, fromWeek: 1 });
-
-  // Part D — dedicated cardio. Two layers, per doctrine:
-  //   1. ENTITLEMENT (code, hard): Engine-entitled athletes never receive a
-  //      cardio block — strip any emission deterministically.
-  //   2. LIMITS + AUTHORIZATION (log-only): observed, never blocked.
-  const cardioLines: string[] = [];
-  if (tdi.cardio_allowed === false) {
-    const strippedCardio = stripCardioBlocks(skeleton);
-    if (strippedCardio.length) {
-      cardioLines.push(
-        `entitlement strip: cardio removed from ${strippedCardio.join(", ")} (athlete holds an Engine entitlement)`,
-      );
-    }
-  } else {
-    cardioLines.push(...auditCardioPlan(
-      skeleton,
-      tdi.dedicated_cardio,
-      tdi.session_length_minutes ?? null,
-      tdi.days_per_week,
-    ));
-  }
-  if (cardioLines.length) {
-    for (const l of cardioLines) console.warn(`[generate-program-v3] cardio-plan ${l}`);
-    await logGenerationAudit(supa, {
-      user_id: job.user_id,
-      program_id: rs.continuation.programId ?? null,
-      month_number: rs.continuation.monthNumber,
-      stage: "cardio_plan",
-      warnings: cardioLines,
-    }).catch((e) => console.warn("[generate-program-v3] cardio_plan log failed (non-fatal):", e));
-  }
 
   // Session-budget OBSERVE log (2026-08-31): when the athlete stated a budget,
   // record how the skeleton allocated time — day sums vs budget, and any day
@@ -1427,7 +1364,7 @@ Deno.serve(async (req) => {
             .limit(1)
             .maybeSingle();
           if (!freshEval) {
-            return jsonErr(409, "EVALUATION_REQUIRED", "Run your evaluation first — your new program is built from it.");
+            return jsonErr(409, "EVALUATION_REQUIRED", "Run a new evaluation first.");
           }
         }
       }

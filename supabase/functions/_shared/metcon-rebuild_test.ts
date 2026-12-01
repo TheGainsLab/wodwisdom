@@ -85,9 +85,10 @@ Deno.test("the planner decides one thing about a metcon: its time domain", () =>
   for (const gone of ["intensity character", "sustained", "YOU DECIDE THREE THINGS", "longer long pieces"]) {
     assert(!p.includes(gone), `planner prompt still says "${gone}"`);
   }
-  // Only a conditioning priority moves the mix; strength and skill priorities do not.
-  assert(p.includes("A conditioning focus among the priorities is the ONLY thing that changes the mix"));
-  assert(p.includes("Strength and skill priorities do not change the metcon time domains."));
+  // The planner may lean the mix by at most one metcon a week, and only when the member's file calls for it.
+  assert(p.includes("You may move AT MOST ONE metcon per week toward one time domain, and only when the file calls for it"));
+  assert(p.includes("Otherwise keep the even split."));
+  assert(p.includes("EVERY WEEK with 3+ metcon days contains AT LEAST one short, one medium, and one long piece"));
   const day = (buildEmitSkeletonTool(5).input_schema as Any).properties.weeks.items.properties.days.items.properties;
   assertEquals(day.metcon_time_domain.enum, ["short", "medium", "long"]);
 });

@@ -1,6 +1,9 @@
 /**
  * training-design-invariants.ts
  *
+ * GROUP CLASSES ONLY (2026-12-01): a class plan is checked against the gym
+ * owner's settings. An individual plan is not checked against any list.
+ *
  * Step 3 — deterministic allocation invariants for the AI layers. NOT golden
  * snapshots (CoachState / programs are LLM-generated and vary); these are the
  * CONTRACTS that must hold regardless of variance, checked against the skeleton's
@@ -64,15 +67,17 @@ export function checkAllocationInvariants(
   const violations: string[] = [];
   const warnings: string[] = [];
 
+  // The owner's settings (a group class). Absent lists check nothing.
+  const priorities = tdi.priorities ?? [];
   const intents = flattenIntents(skeleton);
   const developFoci = new Set(intents.filter((i) => i.purpose === "develop").map((i) => i.focus));
   const touchedFoci = new Set(intents.map((i) => i.focus)); // any purpose
-  const priorityFoci = new Set(tdi.priorities.map((p) => p.focus));
-  const priorityRanks = new Set(tdi.priorities.map((p) => p.rank));
-  const deprioritized = new Set(tdi.deprioritize);
+  const priorityFoci = new Set(priorities.map((p) => p.focus));
+  const priorityRanks = new Set(priorities.map((p) => p.rank));
+  const deprioritized = new Set(tdi.deprioritize ?? []);
 
   // 1. Every develop priority must be represented as develop somewhere.
-  for (const p of tdi.priorities) {
+  for (const p of priorities) {
     if (!developFoci.has(p.focus)) {
       violations.push(
         `Priority #${p.rank} (${p.focus}) is a DEVELOP priority but no block declares purpose=develop for it.`,
@@ -120,7 +125,7 @@ export function checkAllocationInvariants(
 
   // 5. Every maintain focus should get at least a touch (maintain or support).
   //    Soft — a thin cycle might legitimately skip one; surface, don't fail.
-  for (const focus of tdi.maintain) {
+  for (const focus of tdi.maintain ?? []) {
     if (!touchedFoci.has(focus)) {
       warnings.push(`Maintain focus ${focus} receives no block touch this cycle.`);
     }

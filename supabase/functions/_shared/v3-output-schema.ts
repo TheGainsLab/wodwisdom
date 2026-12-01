@@ -115,9 +115,11 @@ export interface DaySkeleton {
    * DECLARED coaching intent — one entry per focus-bearing block this day
    * (strength / skills / accessory / metcon). Each names the single FocusArea it
    * serves + its purpose (develop / maintain / support), so allocation is
-   * explicit, not inferred. (Step 3 "explicit block intent".)
+   * explicit, not inferred. GROUP CLASSES only (the areas are the gym owner's
+   * settings). An individual program planned from 2026-12-01 has none: its
+   * planner decides each block and says so in the block's own field.
    */
-  block_intents: BlockIntent[];
+  block_intents?: BlockIntent[];
   /**
    * Time allocation (2026-08-31 session-budget observe phase): one entry per
    * entry in block_types, sizing the day against the athlete's stated session
@@ -157,8 +159,34 @@ export interface SkeletonOutput {
 // Anthropic tool-use schema
 // ============================================================
 
-function buildDaySkeletonSchema(daysPerWeek: number) {
-  return {
+/** What a plan is for: one member, or a gym's class. */
+export type PlanKind = "individual" | "class";
+
+/** The block types a NEW plan may contain. No cardio block is planned for
+ *  anyone (founder, 2026-12-01: conditioning beyond the metcon is the Engine
+ *  program). Months planned earlier keep the cardio blocks they have. */
+export const PLAN_BLOCK_TYPES = BLOCK_TYPES.filter((t) => t !== "cardio");
+
+/** An individual program's month plan: the shared fields plus the planner's
+ *  own words to the member about what the month is built around. */
+const MEMBER_MONTH_PLAN_SCHEMA = {
+  ...MONTH_PLAN_SCHEMA,
+  properties: {
+    ...MONTH_PLAN_SCHEMA.properties,
+    for_the_member: {
+      type: "string",
+      minLength: 40,
+      maxLength: 700,
+      description:
+        "REQUIRED. Written TO the member, who reads it on their profile page under this month: what this month's training is built around and why, in plain words, in two to four sentences. Speak to them as \"you\". No internal terms, no field names, no percentages, no week-by-week detail.",
+    },
+  },
+  required: [...MONTH_PLAN_SCHEMA.required, "for_the_member"],
+};
+
+function buildDaySkeletonSchema(daysPerWeek: number, kind: PlanKind) {
+  const forClass = kind === "class";
+  const day = {
     type: "object",
     properties: {
       day_num: { type: "integer", minimum: 1, maximum: daysPerWeek },
@@ -167,7 +195,7 @@ function buildDaySkeletonSchema(daysPerWeek: number) {
         type: "array",
         minItems: 1,
         maxItems: 8,
-        items: { type: "string", enum: BLOCK_TYPES },
+        items: { type: "string", enum: PLAN_BLOCK_TYPES },
       },
       primary_lift: { type: "string", maxLength: 80 },
       strength_scheme: { type: "string", maxLength: 300 },
@@ -197,7 +225,7 @@ function buildDaySkeletonSchema(daysPerWeek: number) {
       block_intents: {
         type: "array",
         description:
-          "One entry per focus-bearing block this day (strength / skills / accessory / metcon). Each declares the SINGLE FocusArea it serves + its purpose. develop must trace to a CoachState priority via source_priority_rank.",
+          "One entry per focus-bearing block this day (strength / skills / accessory / metcon). Each declares the SINGLE FocusArea it serves + its purpose. develop must trace to a priority in the input via source_priority_rank.",
         items: {
           type: "object",
           properties: {
@@ -213,11 +241,11 @@ function buildDaySkeletonSchema(daysPerWeek: number) {
       block_minutes: {
         type: "array",
         description:
-          "Time allocation for this day: one {block_type, minutes} entry per entry in block_types except the metcon (its length is its time domain), distributing the athlete's session budget in service of the priorities. Emit when a SESSION TIME BUDGET is stated in the rules.",
+          "Time allocation for this day: one {block_type, minutes} entry per entry in block_types except the metcon (its length is its time domain), distributing the session budget. Emit when a SESSION TIME BUDGET is stated in the rules.",
         items: {
           type: "object",
           properties: {
-            block_type: { type: "string", enum: BLOCK_TYPES },
+            block_type: { type: "string", enum: PLAN_BLOCK_TYPES },
             minutes: { type: "integer", minimum: 3, maximum: 60 },
           },
           required: ["block_type", "minutes"],
@@ -225,12 +253,15 @@ function buildDaySkeletonSchema(daysPerWeek: number) {
         },
       },
     },
-    required: ["day_num", "day_intent", "block_types", "block_intents"],
+    required: forClass ? ["day_num", "day_intent", "block_types", "block_intents"] : ["day_num", "day_intent", "block_types"],
     additionalProperties: false,
   };
+  // An individual plan has no area tags: the form does not offer the field.
+  if (!forClass) delete (day.properties as Record<string, unknown>).block_intents;
+  return day;
 }
 
-function buildWeekSkeletonSchema(daysPerWeek: number) {
+function buildWeekSkeletonSchema(daysPerWeek: number, kind: PlanKind) {
   return {
     type: "object",
     properties: {
@@ -240,7 +271,7 @@ function buildWeekSkeletonSchema(daysPerWeek: number) {
         type: "array",
         minItems: daysPerWeek,
         maxItems: daysPerWeek,
-        items: buildDaySkeletonSchema(daysPerWeek),
+        items: buildDaySkeletonSchema(daysPerWeek, kind),
       },
     },
     required: ["week_num", "weekly_intent", "days"],
@@ -253,20 +284,22 @@ function buildWeekSkeletonSchema(daysPerWeek: number) {
  * `tool_choice: { type: "tool", name: "emit_skeleton" }` to force this
  * shape. The days array is locked per-call to the athlete's days_per_week.
  */
-export function buildEmitSkeletonTool(daysPerWeek: number) {
+export function buildEmitSkeletonTool(daysPerWeek: number, kind: PlanKind = "individual") {
   return {
     name: "emit_skeleton",
     description:
-      "Emit the structural skeleton for this athlete's 4-week training cycle. The skeleton declares the 4-week month plan plus, for each training day, which block types exist + the primary lift / metcon time domain / skill focus when applicable, AND block_intents — the declared coaching purpose (focus + develop/maintain/support) of each focus-bearing block. Do NOT emit movement-level data (sets, reps, weight) — those are filled by subsequent per-week calls. Keep the skeleton tight and structural; this is the decision layer that constrains the per-week fills.",
+      "Emit the structural skeleton for this 4-week training cycle. The skeleton declares the 4-week month plan plus, for each training day, which block types exist + the primary lift / metcon time domain / skill focus when applicable" +
+      (kind === "class" ? ", AND block_intents — the declared coaching purpose (focus + develop/maintain/support) of each focus-bearing block" : "") +
+      ". Do NOT emit movement-level data (sets, reps, weight) — those are filled by subsequent per-week calls. Keep the skeleton tight and structural; this is the decision layer that constrains the per-week fills.",
     input_schema: {
       type: "object",
       properties: {
-        month_plan: MONTH_PLAN_SCHEMA,
+        month_plan: kind === "class" ? MONTH_PLAN_SCHEMA : MEMBER_MONTH_PLAN_SCHEMA,
         weeks: {
           type: "array",
           minItems: 4,
           maxItems: 4,
-          items: buildWeekSkeletonSchema(daysPerWeek),
+          items: buildWeekSkeletonSchema(daysPerWeek, kind),
         },
       },
       required: ["month_plan", "weeks"],
