@@ -466,8 +466,11 @@ export async function fetchAndFormatRecentHistory(
   // Set by the AI Coach only — the training log, workout review and nutrition
   // analysis keep reading every session. Engine sessions are never affected.
   // fullNotes (2026-12-01): the athlete's note on a block is given whole, not
-  // cut at 200 characters. Set by the member file; every other caller keeps
-  // the cut and the text it always had.
+  // cut at 200 characters, and the heading states the days asked for. Set by
+  // the member file; every other caller keeps the cut and the exact text it
+  // always had, including a heading that says "last 14 days" whatever days it
+  // asked for (nutrition-analysis asks for 7, generate-program for its own
+  // number). That heading is wrong for them and is left for its own change.
   options?: { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean }
 ): Promise<string> {
   const days = options?.days ?? 14;
@@ -594,7 +597,7 @@ export async function fetchAndFormatRecentHistory(
     .map((l) => l.line + relativeDayMarker(l.date, anchor));
 
   return (
-    `RECENT TRAINING (last ${days} days — the athlete's local date today is ${anchor.todayLine}; ` +
+    `RECENT TRAINING (last ${options?.fullNotes ? days : 14} days — the athlete's local date today is ${anchor.todayLine}; ` +
     `sessions are marked [TODAY]/[YESTERDAY] relative to it):\n` +
     allLines.join("\n")
   );
