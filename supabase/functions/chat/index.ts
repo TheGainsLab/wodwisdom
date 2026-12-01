@@ -39,6 +39,7 @@ import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import {
   buildProposeProfileUpdateTool,
   cleanEquipmentKeys,
+  numbersOf,
   PROFILE_UPDATE_PROMPT,
   validateProfileProposal,
   type ProfileCurrent,
@@ -1968,7 +1969,14 @@ Deno.serve(async (req) => {
                   );
                   continue;
                 }
+                // Their numbers, cleaned (validated just above): each field the
+                // card carries has to be copied here, or it never reaches the card.
+                const pNumbers = numbersOf(pInput);
                 const pProposal: ProfileProposal = {
+                  ...(Object.keys(pNumbers.lifts).length > 0 ? { lifts: pNumbers.lifts } : {}),
+                  ...(Object.keys(pNumbers.skills).length > 0 ? { skills: pNumbers.skills } : {}),
+                  ...(Object.keys(pNumbers.conditioning).length > 0 ? { conditioning: pNumbers.conditioning } : {}),
+                  ...(pNumbers.bodyweight != null ? { bodyweight: pNumbers.bodyweight } : {}),
                   ...(pInput.days_per_week !== undefined ? { days_per_week: pInput.days_per_week } : {}),
                   ...(pInput.goal_append?.trim() ? { goal_append: pInput.goal_append.trim() } : {}),
                   ...(pInput.injuries_replace?.trim() ? { injuries_replace: pInput.injuries_replace.trim() } : {}),
