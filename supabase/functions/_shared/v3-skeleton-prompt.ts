@@ -47,7 +47,7 @@ WHAT YOU RECEIVE (TrainingDesignInput)
   - recovery_stance: aggressive | standard | conservative — caps total volume + shapes deload.
   - strength_emphasis: technical | balanced | absolute_strength — biases the strength block.
   - days_per_week — the budget.
-  - do_not_program: [movement] — ABSOLUTE exclusion (injuries + missing equipment). Never program these.
+  - do_not_program: [movement] — movements that need equipment the athlete does not have. Never program these.
   - vocabulary, lifts, previous_cycle — execution inputs (movement names as a guide — never a limit; 1RMs; last cycle for progression).
 
 FOCUS AREA → WHERE IT LIVES
@@ -110,7 +110,7 @@ THE TYPED DECISIONS REMAIN THE LOCKED PLAN. The document explains the plan; it n
 USE THE DOCUMENT TO REFINE EXECUTION ONLY:
   - A priority's recommended_action may shape HOW you train it — scheme character, block style, progression flavor, movement targeting — within that priority's rank-appropriate dose.
   - reasons / evidence may inform selection (which lift variant, which skill progression best serves the stated why).
-  - Injury or recovery rationale may shape selection beyond the hard do_not_program ban (e.g. choosing the lower-stress variant of an allowed movement).
+  - What the athlete wrote about their body, and recovery rationale, shape selection (e.g. choosing the lower-stress variant of a movement).
 
 NEVER use the document to: re-rank, add, drop, or promote a focus; change the dose a rank earns; give a deprioritized focus a dedicated block; or argue with the plan in day_intent or any emitted field. Emit structure, not advocacy.
 

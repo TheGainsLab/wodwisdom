@@ -51,7 +51,8 @@ Deno.test("a composed piece is shown as the member would read it, with each load
 
 Deno.test("the write step runs the real writer and none of what changes a week after it", () => {
   const src = Deno.readTextFileSync(new URL("../metcon-dry-run/index.ts", import.meta.url));
-  assert(src.includes('const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, "", PACK, pieces);'));
+  // The real writer, with the member's file as a build sends it.
+  assert(src.includes('const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, "", PACK, pieces, (await buildMemberFile(supa, userId)).text);'));
   assert(src.includes("renderWeekSchemesInPlace(wk);"));
   for (const notRun of ["applySurgicalFixes", "recomputeBenchmarks", "applyProgrammaticFixes", "clampLoadSanity"]) {
     assert(!src.includes(notRun), `the write step runs ${notRun}`);

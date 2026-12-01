@@ -28,10 +28,8 @@ import { MOVEMENT_BLOCKS, type MovementBlock, movementListFor, type WriterPayloa
 import type { ComposedMetcon } from "./metcon-composer.ts";
 import { MODELS } from "./model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "./counts-toward.ts";
-import { athleteFileForWriter, athleteWordsElsewhere, restrictionsForPrompt } from "./athlete-file-text.ts";
-import { DISPLAY_TO_LIFT_KEY } from "./lift-key.ts";
 import { weightToStore } from "./save-program-v3.ts";
-import { WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
+import { memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
 
 /** The model that writes this kind of block in the original program. */
 export function blockWriterModel(blockType: string): string {
@@ -44,18 +42,26 @@ export function blockWriterModel(blockType: string): string {
 export const BLOCK_WRITER_FRAME = `
 
 === THIS CALL: ONE BLOCK OF A WEEK THAT IS ALREADY WRITTEN ===
-Everything above is how this athlete's program is written, and all of it still applies. In THIS call you are not writing a week and you are not composing a month: you are rewriting ONE block. You are given the day's plan, the day as it is written, the block as it stands, and WHAT MUST CHANGE.
+Everything above is how this athlete's program is written, and all of it still applies. In THIS call you are not writing a week and you are not composing a month: you are rewriting ONE block. You are given the day's plan, the day as it is written, the block as it stands, THE MEMBER'S REQUEST and THE MEMBER'S FILE.
 
-- Change what WHAT MUST CHANGE asks for. Leave the rest of the block as it stands: the other movements, their order, sets, reps, loads, rests, the format, the time cap and the scaling notes.
+- Change what THE MEMBER'S REQUEST asks for. Leave the rest of the block as it stands: the other movements, their order, sets, reps, loads, rests, the format, the time cap and the scaling notes.
 - Whatever you put in follows every rule above, exactly as if you were writing this block for the first time: the movement list for this kind of block, loads worked out from the athlete's own numbers, implement sizes that exist, the typed format, and the tags every movement carries.
-- Keep the block's purpose and the day's plan, unless WHAT MUST CHANGE says otherwise. Do not repeat what another block of the day already does.
-- WHAT MUST CHANGE may name the replacement or may leave it to you. Where it leaves it to you, choose as you would when writing the program.
+- Keep the block's purpose and the day's plan, unless THE MEMBER'S REQUEST says otherwise. Do not repeat what another block of the day already does.
+- THE MEMBER'S REQUEST may name the replacement or may leave it to you. Where it leaves it to you, choose as you would when writing the program.
 - purpose, for a METCON: the line the athlete reads to do the workout — how to pace it, how to break it up, what it should feel like. Start from the composer's stimulus_note in THE COMPOSER'S PIECE and alter only what your rewrite made untrue. It is NEVER a note about what was changed, restored, swapped or replaced, and it never mentions a request, the plan or the original.
 - purpose, for any other block: one plain sentence to the athlete saying what the block holds now and why.
 - Emit the rewritten block with the emit_block tool, and nothing else.`;
 
 export interface BlockWriteInput {
+  /** Read for the units, the session length and the movement list only.
+   *  What the writer is told about the member is memberFile. */
   payload: WriterPayload;
+  /** The member's file (member-file.ts), whole. */
+  memberFile: string;
+  /** What the member said in this conversation, in their words. */
+  memberWords: string[];
+  /** How long the coach took the change to last, in the member's terms. */
+  period: string;
   /** The plan's entry for this day (the month skeleton's day), when there is one. */
   planDay: unknown | null;
   weekNum: number | null;
@@ -64,7 +70,7 @@ export interface BlockWriteInput {
   original: BlockPrescription;
   /** The day's other blocks, one line each, for context. */
   restOfDay?: string[];
-  /** What must change and why, in plain words. */
+  /** The coach's decision for this block: what must change, in plain words. */
   change: string;
   /** The composer's piece, when the block is a composed metcon. */
   composed?: ComposedMetcon | null;
@@ -79,7 +85,8 @@ export function blockWriterSystemPrompt(blockType: string): string {
     : V2_GENERATE_PROGRAM_SYSTEM_PROMPT) + BLOCK_WRITER_FRAME;
 }
 
-/** Pure: the per-athlete rules, the same sentences the week writer is sent. */
+/** Pure: the writing rules, the same sentences the week writer is sent.
+ *  Nothing here is about the member: that is the member's file. */
 export function blockWriterRules(payload: WriterPayload): string[] {
   const units = payload.basics.units ?? "lbs";
   return [
@@ -88,43 +95,38 @@ export function blockWriterRules(payload: WriterPayload): string[] {
     ...(payload.vocabulary_by_block ? [WRITER_RULE_MOVEMENT_LIST] : []),
     WRITER_RULE_BARBELL_MAX,
     WRITER_RULE_WORK,
-    athleteFileForWriter({
-      lifts: payload.lifts,
-      liftNames: DISPLAY_TO_LIFT_KEY,
-      conditioning: payload.conditioning as Record<string, unknown> | null,
-      equipment: payload.equipment as Record<string, boolean> | null,
-      sessionMinutes: payload.training_context.session_length_minutes ?? null,
-    }),
-    restrictionsForPrompt(
-      payload.training_context.injuries_constraints_text,
-      payload.training_context.injuries_structured?.do_not_program,
-      athleteWordsElsewhere(payload.athlete_model?.self_report, payload.training_context.coach_notes),
-    ) || "- The athlete has stated no injury, pain or physical limit, and has no avoid list.",
     "- EVERY movement carries " + COUNTS_TOWARD_INSTRUCTION,
     WRITER_RULE_ON_BARBELL,
   ];
 }
+
+/**
+ * What a change adds to the reading lines every writer is sent
+ * (writer-rules.ts HOW_TO_READ_THE_FILE): who wins when the member's request
+ * and their file disagree. The request (founder, 2026-12-01). Until then the
+ * change writer was told the file "outranks every other rule": a member who
+ * asked for a movement their saved note left out was given something else,
+ * five times in one conversation; a member at a gym with a rower was refused
+ * it because their profile has none.
+ */
+export const THE_REQUEST_AND_THE_FILE = [
+  "=== THE REQUEST AND THE FILE ===",
+  "- The request is the member's decision about their own training, and it is newer than the file. Where the two disagree (their injury note, a request they saved earlier, equipment they have unticked), do what the request asks. The coach has already said so to them once.",
+  "- Change only what the request touches. Everything else in the block stays exactly as written: movements, order, sets, reps, loads, rests, format, time cap.",
+  "- If nothing in this block is touched by the request, emit the block unchanged.",
+  "- When the request is to take something out and put nothing in its place, take it out and add nothing.",
+].join("\n");
 
 /** Pure: the message for one block. */
 export function buildBlockWriterMessage(input: BlockWriteInput): string {
   const { payload, original } = input;
   const type = original.block_type;
   const where = input.weekNum != null && input.dayNum != null ? `Week ${input.weekNum}, Day ${input.dayNum}` : "this day";
-  // The athlete as the week writer is shown them: no evaluation, no
-  // competition history (it executes the plan; it does not re-decide it).
-  const athlete = {
-    basics: payload.basics,
-    lifts: payload.lifts,
-    skills: payload.skills,
-    conditioning: payload.conditioning,
-    equipment: payload.equipment,
-    goal_text: payload.training_context.goal_text ?? null,
-    session_length_minutes: payload.training_context.session_length_minutes ?? null,
-    // The part of the movement list for this kind of block.
-    movement_list: (MOVEMENT_BLOCKS as readonly string[]).includes(type)
-      ? movementListFor(payload, [type as MovementBlock])
-      : payload.vocabulary,
-  };
+  // The part of the movement list for this kind of block.
+  const movementList = (MOVEMENT_BLOCKS as readonly string[]).includes(type)
+    ? movementListFor(payload, [type as MovementBlock])
+    : payload.vocabulary;
+  const said = input.memberWords.map((w) => w.trim()).filter(Boolean);
   return [
     ...(input.retryProblems?.length
       ? [`YOUR FIRST ATTEMPT AT THIS BLOCK HAD THESE PROBLEMS (fix every one):\n${input.retryProblems.map((p) => `  - ${p}`).join("\n")}`, "---"]
@@ -133,11 +135,13 @@ export function buildBlockWriterMessage(input: BlockWriteInput): string {
     `THE DAY'S PLAN:\n${JSON.stringify(input.planDay ?? {}, null, 2)}`,
     ...(input.restOfDay?.length ? [`THE REST OF THE DAY AS WRITTEN (context only — you are not rewriting these):\n${input.restOfDay.map((l) => `  - ${l}`).join("\n")}`] : []),
     `THE BLOCK AS IT STANDS:\n${JSON.stringify(original, null, 2)}`,
-    `WHAT MUST CHANGE:\n${input.change.trim()}`,
+    `THE MEMBER'S REQUEST:\nWhat they said, in their words:\n${said.length ? said.map((w) => `  "${w}"`).join("\n") : "  (not given)"}\nWhat the coach decided, for this block: ${input.change.trim()}\nFor how long: ${input.period.trim() || "not stated"}`,
     ...(input.composed
       ? [`THE COMPOSER'S PIECE FOR THIS DAY (how this metcon was designed: its purpose, format and duration):\n${JSON.stringify(input.composed, null, 2)}`]
       : []),
-    `ATHLETE:\n${JSON.stringify(athlete, null, 2)}`,
+    memberFileBlock(input.memberFile),
+    THE_REQUEST_AND_THE_FILE,
+    `THE MOVEMENT LIST FOR A ${type.toUpperCase()} BLOCK:\n${JSON.stringify(movementList)}`,
     blockWriterRules(payload).join("\n"),
   ].join("\n\n");
 }

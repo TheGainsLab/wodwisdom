@@ -8,6 +8,7 @@ import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { writeBlock } from "../_shared/block-writer.ts";
 import { loadBlockWriterContext } from "../_shared/block-writer-context.ts";
+import { buildMemberFile } from "../_shared/member-file.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
 import { cleanScreenTargets, screenTargetsBlock, screenTargetsKey } from "../_shared/engine-screen-targets.ts";
 import {
@@ -60,6 +61,15 @@ const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
 
 const FREE_LIMIT = 3;
 const DAILY_LIMIT = 20;
+
+/** How long a change lasts, in the member's own terms, for the writer. */
+const PERIOD_WORDS: Record<string, string> = {
+  today: "today only",
+  this_week: "the rest of this training week",
+  next_week: "next training week",
+  this_month: "the rest of this program month",
+  forever: "for good",
+};
 
 /**
  * Build the Coach's competition-history context from a linked athlete's Tier 4
@@ -1601,8 +1611,11 @@ Deno.serve(async (req) => {
         "- Keep each block's purpose unless the athlete asks to change it: same intent, time domain and stimulus. Shrink primary work rather than delete it.\n" +
         "- AFTER the change, tell them in ONE or two plain sentences what is now different: which week and days, what replaced what (as change_blocks reports each block now holds, not as you planned it), and how long it lasts. Name the week ('the rest of Week 2') so they can see which week you took them to mean. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
         "- NEVER say a change is made unless change_blocks answered in this message that it was saved. If you did not call it, or it answered with an error, say plainly that nothing has changed yet.\n" +
-        "- do_not_program is what their profile says to avoid: an injury they wrote, or equipment they said they do not have. Never put a movement from it into a block on your own. If the athlete ASKS for a movement on it, say ONCE, in one sentence, what their profile says about it, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat the warning. If it no longer applies, offer to update their profile.\n" +
-        "- equipment_not_available comes from the profile's checklist and can be out of date. If the athlete says they HAVE something on it (or chooses to do a movement that needs it), take their word and make the change. If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) in the same message.\n" +
+        // One rule for every case where what they ask for goes against what is
+        // on file (founder, 2026-12-01). It was two: one for the avoid list and
+        // one for equipment, and none for a request they had saved earlier.
+        "- WHEN THEY ASK FOR SOMETHING THEIR OWN FILE SAYS OTHERWISE ABOUT: when the member asks for something that their profile or one of their own saved requests says to avoid, or that needs equipment their profile says they don't have, say once, in one sentence, what is on file, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat it. Never put such a thing into a block on your own. If what is on file no longer applies, offer to update their profile.\n" +
+        "- If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) in the same message.\n" +
         "- A fact about them that changes (days per week, session length, their goal, an injury, equipment) is still a propose_profile_update card they apply; it re-plans the weeks of this month that are not written yet. Never tell them a change must wait for the next cycle.\n" +
         `- ${AIR_BIKE_NAME_RULE}\n` +
         "- If the athlete keeps reversing recent changes, pause and help them decide what they actually want instead of changing it again."
@@ -2059,7 +2072,18 @@ Deno.serve(async (req) => {
                   try { controller.enqueue(encoder.encode(": writing\n\n")); } catch { /* stream closed */ }
                 }, 8000);
                 try {
-                  const ctx = await loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun });
+                  // What the writer is told about the member: their file,
+                  // what they said in this conversation, and for how long.
+                  const [ctx, memberFile] = await Promise.all([
+                    loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun }),
+                    buildMemberFile(supa, userId),
+                  ]);
+                  const memberWords = [...(history || []), { role: "user", content: question }]
+                    .filter((m: { role?: string; content?: unknown }) => m?.role === "user" && typeof m.content === "string" && m.content.trim() !== "")
+                    .map((m: { content: string }) => m.content.trim())
+                    .filter((w: string, i: number, all: string[]) => all.indexOf(w) === i)
+                    .slice(-6);
+                  const period = PERIOD_WORDS[scope];
                   // The rest of each day, one line per block, so the writer
                   // does not repeat what another block already does.
                   const dayIds = [...new Set(loadedAll.map((o) => o!.programWorkoutId))];
@@ -2078,6 +2102,9 @@ Deno.serve(async (req) => {
                     const { stimulus_note: _purpose, ...original } = loadedAll[k]!.original as BlockPrescription & { stimulus_note?: string };
                     const input = {
                       payload: ctx.payload,
+                      memberFile: memberFile.text,
+                      memberWords,
+                      period,
                       planDay: ctx.planDay(ref.week_num, ref.day_num),
                       weekNum: ref.week_num ?? null,
                       dayNum: ref.day_num ?? null,

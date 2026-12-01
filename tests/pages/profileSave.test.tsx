@@ -209,3 +209,21 @@ describe('Profile intake: a save that fails', () => {
     await waitFor(() => expect(completeCount(page)).toBe(2));
   });
 });
+
+describe('Profile: the injury note is read as written', () => {
+  // 2026-12-01: the note is no longer turned into a list of movements for the
+  // member to confirm. A member with a note and no confirmation on file used
+  // to be met by a banner and a panel asking them to sign one off.
+  it('a member with an injury note is not asked to confirm a list of movements', async () => {
+    const page = await open({
+      ...STEP1, ...FULL, days_per_week: 4, session_length_minutes: 60, goal: 'Get stronger',
+      injuries_constraints: 'my own words about what hurts',
+      injuries_structured: { summary: 'x', do_not_program: ['Something'], suggested_subs: [] },
+      injuries_constraints_hash: 'abc', injuries_avoidance_confirmed: null,
+    });
+    await waitFor(() => expect(page.getByText('Basics')).toBeTruthy());
+    expect(page.queryByText(/Confirm your avoidances/)).toBeNull();
+    expect(page.queryByText(/Confirm the movements we'll avoid/)).toBeNull();
+    expect(page.queryByText(/Here's what we understood/)).toBeNull();
+  });
+});

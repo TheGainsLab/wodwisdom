@@ -25,10 +25,9 @@
  * What is NOT in it: the evaluation and the month in review. Those are
  * written for the member to read.
  *
- * STAGE 1a: this module builds the file and NOTHING reads it yet. Readers are
- * moved onto it one at a time (1b), each compared with what it reads today.
- * Until 1c the profile block still carries the avoid list made from the
- * injury note; it leaves the file when that list is retired.
+ * Read by: the week writer, the metcon composer, the rewriter and the change
+ * writer, each with the same reading lines (writer-rules.ts). The coach and
+ * the block briefing still build their own view and are next.
  *
  * Every section is text a builder elsewhere already produces for the coach,
  * so the file says nothing in a new way. This module only gathers. It reads;
@@ -200,8 +199,8 @@ export async function buildMemberFile(supa: SupabaseClient, userId: string, opts
     { key: "profile", title: "THEIR PROFILE", text: buildProfileOnFileBlock(profile) },
     { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP", text: saved },
     { key: "position", title: "WHERE THEY ARE", text: [position ? positionLine(position) : "", trained].filter(Boolean).join("\n") },
-    { key: "program", title: "THIS MONTH'S PROGRAM", text: program },
-    { key: "last_month_metcons", title: "LAST MONTH'S METCONS", text: lastMetcons },
+    { key: "program", title: "THEIR PROGRAM (the latest month written)", text: program },
+    { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
     { key: "logged", title: "WHAT THEY LOGGED (this month and last)", text: logged },
     { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside },
     { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile) },

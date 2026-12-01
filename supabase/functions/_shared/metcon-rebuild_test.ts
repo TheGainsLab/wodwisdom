@@ -193,14 +193,7 @@ const INPUTS: MetconComposerInputs = {
   goal_text: "Increased capacity across the board.",
   basics: { age: 41, sex: "male", bodyweight: 190 },
   units: "lbs",
-  lifts: { back_squat: 315 },
-  skills: { "Muscle-Ups": "beginner" },
-  conditioning_benchmarks: { row_2k: "7:20" },
-  equipment: { barbell: true, ski_erg: false },
-  injuries_text: "None",
-  do_not_program: ["Ski Erg"],
-  athlete_words: [],
-  coach_notes: ["more gymnastics please"],
+  member_file: "=== THEIR PROFILE ===\n- Goal (whole, their words): \"Increased capacity across the board.\"\n=== WHAT THEY HAVE ASKED THE COACH TO KEEP ===\n  - \"more gymnastics please\"",
   previous_cycle_metcons: ["W1D1 · AMRAP 12 (12 min): 10 Thruster, 12 cal Row"],
   already_composed_this_month: ["W1D2 · 21-15-9 for time (6 min): 21-15-9 Deadlift, 21-15-9 Burpee"],
   vocabulary: ["Thruster", "Row"],
@@ -212,14 +205,11 @@ const INPUTS: MetconComposerInputs = {
 Deno.test("the composer is given the athlete's own profile, the examples, the articles, the month so far and last month", () => {
   const msg = buildComposerUserMessage(INPUTS);
   for (const want of [
-    'THE ATHLETE\'S GOAL, in their own words: "Increased capacity across the board."',
-    "THE ATHLETE: age 41 · sex male · bodyweight 190 lbs · units lbs",
-    "Never program: Ski Erg.",
+    "=== THE MEMBER'S FILE ===\n=== THEIR PROFILE ===",
+    'Goal (whole, their words): "Increased capacity across the board."',
     '"more gymnastics please"',
-    '{"back_squat":315}',
-    '{"Muscle-Ups":"beginner"}',
-    '{"row_2k":"7:20"}',
-    '"ski_erg":false',
+    "=== HOW TO READ THE MEMBER'S FILE ===",
+    "Give every weight in lbs.",
     "EXAMPLE WORKOUTS (1 real CrossFit main site metcons",
     "95-lb thrusters",
     "A Theoretical Template for CrossFit's Programming",
@@ -230,10 +220,11 @@ Deno.test("the composer is given the athlete's own profile, the examples, the ar
     '"time_domain": "short"',
     '"week_role": "build"',
   ]) assert(msg.includes(want), `composer message is missing: ${want}`);
-  // An athlete who gave no goal and no injuries: said plainly, nothing invented.
-  const bare = buildComposerUserMessage({ ...INPUTS, goal_text: null, injuries_text: null, do_not_program: [], previous_cycle_metcons: [], already_composed_this_month: [] });
-  assert(bare.includes("in their own words: (none given)"));
-  assert(bare.includes("INJURIES AND AVOID LIST: the athlete has stated none."));
+  // The composer is told about the member by their file and nothing else.
+  for (const gone of ["THE ATHLETE'S GOAL, in their own words", "THE ATHLETE: age", "Never program:", "ABSOLUTE RESTRICTIONS", "INJURIES AND AVOID LIST", "1RM LIFTS (", "SKILL RATINGS", "CONDITIONING NUMBERS", "EQUIPMENT (true"]) {
+    assert(!msg.includes(gone), `the composer is still sent "${gone}"`);
+  }
+  const bare = buildComposerUserMessage({ ...INPUTS, previous_cycle_metcons: [], already_composed_this_month: [] });
   assert(bare.includes("(none: this is the first month)"));
   assert(bare.includes("(nothing yet)"));
 });
@@ -254,8 +245,8 @@ Deno.test("the composer is not given the coach state, priorities, recovery stanc
   }
   assert(stage.includes("loadExampleBlock(supa)"));
   assert(stage.includes("loadArticleBlock(supa, COMPOSER_ARTICLES)"));
-  assert(stage.includes("buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons })"));
-  assert(builder.includes("goal_text: payload.training_context.goal_text"));
+  assert(stage.includes("buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons, memberFile })"));
+  assert(builder.includes("member_file: library.memberFile"));
   assert(stage.includes("rs.continuation.monthNumber - 1"));
 });
 

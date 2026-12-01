@@ -84,7 +84,7 @@ Deno.test("the writer is shown the list by block and told what it is; the flat l
   // The sentence now lives with the other writer rules, read by the week writer and the block writer alike.
   assert(src.includes("? [WRITER_RULE_MOVEMENT_LIST]"));
   const rules = read("./writer-rules.ts");
-  assert(rules.includes("MOVEMENT LIST BY BLOCK: the payload's vocabulary_by_block gives"));
+  assert(rules.includes("MOVEMENT LIST BY BLOCK: the movement list you are given says, for each block type"));
   assert(rules.includes("It is a guide: you may use a movement that is not on it"));
 });
 

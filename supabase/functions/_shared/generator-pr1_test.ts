@@ -109,5 +109,5 @@ Deno.test("the rewrite is handed the right composed piece, only for a metcon, an
   assertEquals(strength.block_notes, "rewriter's own words");
   assertEquals([metcon.block_notes, metcon.stimulus_note], [COMPOSED.stimulus_note, COMPOSED.stimulus_note]);
   // The generator passes this month's composed metcons in.
-  assert(read("../generate-program-v3/index.ts").includes('applySurgicalFixes(output, byKind["block-local"], payload, skeleton, PACK, rs.composedMetcons ?? [])'));
+  assert(read("../generate-program-v3/index.ts").includes('applySurgicalFixes(output, byKind["block-local"], payload, skeleton, PACK, rs.composedMetcons ?? [], await memberFileFor(supa, job.user_id))'));
 });

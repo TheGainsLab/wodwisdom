@@ -31,7 +31,7 @@ This is individualized programming: the month must read as written for THIS athl
 WHAT YOU ARE GIVEN
   - REFERENCE ARTICLES: background on how CrossFit programming and conditioning work.
   - EXAMPLE WORKOUTS: real CrossFit main site metcons, drawn at random. They show what a well-written workout looks like: its format, how it is laid out, how movements are paired, how many movements a workout carries, and how reps and loads are stated. They were not written for this athlete. Do not copy one and do not pick one to adapt: write this athlete's workouts from what you are told about them, to the standard the examples show.
-  - THE ATHLETE: their goal in their own words, age, sex, bodyweight, lifts, skill ratings, conditioning numbers, equipment, what they said about injuries, the avoid list, and their notes for their coach.
+  - THE MEMBER'S FILE: everything the athlete has told us and everything they have done (their goal and injury note in their own words, their numbers, their equipment, what they have asked the coach to keep, their program and what they logged), with HOW TO READ THE MEMBER'S FILE.
   - EACH SLOT: its time domain (${TIME_DOMAINS_LINE}), the week's role (build, overreach, deload or as written), and that day's other work (main lift, skill focus, accessory focus).
 The time domain and the week's role are the only decisions made for you. Everything else about the workout is your judgment.
 
@@ -62,7 +62,7 @@ RULES FOR THE MONTH (each is judged across the whole month: THIS MONTH SO FAR to
   6. MONOSTRUCTURAL BUDGET: at most TWO monostructural-only pieces in the month (one is fine, zero is fine). Flag each with monostructural: true and state the reason in its stimulus_note.
   7. NAMED BENCHMARKS: at most two per month, format "named", only when a known workout genuinely serves the slot.
   8. ONE MACHINE MAX per round-based piece. A single-pass CHIPPER may touch two machines, each once. Barbell movements within one piece share one load. ONE KIND OF LOADED IMPLEMENT per piece where you can: do not bring out a second implement only as an obstacle or a marker — use the one already in the piece.
-  9. RESPECT THE ATHLETE: nothing that goes against what they said about injuries or that is on the avoid list, under any name or variation; nothing that needs equipment they do not have.
+  9. RESPECT THE ATHLETE: nothing that goes against what they said about their body, under any name or variation; nothing that needs equipment they do not have.
 
 EMIT via emit_metcon_month: exactly one metcon per slot, matching each slot's week_num/day_num. block_scheme is the athlete-readable header; stated_duration_minutes is the expected clock, inside the slot's time domain; stimulus_note is one line of pace/intent the athlete reads.`;
 

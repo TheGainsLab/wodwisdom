@@ -34,7 +34,7 @@ import {
   TWO_DAY_COMPOSER_ADDENDUM,
 } from "./metcon-composer-prompt.ts";
 import type { EngineTrainingPayload } from "./build-writer-payload.ts";
-import { restrictionsForPrompt } from "./athlete-file-text.ts";
+import { memberFileBlock } from "./writer-rules.ts";
 
 // ============================================================
 // Types
@@ -123,27 +123,11 @@ export interface MetconComposerOutput {
 /** Everything the composer is given: the complete list, one object. */
 export interface MetconComposerInputs {
   slots: MetconSlot[];
-  /** The athlete's goal, in their own words. Null when they gave none. */
-  goal_text: string | null;
-  basics: { age: number | null; sex: string | null; bodyweight: number | null };
-  /** The unit the lifts and bodyweight are in. */
+  /** The member's file (member-file.ts): everything the composer is told
+   *  about the member, the same text every other writer reads. */
+  member_file: string;
+  /** The unit every weight is given in. */
   units?: "lbs" | "kg";
-  /** 1RMs by lift; null when not entered. */
-  lifts: Record<string, number | null>;
-  /** The athlete's own rating of each skill; null when not rated. */
-  skills: Record<string, string | null>;
-  /** Mile, 5k, row and bike numbers; null when not entered. */
-  conditioning_benchmarks: Record<string, string | number | null>;
-  equipment: Record<string, boolean>;
-  /** What the athlete wrote under injuries, as written. */
-  injuries_text: string | null;
-  /** The avoid list. */
-  do_not_program: string[];
-  /** What the athlete said elsewhere that can carry a physical limit
-   *  (athleteWordsElsewhere), in their words. */
-  athlete_words?: string[];
-  /** The athlete's notes for their coach, in their words. */
-  coach_notes?: string[];
   /** Last month's metcons, one line each. */
   previous_cycle_metcons: string[];
   /** The metcons already written this month, one line each. */
@@ -378,27 +362,10 @@ export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
   if (inputs.articles.trim()) parts.push(inputs.articles.trim());
   if (inputs.examples.trim()) parts.push(inputs.examples.trim());
 
-  parts.push(
-    `THE ATHLETE'S GOAL, in their own words: ${
-      (inputs.goal_text ?? "").trim() ? `"${(inputs.goal_text ?? "").trim()}"` : "(none given)"
-    }`,
-  );
-  parts.push(
-    `THE ATHLETE: age ${inputs.basics.age ?? "not given"} · sex ${inputs.basics.sex ?? "not given"} · ` +
-      `bodyweight ${inputs.basics.bodyweight != null ? `${inputs.basics.bodyweight} ${unit}` : "not given"} · units ${unit}`,
-  );
-  const restrictions = restrictionsForPrompt(inputs.injuries_text, inputs.do_not_program, inputs.athlete_words ?? []);
-  parts.push(restrictions || "INJURIES AND AVOID LIST: the athlete has stated none.");
-  if ((inputs.coach_notes ?? []).length > 0) {
-    parts.push(
-      `THE ATHLETE'S NOTES FOR THEIR COACH (what they asked for, in their words; honour them inside each slot's time domain, never over an injury):\n` +
-        (inputs.coach_notes ?? []).map((n) => `  - "${n}"`).join("\n"),
-    );
-  }
-  parts.push(`1RM LIFTS (${unit}; null = not entered). Give every weight in ${unit}:\n${JSON.stringify(inputs.lifts)}`);
-  parts.push(`SKILL RATINGS (the athlete's own rating of each skill; null = not rated):\n${JSON.stringify(inputs.skills)}`);
-  parts.push(`CONDITIONING NUMBERS (null = not entered):\n${JSON.stringify(inputs.conditioning_benchmarks)}`);
-  parts.push(`EQUIPMENT (true = they have it):\n${JSON.stringify(inputs.equipment)}`);
+  // Who the month is written for: their file, and how to read it. The same
+  // text the week writer, the rewriter and the change writer are sent.
+  parts.push(memberFileBlock(inputs.member_file));
+  parts.push(`Give every weight in ${unit}. What they have asked the coach to keep, in their file, applies to these metcons: honour each request inside the slot's time domain.`);
   if (inputs.engine_training) {
     const et = inputs.engine_training;
     const z = (m: Record<string, number>) =>

@@ -411,15 +411,6 @@ const CONDITIONING_GROUPS = [
 const SKILL_LEVELS = ['none', 'beginner', 'intermediate', 'advanced'] as const;
 type SkillLevel = typeof SKILL_LEVELS[number];
 
-// SHA-256 hex, byte-identical to parse-injuries-constraints.sha256Hex and the
-// generation guard's hash. Lets the client bind an injury confirmation to the exact
-// text WITHOUT calling the LLM parser — so a parser outage never leaves an
-// edited-text athlete with no path to confirm (handoff 1.1/1.2).
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
 // Open-ended coaching-intake prompts (free-text / voice). Extracted server-side
 // (process-coaching-intake) into the structured coaching_intake object. Kept
 // distinct from Tier-3's structured goal/injuries fields to avoid duplication.
@@ -814,20 +805,6 @@ export default function AthletePage({ session }: { session: Session }) {
   const [equipExpanded, setEquipExpanded] = useState(false);
   const [coachExpanded, setCoachExpanded] = useState(false);
   const [t3FocusedBox, setT3FocusedBox] = useState<string | null>(null);
-  // Injury show-back confirmation (handoff 1.1). When a save re-parses non-empty
-  // injuries text into a do-not-program list, we surface it against the athlete's
-  // own words for sign-off BEFORE it becomes the active safety filter. `hash` binds
-  // the confirmation to the exact text this parse ran against.
-  const [injuryShowback, setInjuryShowback] = useState<
-    { verbatim: string; list: string[]; hash: string; summary?: string | null } | null
-  >(null);
-  const [injuryAddInput, setInjuryAddInput] = useState('');
-  const [injuryConfirmSaving, setInjuryConfirmSaving] = useState(false);
-  const [injuryConfirmError, setInjuryConfirmError] = useState('');
-  const [injuryConfirmedNote, setInjuryConfirmedNote] = useState(false);
-  // True when the show-back is the one-time existing-user migration (T6) rather
-  // than a fresh post-save parse — drives the top-of-page banner.
-  const [injuryMigrationPrompt, setInjuryMigrationPrompt] = useState(false);
   // Qualitative coaching intake (free-text / voice) — its own save (LLM extract).
   const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string>>({});
   // Step 3 saved-state mirrors: the collapsed card summaries flip green only
@@ -1100,35 +1077,6 @@ export default function AthletePage({ session }: { session: Session }) {
           len: d.session_length_minutes != null ? String(d.session_length_minutes) : '',
         });
         setSavedGoal(d.goal || '');
-        // Existing-user migration show-back (handoff 1.5 / T6): an athlete with
-        // non-empty injuries text but no VALID confirmation (missing, or confirmed
-        // against older text) is proactively prompted to sign off — BEFORE the
-        // generation guard is enforced, so nobody hits the block cold. Same panel
-        // and write path as the post-save show-back; the list is pre-populated
-        // from the existing raw parse as a PENDING proposal (never auto-confirmed).
-        {
-          const dm = d as {
-            injuries_structured?: { do_not_program?: string[] } | null;
-            injuries_constraints_hash?: string | null;
-            injuries_avoidance_confirmed?: { confirmed_against_hash?: string } | null;
-          };
-          const injText = (d.injuries_constraints ?? '').trim();
-          const hasInjuries = injText !== '' && !/^(none|no|nothing|no injuries|n\/a)$/i.test(injText);
-          const conf = dm.injuries_avoidance_confirmed ?? null;
-          const confValid = !!conf && !!dm.injuries_constraints_hash &&
-            conf.confirmed_against_hash === dm.injuries_constraints_hash;
-          if (hasInjuries && !confValid) {
-            setInjuryShowback({
-              verbatim: injText,
-              list: dm.injuries_structured?.do_not_program ?? [],
-              hash: dm.injuries_constraints_hash ?? '',
-              summary: (dm.injuries_structured?.do_not_program?.length ?? 0) > 0
-                ? (dm.injuries_structured as { summary?: string } | null | undefined)?.summary ?? null
-                : null,
-            });
-            setInjuryMigrationPrompt(true);
-          }
-        }
         {
           const raw = (d as { coaching_intake_raw?: Record<string, string> | null }).coaching_intake_raw;
           if (raw && typeof raw === 'object') setIntakeAnswers(raw);
@@ -1206,11 +1154,6 @@ export default function AthletePage({ session }: { session: Session }) {
   const interactedRef = useRef(false);
   const markDirty = () => { interactedRef.current = true; setIsDirty(true); };
 
-  // A pending avoidance sign-off must never hide inside a collapsed goals
-  // card — the parse lands after the save that collapsed it, so reopen.
-  useEffect(() => {
-    if (injuryShowback) setCoachExpanded(true);
-  }, [injuryShowback]);
 
   // Latest coach-state priorities for the "This cycle's plan" section.
   // Only meaningful once a generated program exists (the priorities ARE
@@ -1677,102 +1620,10 @@ export default function AthletePage({ session }: { session: Session }) {
     // and gate can never drift.
     if (Object.keys(payload.equipment).length > 0) setEquipmentReviewed(true);
 
-    // Parse the (possibly updated) injuries text into a structured do-not-program
-    // list. The edge fn hash-checks internally, so an unchanged text returns a
-    // `skipped` no-op. When it returns a fresh non-empty list, drive the show-back
-    // (handoff 1.1): the athlete confirms it against their own words before it
-    // becomes the active safety filter. Runs after save returns so the save UX
-    // isn't blocked on the LLM parse; the panel pops when the parse completes.
-    // Bounded retry on transient failure (T2); on PERSISTENT failure, drop into the
-    // manual add-avoidances panel — confirmation there is LLM-independent (local
-    // hash), so a parser outage never leaves the athlete unable to confirm.
-    void (async () => {
-      const maxAttempts = 3;
-      let lastErr = '';
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
-          const { data, error } = await supabase.functions.invoke('parse-injuries-constraints', { body: {} });
-          const errMsg = (data as { error?: string } | null)?.error;
-          if (error || errMsg) {
-            lastErr = errMsg || error?.message || 'parse failed';
-            if (attempt < maxAttempts) { await new Promise(r => setTimeout(r, attempt * 800)); continue; }
-            break;
-          }
-          const structured = (data as { structured?: { do_not_program?: string[]; summary?: string }; hash?: string } | null);
-          const list = structured?.structured?.do_not_program ?? [];
-          const hash = structured?.hash ?? '';
-          const summary = structured?.structured?.summary ?? null;
-          // Only confirm when there's something to protect. Empty list (no injuries /
-          // cleared) needs no sign-off — the generation guard only gates non-empty text.
-          if (list.length > 0 && hash) {
-            setInjuryConfirmError('');
-            setInjuryConfirmedNote(false);
-            setInjuryMigrationPrompt(false); // a fresh post-save parse supersedes the migration prompt
-            setInjuryShowback({ verbatim: injuriesVal, list, hash, summary });
-          }
-          return; // success (including the legitimately-empty case)
-        } catch (err) {
-          lastErr = err instanceof Error ? err.message : String(err);
-          if (attempt < maxAttempts) { await new Promise(r => setTimeout(r, attempt * 800)); continue; }
-        }
-      }
-      // Persistent failure after retries. Structured tag for log-based monitoring
-      // (no dedicated alert channel — see docs). Manual fallback keeps the path open:
-      // empty list to build by hand, confirmed via the local-hash path.
-      console.error(JSON.stringify({ tag: 'injury_parse_failed', at: 'AthletePage.saveProfile', error: lastErr }));
-      setInjuryConfirmError("We couldn't process your injury notes — review and confirm the movements to avoid below.");
-      setInjuryShowback({ verbatim: injuriesVal, list: [], hash: '' });
-    })();
+    // The injury note is saved as written and read as written: it is not
+    // turned into a list of movements to confirm (2026-12-01).
 
     return true;
-  };
-
-  // Show-back editing (handoff 1.1): the athlete's final list may differ from the
-  // raw parse — remove a false positive, add something the parse missed.
-  const removeInjuryMovement = (m: string) =>
-    setInjuryShowback(prev => (prev ? { ...prev, list: prev.list.filter(x => x !== m) } : prev));
-  const addInjuryMovement = () => {
-    const v = injuryAddInput.trim();
-    if (!v) return;
-    setInjuryShowback(prev =>
-      prev && !prev.list.some(x => x.toLowerCase() === v.toLowerCase())
-        ? { ...prev, list: [...prev.list, v] }
-        : prev,
-    );
-    setInjuryAddInput('');
-  };
-
-  // Confirm: write the athlete-signed avoidance list as the ACTIVE safety filter,
-  // bound to the exact current text. The hash is computed LOCALLY from the athlete's
-  // own words (sha256Hex) — never via the LLM parser — so confirmation works even
-  // during a parse-service outage (the guard hashes the same current text, so they
-  // match). This is the always-available path the manual fallback depends on.
-  const confirmInjuryAvoidances = async () => {
-    if (!injuryShowback) return;
-    setInjuryConfirmSaving(true);
-    setInjuryConfirmError('');
-    try {
-      const hash = await sha256Hex(injuryShowback.verbatim.trim());
-      const { error } = await supabase
-        .from('athlete_profiles')
-        .update({
-          injuries_avoidance_confirmed: {
-            do_not_program: injuryShowback.list,
-            confirmed_at: new Date().toISOString(),
-            confirmed_against_hash: hash,
-          },
-        })
-        .eq('user_id', session.user.id);
-      if (error) throw new Error(error.message);
-      setInjuryShowback(null);
-      setInjuryAddInput('');
-      setInjuryMigrationPrompt(false);
-      setInjuryConfirmedNote(true);
-    } catch (e) {
-      setInjuryConfirmError(e instanceof Error ? e.message : 'Could not save your confirmation');
-    } finally {
-      setInjuryConfirmSaving(false);
-    }
   };
 
   // Live tier status, computed from current form state (not yet saved values).
@@ -1961,15 +1812,6 @@ export default function AthletePage({ session }: { session: Session }) {
               the floating "Save work in progress" pill, which is always
               available while there are unsaved edits (2026-11-25). */}
           <div style={{ maxWidth: 600, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 96 }}>
-            {injuryMigrationPrompt && injuryShowback && (
-              <div className="settings-card" style={{ borderColor: 'var(--accent)', background: 'var(--accent-glow)' }}>
-                <h2 className="settings-card-title" style={{ marginBottom: 6 }}>Confirm your avoidances</h2>
-                <p style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5, margin: 0 }}>
-                  We now ask you to sign off on the movements we'll keep out of your programming.
-                  Scroll to the <strong>Exercises you'd prefer we avoid</strong> field below to review and confirm — it takes a few seconds.
-                </p>
-              </div>
-            )}
             {/* ONE orientation card while setting up (replaces the old new-user
                 intro AND the locked-state eval progress line). 2026-10-08:
                 slimmed from the three-step orientation card to a one-line
@@ -2869,73 +2711,7 @@ export default function AthletePage({ session }: { session: Session }) {
                       <div style={{ ...t3CounterStyle(injuriesConstraints.length, t3FocusedBox === 'injuries' || injuriesConstraints.length > 0), marginTop: 4 }}>
                         {injuriesConstraints.length} / 500
                       </div>
-                      {injuryConfirmedNote && !injuryShowback && (
-                        <div style={{ marginTop: 8, fontSize: 12, color: '#2ec486' }}>
-                          ✓ Avoidances confirmed — we'll keep these out of your programming.
-                        </div>
-                      )}
                     </div>
-
-                    {/* Show-back confirmation (handoff 1.1): sign off on the avoidance
-                        list, shown against your own words, before it goes active. */}
-                    {injuryShowback && (
-                      <div style={{ marginBottom: 16, padding: 14, borderRadius: 8, border: '1px solid var(--accent)', background: 'var(--accent-glow)' }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 8 }}>
-                          {injuryShowback.summary ? "Here's what we understood" : "Confirm the movements we'll avoid"}
-                        </div>
-                        {injuryConfirmError && (
-                          <div style={{ fontSize: 12, color: '#e5484d', marginBottom: 8 }}>{injuryConfirmError}</div>
-                        )}
-                        {injuryShowback.summary && (
-                          <div style={{ fontSize: 13, color: 'var(--text)', marginBottom: 8, lineHeight: 1.5 }}>
-                            {injuryShowback.summary}
-                          </div>
-                        )}
-                        <div style={{ fontSize: 12, color: 'var(--text)', marginBottom: 6 }}>
-                          {injuryShowback.list.length === 0
-                            ? 'Nothing on the avoid list yet — add anything we should skip:'
-                            : injuryShowback.summary
-                              ? 'So these are off the menu — remove any that go too far, add anything we missed:'
-                              : "Based on that, we'll avoid programming:"}
-                        </div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                          {injuryShowback.list.map(m => (
-                            <span key={m} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999, background: 'var(--surface2)', border: '1px solid var(--border)', fontSize: 12, color: 'var(--text)' }}>
-                              {m}
-                              <button
-                                type="button"
-                                onClick={() => removeInjuryMovement(m)}
-                                aria-label={`Remove ${m}`}
-                                style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: 0 }}
-                              >×</button>
-                            </span>
-                          ))}
-                        </div>
-                        <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
-                          <input
-                            className="lift-input"
-                            value={injuryAddInput}
-                            onChange={e => setInjuryAddInput(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addInjuryMovement(); } }}
-                            placeholder="Add a movement to avoid"
-                            style={{ flex: 1, fontFamily: 'inherit' }}
-                          />
-                          <button type="button" className="auth-btn" onClick={addInjuryMovement} style={{ padding: '8px 14px', fontSize: 13 }}>Add</button>
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
-                          Every workout we generate is checked against this list. Change your note anytime and we'll re-read it.
-                        </div>
-                        <button
-                          type="button"
-                          className="auth-btn"
-                          onClick={confirmInjuryAvoidances}
-                          disabled={injuryConfirmSaving}
-                          style={{ padding: '8px 16px', fontSize: 13, background: '#2ec486', color: 'white' }}
-                        >
-                          {injuryConfirmSaving ? 'Confirming…' : 'Confirm'}
-                        </button>
-                      </div>
-                    )}
 
                     {INTAKE_QUESTIONS.map(q => (
                       <div key={q.key} style={{ marginBottom: 16 }}>

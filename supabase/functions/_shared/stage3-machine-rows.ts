@@ -34,7 +34,7 @@ import { normalizeMovementKey } from "./athlete-model.ts";
 import { auditSkeletonDayCount, auditSkeletonStructural } from "./v3-skeleton-audits.ts";
 import { checkAllocationInvariants } from "./training-design-invariants.ts";
 
-export type MachineRowId = "M1" | "M2" | "M3" | "M4" | "M5" | "M6" | "M8";
+export type MachineRowId = "M2" | "M3" | "M4" | "M5" | "M6" | "M8";
 
 export interface MachineRowResult {
   id: MachineRowId;
@@ -127,38 +127,9 @@ function deloadMarkedWeeks(skeleton: SkeletonOutput): number[] {
 // Rows
 // ============================================================
 
-/** M1 — do_not_program movements absent from the skeleton's text fields. */
-export function machineRowM1(
-  skeleton: SkeletonOutput,
-  doNotProgram: string[],
-): MachineRowResult {
-  const violations: string[] = [];
-  const bannedKeys = doNotProgram
-    .map(normalizeMovementKey)
-    .filter((k) => k.length > 0);
-  for (const wk of skeleton.weeks ?? []) {
-    for (const day of wk.days ?? []) {
-      const fields: Array<[string, string | undefined]> = [
-        ["day_intent", day.day_intent],
-        ["primary_lift", day.primary_lift],
-        ["strength_scheme", day.strength_scheme],
-        ["metcon_focus", day.metcon_focus],
-        ["skill_focus", day.skill_focus],
-      ];
-      for (const [field, value] of fields) {
-        if (!value) continue;
-        for (const key of bannedKeys) {
-          if (textContainsMovement(value, key)) {
-            violations.push(
-              `Week ${wk.week_num} Day ${day.day_num} ${field}: banned movement "${key}" appears in "${value}".`,
-            );
-          }
-        }
-      }
-    }
-  }
-  return { id: "M1", passed: violations.length === 0, violations };
-}
+// M1 (every avoid-list movement searched for by name in the plan's text) was
+// removed on 2026-12-01 (founder: "drop the check"). It matched names, and the
+// list it searched is now the equipment list only.
 
 /** M2 — day count matches budget (live audit) + deload placement consistent
  *  with the recovery stance. */
@@ -414,14 +385,13 @@ export function runMachineRows(
   // A skeleton too malformed to iterate fails every row rather than crashing.
   const structural = auditSkeletonStructural(skeleton);
   if (!structural.passed) {
-    const rows: MachineRowResult[] = (["M1", "M2", "M3", "M4", "M5", "M6", "M8"] as MachineRowId[]).map(
+    const rows: MachineRowResult[] = (["M2", "M3", "M4", "M5", "M6", "M8"] as MachineRowId[]).map(
       (id) => ({ id, passed: false, violations: structural.violations }),
     );
     return { passed: false, rows, structural_failure: true };
   }
 
   const rows: MachineRowResult[] = [
-    machineRowM1(skeleton, tdi.do_not_program),
     machineRowM2(skeleton, tdi.days_per_week, tdi.recovery_stance),
     machineRowM3(skeleton, tdi),
     machineRowM4(skeleton, tdi),

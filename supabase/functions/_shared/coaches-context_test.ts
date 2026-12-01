@@ -140,9 +140,14 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
 
 Deno.test("the avoid list: the coach warns once and makes the change the athlete asks for; it is no longer told to refuse", () => {
   const chat = read("../chat/index.ts");
-  assert(chat.includes("If the athlete ASKS for a movement on it, say ONCE, in one sentence, what their profile says about it, then make the change they asked for."));
-  assert(chat.includes("Do not refuse, do not ask them to justify it, and do not repeat the warning."));
-  assert(chat.includes("Never put a movement from it into a block on your own."));
+  // One rule (2026-12-01) for the profile, the member's own saved requests and their equipment.
+  assert(chat.includes("when the member asks for something that their profile or one of their own saved requests says to avoid, or that needs equipment their profile says they don't have, say once, in one sentence, what is on file, then make the change they asked for."));
+  assert(chat.includes("Do not refuse, do not ask them to justify it, and do not repeat it."));
+  assert(chat.includes("Never put such a thing into a block on your own."));
+  // The two rules it replaced are gone, not left beside it.
+  for (const gone of ["do_not_program is what their profile says to avoid", "equipment_not_available comes from the profile's checklist"]) {
+    assert(!chat.includes(gone), `chat still says "${gone}"`);
+  }
   for (const gone of ["do_not_program list is ABSOLUTE", "even when asked by name", "offer the closest safe alternative"]) {
     assert(!chat.includes(gone), `chat still says "${gone}"`);
   }

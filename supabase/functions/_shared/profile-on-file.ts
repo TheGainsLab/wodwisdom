@@ -128,11 +128,10 @@ export function buildProfileOnFileBlock(profile: OnFileProfile | null | undefine
     lines.push(`Equipment they have unticked (don't have): ${unticked.length > 0 ? unticked.join(", ") : "none"}`);
   }
 
-  // The avoid list, by where each movement came from.
-  const blockedBy = merged.injuries_structured.blocked_by ?? {};
-  const fromInjury = merged.injuries_structured.do_not_program.filter((m) => blockedBy[m] === "injury" || blockedBy[m] === "both");
-  const fromEquipment = merged.injuries_structured.do_not_program.filter((m) => blockedBy[m] === "equipment");
-  lines.push(`Avoid list, from their injury note: ${fromInjury.length > 0 ? fromInjury.join(", ") : "none"}`);
+  // The avoid list is the movements that need equipment they don't have.
+  // (The list an AI made from the injury note was retired on 2026-12-01:
+  // their own words, on the line above, are what is read.)
+  const fromEquipment = merged.injuries_structured.do_not_program;
   if (fromEquipment.length > 0) {
     const shown = fromEquipment.slice(0, EQUIPMENT_AVOID_SHOWN);
     const more = fromEquipment.length - shown.length;

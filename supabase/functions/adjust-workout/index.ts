@@ -76,7 +76,7 @@ function formatProfile(profile: ProfileData): string {
   // Injury + equipment avoidances, via the same merge program generation uses.
   const { injuries_structured } = computeMergedAvoidance(profile);
   if (injuries_structured.do_not_program.length > 0) {
-    parts.push("Do NOT program (injury/equipment) — " + injuries_structured.do_not_program.join(", "));
+    parts.push("Do NOT program (needs equipment they do not have) — " + injuries_structured.do_not_program.join(", "));
   }
   const injuryNotes = (profile.injuries_constraints ?? "").trim();
   if (injuryNotes) parts.push("Injury notes (athlete's own words) — " + injuryNotes);
