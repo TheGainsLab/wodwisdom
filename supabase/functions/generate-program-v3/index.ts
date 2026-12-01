@@ -25,10 +25,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { buildWriterPayload, daysPerWeekLogLine, fetchMovementsByBlock, movementListFor, type WriterPayload } from "../_shared/build-writer-payload.ts";
+import { buildWriterPayload, daysPerWeekLogLine, fetchMovementsByBlock, type WriterPayload } from "../_shared/build-writer-payload.ts";
 import { generateAndPersistCoachState } from "../_shared/generate-coach-state.ts";
 import { deriveMetconSlots, describeComposedPiece } from "../_shared/metcon-composer.ts";
-import { planCounts, plannerDocument } from "../_shared/planner-inputs.ts";
+import { planCounts, plannerDocument, plannerInputFor } from "../_shared/planner-inputs.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-metcons.ts";
 import {
@@ -52,7 +52,6 @@ import {
 import { loadCoachNotes, markNotesConsumed, noteIdsForTexts } from "../_shared/coach-notes.ts";
 import { isArchived, isProgramArchived, loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { buildProgramEvidenceContext } from "../_shared/program-evidence.ts";
-import { buildTrainingDesignInput } from "../_shared/training-design-input.ts";
 import { type SkeletonOutput } from "../_shared/v3-output-schema.ts";
 import {
   type WriterOutput,
@@ -295,18 +294,7 @@ async function stageCoachState(
   const payloadForBuild: WriterPayload = { ...payload, vocabulary_by_block: await fetchMovementsByBlock(supa) };
 
   // The planner's typed input: the member's training constraints only.
-  const trainingDesignInput = buildTrainingDesignInput({
-    days_per_week: payload.training_context.days_per_week,
-    // Null when the member never stated a session length.
-    session_length_minutes: payload.training_context.session_length_minutes ?? null,
-    equipment: payload.equipment,
-    do_not_program: payload.training_context.injuries_structured?.do_not_program ?? [],
-    // The planner names a movement only for the main lift and the skill
-    // focus, so it is shown the strength and skills part of the list.
-    vocabulary: movementListFor(payloadForBuild, ["strength", "skills"]),
-    lifts: payload.lifts,
-    previous_cycle: payload.previous_cycle,
-  });
+  const trainingDesignInput = plannerInputFor(payloadForBuild);
 
   return {
     next: "skeleton",

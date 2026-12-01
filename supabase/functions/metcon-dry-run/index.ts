@@ -2,16 +2,16 @@
  * metcon-dry-run — run the planner and the composer for one member and SAVE
  * NOTHING (metcon rebuild step 3, 2026-11-27).
  *
- * So the founder can read real metcons before a change to what the planner
- * or composer is told reaches a member. It reads the member's most recent
- * finished build (program_jobs.resume_state: the payload, coach state and
- * plan inputs that build used) and runs the SAME planner and composer code a
- * build runs, with the same library draw. It writes to no table: no program,
- * no job, no audit log, no coach state.
+ * So the founder can read real plans and metcons before a change to what the
+ * planner or composer is told reaches a member. It reads the member's
+ * profile, numbers, saved requests and equipment NOW, read-only, exactly as a
+ * build of their current month would, and runs the SAME planner and composer
+ * code a build runs, with the same library draw. It writes to no table: no
+ * program, no job, no audit log, no coach state, no snapshot.
  *
- * Because it starts from the last build's stored inputs, a profile change
- * made since that build is not reflected. The movement list is the one
- * exception: it is read fresh, as a build reads it.
+ * (Until 2026-12-01 it started from the inputs stored with the member's last
+ * finished build. Those could be weeks old and hold things a build no longer
+ * sends.)
  *
  * Service role only. Two steps, because the planner and the composer
  * together do not fit one request:
@@ -49,10 +49,9 @@ import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { auditOutput, callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
 import { formatSkeletonViolationsForRetry } from "../_shared/v3-skeleton-audits.ts";
-import { planCounts, plannerDocument } from "../_shared/planner-inputs.ts";
-import { buildTrainingDesignInput } from "../_shared/training-design-input.ts";
+import { planCounts, plannerDocument, plannerInputFor } from "../_shared/planner-inputs.ts";
 import type { TrainingDesignInput } from "../_shared/training-design-input.ts";
-import { fetchMovementsByBlock, fetchVocabulary, movementListFor, type WriterPayload } from "../_shared/build-writer-payload.ts";
+import { buildWriterPayload, fetchMovementsByBlock, type WriterPayload } from "../_shared/build-writer-payload.ts";
 import type { SkeletonOutput } from "../_shared/v3-output-schema.ts";
 import {
   type ComposedMetcon,
@@ -93,40 +92,35 @@ function isServiceRole(header: string | null): boolean {
   }
 }
 
-interface StoredBuild {
-  job_id: string;
-  built_at: string;
+interface BuildInputs {
   payload: WriterPayload;
   tdi: TrainingDesignInput;
-  programId: string | null;
+  programId: string;
   monthNumber: number;
 }
 
-/** The member's most recent finished build that still holds its inputs. */
-async function loadLastBuild(supa: SupabaseClient, userId: string): Promise<StoredBuild | null> {
-  const { data, error } = await supa
-    .from("program_jobs")
-    .select("id, created_at, resume_state")
-    .eq("user_id", userId)
-    .eq("status", "complete")
-    .order("created_at", { ascending: false })
-    .limit(5);
-  if (error) throw new Error(`reading the member's builds failed: ${error.message}`);
-  // deno-lint-ignore no-explicit-any
-  for (const row of (data ?? []) as any[]) {
-    const rs = row.resume_state;
-    if (rs?.payload && rs?.trainingDesignInput) {
-      return {
-        job_id: row.id,
-        built_at: row.created_at,
-        payload: rs.payload,
-        tdi: rs.trainingDesignInput,
-        programId: rs.continuation?.programId ?? rs.programId ?? null,
-        monthNumber: rs.continuation?.monthNumber ?? 1,
-      };
-    }
-  }
-  return null;
+/**
+ * What a build of this member's current month would be given TODAY: their
+ * profile, numbers, saved requests and equipment read now, read-only. It used
+ * to reuse the inputs stored with their last finished build, which could be
+ * weeks old and held things a build no longer sends (2026-12-01: the injury
+ * avoid list removed that morning was still in two members' stored inputs).
+ */
+async function loadBuildInputs(supa: SupabaseClient, userId: string): Promise<BuildInputs | null> {
+  const view = await loadEditView(supa, userId);
+  if (!view.position) return null;
+  const { programId, month } = view.position;
+  // The same options a build passes, plus readOnly.
+  const built = await buildWriterPayload(supa, userId, {
+    includeAllResults: false,
+    includeEvaluations: true,
+    monthNumber: month,
+    programId,
+    includeEngineTraining: true,
+    readOnly: true,
+  });
+  const payload: WriterPayload = { ...built, vocabulary_by_block: await fetchMovementsByBlock(supa) };
+  return { payload, tdi: plannerInputFor(payload), programId, monthNumber: month };
 }
 
 Deno.serve(async (req) => {
@@ -365,21 +359,9 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const build = await loadLastBuild(supa, userId);
-    if (!build) return json({ error: "this member has no finished build with stored inputs to run from" }, 404);
-    // The movement list is read fresh, as a build reads it: the stored build
-    // holds the list as it was on the day it ran, so a change to the list
-    // made since would not show in the dry run.
-    const listNow = await fetchVocabulary(supa);
-    if (listNow.length > 0) {
-      build.payload = { ...build.payload, vocabulary: listNow, vocabulary_by_block: await fetchMovementsByBlock(supa) };
-      // As a build does: the planner is shown the strength and skills part.
-      build.tdi = { ...build.tdi, vocabulary: movementListFor(build.payload, ["strength", "skills"]) };
-    }
-    // As a build does: the member's training constraints only. (A build
-    // stored before 2026-12-01 also holds the evaluation's lists; dropped.)
-    build.tdi = buildTrainingDesignInput(build.tdi);
-    const from = { job_id: build.job_id, built_at: build.built_at, month_number: build.monthNumber };
+    const build = await loadBuildInputs(supa, userId);
+    if (!build) return json({ error: "this member has no program to plan a month for" }, 404);
+    const from = { program_id: build.programId, month_number: build.monthNumber, inputs: "read now, as a build reads them" };
 
     if (step === "plan") {
       // As a build does: the member's file, where each lift stands, the

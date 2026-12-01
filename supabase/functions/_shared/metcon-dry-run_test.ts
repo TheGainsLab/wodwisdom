@@ -6,16 +6,29 @@ type Any = any;
 
 Deno.test("the dry run saves nothing: it has no write to any table and no log row", () => {
   const src = Deno.readTextFileSync(new URL("../metcon-dry-run/index.ts", import.meta.url));
-  for (const write of [".insert(", ".update(", ".upsert(", ".delete(", "logGenerationAudit", "saveProgramV3", "generateAndPersistCoachState", "buildWriterPayload("]) {
+  for (const write of [".insert(", ".update(", ".upsert(", ".delete(", "logGenerationAudit", "saveProgramV3", "generateAndPersistCoachState", "persistAthleteModel", "persistTrainingSummary"]) {
     assert(!src.includes(write), `the dry run calls ${write}`);
   }
   // It runs the same code a build runs.
-  for (const shared of ["callSkeletonWriter(", "PACK.audits.runSkeleton(", "planCounts(", "plannerDocument(", "buildTrainingDesignInput(", "composeMetconsForSlots(", "buildComposerInputs(", "loadExampleBlock(supa)", "loadArticleBlock(supa, COMPOSER_ARTICLES)"]) {
+  for (const shared of ["callSkeletonWriter(", "PACK.audits.runSkeleton(", "planCounts(", "plannerDocument(", "plannerInputFor(", "composeMetconsForSlots(", "buildComposerInputs(", "loadExampleBlock(supa)", "loadArticleBlock(supa, COMPOSER_ARTICLES)"]) {
     assert(src.includes(shared), `the dry run does not use ${shared}`);
   }
-  // The movement list is read as it is today, not as the stored build had it.
-  assert(src.includes("const listNow = await fetchVocabulary(supa);"));
+  // The member's inputs are read NOW, read-only, with the options a build passes;
+  // nothing is taken from a stored build.
+  assert(!src.includes('.from("program_jobs")') && !src.includes("resume_state"));
+  const read = src.slice(src.indexOf("async function loadBuildInputs("), src.indexOf("Deno.serve("));
+  for (const opt of ["includeAllResults: false", "includeEvaluations: true", "includeEngineTraining: true", "readOnly: true", "monthNumber: month", "programId,"]) {
+    assert(read.includes(opt), `the dry run's read is missing ${opt}`);
+  }
+  assert(read.includes("tdi: plannerInputFor(payload)"));
   assert(src.includes("vocabulary_by_block: await fetchMovementsByBlock(supa)"));
+  // A read-only payload build saves no athlete model and no training snapshot.
+  const builder = Deno.readTextFileSync(new URL("./build-writer-payload.ts", import.meta.url));
+  assert(builder.includes("if (trainingSummary.sessions_logged > 0 && !options.readOnly) {"));
+  assert(builder.includes("if (!options.readOnly) {\n      const persisted = await persistAthleteModel("));
+  // The build takes the planner's input from the same one place.
+  const gen = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
+  assert(gen.includes("const trainingDesignInput = plannerInputFor(payloadForBuild);"));
   assert(src.includes('if (!isServiceRole(req.headers.get("Authorization"))) return json({ error: "service role only" }, 401);'));
 });
 

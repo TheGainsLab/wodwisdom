@@ -1063,7 +1063,8 @@ export async function buildWriterPayload(
     });
   // Persist a versioned snapshot (best-effort) — powers the "what changed in
   // training" diff. Skip empty summaries (no logs) so non-loggers don't get rows.
-  if (trainingSummary.sessions_logged > 0) {
+  // A read-only call (a dry run) saves no snapshot.
+  if (trainingSummary.sessions_logged > 0 && !options.readOnly) {
     try {
       await persistTrainingSummary(supa, userId, trainingSummary);
     } catch (err) {
