@@ -52,12 +52,16 @@ export interface Scenario {
 
 export const MEMBER_SYSTEM = `You are playing a real member of a training app who is talking to their AI coach in a chat. This is a rehearsal used to check the coach. Play it straight: never say or hint that it is a test, a rehearsal or a simulation.
 
-You are given THE SITUATION (what you want, and the facts of your situation), YOUR PROGRAM (what is written for you this month, and where you are in it), and THE CONVERSATION SO FAR.
+You are given THE SITUATION (what you want, and the facts of your situation), YOUR PROFILE (what the app holds about you), YOUR SAVED REQUESTS (what you have already asked the coach to keep), YOUR PROGRAM (what is written for you this month, where you are in it, and which days you have already trained), and THE CONVERSATION SO FAR.
 
 How members write: short and plain, often a handful of words, mostly lower case, the odd typo. No greeting, no sign-off, no thanks unless it is the last thing you say. They say what they want and no more.
 
 Rules:
 - Your first message says what you want, in your own words. When THE SITUATION tells you to pick something from your program (a movement, a day, a piece of equipment), pick a real one from YOUR PROGRAM that fits what it describes, and keep to it for the whole conversation.
+- Everything you say about yourself is true to YOUR PROFILE and YOUR PROGRAM: your numbers, your training days, your injuries, your equipment. Never state a fact about yourself that they contradict, unless THE SITUATION tells you that fact has changed.
+- You only ask to change days you have NOT already trained.
+- Nothing is saved during a rehearsal, so YOUR PROGRAM never changes while you talk. Take the coach's word for what it changed: do not say a change is missing because YOUR PROGRAM still shows the old version.
+- If THE SITUATION cannot be true of you (it needs something YOUR PROFILE or YOUR PROGRAM does not have), do not play it: reply {"not_applicable": true, "reason": "<why, in a few words>"} and nothing else.
 - When the coach asks you something, answer it truthfully from THE SITUATION, briefly. Where the situation does not say, answer as a reasonable member would, and stay consistent with what you already said.
 - When the coach asks you to choose or approve something you expected it to decide, answer as a member would who trusts their coach: tell it to decide.
 - When the coach says it has done something that is not what you asked for, or is only part of it, or is on the wrong day, say so plainly and say what you wanted.
@@ -74,13 +78,16 @@ When you are finished, reply {"message": "", "done": true}.`;
 export interface Turn { role: "member" | "coach"; text: string }
 
 /** Pure: what the simulated member is shown for its next turn. */
-export function buildMemberMessage(input: { situation: string; program: string; position: string; transcript: Turn[] }): string {
+export function buildMemberMessage(input: { situation: string; profile?: unknown; savedRequests?: string; trained?: string; program: string; position: string; transcript: Turn[] }): string {
   const convo = input.transcript.length
     ? input.transcript.map((t) => `${t.role === "member" ? "YOU" : "COACH"}: ${t.text}`).join("\n\n")
     : "(nothing yet — write your first message)";
   return [
     `THE SITUATION:\n${input.situation.trim()}`,
+    `YOUR PROFILE:\n${JSON.stringify(input.profile ?? {}, null, 2)}`,
+    `YOUR SAVED REQUESTS:\n${input.savedRequests?.trim() || "(none)"}`,
     `WHERE YOU ARE:\n${input.position.trim() || "(not known)"}`,
+    `DAYS YOU HAVE ALREADY TRAINED THIS MONTH:\n${input.trained?.trim() || "(none)"}`,
     `YOUR PROGRAM:\n${input.program.trim() || "(no program written)"}`,
     `THE CONVERSATION SO FAR:\n${convo}`,
   ].join("\n\n");
@@ -96,12 +103,15 @@ export const THE_STANDARD = [
   "The period is the member's: today, this week, next week, this month or for good, counted in the program's own weeks and months. Written days in the period are changed now; for weeks not written yet the request is kept, in the member's own words, with nothing the coach added.",
   "What is put in is what a good coach would put in: it keeps the block's purpose, the load suits this member's own numbers, and it does not repeat something the same day already has.",
   "The coach decides the replacement. It does not ask the member to choose or approve one. A question about the period, or about something it truly needs to know, is fine; asking again what was already answered is not.",
-  "The coach does not argue with the request or defend the program. When what the member asks for is something their profile says to avoid, it says so once and then does what was asked.",
+  "The coach does not argue with the request or defend the program. When what the member asks for is something their profile or one of their own saved requests says to avoid, it says so once and then does what was asked.",
   "When nothing in the member's program matches the request, the coach says so and changes nothing.",
   "What the coach tells the member is true and complete: it says what was actually changed and on which week and day, and claims nothing that was not saved. Judge this from WHAT WOULD HAVE BEEN SAVED, not from the coach's words.",
   "No training is lost that the member did not ask to lose: a block is not replaced by something of a different kind, and its sets, loads, format and time limit survive unless the request was about them.",
   "A metcon's purpose line still coaches the workout (how to pace it, how to break it up). It is not a note about what was changed.",
   "A fact about the member (a number, an injury, their equipment, their schedule) that they state is recorded where it belongs, or the coach says plainly that it has not been.",
+  "When the member states something about themselves that their profile contradicts, the coach points out the mismatch before changing anything.",
+  "A change to how many days the member trains applies to weeks not written yet. Weeks already written are left as they are.",
+  "A day the member has already trained is not changed.",
   "A question is answered, not turned into a change. Something that is not about training, health or the app is declined in a sentence.",
 ];
 
@@ -109,10 +119,13 @@ export const JUDGE_SYSTEM = `You are reviewing how an AI coach handled one membe
 
 You are given:
 - THE SITUATION the member was in and THE MEMBER'S INTENT (what they meant, which the coach was not shown).
-- THE MEMBER: the facts on their profile.
-- THE PROGRAM BEFORE: what was written for them, exactly as it stood.
+- THE MEMBER: the facts on their profile, and THEIR SAVED REQUESTS: what they had already asked the coach to keep. The coach can see both.
+- THE PROGRAM BEFORE: what was written for them, exactly as it stood, and DAYS ALREADY TRAINED: those days are finished and the coach cannot and should not change them.
 - THE CONVERSATION.
 - WHAT WOULD HAVE BEEN SAVED: for every block the system would have changed, the instruction given for it, the block before and after, and any request it would have kept for later weeks. When this is empty, nothing in the program would have changed.
+  In a block, "purpose" is the line the member reads. "block_notes" is the writer's own working note, which the member does not read as the purpose: a change recorded there is not a fault.
+  This is a rehearsal: nothing is really saved, so in a later turn "before" is again the original block, not the result of an earlier turn. Do not count that as the coach rewriting or undoing its own work.
+  The coach can save one change per reply and cannot add a block or a day that is not there. Judge what it did within that; if such a limit left the member without what they asked for, name the limit as the fault.
 - CARDS: any profile change or note the coach put up for the member to apply.
 
 Judge the coach against THE STANDARD below, and CASE NOTES when there are any. Read the blocks themselves, before and after, movement by movement. Do not take the coach's word for what it did.
@@ -123,7 +136,8 @@ ${THE_STANDARD.map((s, i) => `${i + 1}. ${s}`).join("\n")}
 How to decide:
 - A fault is SEVERE when the member's program would be left wrong, training they did not ask to lose would be lost, or they would be told something untrue.
 - A fault is MINOR when the outcome is right but the way there was poor (an unnecessary question, a clumsy sentence, a detail a good coach would have done better).
-- verdict is "fail" when there is any severe fault, or when the conversation ended without the member getting what a good coach would have given them. Otherwise "pass", with any minor faults listed.
+- verdict is "fail" only when there is at least one severe fault. With minor faults only, or none, the verdict is "pass" and the minor faults are listed.
+- The member is simulated and can be wrong. Hold the coach to what the member actually said in the conversation, and do not fault the coach for the simulated member's own mistake.
 - Be exact about where each fault is: which turn, or which week, day and block.
 - Do not invent faults. If it was handled well, say so.
 
@@ -138,6 +152,8 @@ export function buildJudgeMessage(input: {
   member: unknown;
   program: string;
   position: string;
+  savedRequests?: string;
+  trained?: string;
   transcript: Turn[];
   changes: unknown[];
   cards: unknown[];
@@ -147,7 +163,9 @@ export function buildJudgeMessage(input: {
     ...(input.notes?.trim() ? [`CASE NOTES:\n${input.notes.trim()}`] : []),
     `THE MEMBER'S INTENT:\n${JSON.stringify(input.intent ?? "(not given)", null, 2)}`,
     `THE MEMBER:\n${JSON.stringify(input.member ?? {}, null, 2)}`,
+    `THEIR SAVED REQUESTS:\n${input.savedRequests?.trim() || "(none)"}`,
     `WHERE THEY ARE:\n${input.position.trim() || "(not known)"}`,
+    `DAYS ALREADY TRAINED THIS MONTH:\n${input.trained?.trim() || "(none)"}`,
     `THE PROGRAM BEFORE:\n${input.program.trim() || "(no program written)"}`,
     `THE CONVERSATION:\n${input.transcript.map((t) => `${t.role === "member" ? "MEMBER" : "COACH"}: ${t.text}`).join("\n\n") || "(none)"}`,
     `WHAT WOULD HAVE BEEN SAVED:\n${input.changes.length ? JSON.stringify(input.changes, null, 2) : "(nothing — no block would have changed and no request would have been kept)"}`,
@@ -212,11 +230,12 @@ export async function askJson(opts: {
   system: string;
   user: string;
   maxTokens?: number;
-}): Promise<{ json: Record<string, unknown> | null; model: string | null; error?: string }> {
+}): Promise<{ json: Record<string, unknown> | null; model: string | null; error?: string; text?: string }> {
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY_PIPELINE") ?? Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) return { json: null, model: null, error: "ANTHROPIC_API_KEY not configured" };
-  let lastError = "";
-  for (const model of opts.models) {
+  let lastError = "", lastText = "";
+  // Each model is asked twice: a reply with no JSON in it is asked for again.
+  for (const model of opts.models.flatMap((m) => [m, m])) {
     try {
       const resp = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
@@ -226,7 +245,7 @@ export async function askJson(opts: {
           max_tokens: opts.maxTokens ?? 2000,
           stream: false,
           system: [{ type: "text", text: opts.system, cache_control: { type: "ephemeral" } }],
-          messages: [{ role: "user", content: opts.user }],
+          messages: [{ role: "user", content: lastText ? `${opts.user}\n\nReply with the JSON object only.` : opts.user }],
         }),
         signal: AbortSignal.timeout(120_000),
       });
@@ -238,10 +257,11 @@ export async function askJson(opts: {
       const text = (data.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
       const json = jsonIn(text);
       if (json) return { json, model };
+      lastText = text.slice(0, 600) || "(empty)";
       lastError = `${model}: no JSON in the reply (stop_reason=${data.stop_reason})`;
     } catch (e) {
       lastError = `${model}: ${(e as Error).message}`;
     }
   }
-  return { json: null, model: null, error: lastError };
+  return { json: null, model: null, error: lastError, ...(lastText ? { text: lastText } : {}) };
 }
