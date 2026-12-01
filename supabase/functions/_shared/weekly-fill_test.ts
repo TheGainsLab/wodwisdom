@@ -1,5 +1,5 @@
 // deno test supabase/functions/_shared/weekly-fill_test.ts --no-check
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { builtFromOf, nextWeekToFill, profileDrift, weeksToCarryForward } from "./weekly-fill.ts";
 
 const five = () => 5;
@@ -75,4 +75,25 @@ Deno.test("month build: weeks accumulate as before", () => {
   const w1 = { week_num: 1 }, w2 = { week_num: 2 };
   assertEquals(weeksToCarryForward(false, [], w1), [w1]);
   assertEquals(weeksToCarryForward(false, [w1], w2), [w1, w2]);
+});
+
+// ── Re-plan on a changed injury note or equipment (founder, 2026-12-01) ──
+
+Deno.test("a changed injury note or equipment list re-plans; a month with no record of them is never re-planned for that", () => {
+  const tc = { days_per_week: 4, goal_text: "Get stronger", session_length_minutes: 60, injuries_constraints_text: " sore thing " };
+  const built = builtFromOf(tc, { rower: false, barbell: true, ski_erg: false });
+  assertEquals(built.injuries, "sore thing");
+  assertEquals(built.equipment_lacking, ["rower", "ski_erg"]);
+  assertEquals(profileDrift(built, builtFromOf(tc, { ski_erg: false, rower: false })), []);
+  const drift = profileDrift(built, builtFromOf({ ...tc, injuries_constraints_text: "" }, { rower: false }));
+  assertEquals(drift.length, 2);
+  assert(drift[0].includes('what they wrote under injuries changed from "sore thing" to "nothing"'));
+  assert(drift[1].includes("the equipment they do not have changed from [rower, ski_erg] to [rower]"));
+  // A month built before these were recorded: nothing to compare, no re-plan.
+  const old = { days_per_week: 4, goal: "Get stronger", session_length_minutes: 60 };
+  assertEquals(profileDrift(old, builtFromOf({ ...tc, injuries_constraints_text: "anything" }, { rower: false })), []);
+  // The build records both.
+  const gen = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
+  assert(!gen.includes("builtFromOf(rs.payload!.training_context)"));
+  assert(gen.includes("builtFromOf(rs.payload!.training_context, rs.payload!.equipment)"));
 });

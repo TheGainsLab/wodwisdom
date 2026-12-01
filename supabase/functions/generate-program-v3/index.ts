@@ -434,7 +434,7 @@ async function stageSkeleton(
     // and a profile change since the skeleton was built (days, goal, session
     // length — founder, 2026-11-14). Months stored before built_from existed
     // can only re-plan on notes.
-    const drift = profileDrift(store.built_from, builtFromOf(rs.payload!.training_context));
+    const drift = profileDrift(store.built_from, builtFromOf(rs.payload!.training_context, rs.payload!.equipment));
     const daysChanged = drift.some((d) => d.startsWith("training days"));
     const verdict = drift.length ? "replan" : notes.length ? await classifyNotesForReplan(notes) : "fill";
     let skeleton = store.skeleton;
@@ -478,7 +478,7 @@ async function stageSkeleton(
         replanned = true;
         console.log(`[generate-program-v3] week ${weekNum}: skeleton RE-PLANNED on ${drift.length ? `profile (${drift.join("; ")})` : ""}${drift.length && notes.length ? " + " : ""}${notes.length ? `notes (${notes.join(" | ")})` : ""}`);
         await supa.from("program_month_skeletons")
-          .update({ skeleton, replanned_at: new Date().toISOString(), replan_count: (store.replan_count ?? 0) + 1, built_from: builtFromOf(rs.payload!.training_context) })
+          .update({ skeleton, replanned_at: new Date().toISOString(), replan_count: (store.replan_count ?? 0) + 1, built_from: builtFromOf(rs.payload!.training_context, rs.payload!.equipment) })
           .eq("id", store.id);
       } catch (e) {
         // A days change cannot fall back: the fill tool is sized to the NEW
@@ -1064,8 +1064,8 @@ async function stageSaving(
               // the stored built_from stays as it is, so the next week job
               // sees the same drift and tries the re-plan again (2026-11-23).
               builtFrom: rs.weeklyFill
-                ? builtFromForWeekSave(rs.replan?.failed === true, builtFromOf(rs.payload!.training_context))
-                : builtFromOf(rs.payload!.training_context),
+                ? builtFromForWeekSave(rs.replan?.failed === true, builtFromOf(rs.payload!.training_context, rs.payload!.equipment))
+                : builtFromOf(rs.payload!.training_context, rs.payload!.equipment),
               ...(rs.weeklyFill ? { weekAppend: true, skeletonToStore: skeleton } : {}),
             },
           }
