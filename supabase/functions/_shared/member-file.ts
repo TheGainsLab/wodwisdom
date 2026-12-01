@@ -35,7 +35,7 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { loadEditView, positionLine, type ProgramPosition } from "./block-edit.ts";
-import { buildCoachNotesBlock } from "./coach-notes.ts";
+import { activeNotes, type CoachNote, loadCoachNotes, type NoteReaderPosition } from "./coach-notes.ts";
 import { loadTrainedDayLogs } from "./day-trained.ts";
 import { buildActivityChatContext, fetchOutsideTraining } from "./athlete-activities.ts";
 import { describeComposedPiece } from "./metcon-composer.ts";
@@ -107,6 +107,26 @@ export function addOnsSection(p: NumbersRow | null): string {
   return lines.map((l) => `- ${l}`).join("\n");
 }
 
+/**
+ * Pure: the member's saved requests that are STILL IN FORCE, as plain lines.
+ *
+ * In force is the build's rule (coach-notes.ts activeNotes, "programming"): a
+ * next-week request a written week has already used is left out; a this-month
+ * request counts only in its own program month; a standing one always counts.
+ *
+ * The file took the coach's list at first (2026-12-01). The coach is shown
+ * every request, used or not, so it can answer "did you get my note?". A
+ * writer shown the same list could write a second week from a request meant
+ * for one. The coach's list also ends with a paragraph on who reads notes,
+ * which is no use to a writer; these are the requests and nothing else.
+ */
+export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
+  const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
+  return activeNotes(notes, "programming", now, at)
+    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)})`)
+    .join("\n");
+}
+
 /** Pure: put the sections together. Empty sections are left out. */
 export function assembleMemberFile(sections: MemberFileSection[]): string {
   return sections
@@ -163,7 +183,7 @@ export async function buildMemberFile(supa: SupabaseClient, userId: string, opts
 
   const [saved, trained, program, lastMetcons, logged, outside, library] = await Promise.all([
     read("their saved requests", async () =>
-      (await buildCoachNotesBlock(supa, userId, "coach", position ? { programId: position.programId, month: position.month } : null)).text),
+      savedRequestsSection(await loadCoachNotes(supa, userId), position ? { programId: position.programId, month: position.month } : null)),
     read("which days are trained", async () => {
       if (!position) return "";
       const { data } = await supa.from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", position.programId);
@@ -197,7 +217,7 @@ export async function buildMemberFile(supa: SupabaseClient, userId: string, opts
   const sections: MemberFileSection[] = [
     { key: "numbers", title: "THEIR NUMBERS (as they entered them)", text: numbersSection(profile) },
     { key: "profile", title: "THEIR PROFILE", text: buildProfileOnFileBlock(profile) },
-    { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP", text: saved },
+    { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
     { key: "position", title: "WHERE THEY ARE", text: [position ? positionLine(position) : "", trained].filter(Boolean).join("\n") },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: program },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
