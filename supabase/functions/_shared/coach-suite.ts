@@ -212,11 +212,12 @@ export async function askJson(opts: {
   system: string;
   user: string;
   maxTokens?: number;
-}): Promise<{ json: Record<string, unknown> | null; model: string | null; error?: string }> {
+}): Promise<{ json: Record<string, unknown> | null; model: string | null; error?: string; text?: string }> {
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY_PIPELINE") ?? Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) return { json: null, model: null, error: "ANTHROPIC_API_KEY not configured" };
-  let lastError = "";
-  for (const model of opts.models) {
+  let lastError = "", lastText = "";
+  // Each model is asked twice: a reply with no JSON in it is asked for again.
+  for (const model of opts.models.flatMap((m) => [m, m])) {
     try {
       const resp = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
@@ -226,7 +227,7 @@ export async function askJson(opts: {
           max_tokens: opts.maxTokens ?? 2000,
           stream: false,
           system: [{ type: "text", text: opts.system, cache_control: { type: "ephemeral" } }],
-          messages: [{ role: "user", content: opts.user }],
+          messages: [{ role: "user", content: lastText ? `${opts.user}\n\nReply with the JSON object only.` : opts.user }],
         }),
         signal: AbortSignal.timeout(120_000),
       });
@@ -238,10 +239,11 @@ export async function askJson(opts: {
       const text = (data.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
       const json = jsonIn(text);
       if (json) return { json, model };
+      lastText = text.slice(0, 600) || "(empty)";
       lastError = `${model}: no JSON in the reply (stop_reason=${data.stop_reason})`;
     } catch (e) {
       lastError = `${model}: ${(e as Error).message}`;
     }
   }
-  return { json: null, model: null, error: lastError };
+  return { json: null, model: null, error: lastError, ...(lastText ? { text: lastText } : {}) };
 }

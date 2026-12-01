@@ -226,11 +226,13 @@ Deno.serve(async (req) => {
         let workoutId: string | null = null;
         const p = view.position;
         if (p && p.trainingWeek != null && p.nextDay != null) {
-          const { data: day } = await supa
-            .from("program_workouts").select("id")
+          // Week and day numbers repeat every month: the day is this month's.
+          const { data: days } = await supa
+            .from("program_workouts").select("id, month_number")
             .eq("program_id", p.programId).eq("week_num", p.trainingWeek).eq("day_num", p.nextDay)
-            .neq("status", "outline").limit(1).maybeSingle();
-          workoutId = (day as { id?: string } | null)?.id ?? null;
+            .neq("status", "outline");
+          const day = ((days ?? []) as Array<{ id: string; month_number: number | null }>).find((d) => (d.month_number ?? 1) === p.month);
+          workoutId = day?.id ?? null;
         }
         const out = await askJson({ models: [MEMBER_MODEL], system: MEMBER_SYSTEM, user: buildMemberMessage({ situation, program, position, transcript }), maxTokens: 800 });
         return json({
@@ -239,6 +241,7 @@ Deno.serve(async (req) => {
           intent: out.json?.intent ?? null,
           model: out.model,
           error: out.error ?? null,
+          said_instead: out.text ?? null,
           workout_id: workoutId,
           position,
           has_written_days: view.blocks.length > 0,
