@@ -465,7 +465,10 @@ export async function fetchAndFormatRecentHistory(
   // hideArchivedPrograms (2026-11-21): drop sessions of an ARCHIVED program.
   // Set by the AI Coach only — the training log, workout review and nutrition
   // analysis keep reading every session. Engine sessions are never affected.
-  options?: { days?: number; maxLines?: number; hideArchivedPrograms?: boolean }
+  // fullNotes (2026-12-01): the athlete's note on a block is given whole, not
+  // cut at 200 characters. Set by the member file; every other caller keeps
+  // the cut and the text it always had.
+  options?: { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean }
 ): Promise<string> {
   const days = options?.days ?? 14;
   const { data: profileRow } = await supa
@@ -572,7 +575,7 @@ export async function fetchAndFormatRecentHistory(
         // and their words about how it went are exactly what a coach asks for.
         const rpePart = block.rpe != null ? ` — RPE ${block.rpe}` : "";
         const notePart = block.notes?.trim()
-          ? ` — athlete note: "${block.notes.trim().replace(/\s*\n\s*/g, " ").slice(0, 200)}"`
+          ? ` — athlete note: "${options?.fullNotes ? block.notes.trim().replace(/\s*\n\s*/g, " ") : block.notes.trim().replace(/\s*\n\s*/g, " ").slice(0, 200)}"`
           : "";
         workoutLines.push({
           date: log.workout_date,
@@ -591,7 +594,7 @@ export async function fetchAndFormatRecentHistory(
     .map((l) => l.line + relativeDayMarker(l.date, anchor));
 
   return (
-    `RECENT TRAINING (last 14 days — the athlete's local date today is ${anchor.todayLine}; ` +
+    `RECENT TRAINING (last ${days} days — the athlete's local date today is ${anchor.todayLine}; ` +
     `sessions are marked [TODAY]/[YESTERDAY] relative to it):\n` +
     allLines.join("\n")
   );

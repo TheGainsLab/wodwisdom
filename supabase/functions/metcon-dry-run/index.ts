@@ -69,6 +69,7 @@ import { loadEditView, loadOwnedBlock, positionLine, sameWork, validateBlockProp
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
 import { loadTrainedDayLogs } from "../_shared/day-trained.ts";
+import { buildMemberFile } from "../_shared/member-file.ts";
 import { fetchAndFormatProgramContext } from "../_shared/training-program.ts";
 import {
   askJson, buildCompareMessage, buildJudgeMessage, buildMemberMessage, COMPARE_SYSTEM,
@@ -139,7 +140,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  const STEPS = ["plan", "compose", "write", "block", "chat", "member", "judge", "compare"];
+  const STEPS = ["plan", "compose", "write", "block", "chat", "member", "judge", "compare", "member_file"];
   if (!userId || !STEPS.includes(step)) {
     return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
@@ -190,6 +191,24 @@ Deno.serve(async (req) => {
     }
   }
   const supa = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+
+  // ── The member file, as every AI is to read it (stage 1a, 2026-12-01) ──
+  //   POST { user_id, step: "member_file", library?: true }
+  //     → { sections: [{ key, title, characters }], characters, text }
+  // Reads only. See _shared/member-file.ts.
+  if (step === "member_file") {
+    try {
+      const file = await buildMemberFile(supa, userId, { library: body.library === true });
+      return json({
+        sections: file.sections.map((x) => ({ key: x.key, title: x.title, characters: x.text.length })),
+        characters: file.text.length,
+        text: file.text,
+        saved: "nothing",
+      });
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
 
   // ── The test rig: a simulated member, a judge, a comparer (2026-11-30) ──
   // See _shared/coach-suite.ts. Each is one short AI call that reads the
