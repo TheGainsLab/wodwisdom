@@ -189,3 +189,23 @@ Deno.test("the re-plan question no longer lists the day count as structure, and 
   assertEquals(/e\.g\.|hotel|travel/i.test(REPLAN_SYSTEM), false);
   assertEquals(REPLAN_SYSTEM.includes("set in the athlete's profile, not by a note"), true);
 });
+
+// ── Empty movement tags (2026-12-01) ──
+Deno.test("each hourly tick ends by asking the tagging function to fill empty movement tags, and a failure there changes nothing", async () => {
+  const src = await Deno.readTextFile(new URL("../weekly-programming-cron/index.ts", import.meta.url));
+  const tick = src.slice(src.indexOf("async function runTick("), src.indexOf("async function fillEmptyMovementTags("));
+  // After the week jobs and their log lines: the last thing a tick does.
+  const call = tick.indexOf("await fillEmptyMovementTags();");
+  assertEquals(call > tick.indexOf("[weekly-programming-cron] results"), true);
+  assertEquals(tick.slice(call).trim(), "await fillEmptyMovementTags();\n}\n\n/**" + tick.slice(call).trim().slice("await fillEmptyMovementTags();\n}\n\n/**".length));
+  const fill = src.slice(src.indexOf("async function fillEmptyMovementTags("), src.indexOf("Deno.serve("));
+  assertEquals(fill.includes("/functions/v1/label-movements"), true);
+  assertEquals(fill.includes('"Authorization": `Bearer ${SUPABASE_SERVICE_KEY}`'), true);
+  // It saves (no dry_run), is bounded in time, and never throws out of the tick.
+  assertEquals(fill.includes("dry_run"), false);
+  assertEquals(fill.includes("120_000"), true);
+  assertEquals(/try \{[\s\S]*\} catch \(e\) \{[\s\S]*movement tags ERROR/.test(fill), true);
+  // The tagging function itself only ever fills empty tags.
+  const sql = await Deno.readTextFile(new URL("../../migrations/20261125100000_movement_counts_toward.sql", import.meta.url));
+  assertEquals((sql.match(/WHERE counts_toward IS NULL AND TRIM\(movement\) = TRIM\(p_movement\)/g) ?? []).length, 2);
+});
