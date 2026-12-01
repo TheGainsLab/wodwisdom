@@ -2098,20 +2098,19 @@ Deno.serve(async (req) => {
                     .map((b) => `${b.block_type}: ${[...(b.program_movements_v2 ?? [])].sort((x, y) => x.sort_order - y.sort_order).map((m) => m.movement).join(", ")}${b.block_scheme ? ` (${b.block_scheme})` : ""}`);
                   const writeOne = async (e: typeof listed[number], k: number) => {
                     const ref = editDayBlocks.find((b) => b.id === e.block_id)!;
-                    // The stored purpose line is not part of the block's work.
-                    const { stimulus_note: _purpose, ...original } = loadedAll[k]!.original as BlockPrescription & { stimulus_note?: string };
+                    // The line the member reads under the block is shown beside it, not inside its work.
+                    const { stimulus_note: purposeNow, ...original } = loadedAll[k]!.original as BlockPrescription & { stimulus_note?: string };
                     const input = {
                       payload: ctx.payload,
                       memberFile: memberFile.text,
                       memberWords,
                       period,
-                      planDay: ctx.planDay(ref.week_num, ref.day_num),
                       weekNum: ref.week_num ?? null,
                       dayNum: ref.day_num ?? null,
                       original: original as BlockPrescription,
+                      purposeNow: purposeNow ?? "",
                       restOfDay: restOf(loadedAll[k]!.programWorkoutId, ref.id),
                       change: (e.change ?? "").trim(),
-                      composed: ref.block_type === "metcon" ? ctx.composed(ref.week_num, ref.day_num) : null,
                     };
                     let out = await writeBlock(input);
                     // A malformed block goes back to the writer once, with what is wrong.

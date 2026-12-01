@@ -76,7 +76,6 @@ import {
   JUDGE_MODELS, JUDGE_SYSTEM, MEMBER_MODEL, MEMBER_SYSTEM, type Turn,
 } from "../_shared/coach-suite.ts";
 import { writeBlock } from "../_shared/block-writer.ts";
-import { composedOf, planDayOf } from "../_shared/block-writer-context.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -341,30 +340,25 @@ Deno.serve(async (req) => {
       const { data: day } = await supa
         .from("program_workouts").select("id, program_id, week_num, day_num, month_number").eq("id", owned.programWorkoutId).maybeSingle();
       const d = (day ?? {}) as { program_id?: string; week_num?: number; day_num?: number; month_number?: number | null };
-      const { data: month } = await supa
-        .from("program_month_skeletons").select("skeleton, composed_metcons")
-        .eq("program_id", d.program_id ?? "").eq("month_number", d.month_number ?? 1).maybeSingle();
       const { data: dayBlocks } = await supa
         .from("program_blocks_v2")
         .select("id, block_type, block_scheme, sort_order, program_movements_v2(movement, sort_order)")
         .eq("program_workout_id", owned.programWorkoutId).order("sort_order");
       type DayRow = { id: string; block_type: string; block_scheme: string | null; program_movements_v2: Array<{ movement: string; sort_order: number }> | null };
       const names = (b: DayRow) => [...(b.program_movements_v2 ?? [])].sort((x, y) => x.sort_order - y.sort_order).map((m) => m.movement).join(", ");
-      const { stimulus_note: _purpose, ...original } = owned.original as BlockPrescription & { stimulus_note?: string };
-      const stored = (month ?? {}) as { skeleton?: unknown; composed_metcons?: unknown };
+      const { stimulus_note: purposeNow, ...original } = owned.original as BlockPrescription & { stimulus_note?: string };
       const started = Date.now();
       const out = await writeBlock({
         payload: build.payload,
         memberFile: (await buildMemberFile(supa, userId)).text,
         memberWords: typeof body.member_words === "string" ? [body.member_words] : [],
         period: typeof body.period === "string" ? body.period : "today only",
-        planDay: planDayOf(stored.skeleton, d.week_num, d.day_num),
         weekNum: d.week_num ?? null,
         dayNum: d.day_num ?? null,
         original: original as BlockPrescription,
+        purposeNow: purposeNow ?? "",
         restOfDay: ((dayBlocks ?? []) as DayRow[]).filter((b) => b.id !== blockId).map((b) => `${b.block_type}: ${names(b)}${b.block_scheme ? ` (${b.block_scheme})` : ""}`),
         change,
-        composed: original.block_type === "metcon" ? composedOf(stored.composed_metcons, d.week_num, d.day_num) : null,
       });
       const line = (b: BlockPrescription | null) => (b?.movements ?? []).map((m) => {
         const r = Array.isArray(m.rep_scheme) && m.rep_scheme.length ? m.rep_scheme.join("-") : m.reps ?? m.calories ?? (m.distance != null ? `${m.distance}${m.distance_unit ?? ""}` : m.time_seconds != null ? `${m.time_seconds}s` : "");

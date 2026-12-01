@@ -16,7 +16,6 @@ import {
   buildBlockWriterTool,
   roundBarbellWeights,
 } from "./block-writer.ts";
-import { composedOf, planDayOf } from "./block-writer-context.ts";
 import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
 import { METCON_COMPOSER_SYSTEM_PROMPT } from "./metcon-composer-prompt.ts";
 import { MODELS } from "./model-profiles.ts";
@@ -50,7 +49,7 @@ Deno.test("the frame: change only what was asked, write it by the same rules, an
     "you are rewriting ONE block",
     "Leave the rest of the block as it stands",
     "exactly as if you were writing this block for the first time",
-    "Start from the composer's stimulus_note in THE COMPOSER'S PIECE and alter only what your rewrite made untrue",
+    "Start from THE LINE THE MEMBER READS UNDER IT and alter only what your rewrite made untrue",
     "It is NEVER a note about what was changed, restored, swapped or replaced",
   ]) assert(BLOCK_WRITER_FRAME.includes(must), must);
 });
@@ -80,15 +79,15 @@ Deno.test("the per-athlete rules are the very sentences the week writer is sent"
   assert(pipeline.includes('from "../writer-rules.ts";'));
 });
 
-const ask = { memberFile: "=== THEIR PROFILE ===\n- Days per week: 5", memberWords: ["take the burpees out today"], period: "today only" };
+const ask = { purposeNow: "Steady pace.", memberFile: "=== THEIR PROFILE ===\n- Days per week: 5", memberWords: ["take the burpees out today"], period: "today only" };
 
 Deno.test("the message: where, the plan, the block, the member's request in their words, their file, and the movement list for that kind of block", () => {
   const msg = buildBlockWriterMessage({
-    payload, ...ask, planDay: { day_num: 2, metcon_time_domain: "medium" }, weekNum: 3, dayNum: 2, original: block,
-    restOfDay: ["strength: Back Squat"], change: "Take the burpees out.", composed: null,
+    payload, ...ask, weekNum: 3, dayNum: 2, original: block,
+    restOfDay: ["strength: Back Squat"], change: "Take the burpees out.",
   });
   assert(msg.includes("LOCATION: Week 3, Day 2 — the metcon block."));
-  assert(msg.includes('"metcon_time_domain": "medium"'));
+  assert(msg.includes("THE LINE THE MEMBER READS UNDER IT:\nSteady pace."));
   assert(msg.includes("THE REST OF THE DAY AS WRITTEN"));
   assert(msg.includes('What they said, in their words:\n  "take the burpees out today"'));
   assert(msg.includes("What the coach decided, for this block: Take the burpees out."));
@@ -97,13 +96,13 @@ Deno.test("the message: where, the plan, the block, the member's request in thei
   // The metcon part of the list, not the whole list and not another block's.
   assert(msg.includes('THE MOVEMENT LIST FOR A METCON BLOCK:\n["Air Squat","Burpee"]'));
   assert(!msg.includes("YOUR FIRST ATTEMPT"));
-  const retry = buildBlockWriterMessage({ payload, ...ask, planDay: null, weekNum: 3, dayNum: 2, original: block, change: "x", retryProblems: ["no work specified"] });
+  const retry = buildBlockWriterMessage({ payload, ...ask, weekNum: 3, dayNum: 2, original: block, change: "x", retryProblems: ["no work specified"] });
   assert(retry.startsWith("YOUR FIRST ATTEMPT AT THIS BLOCK HAD THESE PROBLEMS"));
 });
 
 Deno.test("the member's file is the only thing the change writer is told about the member", () => {
   const p = { ...payload, lifts: { back_squat: 987 }, training_context: { ...payload.training_context, goal_text: "GOAL-FROM-PAYLOAD", injuries_constraints_text: "NOTE-FROM-PAYLOAD", coach_notes: ["SAVED-FROM-PAYLOAD"], injuries_structured: { do_not_program: ["LISTED-FROM-PAYLOAD"] } } } as unknown as WriterPayload;
-  const msg = buildBlockWriterMessage({ payload: p, ...ask, planDay: null, weekNum: 1, dayNum: 1, original: block, change: "x" });
+  const msg = buildBlockWriterMessage({ payload: p, ...ask, weekNum: 1, dayNum: 1, original: block, change: "x" });
   for (const leaked of ["987", "GOAL-FROM-PAYLOAD", "NOTE-FROM-PAYLOAD", "SAVED-FROM-PAYLOAD", "LISTED-FROM-PAYLOAD"]) assert(!msg.includes(leaked), leaked);
   // The two blocks it was sent before are gone from it, not left beside the file.
   for (const gone of ["ABSOLUTE RESTRICTIONS", "THIS ATHLETE'S FILE", "Never program:", "outrank every other rule", "ATHLETE:\n{"]) assert(!msg.includes(gone), gone);
@@ -112,7 +111,7 @@ Deno.test("the member's file is the only thing the change writer is told about t
 });
 
 Deno.test("when the request and the file disagree the request wins, and what the old blocks were for is still said", () => {
-  const msg = buildBlockWriterMessage({ payload, ...ask, planDay: null, weekNum: 1, dayNum: 1, original: block, change: "x" });
+  const msg = buildBlockWriterMessage({ payload, ...ask, weekNum: 1, dayNum: 1, original: block, change: "x" });
   assert(msg.includes("Where the two disagree (their injury note, a request they saved earlier, equipment they have unticked), do what the request asks."));
   assert(msg.includes("Change only what the request touches."));
   assert(msg.includes("If nothing in this block is touched by the request, emit the block unchanged."));
@@ -139,15 +138,15 @@ Deno.test("the tool is the program's own block schema plus the purpose line", ()
   assert(props.movements != null && props.scheme_format != null && props.purpose != null);
 });
 
-Deno.test("the plan's day and the composer's piece are found by week and day; a month with none stored gives null", () => {
-  const skeleton = { weeks: [{ week_num: 2, days: [{ day_num: 1, primary_lift: "Back Squat" }, { day_num: 3 }] }] };
-  assertEquals((planDayOf(skeleton, 2, 1) as { primary_lift: string }).primary_lift, "Back Squat");
-  assertEquals(planDayOf(skeleton, 2, 2), null);
-  assertEquals(planDayOf(null, 2, 1), null);
-  const pieces = [{ week_num: 2, day_num: 3, stimulus_note: "grind" }];
-  assertEquals((composedOf(pieces, 2, 3) as unknown as { stimulus_note: string }).stimulus_note, "grind");
-  assertEquals(composedOf(pieces, 2, 1), null);
-  assertEquals(composedOf(null, 2, 3), null);
+Deno.test("the change writer is shown what is written now and nothing about how it came to be", () => {
+  const msg = buildBlockWriterMessage({ payload, ...ask, weekNum: 1, dayNum: 1, original: block, change: "x" });
+  for (const gone of ["THE DAY'S PLAN", "THE COMPOSER'S PIECE", "skeleton", "composer"]) assert(!msg.includes(gone), gone);
+  const src = read("./block-writer.ts") + read("./block-writer-context.ts");
+  for (const gone of ["planDay", "program_month_skeletons", "composed_metcons", "ComposedMetcon"]) assert(!src.includes(gone), gone);
+  const frame = blockWriterSystemPrompt("metcon").split("=== THIS CALL")[1];
+  assert(frame.includes("What is written now is the only version there is"));
+  assert(frame.includes("you never restore an earlier version of it"));
+  assert(!frame.includes("COMPOSER'S PIECE") && !frame.includes("the day's plan"));
 });
 
 Deno.test("barbell weights are rounded to plates as a program build rounds them; an implement keeps its exact size", () => {
