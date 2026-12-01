@@ -328,9 +328,11 @@ Deno.test("the coach decides a change and the program's own writer writes the bl
   assert(handler.includes("loadBlockWriterContext(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun })"));
   // A malformed block goes back to the writer once; a block that is still malformed is not saved.
   assert(handler.includes("out = await writeBlock({ ...input, retryProblems: formProblems });"));
-  // The writer is given the plan's day, the rest of the day, and the composer's piece for a metcon.
-  assert(handler.includes("planDay: ctx.planDay(ref.week_num, ref.day_num),"));
-  assert(handler.includes('composed: ref.block_type === "metcon" ? ctx.composed(ref.week_num, ref.day_num) : null,'));
+  // The writer is given the block as it stands, the line under it, the rest of the day, the member's file and their words.
+  // It is not given the plan's day or the composer's design (2026-12-01).
+  assert(handler.includes('purposeNow: purposeNow ?? "",'));
+  assert(handler.includes("memberFile: memberFile.text,"));
+  assert(!handler.includes("planDay") && !handler.includes("ctx.composed"));
   // The coach is told what each block now holds, and when the writer could not rewrite one.
   assert(handler.includes("As rewritten by the program's writer"));
   assert(handler.includes("NOT changed (the writer could not rewrite)"));

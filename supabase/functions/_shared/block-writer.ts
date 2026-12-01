@@ -25,7 +25,6 @@ import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
 import { METCON_COMPOSER_SYSTEM_PROMPT } from "./metcon-composer-prompt.ts";
 import { buildEmitBlockTool, type BlockPrescription } from "./v2-output-schema.ts";
 import { MOVEMENT_BLOCKS, type MovementBlock, movementListFor, type WriterPayload } from "./build-writer-payload.ts";
-import type { ComposedMetcon } from "./metcon-composer.ts";
 import { MODELS } from "./model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "./counts-toward.ts";
 import { weightToStore } from "./save-program-v3.ts";
@@ -42,13 +41,13 @@ export function blockWriterModel(blockType: string): string {
 export const BLOCK_WRITER_FRAME = `
 
 === THIS CALL: ONE BLOCK OF A WEEK THAT IS ALREADY WRITTEN ===
-Everything above is how this athlete's program is written, and all of it still applies. In THIS call you are not writing a week and you are not composing a month: you are rewriting ONE block. You are given the day's plan, the day as it is written, the block as it stands, THE MEMBER'S REQUEST and THE MEMBER'S FILE.
+Everything above is how this athlete's program is written, and all of it still applies. In THIS call you are not writing a week and you are not composing a month: you are rewriting ONE block. You are given the block as it stands with the line the member reads under it, the rest of the day as it is written, THE MEMBER'S REQUEST and THE MEMBER'S FILE. What is written now is the only version there is: you are not shown how the month was planned or how the block was first designed, and you never restore an earlier version of it.
 
 - Change what THE MEMBER'S REQUEST asks for. Leave the rest of the block as it stands: the other movements, their order, sets, reps, loads, rests, the format, the time cap and the scaling notes.
 - Whatever you put in follows every rule above, exactly as if you were writing this block for the first time: the movement list for this kind of block, loads worked out from the athlete's own numbers, implement sizes that exist, the typed format, and the tags every movement carries.
-- Keep the block's purpose and the day's plan, unless THE MEMBER'S REQUEST says otherwise. Do not repeat what another block of the day already does.
+- Keep the block's purpose, unless THE MEMBER'S REQUEST says otherwise. Do not repeat what another block of the day already does.
 - THE MEMBER'S REQUEST may name the replacement or may leave it to you. Where it leaves it to you, choose as you would when writing the program.
-- purpose, for a METCON: the line the athlete reads to do the workout — how to pace it, how to break it up, what it should feel like. Start from the composer's stimulus_note in THE COMPOSER'S PIECE and alter only what your rewrite made untrue. It is NEVER a note about what was changed, restored, swapped or replaced, and it never mentions a request, the plan or the original.
+- purpose, for a METCON: the line the athlete reads to do the workout — how to pace it, how to break it up, what it should feel like. Start from THE LINE THE MEMBER READS UNDER IT and alter only what your rewrite made untrue. It is NEVER a note about what was changed, restored, swapped or replaced, and it never mentions a request, the plan or the original.
 - purpose, for any other block: one plain sentence to the athlete saying what the block holds now and why.
 - Emit the rewritten block with the emit_block tool, and nothing else.`;
 
@@ -62,18 +61,16 @@ export interface BlockWriteInput {
   memberWords: string[];
   /** How long the coach took the change to last, in the member's terms. */
   period: string;
-  /** The plan's entry for this day (the month skeleton's day), when there is one. */
-  planDay: unknown | null;
   weekNum: number | null;
   dayNum: number | null;
   /** The block as it stands. */
   original: BlockPrescription;
+  /** The line the member reads under the block today ("" when it has none). */
+  purposeNow: string;
   /** The day's other blocks, one line each, for context. */
   restOfDay?: string[];
   /** The coach's decision for this block: what must change, in plain words. */
   change: string;
-  /** The composer's piece, when the block is a composed metcon. */
-  composed?: ComposedMetcon | null;
   /** Problems found in a first attempt, sent back once. */
   retryProblems?: string[];
 }
@@ -132,13 +129,10 @@ export function buildBlockWriterMessage(input: BlockWriteInput): string {
       ? [`YOUR FIRST ATTEMPT AT THIS BLOCK HAD THESE PROBLEMS (fix every one):\n${input.retryProblems.map((p) => `  - ${p}`).join("\n")}`, "---"]
       : []),
     `LOCATION: ${where} — the ${type} block.`,
-    `THE DAY'S PLAN:\n${JSON.stringify(input.planDay ?? {}, null, 2)}`,
     ...(input.restOfDay?.length ? [`THE REST OF THE DAY AS WRITTEN (context only — you are not rewriting these):\n${input.restOfDay.map((l) => `  - ${l}`).join("\n")}`] : []),
     `THE BLOCK AS IT STANDS:\n${JSON.stringify(original, null, 2)}`,
+    `THE LINE THE MEMBER READS UNDER IT:\n${input.purposeNow.trim() || "(none)"}`,
     `THE MEMBER'S REQUEST:\nWhat they said, in their words:\n${said.length ? said.map((w) => `  "${w}"`).join("\n") : "  (not given)"}\nWhat the coach decided, for this block: ${input.change.trim()}\nFor how long: ${input.period.trim() || "not stated"}`,
-    ...(input.composed
-      ? [`THE COMPOSER'S PIECE FOR THIS DAY (how this metcon was designed: its purpose, format and duration):\n${JSON.stringify(input.composed, null, 2)}`]
-      : []),
     memberFileBlock(input.memberFile),
     THE_REQUEST_AND_THE_FILE,
     `THE MOVEMENT LIST FOR A ${type.toUpperCase()} BLOCK:\n${JSON.stringify(movementList)}`,
