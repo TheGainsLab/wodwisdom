@@ -4,30 +4,25 @@
  * (generate-program-v3) and the dry run (metcon-dry-run), so the dry run
  * shows the planner exactly what a build would.
  */
-import { buildCoachStateDocumentBlock, type CoachStateContent } from "./coach-state.ts";
 import type { WriterPayload } from "./build-writer-payload.ts";
 import type { SkeletonOutput } from "./v3-output-schema.ts";
 import { auditSkeletonMetconMix, type SkeletonAuditResult } from "./v3-skeleton-audits.ts";
-import { auditSkeletonSkillNames, buildSkillsBrief, coachStateForPlanner, stripSkillAreasFromTdi } from "./skills-plan.ts";
-import { buildLiftsBrief, coachStateWithoutStrength, stripStrengthFromTdi } from "./strength-plan.ts";
-import type { TrainingDesignInput } from "./training-design-input.ts";
+import { auditSkeletonSkillNames, buildSkillsBrief } from "./skills-plan.ts";
+import { buildLiftsBrief } from "./strength-plan.ts";
+import { memberFileBlock } from "./writer-rules.ts";
 
-/** The plan inputs as the planner gets them: no skill area, no strength area
- *  and no strength emphasis. What is left of the coach's lists is conditioning. */
-export function tdiForPlanner(tdi: TrainingDesignInput): TrainingDesignInput {
-  return stripStrengthFromTdi(stripSkillAreasFromTdi(tdi));
-}
-
-/** The coach state (without its skill and strength areas), the athlete's
- *  lifts, the athlete's skills, and the planner's article. Any part that is
- *  empty is left out. */
+/** What the planner reads besides its typed input: the member's file (the
+ *  same text every writer reads), where each lift stands, the skill ratings
+ *  and what they mean, and the planner's article. Any part that is empty is
+ *  left out. Nothing from the evaluation is here (2026-12-01): the planner
+ *  decides the month's emphasis from the file. */
 export function plannerDocument(
-  coachState: CoachStateContent | null,
+  memberFile: string | null,
   payload: Pick<WriterPayload, "skills" | "equipment" | "training_context" | "lifts" | "basics" | "athlete_model">,
   articles: string,
 ): string {
   return [
-    coachState ? buildCoachStateDocumentBlock(coachStateWithoutStrength(coachStateForPlanner(coachState))) : "",
+    memberFile ? memberFileBlock(memberFile) : "",
     buildLiftsBrief({
       lifts: payload.lifts,
       // deno-lint-ignore no-explicit-any

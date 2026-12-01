@@ -1,25 +1,11 @@
 /**
- * stage3-machine-rows_test.ts
- *
- * Unit tests for the Stage 3 shadow-test machine rows (M1–M5). Fixtures are
- * hand-built minimal skeletons — each test isolates one row's contract from
- * the frozen rubric.
+ * stage3-machine-rows_test.ts — the two checks of a plan against itself
+ * (M6, M8). Fixtures are hand-built minimal skeletons.
  */
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import type { SkeletonOutput, WeekSkeleton, DaySkeleton, BlockIntent } from "./v3-output-schema.ts";
-import type { TrainingDesignInput } from "./training-design-input.ts";
-import {
-  crossCheckWithLiveInvariants,
-  machineRowM2,
-  machineRowM3,
-  machineRowM4,
-  machineRowM5,
-  machineRowM6,
-  machineRowM8,
-  runMachineRows,
-  summarizeMachineRows,
-} from "./stage3-machine-rows.ts";
+import { machineRowM6, machineRowM8 } from "./stage3-machine-rows.ts";
 
 // ============================================================
 // Fixture builders
@@ -57,31 +43,6 @@ function baseSkeleton(intentsPerDay: BlockIntent[]): SkeletonOutput {
   };
 }
 
-function tdi(overrides: Partial<TrainingDesignInput> = {}): TrainingDesignInput {
-  return {
-    priorities: [
-      { focus: "olympic_lifting", rank: 1, confidence: "high" },
-      { focus: "gymnastics_pulling", rank: 2, confidence: "medium" },
-    ],
-    maintain: ["posterior_chain"],
-    deprioritize: ["upper_body_pressing"],
-    recovery_stance: "standard",
-    strength_emphasis: "balanced",
-    days_per_week: 2,
-    session_length_minutes: 60,
-    equipment: {},
-    do_not_program: [],
-    vocabulary: [],
-    lifts: {},
-    previous_cycle: null,
-    coach_state_version: 1,
-    athlete_model_version: 1,
-    ...overrides,
-  };
-}
-
-/** Intents satisfying M3/M4/M5 for the default tdi(): rank-1 dose 2 (per day ×
- *  8 days = 16 vs 8 — per-day granularity is fine, only ordering matters). */
 const CONFORMING_INTENTS: BlockIntent[] = [
   { block_type: "strength", focus: "olympic_lifting", purpose: "develop", source_priority_rank: 1 },
   { block_type: "skills", focus: "olympic_lifting", purpose: "develop", source_priority_rank: 1 },
@@ -90,122 +51,13 @@ const CONFORMING_INTENTS: BlockIntent[] = [
 ];
 
 // ============================================================
-// M2 — day count + deload↔stance
-// ============================================================
-
-Deno.test("M2 passes: standard stance, week-4 deload named in placement", () => {
-  const r = machineRowM2(baseSkeleton(CONFORMING_INTENTS), 2, "standard");
-  assertEquals(r.passed, true);
-});
-
-Deno.test("M2 fails: conservative stance with no deload-marked week", () => {
-  const s = baseSkeleton(CONFORMING_INTENTS);
-  s.month_plan.weekly_intent = ["build", "build", "build", "build"];
-  s.weeks.forEach((w) => (w.weekly_intent = "build"));
-  const r = machineRowM2(s, 2, "conservative");
-  assertEquals(r.passed, false);
-});
-
-Deno.test("M2 passes: aggressive stance with no deload-marked week", () => {
-  const s = baseSkeleton(CONFORMING_INTENTS);
-  s.month_plan.weekly_intent = ["build", "build", "build", "build"];
-  s.weeks.forEach((w) => (w.weekly_intent = "build"));
-  s.month_plan.deload_placement = "No formal deload; volume managed within weeks.";
-  const r = machineRowM2(s, 2, "aggressive");
-  assertEquals(r.passed, true);
-});
-
-Deno.test("M2 fails: placement prose names the wrong week", () => {
-  const s = baseSkeleton(CONFORMING_INTENTS);
-  s.month_plan.deload_placement = "Week 2 deload after the opening push.";
-  const r = machineRowM2(s, 2, "standard");
-  assertEquals(r.passed, false);
-});
-
-Deno.test("M2 accepts a week-1 post-competition deload", () => {
-  const s = baseSkeleton(CONFORMING_INTENTS);
-  s.month_plan.weekly_intent = ["deload", "build", "build", "build"];
-  s.weeks[0].weekly_intent = "recovery";
-  s.weeks[3].weekly_intent = "build";
-  s.month_plan.deload_placement = "Week 1 recovery after competition, then three build weeks.";
-  const r = machineRowM2(s, 2, "conservative");
-  assertEquals(r.passed, true);
-});
-
-Deno.test("M2 fails on day-count mismatch", () => {
-  const r = machineRowM2(baseSkeleton(CONFORMING_INTENTS), 3, "standard");
-  assertEquals(r.passed, false);
-});
-
-// ============================================================
-// M3 / M4 — priority dosing
-// ============================================================
-
-Deno.test("M3 fails when a priority has no develop block", () => {
-  const intents = CONFORMING_INTENTS.filter((i) => i.focus !== "gymnastics_pulling");
-  const r = machineRowM3(baseSkeleton(intents), tdi());
-  assertEquals(r.passed, false);
-  assertEquals(r.violations.length, 1);
-});
-
-Deno.test("M4 passes when rank-1 out-doses rank-2, and on equal dose", () => {
-  assertEquals(machineRowM4(baseSkeleton(CONFORMING_INTENTS), tdi()).passed, true);
-  const equal: BlockIntent[] = [
-    { block_type: "strength", focus: "olympic_lifting", purpose: "develop", source_priority_rank: 1 },
-    { block_type: "metcon", focus: "gymnastics_pulling", purpose: "develop", source_priority_rank: 2 },
-  ];
-  assertEquals(machineRowM4(baseSkeleton(equal), tdi()).passed, true);
-});
-
-Deno.test("M4 fails on unambiguous starvation: total AND shared-type both inverted", () => {
-  const inverted: BlockIntent[] = [
-    { block_type: "skills", focus: "gymnastics_pulling", purpose: "develop", source_priority_rank: 2 },
-    { block_type: "skills", focus: "gymnastics_pulling", purpose: "develop", source_priority_rank: 2 },
-    { block_type: "skills", focus: "olympic_lifting", purpose: "develop", source_priority_rank: 1 },
-  ];
-  const r = machineRowM4(baseSkeleton(inverted), tdi());
-  assertEquals(r.passed, false);
-  assertEquals(r.violations.length, 1);
-});
-
-Deno.test("M4 within-type-only inversion is a warning when totals honor rank (placement freedom)", () => {
-  // Rank-1 midline-style routing: 1 skills + 2 accessory (total 3); rank-2
-  // gets 2 skills (total 2). Skills block inverts 2>1, totals don't.
-  const placement: BlockIntent[] = [
-    { block_type: "skills", focus: "olympic_lifting", purpose: "develop", source_priority_rank: 1 },
-    { block_type: "accessory", focus: "olympic_lifting", purpose: "develop", source_priority_rank: 1 },
-    { block_type: "accessory", focus: "olympic_lifting", purpose: "develop", source_priority_rank: 1 },
-    { block_type: "skills", focus: "gymnastics_pulling", purpose: "develop", source_priority_rank: 2 },
-    { block_type: "skills", focus: "gymnastics_pulling", purpose: "develop", source_priority_rank: 2 },
-  ];
-  const r = machineRowM4(baseSkeleton(placement), tdi());
-  assertEquals(r.passed, true);
-  assertEquals(r.violations, []);
-  assertEquals((r.warnings ?? []).some((w) => w.includes("placement choice")), true);
-});
-
-Deno.test("M4 cross-type inversion is a warning, not a violation (letter-prescribed dose shapes)", () => {
-  // Rank-2 lives only in skills (2 blocks); rank-1 lives only in metcon (1
-  // block). No shared block type → no violation; total inversion → warning.
-  const crossType: BlockIntent[] = [
-    { block_type: "skills", focus: "gymnastics_pulling", purpose: "develop", source_priority_rank: 2 },
-    { block_type: "skills", focus: "gymnastics_pulling", purpose: "develop", source_priority_rank: 2 },
-    { block_type: "metcon", focus: "olympic_lifting", purpose: "develop", source_priority_rank: 1 },
-  ];
-  const r = machineRowM4(baseSkeleton(crossType), tdi());
-  assertEquals(r.passed, true);
-  assertEquals(r.violations, []);
-  assertEquals((r.warnings ?? []).length > 0, true);
-});
-
-// ============================================================
-// M8 — block/intent reconciliation
+// M8 — every block says what it is for
 // ============================================================
 
 Deno.test("M8 fails on a phantom block: declared in block_types with no matching intent", () => {
   const s = baseSkeleton(CONFORMING_INTENTS);
   // Remove day 1 week 1's metcon intent while the block_type stays declared.
-  s.weeks[0].days[0].block_intents = s.weeks[0].days[0].block_intents.filter(
+  s.weeks[0].days[0].block_intents = (s.weeks[0].days[0].block_intents ?? []).filter(
     (bi) => bi.block_type !== "metcon",
   );
   const r = machineRowM8(s);
@@ -248,55 +100,21 @@ Deno.test("M6 ignores incidental lift mentions that aren't progression labels", 
   assertEquals(machineRowM6(s).passed, true);
 });
 
-// ============================================================
-// M5 — maintain / deprioritize discipline
-// ============================================================
-
-Deno.test("M5 fails when a maintain focus never appears as maintain", () => {
-  const intents = CONFORMING_INTENTS.filter((i) => i.purpose !== "maintain");
-  const r = machineRowM5(baseSkeleton(intents), tdi());
-  assertEquals(r.passed, false);
+Deno.test("M8: an individual plan has no area tags; each block is accounted for by the planner's own field", () => {
+  const s = baseSkeleton([]);
+  for (const w of s.weeks) for (const d of w.days) {
+    delete (d as { block_intents?: unknown }).block_intents;
+    Object.assign(d, { skill_names: ["Pull-Ups"], accessory_focus: "Back Squat: upper back", metcon_time_domain: "short" });
+  }
+  assertEquals(machineRowM8(s).violations, []);
+  // A metcon with no time domain and no tag is caught.
+  delete (s.weeks[0].days[0] as { metcon_time_domain?: unknown }).metcon_time_domain;
+  assertEquals(machineRowM8(s).violations.length, 1);
 });
 
-Deno.test("M5 fails when a maintain focus is developed", () => {
-  const intents: BlockIntent[] = [
-    ...CONFORMING_INTENTS,
-    { block_type: "accessory", focus: "posterior_chain", purpose: "develop", source_priority_rank: 1 },
-  ];
-  const r = machineRowM5(baseSkeleton(intents), tdi());
-  assertEquals(r.passed, false);
-});
-
-Deno.test("M5 fails when a deprioritized focus is developed", () => {
-  const intents: BlockIntent[] = [
-    ...CONFORMING_INTENTS,
-    { block_type: "skills", focus: "upper_body_pressing", purpose: "develop", source_priority_rank: 1 },
-  ];
-  const r = machineRowM5(baseSkeleton(intents), tdi());
-  assertEquals(r.passed, false);
-});
-
-// ============================================================
-// Runner + cross-check
-// ============================================================
-
-Deno.test("runMachineRows passes a fully conforming pair and summarizes", () => {
-  const result = runMachineRows(baseSkeleton(CONFORMING_INTENTS), tdi());
-  assertEquals(result.passed, true);
-  assertEquals(result.structural_failure, false);
-  assertEquals(summarizeMachineRows(result), "M2=ok M3=ok M4=ok M5=ok M6=ok M8=ok");
-});
-
-Deno.test("runMachineRows fails all rows on a structurally broken skeleton", () => {
-  const result = runMachineRows({} as SkeletonOutput, tdi());
-  assertEquals(result.passed, false);
-  assertEquals(result.structural_failure, true);
-  assertEquals(result.rows.length, 6);
-  assertEquals(result.rows.every((r) => !r.passed), true);
-});
-
-Deno.test("cross-check agrees with live invariants on conforming and broken fixtures", () => {
-  assertEquals(crossCheckWithLiveInvariants(baseSkeleton(CONFORMING_INTENTS), tdi()), []);
-  const missingPriority = CONFORMING_INTENTS.filter((i) => i.focus !== "gymnastics_pulling");
-  assertEquals(crossCheckWithLiveInvariants(baseSkeleton(missingPriority), tdi()), []);
+Deno.test("the rows that compared a plan with the evaluation's lists are gone", async () => {
+  const src = await Deno.readTextFile(new URL("./stage3-machine-rows.ts", import.meta.url));
+  for (const gone of ["machineRowM2", "machineRowM3", "machineRowM4", "machineRowM5", "runMachineRows", "tdi.priorities"]) {
+    assertEquals(src.includes(gone), false, `${gone} is still there`);
+  }
 });

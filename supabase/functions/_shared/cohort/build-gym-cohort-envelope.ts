@@ -280,9 +280,6 @@ function cohortTrainingDesign(
     vocabulary: [], // set by the caller path via the shared_payload; tdi copy filled below
     lifts,
     previous_cycle: null,
-
-    coach_state_version: 0,
-    athlete_model_version: 0,
   };
 }
 

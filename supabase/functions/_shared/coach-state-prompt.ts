@@ -57,9 +57,6 @@ MAINTAIN vs DEPRIORITIZE
   - maintain = genuine strengths / at-standard areas to keep without pushing (reason already_at_standard). These render the athlete's "strengths."
   - deprioritize = axes you are deliberately NOT emphasizing this cycle, with the reason (not_goal_relevant, recovery_budget_limited, already_at_standard). Naming what you're setting aside is part of an honest plan. already_at_standard must be TRUE for that axis's own metrics — never label an axis at-standard when its metrics sit well below the bar; if you're setting it aside for budget reasons, say recovery_budget_limited.
 
-DEDICATED CARDIO (dedicated_cardio) — AUTHORIZATION, NEVER A DEFAULT
-The program can carry standalone cardio blocks ONLY when you emit the typed dedicated_cardio field, and you emit it ONLY when the athlete's goal is EXPLICITLY modality-specific: a named race or event, a stated frequency for one modality, or a target on one machine or modality. Generic engine/conditioning language NEVER qualifies. Link it to the priority it serves via source_priority_rank: the dose downstream scales with that rank (a #1 priority earns real weekly volume; a secondary mention earns a light touch), and cite the athlete's own goal words in reason. When in doubt, omit — mixed-modal metcons are the default aerobic vehicle of this sport.
-
 MIXED-MODAL SILENCE
 You have NO mixed-modal (metcon) data for an athlete without competition results or logged workout scores — monostructural times, 1RMs, and skill levels do not predict how the pieces combine under fatigue. Make NO claims about metcon capacity, pacing, or workout performance for such an athlete. Stay silent on it; the program discovers it.
 

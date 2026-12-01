@@ -29,47 +29,12 @@
  * NO EXAMPLES of an athlete here (founder, 2026-11-26). Pure, no IO.
  */
 
-import type { CoachStateContent, FocusArea } from "./coach-state.ts";
-import type { TrainingDesignInput } from "./training-design-input.ts";
 
 /** An injury box holding nothing, or a word that means nothing. */
 const NO_INJURY_RE = /^(none|no|nothing|no injuries|n\/a|none\.)$/i;
 export function hasInjuryText(text: string | null | undefined): boolean {
   const t = (text ?? "").trim();
   return t !== "" && !NO_INJURY_RE.test(t);
-}
-
-/** The focus areas that used to rank the strength block. */
-export const STRENGTH_AREAS: readonly FocusArea[] = [
-  "olympic_lifting",
-  "powerlifting_strength",
-  "posterior_chain",
-  "upper_body_pressing",
-] as FocusArea[];
-const isStrengthArea = (f: unknown) => (STRENGTH_AREAS as readonly unknown[]).includes(f);
-
-/** The plan inputs without the strength areas and without the strength
- *  emphasis setting. Ranks of what is left are unchanged. */
-export function stripStrengthFromTdi(tdi: TrainingDesignInput): TrainingDesignInput {
-  const { strength_emphasis: _dropped, ...rest } = tdi;
-  return {
-    ...rest,
-    priorities: (tdi.priorities ?? []).filter((p) => !isStrengthArea(p.focus)),
-    maintain: (tdi.maintain ?? []).filter((f) => !isStrengthArea(f)),
-    deprioritize: (tdi.deprioritize ?? []).filter((f) => !isStrengthArea(f)),
-  } as TrainingDesignInput;
-}
-
-/** The coach state as the planner reads it: no decision on a strength area,
- *  and no strength emphasis. */
-export function coachStateWithoutStrength<T extends Partial<CoachStateContent>>(cs: T): T {
-  const { strength_emphasis: _dropped, ...rest } = cs;
-  return {
-    ...rest,
-    priorities: (cs.priorities ?? []).filter((p) => !isStrengthArea(p.focus)),
-    maintain: (cs.maintain ?? []).filter((m) => !isStrengthArea(m.focus)),
-    deprioritize: (cs.deprioritize ?? []).filter((d) => !isStrengthArea(d.focus)),
-  } as T;
 }
 
 /** Reference comparisons that are about conditioning, not lifting. */

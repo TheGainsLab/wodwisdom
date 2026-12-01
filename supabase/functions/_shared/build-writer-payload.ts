@@ -954,7 +954,7 @@ export async function buildWriterPayload(
     // stop, not the usual soft null (founder, 2026-11-21).
     if (archiveCutoff && options.requireFreshEvaluation && !profile_evaluation) {
       throw new Error(
-        "Run your evaluation first — your new program is built from it. (No evaluation since your previous program was archived.)",
+        "Run a new evaluation first. (No evaluation since your previous program was archived.)",
       );
     }
 

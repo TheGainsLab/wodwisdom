@@ -40,11 +40,9 @@ export type BlockType =
   | "cool-down"
   | "other";
 
-/** Generation block types — what generate-program emits. 'cardio' joined the
- *  set 2026-08-31 (Part D): a dedicated monostructural aerobic block, emitted
- *  ONLY when the coach letter's typed dedicated_cardio authorization exists
- *  (never a default) and structurally stripped for Engine-entitled athletes
- *  (Engine IS the dedicated conditioning product). */
+/** Block types a written week may hold. 'cardio' is here so that a month
+ *  planned before 2026-12-01 with a cardio block still has it written; no new
+ *  plan contains one (see PLAN_BLOCK_TYPES in v3-output-schema.ts). */
 export const BLOCK_TYPES: BlockType[] = [
   "warm-up",
   "mobility",
@@ -260,6 +258,10 @@ export interface MonthPlan {
    * blocks", "DL/BS ratio low — posterior chain accessory bias".
    */
   programming_priorities?: string;
+  /** The planner's own words to the member about what the month is built
+   *  around (individual programs planned from 2026-12-01). Shown on their
+   *  profile page under the month. Older months and classes have none. */
+  for_the_member?: string;
 }
 
 /**

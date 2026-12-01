@@ -49,8 +49,8 @@ import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { auditOutput, callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
 import { formatSkeletonViolationsForRetry } from "../_shared/v3-skeleton-audits.ts";
-import { planCounts, plannerDocument, tdiForPlanner } from "../_shared/planner-inputs.ts";
-import type { CoachStateContent } from "../_shared/coach-state.ts";
+import { planCounts, plannerDocument } from "../_shared/planner-inputs.ts";
+import { buildTrainingDesignInput } from "../_shared/training-design-input.ts";
 import type { TrainingDesignInput } from "../_shared/training-design-input.ts";
 import { fetchMovementsByBlock, fetchVocabulary, movementListFor, type WriterPayload } from "../_shared/build-writer-payload.ts";
 import type { SkeletonOutput } from "../_shared/v3-output-schema.ts";
@@ -97,7 +97,6 @@ interface StoredBuild {
   job_id: string;
   built_at: string;
   payload: WriterPayload;
-  coachState: CoachStateContent | null;
   tdi: TrainingDesignInput;
   programId: string | null;
   monthNumber: number;
@@ -121,7 +120,6 @@ async function loadLastBuild(supa: SupabaseClient, userId: string): Promise<Stor
         job_id: row.id,
         built_at: row.created_at,
         payload: rs.payload,
-        coachState: rs.coachState ?? null,
         tdi: rs.trainingDesignInput,
         programId: rs.continuation?.programId ?? rs.programId ?? null,
         monthNumber: rs.continuation?.monthNumber ?? 1,
@@ -378,15 +376,16 @@ Deno.serve(async (req) => {
       // As a build does: the planner is shown the strength and skills part.
       build.tdi = { ...build.tdi, vocabulary: movementListFor(build.payload, ["strength", "skills"]) };
     }
-    // As a build does: the planner is not given a skill area, a strength area
-    // or the strength emphasis. (A build stored before 2026-11-28 holds them.)
-    build.tdi = tdiForPlanner(build.tdi);
+    // As a build does: the member's training constraints only. (A build
+    // stored before 2026-12-01 also holds the evaluation's lists; dropped.)
+    build.tdi = buildTrainingDesignInput(build.tdi);
     const from = { job_id: build.job_id, built_at: build.built_at, month_number: build.monthNumber };
 
     if (step === "plan") {
-      // As a build does: the coach state without its skill areas, the
-      // athlete's skills, and the planner's article.
-      const doc = plannerDocument(build.coachState, build.payload, await loadArticleBlock(supa, PLANNER_ARTICLES));
+      // As a build does: the member's file, where each lift stands, the
+      // skill ratings, and the planner's article.
+      const file = await buildMemberFile(supa, userId);
+      const doc = plannerDocument(file.text, build.payload, await loadArticleBlock(supa, PLANNER_ARTICLES));
       // ONE planner call per request. A build makes the first call and, on a
       // miss, sends the plan back; both do not fit in a single web request
       // here (Supabase ends a request after 150 seconds). So this step
