@@ -32,6 +32,9 @@
  *
  * AUTH: verify_jwt=false; X-Cron-Key = LIFECYCLE_CRON_KEY (shared gate).
  * Ack-then-work like engine-resequence-cron (pg_net's ~5s timeout).
+ * Each tick ends by asking label-movements to fill empty movement tags
+ * (fillEmptyMovementTags below).
+ *
  * Schedule: pg_cron hourly (see docs/engine_self_sequencing_plan.md).
  */
 
@@ -140,6 +143,33 @@ async function runTick(supa: SupabaseClient): Promise<void> {
       Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(" "),
   );
   console.log(`[weekly-programming-cron] results ${JSON.stringify(results)}`);
+  await fillEmptyMovementTags();
+}
+
+/**
+ * Each tick also asks the tagging function (label-movements) to fill any
+ * movement tag that is empty: a movement a member typed or renamed by hand
+ * has none, because no AI wrote it (2026-12-01). With nothing untagged the
+ * function makes no AI call. It rides this job because this is the hourly
+ * job that already calls functions as the service; it has nothing to do with
+ * the week jobs above, and a failure here is logged and changes nothing.
+ */
+async function fillEmptyMovementTags(): Promise<void> {
+  try {
+    const resp = await fetchWithTimeout(`${SUPABASE_URL}/functions/v1/label-movements`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SUPABASE_SERVICE_KEY}` },
+      body: "{}",
+    }, 120_000);
+    const body = await resp.json().catch(() => ({})) as { labelled?: unknown[]; failed?: unknown[]; remaining?: number | null; error?: string };
+    if (!resp.ok) {
+      console.error(`[weekly-programming-cron] movement tags: HTTP ${resp.status} ${body.error ?? ""}`);
+      return;
+    }
+    console.log(`[weekly-programming-cron] movement tags: filled=${body.labelled?.length ?? 0} failed=${body.failed?.length ?? 0} remaining=${body.remaining ?? "?"}`);
+  } catch (e) {
+    console.error("[weekly-programming-cron] movement tags ERROR:", e instanceof Error ? e.message : String(e));
+  }
 }
 
 Deno.serve((req) => {

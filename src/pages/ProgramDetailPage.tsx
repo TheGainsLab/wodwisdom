@@ -78,6 +78,21 @@ export interface ProgramMovementV2 {
   scaling_note: string | null;
   target_pct_1rm: number | null;
   sort_order: number;
+  /** Which profile lift or skill the movement counts toward. Set by the AI
+   *  that wrote the movement; null until one has answered. */
+  counts_toward?: string | null;
+}
+
+/**
+ * What is saved when a member types a new name for a movement: the name as
+ * typed, and the tag cleared. The tag was the AI's answer for the OLD name
+ * (a squat renamed to a push-up must not go on counting as a squat). The
+ * tagging function fills the empty tag for the new name (label-movements,
+ * called each hour by weekly-programming-cron). The one place a rename is
+ * saved from, for the day page and the program page alike.
+ */
+export function renamedTo(name: string): Pick<ProgramMovementV2, 'movement' | 'counts_toward'> {
+  return { movement: name, counts_toward: null };
 }
 
 /** Typed workout format (program_blocks_v2.scheme_format) — only the
@@ -2189,7 +2204,7 @@ function V3MovementEditRow({ movement, onUpdate, onRemove }: {
   const commitName = async () => {
     const next = name.trim();
     if (!next || next === movement.movement) return;
-    try { await onUpdate(movement.id, { movement: next }); }
+    try { await onUpdate(movement.id, renamedTo(next)); }
     catch { setName(movement.movement); }
   };
 
@@ -2199,7 +2214,7 @@ function V3MovementEditRow({ movement, onUpdate, onRemove }: {
     setName(dn);
     setNameFocused(false);
     if (dn === movement.movement) return;
-    try { await onUpdate(movement.id, { movement: dn }); }
+    try { await onUpdate(movement.id, renamedTo(dn)); }
     catch { setName(movement.movement); }
   };
 
