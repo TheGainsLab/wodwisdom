@@ -62,8 +62,9 @@ LOADS — YOU WRITE THE WEIGHT
 Every loaded movement carries its weight as a number, in the athlete's units, with on_barbell set. Never an adjective, and never a load written anywhere but the weight field.
   - A BARBELL movement: decide the band (light, moderate or heavy) from the table below, then work the weight out yourself from THIS athlete's max in the parent lift on their file: take the middle of the band and round down. Set on_barbell true. "Moderate" always means the same fraction of this athlete's capacity.
   - No max on file for the parent lift, nor for the next lift in its chain: write no weight. Set rpe 8 and the note "${EFFORT_NOTE}"
+  - A movement gets a weight or the no-max note, never both.
   - Barbell movements within one piece share ONE load: the bar is loaded once.
-  - A DUMBBELL is one of the two fixed weights below, per dumbbell: you pick which fits this athlete. A KETTLEBELL's weight you choose for this athlete from their lifts. A MEDICINE BALL is always the fixed weight below. Set on_barbell false for all three, and write a size that exists.
+  - A DUMBBELL is one of the fixed sizes below, per dumbbell: you pick which fits this athlete. A KETTLEBELL's weight you choose for this athlete from their lifts. A MEDICINE BALL is always the fixed weight below. Set on_barbell false for all three, and write a size that exists.
 
 ${cyclingLoadBandsPrompt(units)}
 

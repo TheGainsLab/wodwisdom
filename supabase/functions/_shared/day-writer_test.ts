@@ -44,7 +44,7 @@ Deno.test("every change is written on the top model, by the rules the program wa
   assertEquals(BLOCK_RULES_FOR_A_CHANGE.length < V2_GENERATE_PROGRAM_SYSTEM_PROMPT.length, true);
   assert(BLOCK_RULES_FOR_A_CHANGE.includes("STRENGTH EXECUTION") && BLOCK_RULES_FOR_A_CHANGE.includes("ACCESSORY DESIGN"));
   // A kilogram member's change is written with the kilogram weights.
-  assert(dayWriterSystemPrompt("kg").includes("22.5 kg for men") && !dayWriterSystemPrompt("kg").includes("50 lbs for men"));
+  assert(dayWriterSystemPrompt("kg").includes("Generally 22.5 kg for men") && !dayWriterSystemPrompt("kg").includes("50 lbs for men"));
   const rules = dayWriterRules(payload);
   for (const r of [WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_BARBELL_MAX, WRITER_RULE_WORK, WRITER_RULE_ON_BARBELL, "- All weights in lbs."]) assert(rules.includes(r));
 });
