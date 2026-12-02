@@ -60,13 +60,13 @@ import {
   normalizeMetconTimeDomains,
 } from "../_shared/metcon-composer.ts";
 import { timeDomainTable, weekAsText } from "../_shared/metcon-dry-run-text.ts";
-import { pieceAsText, placeComposedMetcons } from "../_shared/place-metcons.ts";
+import { pieceAsText, placeComposedMetcons, withoutComposedMetcons } from "../_shared/place-metcons.ts";
 import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-metcons.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { loadMonthStore } from "../_shared/weekly-fill.ts";
 
 import { loadDaysBlocks, loadEditView, positionLine, sameWork } from "../_shared/block-edit.ts";
-import { blockFormProblems, weekFormProblems } from "../_shared/form-check.ts";
+import { blockFormProblems, formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
 import { loadTrainedDayLogs } from "../_shared/day-trained.ts";
@@ -407,7 +407,15 @@ Deno.serve(async (req) => {
       const week = Number.isInteger(body.week) ? body.week : 1;
       const pieces: ComposedMetcon[] = (Array.isArray(body.pieces) ? body.pieces : []).filter((p: ComposedMetcon) => p.week_num === week);
       const priorWeeks = Array.isArray(body.prior_weeks) ? body.prior_weeks : [];
-      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, "", PACK, pieces, (await buildMemberFile(supa, userId)).text);
+      // To see a send-back as a build makes one: pass "send_back": { "problems":
+      // [lines], "as_written": <the week_written of an earlier call> }. The
+      // week writer is then shown its week and those lines, exactly as in a build.
+      const sb = body.send_back;
+      const composedDaysForSendBack = new Set(pieces.map((m) => m.day_num));
+      const sentBack = sb && Array.isArray(sb.problems) && sb.problems.length > 0 && sb.as_written
+        ? formSendBack(sb.problems, withoutComposedMetcons(sb.as_written, composedDaysForSendBack))
+        : "";
+      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, (await buildMemberFile(supa, userId)).text);
       // What the week writer itself returned for a metcon (its form offers none).
       const writerWroteMetcon = (wk.days ?? []).filter((d) => (d.blocks ?? []).some((b) => b.block_type === "metcon")).map((d) => d.day_num);
       placeComposedMetcons(wk, pieces, (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null);
@@ -426,6 +434,7 @@ Deno.serve(async (req) => {
         dry_run: true, saved: "nothing", from, week,
         list_by_block: build.payload.vocabulary_by_block != null,
         composed_metcons_given: pieces.length,
+        sent_back: sentBack !== "",
         week_writer_wrote_a_metcon_on_days: writerWroteMetcon,
         would_be_sent_back_with: audit.failures,
         text: weekAsText(wk, skeletonWeek),

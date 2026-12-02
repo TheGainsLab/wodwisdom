@@ -42,7 +42,7 @@ import {
   type MonthStore,
 } from "../_shared/weekly-fill.ts";
 import { priorWeeksForWeekJob } from "../_shared/written-weeks.ts";
-import { placeComposedMetcons } from "../_shared/place-metcons.ts";
+import { placeComposedMetcons, withoutComposedMetcons } from "../_shared/place-metcons.ts";
 import type { ComposedMetcon } from "../_shared/metcon-composer.ts";
 import { logGenerationAudit } from "../_shared/generation-audit-log.ts";
 import {
@@ -620,7 +620,7 @@ async function stageFillWeek(
     supa, job.user_id, rs.continuation.programId ?? null, weekNum, rs.continuation.monthNumber,
   );
   // On a send-back the week writer is told, first, what could not be saved.
-  const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems) : "";
+  const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten) : "";
   const context = [sentBack, evidence].filter(Boolean).join("\n\n");
   const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, await memberFileFor(supa, job.user_id));
   // Render every header from scheme_format + rows BEFORE audits/benchmarks —
@@ -660,7 +660,9 @@ async function stageFillWeek(
     console.warn(`[generate-program-v3] week ${weekNum}: ${problems.length} form problem(s); sending the week back once: ${problems.join(" | ").slice(0, 800)}`);
     return {
       next: `fill_week_${weekNum}` as Stage,
-      resumeState: { ...rs, weekSendBack: { week: weekNum, problems } },
+      // The week as the week writer wrote it: without the composer's metcons,
+      // which are not its to write and are put back in on the second run.
+      resumeState: { ...rs, weekSendBack: { week: weekNum, problems, asWritten: withoutComposedMetcons(wk, composedDays) } },
       displayStage: `fill_week_${weekNum}_sent_back`,
     };
   }

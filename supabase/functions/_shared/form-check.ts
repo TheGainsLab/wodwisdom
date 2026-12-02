@@ -245,10 +245,18 @@ export function weekFormProblems(
   return out;
 }
 
-/** The send-back, as the writer that wrote it reads it. */
-export function formSendBack(problems: string[]): string {
+/**
+ * The send-back, as the week writer reads it: what it wrote, and each place
+ * that cannot be saved. It is shown its own week so that it can fix those
+ * places and leave the rest exactly as it was.
+ */
+export function formSendBack(problems: string[], asWritten: unknown): string {
   return [
-    "WHAT YOU WROTE CANNOT BE SAVED AS IT IS. Each line below names a place and what is wrong there. Write it again with every line fixed, and change nothing else.",
+    "WHAT YOU WROTE CANNOT BE SAVED AS IT IS. Below is the week exactly as you wrote it, then each place that is wrong. Emit the week again with every line fixed, and everything else exactly as it is below.",
+    "",
+    `THE WEEK AS YOU WROTE IT:\n${JSON.stringify(asWritten)}`,
+    "",
+    "WHAT IS WRONG:",
     ...problems.map((p) => `  - ${p}`),
   ].join("\n");
 }

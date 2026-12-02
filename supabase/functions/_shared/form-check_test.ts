@@ -88,8 +88,10 @@ Deno.test("a week: its days, each day's planned blocks, one metcon a day, and ev
   const leftOut = weekFormProblems(bad, { daysPerWeek: 2, planDays: plan, leaveOut: (d, b) => d === 2 && b.block_type === "metcon" });
   assertEquals(leftOut.some((l) => l.includes("(metcon)")), false);
   assert(leftOut.some((l) => l.includes('"Deadlift": no numbers')));
-  const back = formSendBack(lines);
-  assert(back.startsWith("WHAT YOU WROTE CANNOT BE SAVED AS IT IS.") && back.includes("change nothing else") && lines.every((l) => back.includes(`  - ${l}`)));
+  // The send-back shows the week writer its own week and each place that is wrong.
+  const back = formSendBack(lines, bad);
+  assert(back.startsWith("WHAT YOU WROTE CANNOT BE SAVED AS IT IS.") && back.includes("everything else exactly as it is below"));
+  assert(back.includes(`THE WEEK AS YOU WROTE IT:\n${JSON.stringify(bad)}`) && lines.every((l) => back.includes(`  - ${l}`)));
 });
 
 Deno.test("the same check is used by every writer, and a miss goes back once to the AI that wrote it", () => {
@@ -110,8 +112,10 @@ Deno.test("the same check is used by every writer, and a miss goes back once to 
   const fill = gen.slice(gen.indexOf("async function stageFillWeek("), gen.indexOf("async function logLoadClamp("));
   assert(fill.includes("const problems = weekFormProblems(wk, {"));
   assert(fill.includes('leaveOut: (dayNum, block) => block.block_type === "metcon" && composedDays.has(dayNum),'));
-  assert(/if \(problems\.length > 0 && !secondTry\) \{[\s\S]{0,400}next: `fill_week_\$\{weekNum\}` as Stage,\s*resumeState: \{ \.\.\.rs, weekSendBack: \{ week: weekNum, problems \} \},/.test(fill));
-  assert(fill.includes("const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems) : \"\";"));
+  assert(/if \(problems\.length > 0 && !secondTry\) \{[\s\S]{0,400}next: `fill_week_\$\{weekNum\}` as Stage,/.test(fill));
+  // It is shown the week as IT wrote it (the composer's metcons are not its own).
+  assert(fill.includes("resumeState: { ...rs, weekSendBack: { week: weekNum, problems, asWritten: withoutComposedMetcons(wk, composedDays) } },"));
+  assert(fill.includes("formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten)"));
   assert(fill.includes("const formResidual = [...(rs.formResidual ?? []), ...problems];"));
   assert(gen.includes('stage: "fill_residual",\n      violations: residuals,'));
 });

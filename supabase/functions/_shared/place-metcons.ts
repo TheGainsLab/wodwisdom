@@ -115,3 +115,15 @@ export function slotsWithoutAPiece(slots: MetconSlot[], pieces: ComposedMetcon[]
   const have = new Set(pieces.map((p) => `W${p.week_num}D${p.day_num}`));
   return slots.map((s) => `W${s.week_num}D${s.day_num}`).filter((k) => !have.has(k));
 }
+
+/** A written week without the metcons the composer wrote: what the week
+ *  writer itself wrote. Returns a copy. */
+export function withoutComposedMetcons(week: WeekPrescription, composedDays: Set<number>): WeekPrescription {
+  return {
+    ...week,
+    days: (week.days ?? []).map((d) => ({
+      ...d,
+      blocks: (d.blocks ?? []).filter((b) => !(b.block_type === "metcon" && composedDays.has(d.day_num))),
+    })),
+  };
+}

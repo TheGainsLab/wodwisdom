@@ -150,7 +150,7 @@ export interface ResumeState {
   output?: WriterOutput;
   /** A week whose form check found problems, sent back to the week writer
    *  once: the fill stage runs again for that week with these lines. */
-  weekSendBack?: { week: number; problems: string[] };
+  weekSendBack?: { week: number; problems: string[]; asWritten: unknown };
   /** What a week's one send-back did not fix, across the weeks written. */
   formResidual?: string[];
   /** The same lines, handed to the save (recorded as fill_residual). */
