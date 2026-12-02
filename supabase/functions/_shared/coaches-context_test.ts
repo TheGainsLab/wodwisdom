@@ -43,6 +43,9 @@ Deno.test("a block is shown with what the plan said it is for, the purpose line 
     [mv("Rowing", { distance: 500, distance_unit: "m" }), mv("Air Squat", { max_effort: true }), mv("Air Bike", { cal_scheme: [21, 15, 9] })],
   );
   assert(metcon.includes("Plan: time domain: long"));
+  // The plan's minutes for a block reach the coach; a block without any says nothing about time.
+  assertEquals(planLine({ id: "t", block_type: "strength", block_label: null, block_scheme: null, time_cap_seconds: null, block_intent: { focus: "Back Squat", scheme: "5x5 @75%", target_minutes: 18 } }), "Back Squat · 5x5 @75% · planned 18 min");
+  assertEquals(planLine({ id: "u", block_type: "strength", block_label: null, block_scheme: null, time_cap_seconds: null, block_intent: { focus: "Back Squat" } }), "Back Squat");
   assert(metcon.includes("Purpose (shown to the athlete): Steady aerobic grind — hold a pace you could keep for 25 minutes."));
   assert(metcon.includes("Air Squat — max effort in remaining time"));
   assert(metcon.includes("Air Bike — 21-15-9 cal"));

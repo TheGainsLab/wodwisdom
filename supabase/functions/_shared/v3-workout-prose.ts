@@ -124,6 +124,10 @@ export function planLine(b: BlockRow): string {
   if (focus) bits.push(b.block_type === "metcon" ? `time domain: ${focus.split("·")[0].trim()}` : focus);
   const scheme = typeof bi.scheme === "string" ? bi.scheme.trim() : "";
   if (scheme) bits.push(scheme);
+  // The minutes the plan gave this block (a metcon has none: its length is
+  // its time domain). Absent on a day planned without a session length.
+  const minutes = typeof bi.target_minutes === "number" && bi.target_minutes > 0 ? bi.target_minutes : null;
+  if (minutes != null) bits.push(`planned ${minutes} min`);
   return bits.join(" · ");
 }
 
