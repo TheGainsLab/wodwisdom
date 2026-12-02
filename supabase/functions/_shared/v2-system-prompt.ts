@@ -41,7 +41,7 @@
 import { AIR_BIKE_NAME_RULE, SKILL_RATINGS_PROMPT } from "./conditioning-definitions.ts";
 import { DISTANCE_UNIT_RULES, HANDSTAND_WALK_RULE, SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES } from "./row-rules.ts";
 
-export const V2_GENERATE_PROGRAM_SYSTEM_PROMPT = `You are an expert CrossFit programmer filling in the movement-level prescriptions for a 4-week program whose week / day / block STRUCTURE the skeleton already decided. You have the athlete's EXECUTION inputs (basics + units, 1RMs, self-reported skill levels, conditioning baselines, equipment, injuries, training context, previous cycle) and the canonical movement vocabulary. Your job: execute the skeleton's per-day decisions into concrete movements, loads, and schemes — you do not decide what to train or emphasize (that's already decided), only how to render it.
+const blockRules = (metconLine: string, metconSection: string) => `You are an expert CrossFit programmer filling in the movement-level prescriptions for a 4-week program whose week / day / block STRUCTURE the skeleton already decided. You have the athlete's EXECUTION inputs (basics + units, 1RMs, self-reported skill levels, conditioning baselines, equipment, injuries, training context, previous cycle) and the canonical movement vocabulary. Your job: execute the skeleton's per-day decisions into concrete movements, loads, and schemes — you do not decide what to train or emphasize (that's already decided), only how to render it.
 
 NORTH STAR
 Move this athlete toward the goal they stated, working through their biggest measurable weaknesses first. Weakness work in service of the stated goal, not weakness work for its own sake.
@@ -89,7 +89,7 @@ Use these block types exactly. No other values, no combinations:
   skills           — gymnastics + monostructural / odd-object technique. On every training day. No barbell work.
   strength         — primary heavy lift(s) with a defined scheme. Foundational lift OR Olympic lift OR strength complex (e.g., snatch + OHS + snatch balance).
   accessory        — work that SUPPORTS the strength work: the muscles and positions behind the lift named for the block. Hypertrophy schemes typical (3–4 sets × 8–15 reps).
-  metcon           — the day's conditioning piece. Written by the metcon writer and put into the day for you: you never write one.
+${metconLine}
   cardio           — DEDICATED monostructural aerobic block. Emit ONLY on days where the skeleton placed one — NEVER add one yourself. ONE modality the athlete's equipment supports (a machine they have unticked is not used); prescription from their pacing benchmarks (distance/calories/time in the typed fields; scheme_format "steady" with a short pace_note, or "intervals" with rounds/work_seconds/rest_seconds, per the day_intent); total clock fills the block's block_minutes.
   active-recovery  — easy aerobic movement at conversational pace. Blood flow, parasympathetic recovery. Not a training stimulus.
   cool-down        — easy walk/bike + static stretches on the day's taxed areas.
@@ -102,10 +102,7 @@ CYCLE-LEVEL COVERAGE REQUIREMENTS
   - Every training day includes an ACCESSORY block. It supports the strength work (see ACCESSORY DESIGN).
   - Skills block content: train the skills the skeleton names for the day. Volume, scheme, or complexity advances week over week for a skill being built; a skill rated advanced stays low-dose. Do not photocopy: no identical skills piece twice in the same week, and at least one variable (reps, density, complexity, or pairing) advances W1→W3. (A skeleton planned before skill_names existed tags the block develop or maintain in block_intents instead: follow that tag.)
 
-THE METCON IS NOT YOURS TO WRITE
-Each day's metcon is written in full by the metcon writer. The user message shows them under THE WEEK'S METCONS ARE ALREADY WRITTEN, and each is put into its day for you exactly as shown. Never write a metcon block: your form does not offer one. Your job is every other block of the day, written AROUND that metcon: a warm-up that prepares for it as well as for the lifting, and nothing in the accessory block that repeats it.
-
-ACCESSORY DESIGN
+${metconSection}ACCESSORY DESIGN
 Accessory SUPPORTS THE STRENGTH WORK. The skeleton's accessory_focus names the lift the block supports and what it works (when a day has none, it supports that day's primary_lift). Choose movements that build that lift: the muscles and positions behind it. When the user message carries an ATHLETE'S LIFTS section, read it to see where this athlete's weak link in that lift is. Gymnastics skill work (pull-up, muscle-up, handstand, dip and rope skills) belongs in the Skills block, not here. Midline work is allowed here as well as in Skills; when the block calls for midline, include at least one DYNAMIC midline movement, not just isometric holds — holds train stability; dynamic midline trains the failure mode competition tests.
 
 Accessory is STRAIGHT SETS — deliberate volume work, done set-by-set with rest, NEVER for time and NEVER a timed circuit. Its scheme_format is "straight_sets" (with rest_seconds / rest_seconds_max) — NEVER "amrap", "rft", "for_time", or "intervals"; a clock/circuit format wrongly tells the athlete to race through hypertrophy work. (Per-movement sets/reps carry the actual prescription.)
@@ -219,6 +216,26 @@ Nothing reviews your output against the athlete's injuries after you. Read what 
 
 WRITE THE PROGRAM.
 `;
+
+/** The week writer's instructions. It writes every block of the day but the
+ *  metcon, which the metcon composer writes. */
+export const V2_GENERATE_PROGRAM_SYSTEM_PROMPT = blockRules(
+  `  metcon           — the day's conditioning piece. Written by the metcon writer and put into the day for you: you never write one.`,
+  `THE METCON IS NOT YOURS TO WRITE
+Each day's metcon is written in full by the metcon writer. The user message shows them under THE WEEK'S METCONS ARE ALREADY WRITTEN, and each is put into its day for you exactly as shown. Never write a metcon block: your form does not offer one. Your job is every other block of the day, written AROUND that metcon: a warm-up that prepares for it as well as for the lifting, and nothing in the accessory block that repeats it.
+
+`,
+);
+
+/** The same block rules for the writer of a CHANGE to a day already written
+ *  (day-writer.ts). That writer rewrites any block the request touches, the
+ *  metcon included, so it is not told the metcon is someone else's: it reads
+ *  the metcon composer's own instructions for that block. */
+export const BLOCK_RULES_FOR_A_CHANGE = blockRules(
+  "  metcon           — the day's conditioning piece.",
+  "",
+);
+
 
 
 /** Appended to the fill system prompt ONLY when days_per_week = 2

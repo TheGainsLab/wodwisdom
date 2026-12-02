@@ -27,8 +27,10 @@ import {
   type MetconComposerInputs,
   normalizeMetconTimeDomains,
 } from "./metcon-composer.ts";
-import { METCON_COMPOSER_SYSTEM_PROMPT, TWO_DAY_COMPOSER_ADDENDUM } from "./metcon-composer-prompt.ts";
-import { CYCLING_LOAD_BANDS_PROMPT } from "./conditioning-definitions.ts";
+import { metconComposerSystemPrompt, TWO_DAY_COMPOSER_ADDENDUM } from "./metcon-composer-prompt.ts";
+const METCON_COMPOSER_SYSTEM_PROMPT = metconComposerSystemPrompt("lbs");
+import { cyclingLoadBandsPrompt } from "./conditioning-definitions.ts";
+const CYCLING_LOAD_BANDS_PROMPT = cyclingLoadBandsPrompt("lbs");
 import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
 import {
   COMPOSER_ARTICLES,
@@ -270,12 +272,20 @@ Deno.test("the composer's rules: which are counted, which are its own, and what 
 
 Deno.test("loads: the medicine ball is one weight per sex, dumbbells are two fixed sizes per sex, and the composer chooses kettlebell weights", () => {
   for (const text of [METCON_COMPOSER_SYSTEM_PROMPT]) {
-    assert(text.includes("medicine ball: always 20 lb / 9 kg for men and 14 lb / 6 kg for women."));
-    assert(text.includes("dumbbell (metcons): 50 lb / 22.5 kg for men and 35 lb / 15 kg for women; for a stronger or more advanced athlete, 70 lb / 32 kg for men and 50 lb / 22.5 kg for women. No other dumbbell weight."));
+    assert(text.includes("medicine ball: always 20 lbs for men and 14 lbs for women."));
+    assert(text.includes("dumbbell (metcons): 50 lbs for men and 35 lbs for women; for a stronger or more advanced athlete, 70 lbs for men and 50 lbs for women. No other dumbbell weight."));
     assert(text.includes("kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight)."));
   }
   // The week writer writes no metcon, so it is not given the metcon load table at all.
   assert(!V2_GENERATE_PROGRAM_SYSTEM_PROMPT.includes("CYCLING LOAD BANDS"));
+  // A member is shown the fixed weights in their own unit only (2026-12-02:
+  // shown "50 lb / 22.5 kg", the composer wrote a pounds member "22.5 lbs").
+  const lbs = metconComposerSystemPrompt("lbs"), kg = metconComposerSystemPrompt("kg");
+  assert(!/\bkg\b/.test(cyclingLoadBandsPrompt("lbs")) && !/\blbs?\b/.test(cyclingLoadBandsPrompt("kg")));
+  assert(!lbs.includes("22.5 kg") && !lbs.includes("2.5 kg"));
+  assert(kg.includes("dumbbell (metcons): 22.5 kg for men and 15 kg for women; for a stronger or more advanced athlete, 32 kg for men and 22.5 kg for women."));
+  assert(kg.includes("medicine ball: always 9 kg for men and 6 kg for women.") && kg.includes("nearest plate-math step (2.5 kg)"));
+  assert(lbs.includes("nearest plate-math step (5 lbs)"));
   // The fixed table is gone.
   assert(!/light 35 · moderate 50 · heavy 70/.test(CYCLING_LOAD_BANDS_PROMPT));
   assert(!read("./conditioning-definitions.ts").includes("IMPLEMENT_TIER_DEFAULTS"));

@@ -7,7 +7,8 @@
 // a different workout from the one designed.
 import { assert, assertEquals } from "jsr:@std/assert";
 import { buildEmitMetconMonthTool, type ComposedMetcon } from "./metcon-composer.ts";
-import { METCON_COMPOSER_SYSTEM_PROMPT } from "./metcon-composer-prompt.ts";
+import { metconComposerSystemPrompt } from "./metcon-composer-prompt.ts";
+const METCON_COMPOSER_SYSTEM_PROMPT = metconComposerSystemPrompt("lbs");
 import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
 import { buildEmitWeekTool, buildMovementSchema } from "./v2-output-schema.ts";
 import { metconBlockOf, placeComposedMetcons, slotsWithoutAPiece } from "./place-metcons.ts";

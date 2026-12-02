@@ -38,7 +38,7 @@ import { timeDomainForMinutes } from "./conditioning-definitions.ts";
 import { MODELS } from "./model-profiles.ts";
 import {
   METCON_COMPOSER_ENGINE_ADDENDUM,
-  METCON_COMPOSER_SYSTEM_PROMPT,
+  metconComposerSystemPrompt,
   TWO_DAY_COMPOSER_ADDENDUM,
 } from "./metcon-composer-prompt.ts";
 import type { EngineTrainingPayload } from "./build-writer-payload.ts";
@@ -457,7 +457,7 @@ export async function callMetconComposer(
       stream: false,
       // Add-ons: Engine only with completed Engine sessions; two-day only
       // on 2-slot weeks.
-      system: METCON_COMPOSER_SYSTEM_PROMPT +
+      system: metconComposerSystemPrompt(inputs.units === "kg" ? "kg" : "lbs") +
         (inputs.engine_training ? METCON_COMPOSER_ENGINE_ADDENDUM : "") +
         (slotsPerWeekMax <= 2 ? TWO_DAY_COMPOSER_ADDENDUM : ""),
       tools: [buildEmitMetconMonthTool(inputs.units === "kg" ? "kg" : "lbs")],

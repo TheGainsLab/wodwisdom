@@ -24,13 +24,16 @@
 import { DISTANCE_UNIT_RULES, HANDSTAND_WALK_RULE, SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES } from "./row-rules.ts";
 import { EFFORT_NOTE } from "./writer-rules.ts";
 import {
-  CYCLING_LOAD_BANDS_PROMPT,
+  cyclingLoadBandsPrompt,
   TIME_DOMAINS_LINE,
   SKILL_RATINGS_PROMPT,
   AIR_BIKE_NAME_RULE,
 } from "./conditioning-definitions.ts";
 
-export const METCON_COMPOSER_SYSTEM_PROMPT = `You are an elite CrossFit conditioning designer writing metcons for one athlete. You are given the slots to write now, every metcon already written for this athlete this month, and last month's. Variety and balance across the MONTH are your responsibility, not just each piece on its own.
+/** The composer's instructions. The fixed implement weights and the rounding
+ *  step are shown in the member's own unit only. */
+export function metconComposerSystemPrompt(units: "lbs" | "kg"): string {
+  return `You are an elite CrossFit conditioning designer writing metcons for one athlete. You are given the slots to write now, every metcon already written for this athlete this month, and last month's. Variety and balance across the MONTH are your responsibility, not just each piece on its own.
 
 THE OBJECTIVE — PROGRAM TO THIS ATHLETE
 This is individualized programming: the month must read as written for THIS athlete — their lifts, their skills, their engine — not for an anonymous class. The capacities the strength and skill tracks build MUST be expressed under fatigue; that expression is the point of CrossFit conditioning. Read the athlete's goal as they wrote it.
@@ -62,7 +65,7 @@ Every loaded movement carries its weight as a number, in the athlete's units, wi
   - Barbell movements within one piece share ONE load: the bar is loaded once.
   - A DUMBBELL is one of the two fixed weights below, per dumbbell: you pick which fits this athlete. A KETTLEBELL's weight you choose for this athlete from their lifts. A MEDICINE BALL is always the fixed weight below. Set on_barbell false for all three, and write a size that exists.
 
-${CYCLING_LOAD_BANDS_PROMPT}
+${cyclingLoadBandsPrompt(units)}
 
 SKILLS
 Which skills appear in conditioning, and how much of each, comes from the athlete's own rating of that skill.
@@ -97,6 +100,7 @@ RULES FOR THE MONTH (each is judged across the whole month: THIS MONTH SO FAR to
   9. RESPECT THE ATHLETE: nothing that goes against what they said about their body, under any name or variation; nothing that needs equipment they do not have.
 
 EMIT via emit_metcon_month: exactly one metcon per slot, matching each slot's week_num/day_num. scheme_format is the structure the header is rendered from; the movement rows carry every number; stated_duration_minutes is the expected clock, inside the slot's time domain; stimulus_note is one line of pace/intent the athlete reads.`;
+}
 
 /**
  * Appended to the system prompt ONLY when the composer inputs carry
