@@ -50,7 +50,7 @@ export const CROSSFIT_PACK: DomainPack = {
       // time); nothing enforces, retries, or rescales it.
       ...(tdi.session_length_minutes && tdi.session_length_minutes > 0
         ? [
-          `- SESSION TIME BUDGET: this athlete trains ~${tdi.session_length_minutes} minutes per session. For EVERY day, emit block_minutes — one {block_type, minutes} entry per entry in block_types EXCEPT the metcon — distributing the budget in service of what you built the month around. The metcon gets no minutes: its length is its time domain, so leave room for it and do not stretch it to fill the session (spare session time is simply not used). YOU decide where the rest of the time goes; the fill will size each block to your allocation.`,
+          `- SESSION TIME BUDGET: this athlete trains ~${tdi.session_length_minutes} minutes per session. For EVERY day, emit block_minutes — one {block_type, minutes} entry per entry in block_types EXCEPT the metcon — distributing the budget in service of what you built the month around. The metcon gets no minutes: its length is its time domain, and it is not stretched to fill the session. The other blocks' minutes plus the metcon's length should come to about the session length (the deload week may run lighter). YOU decide where the rest of the time goes; the fill will size each block to your allocation.`,
         ]
         : []),
       "- NO cardio block on any day: never emit the cardio block type. Aerobic work lives in the metcon time domains.",
