@@ -112,7 +112,17 @@ Deno.test("nobody is told to copy a metcon, and nobody is handed a load to work 
       assert(!text.includes(gone), gone);
     }
   }
-  assert(V2_GENERATE_PROGRAM_SYSTEM_PROMPT.includes("Do NOT write a metcon block for those days: your form does not offer one."));
+  const w = V2_GENERATE_PROGRAM_SYSTEM_PROMPT;
+  assert(w.includes("THE METCON IS NOT YOURS TO WRITE"));
+  assert(w.includes("Never write a metcon block: your form does not offer one."));
+  assert(w.includes("written AROUND that metcon"));
+  // The week writer carries no rule about WRITING a metcon: it never writes one.
+  for (const gone of [
+    "METCON LOADS", "CYCLING LOAD BANDS", "Metcon character:", "mixed-modal by default", "Combine-prevention",
+    "Every training day includes a METCON block", "At most ONE monostructural cardio modality per metcon block",
+    "Barbell movements within a single metcon block must share ONE load", "NO positional/core drills in metcons",
+    "exactly one main conditioning piece", '"block_type": "metcon"', "The metcon rules below apply only",
+  ]) assert(!w.includes(gone), `the week writer is still told: ${gone}`);
   const c = METCON_COMPOSER_SYSTEM_PROMPT;
   for (const want of [
     "YOU WRITE THE FINAL WORKOUT",
