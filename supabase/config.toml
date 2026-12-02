@@ -328,3 +328,52 @@ verify_jwt = false
 
 [functions.engine-day-targets]
 verify_jwt = true
+
+# ── The platform's token check, turned off where the function checks its
+# caller itself (2026-12-02). A function with no entry here has the platform
+# check ON. Before adding one: the function must refuse an unknown caller in
+# its own code. See supabase/functions/_shared/function-gates_test.ts, which
+# fails if a function is listed here without such a check.
+
+[functions.label-movements]
+# Called each hour by weekly-programming-cron with the stored service key,
+# which the platform check refuses (it is not a token). Gates itself: that
+# exact key, nothing else.
+verify_jwt = false
+
+[functions.signature-draft-worker]
+# Called by job-reaper and by itself with the stored service key. Gates
+# itself: that exact key.
+verify_jwt = false
+
+# Each of these checks the signed-in user first thing (auth.getUser), and
+# the admin ones the admin role after it.
+[functions.admin-generate-next-month]
+verify_jwt = false
+
+[functions.admin-rebuild-month]
+verify_jwt = false
+
+[functions.analyze-workout]
+verify_jwt = false
+
+[functions.apply-profile-update]
+verify_jwt = false
+
+[functions.engine-resequence]
+verify_jwt = false
+
+[functions.log-throwback]
+verify_jwt = false
+
+[functions.parse-activity]
+verify_jwt = false
+
+[functions.sync-resend-audiences]
+verify_jwt = false
+
+# LEFT ON, on purpose (no entry): backfill-metcon-power and
+# backfill-time-domain have no check of their own; metcon-dry-run,
+# clean-mainsite-examples and engine-assessment trust a role written inside
+# the token, which is only safe while the platform verifies that token;
+# score-program answers one request (selftest) before it checks the caller.
