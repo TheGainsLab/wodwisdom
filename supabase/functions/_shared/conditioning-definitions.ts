@@ -179,6 +179,11 @@ export function cyclingLoadBandsPrompt(units: "lbs" | "kg"): string {
   const u = units === "kg" ? "kg" : "lbs";
   const w = (x: { lbs: number; kg: number }) => `${x[u]} ${u}`;
   const db = DUMBBELL_METCON_WEIGHTS, mb = MEDICINE_BALL_WEIGHTS;
+  // The sizes that exist, lightest first: any of them may be the right one
+  // for an athlete (founder, 2026-12-02: the lighter size for a lighter man
+  // is fine). The table used to read as two sizes per sex and nothing else.
+  const all = [...new Set([db.standard.women[u], db.standard.men[u], db.strong.women[u], db.strong.men[u]])].sort((a, b) => a - b);
+  const sizes = `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]} ${u}`;
   return [
     "CYCLING LOAD BANDS (% of THIS athlete's 1RM in the parent lift — the shared definition; adjectives without a band are a defect):",
     ...Object.entries(CYCLING_LOAD_CLASSES).map(([cls, def]) => {
@@ -192,7 +197,7 @@ export function cyclingLoadBandsPrompt(units: "lbs" | "kg"): string {
     // "Generally it's 50 pounds for men and 35 for women... for more advanced
     // or stronger athletes 70 for men and 50 for women. We don't need the 40").
     // Kettlebells are the composer's choice. The medicine ball is one weight per sex.
-    `  - dumbbell (metcons): ${w(db.standard.men)} for men and ${w(db.standard.women)} for women; for a stronger or more advanced athlete, ${w(db.strong.men)} for men and ${w(db.strong.women)} for women. No other dumbbell weight. Pick which of the two fits THIS athlete and write it on the movement (weight, per dumbbell).`,
+    `  - dumbbell (metcons): the sizes are ${sizes}. Generally ${w(db.standard.men)} for men and ${w(db.standard.women)} for women; ${w(db.strong.men)} for men and ${w(db.strong.women)} for women for a stronger or more advanced athlete. Pick the size that fits THIS athlete and write it on the movement (weight, per dumbbell). No other dumbbell weight.`,
     "  - kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight).",
     `  - medicine ball: always ${w(mb.men)} for men and ${w(mb.women)} for women.`,
     `  Rounding: ${roundingRule(u)}`,
