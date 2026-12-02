@@ -103,26 +103,19 @@ Deno.test("coverage: normal days still require strength + accessory + metcon", (
   assert(r.violations[0].includes("strength"));
 });
 
-Deno.test("runSkeletonAudits runs the two rows that check a plan against itself, and no check against a list", () => {
-  const result = runSkeletonAudits({
-    skeleton: baseSkeleton(),
-    daysPerWeek: 2,
-    trainingDesignInput: tdi(),
-  });
-  const rules = result.all.map((r) => r.rule);
-  for (const expected of ["machine_row_m6", "machine_row_m8"]) {
-    assert(rules.includes(expected), `missing ${expected} in [${rules.join(", ")}]`);
-  }
-  for (const gone of ["machine_row_m4", "allocation_intent"]) assert(!rules.includes(gone), `${gone} still runs`);
-  assertEquals(result.passed, true);
-});
-
-Deno.test("runSkeletonAudits fails via M6 when the plan promises an unprogrammed lift", () => {
+Deno.test("the plan checks are typed comparisons only: no lift name is matched", () => {
+  const result = runSkeletonAudits({ skeleton: baseSkeleton(), daysPerWeek: 2, trainingDesignInput: tdi() });
+  assertEquals(result.all.map((r) => r.rule), ["day_count", "block_type_enum", "cycle_coverage", "strength_fields", "blocks_accounted_for"]);
+  // Removed 2026-12-02, now the planner's instructions: the same main lift on
+  // consecutive days, and a lift named in the plan text that no day programs.
   const s = baseSkeleton();
   s.month_plan.strength_progression += " Deadlift: W1 4×4 @75% → W3 3×3 @85%.";
-  const result = runSkeletonAudits({ skeleton: s, daysPerWeek: 2, trainingDesignInput: tdi() });
-  assertEquals(result.passed, false);
-  assert(result.failures.some((f) => f.rule === "machine_row_m6"));
+  for (const d of s.weeks[0].days) d.primary_lift = "Back Squat";
+  assertEquals(runSkeletonAudits({ skeleton: s, daysPerWeek: 2, trainingDesignInput: tdi() }).failures.map((f) => f.rule), []);
+  const src = Deno.readTextFileSync(new URL("./v3-skeleton-audits.ts", import.meta.url));
+  for (const gone of ["auditSkeletonBackToBack", "machineRowM6", "M6_KNOWN_LIFTS"]) assert(!src.includes(gone), gone);
+  const planner = Deno.readTextFileSync(new URL("./v3-skeleton-prompt.ts", import.meta.url));
+  assert(planner.includes("Do not give two consecutive training days the same main lift."));
 });
 
 // No cardio block is planned for anyone (founder, 2026-12-01): the Engine

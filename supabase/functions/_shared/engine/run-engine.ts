@@ -15,18 +15,12 @@
 import type { WriterPayload } from "../build-writer-payload.ts";
 import type { TrainingDesignInput } from "../training-design-input.ts";
 import type { WriterOutput, WeekPrescription } from "../v2-output-schema.ts";
-import { classifyFailuresByKind } from "../audit-runner.ts";
 import { getDomainPack } from "../domain-packs/registry.ts";
 import type { DomainPack } from "../domain-packs/types.ts";
 import {
   generateSkeletonWithAudits,
   callWeekFill,
-  resolveGender,
-  auditOutput,
-  applyProgrammaticFixes,
-  applySurgicalFixes,
-  recomputeBenchmarks,
-  STALL_HALT_PASSES,
+  finishWrittenWeeks,
 } from "./pipeline.ts";
 import { computeCohortScaling } from "./cohort.ts";
 import type {
@@ -37,13 +31,10 @@ import type {
 } from "./contract.ts";
 
 const WEEKS = 4;
-// Standalone safety bound on the synchronous recovery loop (the wodwisdom
-// dispatcher relies on the reaper cron instead; here we cap to never hang).
-const MAX_RECOVERY_PASSES = 12;
 
 /**
  * Generate + audit ONE program from a payload + its coaching strategy (tdi).
- * Ports the benchmark_audit + surgical stages into a single synchronous flow.
+ * One synchronous flow: plan, fill each week, then finishWrittenWeeks.
  */
 export async function runAdaptiveProgram(
   athleteRef: string | null,
@@ -61,56 +52,14 @@ export async function runAdaptiveProgram(
   }
   const output: WriterOutput = { month_plan: skeleton.month_plan, weeks };
 
-  // 3. Benchmark + audit + surgical recovery (synchronous port of the two stages).
-  const gender = resolveGender(payload);
-  let pending = await recomputeBenchmarks(output, gender, [], pack); // full pass
-  let audit = auditOutput(output, payload, skeleton, pack);
-  let residual: unknown[] = [];
-
-  if (!audit.passed) {
-    const recentCounts: number[] = [];
-    let pass = 0;
-    for (;;) {
-      let byKind = classifyFailuresByKind(audit.failures);
-
-      // Programmatic patches (no LLM).
-      if (byKind["programmatic-fix"].length > 0) {
-        const patch = applyProgrammaticFixes(output, byKind["programmatic-fix"], payload, pack);
-        if (patch.patched > 0) {
-          pending = await recomputeBenchmarks(output, gender, pending, pack, []);
-          audit = auditOutput(output, payload, skeleton, pack);
-          if (audit.passed) break;
-          byKind = classifyFailuresByKind(audit.failures);
-        }
-      }
-
-      const blockLocal = byKind["block-local"];
-      if (blockLocal.length === 0) { residual = audit.failures; break; }
-
-      pass++;
-      if (pass > MAX_RECOVERY_PASSES) { residual = audit.failures; break; }
-
-      const sg = await applySurgicalFixes(output, blockLocal, payload, skeleton, pack);
-      if (sg.rewritten === 0) { residual = audit.failures; break; }
-
-      pending = await recomputeBenchmarks(output, gender, pending, pack, sg.locations);
-      audit = auditOutput(output, payload, skeleton, pack);
-      if (audit.passed) break;
-
-      const blCount = classifyFailuresByKind(audit.failures)["block-local"].length;
-      recentCounts.push(blCount);
-      // Stall: block-local count stable for STALL_HALT_PASSES consecutive passes.
-      if (recentCounts.length >= STALL_HALT_PASSES) {
-        const window = recentCounts.slice(-STALL_HALT_PASSES);
-        if (window.every((c) => c === window[0])) { residual = audit.failures; break; }
-      }
-      if (blCount === 0) { residual = audit.failures; break; }
-    }
-  }
+  // 3. Finish-time estimates, the weight-above-max guard, and the form
+  //    check's lines for the record. Nothing rewrites a block.
+  const finished = await finishWrittenWeeks(output, payload, skeleton, pack);
+  const residual: unknown[] = finished.formProblems;
 
   // 4. Save-path sanitizers — mirror generate-program-v3's finish step so the
   //    output the caller persists is identical to what v3 would store. Strip
-  //    internal Track/week/deload markers surgical may have leaked, then drop
+  //    internal Track/week/deload markers, then drop
   //    redundant labels on coached blocks. Always-run, deterministic, idempotent.
   const stripped = pack.finish.stripInternalMarkers(output);
   if (stripped.patched > 0) {
@@ -121,23 +70,6 @@ export async function runAdaptiveProgram(
     console.log(`[engine] dropped ${labelFix.patched} redundant block_label(s) from coached blocks`);
   }
 
-  // 5. Soft audits — log-only safety net (never blocks). Same check v3 runs post-save.
-  try {
-    const soft = pack.audits.runSoft({
-      output,
-      daysPerWeek: payload.training_context.days_per_week,
-      lifts: payload.lifts,
-      vocabulary: payload.vocabulary,
-    });
-    if (!soft.passed) {
-      for (const failure of soft.failures) {
-        console.warn(`[engine] SOFT AUDIT FAIL [${failure.rule}]:`);
-        for (const v of failure.violations) console.warn(`  - ${v}`);
-      }
-    }
-  } catch (softErr) {
-    console.warn("[engine] soft audit error (non-fatal):", softErr);
-  }
 
   // 6. Advisory safety review (never regenerates).
   const safety = await pack.safety.review(

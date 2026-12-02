@@ -46,7 +46,7 @@
  */
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
-import { auditOutput, callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
+import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
 import { formatSkeletonViolationsForRetry } from "../_shared/v3-skeleton-audits.ts";
 import { planCounts, plannerDocument, plannerInputFor } from "../_shared/planner-inputs.ts";
@@ -60,12 +60,13 @@ import {
   normalizeMetconTimeDomains,
 } from "../_shared/metcon-composer.ts";
 import { timeDomainTable, weekAsText } from "../_shared/metcon-dry-run-text.ts";
-import { pieceAsText, placeComposedMetcons, withoutComposedMetconLines } from "../_shared/place-metcons.ts";
+import { pieceAsText, placeComposedMetcons } from "../_shared/place-metcons.ts";
 import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-metcons.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { loadMonthStore } from "../_shared/weekly-fill.ts";
 
-import { loadDaysBlocks, loadEditView, positionLine, sameWork, validateBlockProposal } from "../_shared/block-edit.ts";
+import { loadDaysBlocks, loadEditView, positionLine, sameWork } from "../_shared/block-edit.ts";
+import { blockFormProblems, weekFormProblems } from "../_shared/form-check.ts";
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
 import { loadTrainedDayLogs } from "../_shared/day-trained.ts";
@@ -248,7 +249,7 @@ Deno.serve(async (req) => {
           const before = stored.find((b) => b.id === c.block_id)!.original;
           return {
             where: before.block_type, what_changed: c.what_changed, was: line(before), now: line(c.block), purpose: c.purpose,
-            form_problems: validateBlockProposal(c.block), same_work: sameWork(before, c.block), block: c.block,
+            form_problems: blockFormProblems(c.block), same_work: sameWork(before, c.block), block: c.block,
           };
         }),
         nothing: out.nothing || null,
@@ -411,17 +412,22 @@ Deno.serve(async (req) => {
       const writerWroteMetcon = (wk.days ?? []).filter((d) => (d.blocks ?? []).some((b) => b.block_type === "metcon")).map((d) => d.day_num);
       placeComposedMetcons(wk, pieces, (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null);
       renderWeekSchemesInPlace(wk);
-      // What the checks after the writer would send for a rewrite, as a build
-      // counts them (a composed metcon's lines are left to the composer).
-      const raw = auditOutput({ month_plan: skeleton.month_plan, weeks: [wk] } as never, build.payload, skeleton, PACK, 1);
-      const audit = { failures: withoutComposedMetconLines((raw as { failures: Array<{ rule: string; passed: boolean; violations: string[] }> }).failures ?? [], { weeks: [wk] }, pieces) };
+      // THE form check, as a build runs it on the week writer's work (a
+      // composed metcon is the composer's to answer for). A build would send
+      // these lines back to the week writer once.
+      const composedDays = new Set(pieces.map((m) => m.day_num));
+      const audit = { failures: weekFormProblems(wk, {
+        daysPerWeek: build.payload.training_context.days_per_week,
+        planDays: (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null,
+        leaveOut: (dayNum, block) => block.block_type === "metcon" && composedDays.has(dayNum),
+      }) };
       const skeletonWeek = (skeleton.weeks ?? []).find((w) => w.week_num === week);
       return json({
         dry_run: true, saved: "nothing", from, week,
         list_by_block: build.payload.vocabulary_by_block != null,
         composed_metcons_given: pieces.length,
         week_writer_wrote_a_metcon_on_days: writerWroteMetcon,
-        checks_would_flag: (audit as { failures?: unknown }).failures ?? audit,
+        would_be_sent_back_with: audit.failures,
         text: weekAsText(wk, skeletonWeek),
         week_written: wk,
       });

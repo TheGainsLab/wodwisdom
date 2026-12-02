@@ -19,6 +19,7 @@
 
 import { metconTimeDomainOfDay } from "./metcon-composer.ts";
 import { BLOCK_TYPES } from "./v2-output-schema.ts";
+import { FOCUS_BEARING_BLOCK_TYPES } from "./v3-output-schema.ts";
 import type {
   DaySkeleton,
   SkeletonOutput,
@@ -26,11 +27,6 @@ import type {
 } from "./v3-output-schema.ts";
 import type { TrainingDesignInput } from "./training-design-input.ts";
 import { checkAllocationInvariants } from "./training-design-invariants.ts";
-import {
-  machineRowM6,
-  machineRowM8,
-  type MachineRowResult,
-} from "./stage3-machine-rows.ts";
 
 export interface SkeletonAuditResult {
   rule: string;
@@ -283,25 +279,35 @@ export function auditSkeletonStrengthFields(skeleton: SkeletonOutput): SkeletonA
   return { rule: "strength_fields", passed: violations.length === 0, violations };
 }
 
-export function auditSkeletonBackToBack(skeleton: SkeletonOutput): SkeletonAuditResult {
+/**
+ * Every strength, skills, accessory and metcon block a day declares says what
+ * it is for, in the planner's own field for it: the skills block by
+ * skill_names, the strength block by primary_lift, the accessory block by
+ * accessory_focus, the metcon by metcon_time_domain. A group class (and a
+ * month planned before those fields) says it with a block_intents entry
+ * instead; either counts. A typed comparison: no name is read.
+ */
+export function auditSkeletonBlocksAccountedFor(skeleton: SkeletonOutput): SkeletonAuditResult {
   const violations: string[] = [];
-  for (const week of safeWeeks(skeleton)) {
-    const days = safeDays(week).slice().sort((a, b) => a.day_num - b.day_num);
-    for (let i = 1; i < days.length; i++) {
-      const prev = days[i - 1];
-      const curr = days[i];
-      if (prev.day_num + 1 !== curr.day_num) continue; // not actually consecutive
-      if (!prev.primary_lift || !curr.primary_lift) continue;
-      const a = prev.primary_lift.trim().toLowerCase();
-      const b = curr.primary_lift.trim().toLowerCase();
-      if (a === b) {
-        violations.push(
-          `Week ${week.week_num} Day ${prev.day_num} → Day ${curr.day_num}: same primary_lift "${prev.primary_lift}" on consecutive days. Vary the strength stimulus.`,
-        );
+  const focusBearing = new Set<string>(FOCUS_BEARING_BLOCK_TYPES);
+  for (const wk of safeWeeks(skeleton)) {
+    for (const day of safeDays(wk)) {
+      const intentTypes = new Set<string>((day.block_intents ?? []).map((bi) => bi.block_type));
+      const named = (day as { skill_names?: unknown }).skill_names;
+      const decided = new Set<string>([
+        ...(Array.isArray(named) && named.length > 0 ? ["skills"] : []),
+        ...((day.primary_lift ?? "").trim() ? ["strength"] : []),
+        ...(((day as { accessory_focus?: string }).accessory_focus ?? "").trim() ? ["accessory"] : []),
+        ...(day.metcon_time_domain ? ["metcon"] : []),
+      ]);
+      for (const bt of safeBlockTypes(day)) {
+        if (focusBearing.has(bt) && !intentTypes.has(bt) && !decided.has(bt)) {
+          violations.push(`Week ${wk.week_num} Day ${day.day_num}: block_types declares "${bt}" but nothing says what it is for.`);
+        }
       }
     }
   }
-  return { rule: "back_to_back_primary_lift", passed: violations.length === 0, violations };
+  return { rule: "blocks_accounted_for", passed: violations.length === 0, violations };
 }
 
 // ============================================================
@@ -326,17 +332,12 @@ export function runSkeletonAudits(ctx: SkeletonAuditContext): SkeletonAuditRunRe
     auditSkeletonBlockTypeEnum(ctx.skeleton),
     auditSkeletonCoverage(ctx.skeleton),
     auditSkeletonStrengthFields(ctx.skeleton),
-    auditSkeletonBackToBack(ctx.skeleton),
+    // Removed 2026-12-02 (word-matching, now the planner's instructions):
+    // the same main lift on consecutive days (compared the two names), and
+    // "the plan text promises a lift no day programs" (matched lift names in
+    // the text against a list of 16).
+    auditSkeletonBlocksAccountedFor(ctx.skeleton),
   ];
-  // Rows that check the plan against ITSELF (M6: the plan text promises a
-  // lift no day programs; M8: a block nothing says the purpose of). An
-  // individual plan is checked against nothing else: the planner decides the
-  // month from the member's file (2026-12-01). The check against the
-  // evaluation's lists, and the dose row M4 that read the same lists, are gone.
-  const rows: MachineRowResult[] = [machineRowM6(ctx.skeleton), machineRowM8(ctx.skeleton)];
-  for (const row of rows) {
-    all.push({ rule: `machine_row_${row.id.toLowerCase()}`, passed: row.passed, violations: row.violations });
-  }
   const failures = all.filter((r) => !r.passed);
   return { passed: failures.length === 0, failures, all };
 }

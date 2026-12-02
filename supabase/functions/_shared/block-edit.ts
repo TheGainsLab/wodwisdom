@@ -38,7 +38,6 @@ import {
 import { buildRecentLoadLine, fetchOutsideTraining } from "./athlete-activities.ts";
 import { computeBlockBenchmark } from "./compute-block-benchmark.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
-import { blockSchemeFormatProblems } from "./audits.ts";
 import { normalizeGender } from "./metcon-workcalc.ts";
 import { isArchived } from "./program-archive.ts";
 import { storedCountsToward } from "./counts-toward.ts";
@@ -461,53 +460,6 @@ export function sameWork(original: BlockPrescription, proposal: BlockPrescriptio
 export function requestedIds(body: { ai_edit_log_id?: unknown; ai_edit_log_ids?: unknown } | null | undefined): string[] {
   const raw = Array.isArray(body?.ai_edit_log_ids) ? body!.ai_edit_log_ids as unknown[] : [body?.ai_edit_log_id];
   return [...new Set(raw.filter((v): v is string => typeof v === "string" && v.length > 0))].slice(0, 24);
-}
-
-function hasVolumeSpecifier(m: MovementPrescription): boolean {
-  // max_effort IS the volume specifier: "as many as possible in the window".
-  if (m.max_effort === true) return true;
-  const positive = (v: unknown) => typeof v === "number" && v > 0;
-  const scheme = (a: unknown) => Array.isArray(a) && a.some((n) => typeof n === "number" && n > 0);
-  return positive(m.sets) || positive(m.reps) || positive(m.calories) ||
-    positive(m.weight) || positive(m.time_seconds) || positive(m.distance) ||
-    scheme(m.rep_scheme) || scheme(m.cal_scheme) || scheme(m.distance_scheme);
-}
-
-/** Validate a proposed block's FORMAT. Returns problem strings (empty = fine):
- *  a valid scheme format, at least one movement, every movement named and
- *  given work. It judges nothing about which movements were chosen.
- *
- *  Movement NAMING is free — no vocabulary gate. The generator dropped hard
- *  vocabulary enforcement in 2026-05 (it banned the legitimate accessory
- *  catalog); this validator was written later and re-included it, which
- *  blocked real athlete requests ("Echo Bike", "Kettlebell Row") against a
- *  list neither the athlete nor the proposing model can see. Downstream is
- *  built for free names: analytics key on names the writer already
- *  free-emits, and the power calculator is confident-or-skip. */
-export function validateBlockProposal(
-  proposal: BlockPrescription,
-  _opts?: { doNotProgram?: string[] },
-): string[] {
-  const problems: string[] = [];
-  problems.push(...blockSchemeFormatProblems(proposal));
-  const movements = proposal.movements ?? [];
-  if (movements.length === 0) {
-    problems.push("The proposed block has no movements.");
-    return problems;
-  }
-  // The avoid-list name check that stood here was removed 2026-11-26: it
-  // compared exact names. The coach is told the athlete's restrictions.
-  for (const m of movements) {
-    const name = (m.movement ?? "").trim();
-    if (!name) {
-      problems.push("A movement is missing its name.");
-      continue;
-    }
-    if (!hasVolumeSpecifier(m)) {
-      problems.push(`"${name}" has no work specified — populate at least one of sets/reps/rep_scheme/calories/weight/time_seconds/distance, or mark it max_effort.`);
-    }
-  }
-  return problems;
 }
 
 // ---------------------------------------------------------------------------

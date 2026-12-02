@@ -10,7 +10,7 @@ import { buildTrainingDesignInput } from "./training-design-input.ts";
 import { V3_SKELETON_SYSTEM_PROMPT, V3_SKELETON_SYSTEM_PROMPT_CLASS } from "./v3-skeleton-prompt.ts";
 import { checkAllocationInvariants } from "./training-design-invariants.ts";
 import { CROSSFIT_PACK } from "./domain-packs/crossfit/index.ts";
-import { machineRowM8 } from "./stage3-machine-rows.ts";
+import { auditSkeletonBlocksAccountedFor as machineRowM8 } from "./v3-skeleton-audits.ts";
 import { buildEmitSkeletonTool } from "./v3-output-schema.ts";
 import { BLOCK_TYPES } from "./v2-output-schema.ts";
 
@@ -196,7 +196,7 @@ Deno.test("an individual plan with no area tags passes EVERY hard plan check; a 
   assertEquals(good.all.some((r: Any) => r.rule === "allocation_intent" || r.rule === "machine_row_m4"), false);
   // A skills block that names no skill is still caught.
   const bad = CROSSFIT_PACK.audits.runSkeleton({ skeleton: plan([1, 2, 3, 4, 5].map((n) => day(n, n === 3 ? { skill_names: [] } : {}))), daysPerWeek: 5, trainingDesignInput: MEMBER_TDI });
-  const m8 = bad.failures.find((f: Any) => f.rule === "machine_row_m8");
+  const m8 = bad.failures.find((f: Any) => f.rule === "blocks_accounted_for");
   assert(m8 && m8.violations.every((v: string) => v.includes('declares "skills" but nothing says what it is for')));
   assertEquals(m8!.violations.length, 4);
 });

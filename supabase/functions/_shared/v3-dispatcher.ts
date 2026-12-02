@@ -27,7 +27,6 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { WriterPayload } from "./build-writer-payload.ts";
 import type { SkeletonOutput } from "./v3-output-schema.ts";
 import type { WriterOutput, WeekPrescription } from "./v2-output-schema.ts";
-import type { BlockLocation } from "./compute-block-benchmark.ts";
 import type { TrainingDesignInput } from "./training-design-input.ts";
 import { ALERT_EMAIL, buildGenerationFailedAlert, sendViaResend } from "./checkout-emails.ts";
 
@@ -62,15 +61,12 @@ export type Stage =
   | "fill_week_3"
   | "fill_week_4"
   | "benchmark_audit"
-  | "surgical"
   | "safety_review"
   | "saving";
 
 export const FIRST_STAGE: Stage = "payload_building";
 
-/** Default linear successor. Surgical is special — it may re-enter itself while
- *  making progress — so the surgical stage decides its own next_stage rather
- *  than relying on this. Everything else advances linearly. */
+/** Default linear successor. */
 const LINEAR_ORDER: Stage[] = [
   "payload_building",
   "coach_state",
@@ -81,7 +77,6 @@ const LINEAR_ORDER: Stage[] = [
   "fill_week_3",
   "fill_week_4",
   "benchmark_audit",
-  "surgical",
   "safety_review",
   "saving",
 ];
@@ -100,7 +95,6 @@ const WRITER_STAGES = new Set<Stage>([
   "fill_week_2",
   "fill_week_3",
   "fill_week_4",
-  "surgical",
 ]);
 
 /** Writer stages (LLM-producing) NEVER auto-retry on throw — a throw fails the
@@ -116,18 +110,6 @@ export function isWriterStage(s: Stage): boolean {
 // program_jobs.resume_state (jsonb) and clears the closure that the old
 // monolithic processJob held in memory.
 // ============================================================
-
-export interface SurgicalCursor {
-  /** The WriterOutput, mutated in place across surgical passes. */
-  output: WriterOutput;
-  /** Blocks whose benchmark recompute failed on a prior pass — drives the
-   *  targeted (not full) recompute so surgical passes stay cheap. */
-  pendingFailures: BlockLocation[];
-  /** Failing-block count per pass; 3 stable values = stall → halt. */
-  recentCounts: number[];
-  /** 1-based surgical pass number. */
-  pass: number;
-}
 
 export interface ResumeState {
   /** Append-vs-create + which month. Seeded at kickoff BEFORE stage 1, because
@@ -163,12 +145,15 @@ export interface ResumeState {
   composedMetcons?: import("./metcon-composer.ts").ComposedMetcon[];
   /** Accumulated one per fill_week_N stage. */
   weeks?: WeekPrescription[];
-  /** Output after benchmark_audit (full recompute + first audit + programmatic
-   *  patches). Handed to surgical, which carries its own cursor. */
+  /** The finished weeks after benchmark_audit (finish-time estimates and the
+   *  weight-above-max guard). */
   output?: WriterOutput;
-  /** Surgical cursor — present once surgical begins. */
-  surgical?: SurgicalCursor;
-  /** Block-local audits surgical couldn't resolve; surfaced in result_json. */
+  /** A week whose form check found problems, sent back to the week writer
+   *  once: the fill stage runs again for that week with these lines. */
+  weekSendBack?: { week: number; problems: string[] };
+  /** What a week's one send-back did not fix, across the weeks written. */
+  formResidual?: string[];
+  /** The same lines, handed to the save (recorded as fill_residual). */
   residualFailures?: unknown[];
   /** Safety review result (advisory, log-only). */
   safety?: { safe: boolean; reasoning: string; errored: boolean };
@@ -506,8 +491,8 @@ export async function selfRetrigger(
 // ============================================================
 
 export interface StageOutcome {
-  /** The next stage to run, or "complete" to finish the job. For surgical,
-   *  return "surgical" again to re-enter (another pass). */
+  /** The next stage to run, or "complete" to finish the job. A fill_week
+   *  stage returns itself to run once more (the week's one send-back). */
   next: Stage | "complete";
   /** Full resume_state to persist. */
   resumeState: ResumeState;

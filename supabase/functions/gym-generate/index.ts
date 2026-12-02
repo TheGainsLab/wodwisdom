@@ -7,12 +7,12 @@
  * finish inside the platform wall-clock).
  *
  * Stages: skeleton → fill_week_1..4 → benchmark_audit →
- *         surgical (one pass per invocation, re-enters itself) → safety_review →
+ *         safety_review →
  *         saving → complete.
  *
  * Every stage's actual work is the SAME Engine pipeline code the synchronous
  * path used (generateSkeletonWithAudits, callWeekFill, auditOutput,
- * applyProgrammaticFixes/applySurgicalFixes, recomputeBenchmarks,
+ * finishWrittenWeeks,
  * persistCohortResult) — the stage functions are ports of
  * generate-program-v3's stages with retail's payload/tdi swapped for the cohort
  * envelope the cron seeds into resume_state. Nothing in the pipeline itself
@@ -32,20 +32,14 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import type { WriterOutput } from "../_shared/v2-output-schema.ts";
-import { classifyFailuresByKind, summarizeAuditRun } from "../_shared/audit-runner.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import type { SkeletonOutput } from "../_shared/v3-output-schema.ts";
 import { auditSessionBudget, budgetRetryMessage } from "../_shared/gym-session-budget.ts";
 import {
-  applyProgrammaticFixes,
-  applySurgicalFixes,
-  auditOutput,
   callSkeletonWriter,
   callWeekFill,
+  finishWrittenWeeks,
   generateSkeletonWithAudits,
-  recomputeBenchmarks,
-  resolveGender,
-  STALL_HALT_PASSES,
 } from "../_shared/engine/pipeline.ts";
 import type { EngineGenerateResult } from "../_shared/engine/contract.ts";
 import { persistCohortResult } from "../_shared/cohort/persist-cohort-result.ts";
@@ -67,11 +61,9 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const GYM_COHORT_CRON_KEY = Deno.env.get("GYM_COHORT_CRON_KEY");
 
-/** Transition into safety_review: drop the surgical cursor, persist the final
- *  output + residual failures. (Port of generate-program-v3's toSafety.) */
+/** Into safety_review: the final output and what the form check recorded. */
 function toSafety(rs: GymResumeState, output: WriterOutput, residualFailures: unknown[]): GymResumeState {
-  const { surgical: _drop, ...rest } = rs;
-  return { ...rest, output, residualFailures };
+  return { ...rs, output, residualFailures };
 }
 
 // ============================================================
@@ -191,112 +183,17 @@ async function stageBenchmarkAudit(
   const pack = getDomainPack(rs.domain_pack);
   const payload = rs.payload!;
   const skeleton = rs.skeleton!;
-  const gender = resolveGender(payload);
   const output: WriterOutput = { month_plan: skeleton.month_plan, weeks: rs.weeks ?? [] };
 
-  let pendingFailures = await recomputeBenchmarks(output, gender, [], pack);
-
-  let auditResult = auditOutput(output, payload, skeleton, pack);
-  console.log(`[gym-generate] audits: ${summarizeAuditRun(auditResult)}`);
-  if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
-
-  let byKind = classifyFailuresByKind(auditResult.failures);
-
-  if (byKind["programmatic-fix"].length > 0) {
-    const patch = applyProgrammaticFixes(output, byKind["programmatic-fix"], payload, pack);
-    if (patch.patched > 0) {
-      console.log(`[gym-generate] programmatic patches applied: ${patch.patched}`);
-      for (const line of patch.log) console.log(`  - ${line}`);
-      pendingFailures = await recomputeBenchmarks(output, gender, pendingFailures, pack, []);
-      auditResult = auditOutput(output, payload, skeleton, pack);
-      console.log(`[gym-generate] audits after patch: ${summarizeAuditRun(auditResult)}`);
-      if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
-      byKind = classifyFailuresByKind(auditResult.failures);
-    }
+  // Finish-time estimates, the weight-above-max guard, and the form check's
+  // lines for the record (form-check.ts). Nothing rewrites a block: the block
+  // rewriter is gone (2026-12-02).
+  const finished = await finishWrittenWeeks(output, payload, skeleton, pack);
+  for (const line of finished.guardLog) console.log(`[gym-generate] weight lowered to the max: ${line}`);
+  if (finished.formProblems.length > 0) {
+    console.warn(`[gym-generate] shipping with ${finished.formProblems.length} form problem(s) recorded`);
   }
-
-  if (byKind["block-local"].length > 0) {
-    return {
-      next: "surgical",
-      resumeState: { ...rs, surgical: { output, pendingFailures, recentCounts: [], pass: 0 } },
-      displayStage: "surgical_fix",
-    };
-  }
-
-  const residual = auditResult.failures;
-  if (residual.length > 0) {
-    console.warn(`[gym-generate] shipping with ${residual.length} unresolved (non-block-local) audit failure(s)`);
-  }
-  return { next: "safety_review", resumeState: toSafety(rs, output, residual), displayStage: "safety_review" };
-}
-
-async function stageSurgical(
-  _job: GymProgramJobRow,
-  rs: GymResumeState,
-): Promise<GymStageOutcome> {
-  const pack = getDomainPack(rs.domain_pack);
-  const payload = rs.payload!;
-  const skeleton = rs.skeleton!;
-  const gender = resolveGender(payload);
-  const cursor = rs.surgical!;
-  const output = cursor.output;
-  let pendingFailures = cursor.pendingFailures;
-  const pass = cursor.pass + 1;
-
-  let auditResult = auditOutput(output, payload, skeleton, pack);
-  if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
-  let byKind = classifyFailuresByKind(auditResult.failures);
-  if (byKind["block-local"].length === 0) {
-    return { next: "safety_review", resumeState: toSafety(rs, output, auditResult.failures), displayStage: "safety_review" };
-  }
-
-  // ONE surgical pass per invocation (fresh wall-clock), like retail.
-  const sg = await applySurgicalFixes(output, byKind["block-local"], payload, skeleton, pack);
-  console.log(`[gym-generate] surgical pass ${pass}: rewritten=${sg.rewritten} failed=${sg.failed}`);
-  if (sg.rewritten === 0) {
-    console.log(`[gym-generate] surgical stalled at pass ${pass} (LLM call(s) failed); shipping residuals`);
-    return { next: "safety_review", resumeState: toSafety(rs, output, auditResult.failures), displayStage: "safety_review" };
-  }
-
-  pendingFailures = await recomputeBenchmarks(output, gender, pendingFailures, pack, sg.locations);
-  auditResult = auditOutput(output, payload, skeleton, pack);
-  console.log(`[gym-generate] audits after surgical pass ${pass}: ${summarizeAuditRun(auditResult)}`);
-  if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
-  byKind = classifyFailuresByKind(auditResult.failures);
-
-  if (byKind["programmatic-fix"].length > 0) {
-    const patch2 = applyProgrammaticFixes(output, byKind["programmatic-fix"], payload, pack);
-    if (patch2.patched > 0) {
-      for (const line of patch2.log) console.log(`  - ${line}`);
-      pendingFailures = await recomputeBenchmarks(output, gender, pendingFailures, pack, []);
-      auditResult = auditOutput(output, payload, skeleton, pack);
-      if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
-      byKind = classifyFailuresByKind(auditResult.failures);
-    }
-  }
-
-  const blockLocalCount = byKind["block-local"].length;
-  const recentCounts = [...cursor.recentCounts, blockLocalCount];
-
-  if (recentCounts.length >= STALL_HALT_PASSES) {
-    const window = recentCounts.slice(-STALL_HALT_PASSES);
-    if (window.every((c) => c === window[0])) {
-      console.log(
-        `[gym-generate] surgical stalled at pass ${pass}: failing-block count stable at ${window[0]} for ${STALL_HALT_PASSES} passes; shipping residuals`,
-      );
-      return { next: "safety_review", resumeState: toSafety(rs, output, auditResult.failures), displayStage: "safety_review" };
-    }
-  }
-
-  if (blockLocalCount === 0) {
-    return { next: "safety_review", resumeState: toSafety(rs, output, auditResult.failures), displayStage: "safety_review" };
-  }
-
-  return {
-    next: "surgical",
-    resumeState: { ...rs, surgical: { output, pendingFailures, recentCounts, pass } },
-    displayStage: "surgical_retry",
-  };
+  return { next: "safety_review", resumeState: toSafety(rs, output, finished.formProblems), displayStage: "safety_review" };
 }
 
 async function stageSafetyReview(
@@ -469,8 +366,6 @@ async function runStage(jobId: string): Promise<void> {
     }
     case "benchmark_audit":
       return runGymStageWithLease(supa, jobId, stage, (j, rs) => stageBenchmarkAudit(j, rs));
-    case "surgical":
-      return runGymStageWithLease(supa, jobId, stage, (j, rs) => stageSurgical(j, rs));
     case "safety_review":
       return runGymStageWithLease(supa, jobId, stage, (j, rs) => stageSafetyReview(j, rs));
     case "saving":

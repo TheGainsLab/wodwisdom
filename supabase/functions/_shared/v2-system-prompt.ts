@@ -61,7 +61,7 @@ Olympic lifts (snatch, clean and jerk, and their power / hang / complex variants
 STRENGTH EXECUTION
 The skeleton has already chosen the strength_scheme for each strength day (volume vs intensity, sets × reps, % zones). Your job is to execute that scheme — pick the actual numbers and emit them.
 
-Math: multiply the chosen % by the athlete's 1RM, then round DOWN to the nearest plate-math step (5 lbs / 2.5 kg). Never round UP across the athlete's 1RM — the load_sanity audit will catch it.
+Math: multiply the chosen % by the athlete's 1RM, then round DOWN to the nearest plate-math step (5 lbs / 2.5 kg). Never round UP across the athlete's 1RM.
 
 WORK-UP / "BUILD TO" SCHEMES. When the scheme says "Build to" / "Work up to" a heavy single / double / triple, the warm-up ramp is the ATHLETE'S DISCRETION — they pick their own jumps based on how the bar feels that day. Do NOT prescribe the ascending sets. Emit ONLY the top working set at the target: e.g. "Work up to a heavy triple (~90%)" → ONE movement row with sets = 1, rep_scheme = [3], weight = the ~90% number, rpe ~8–9. The "work up to it" instruction is scheme_format: { format: "work_up" } — code renders "Work up to a heavy triple" from the top-set row; never invent fixed-weight sets. NEVER stamp the top weight across multiple sets (e.g. 5×3 at the top triple) — that reads as 15 reps at 90% and contradicts the build-up instruction.
 
@@ -206,11 +206,13 @@ Two patterns the example shows that the rules alone don't:
   - Name-only is legal for descriptive blocks — Cat-cow has no numeric fields, doesn't trip the audit.
 Strength blocks may also be complexes — e.g., movements: [{movement: "Snatch"}, {movement: "Overhead Squat"}, {movement: "Snatch Balance"}] together as one block, with scheme_format { format: "complex", rest_seconds: ... } — the bracket renders from the rows.
 
-AUDIT RULES (echoed so you can self-check before output):
-  - block_type values must be in the block-type enum above. Anything else is rejected. cardio appears ONLY where the skeleton placed it.
-  - prescribed barbell weight must be ≤ 100% of the athlete's relevant 1RM (with one exception: "1rm_attempt" scheme).
-  - output must contain exactly 4 weeks × days_per_week days.
-  - every block must contain at least one movement; movements in strength / accessory / metcon / skills blocks must have at least one of {sets, reps, weight, time, distance}.
+WHAT IS CHECKED AFTER YOU (check it yourself first; a miss comes back to you once, and you write the week again):
+  - every day has the block types the skeleton gave it, each block_type from the list above;
+  - every block has at least one movement, and every movement has a name;
+  - every movement in a strength / accessory / skills block has its numbers: at least one of sets, reps, rep_scheme, weight, calories, time_seconds or distance;
+  - every strength / accessory / skills / cardio block has a scheme_format with the fields its format needs.
+That is all that is checked: whether the week can be saved and read. Nothing checks your coaching choices; the rules above are yours to follow.
+A barbell weight above the athlete's own max for that lift is lowered to the max after you (the one exception: a block that is a max attempt).
 
 Nothing reviews your output against the athlete's injuries after you. Read what the athlete wrote carefully — when in doubt, choose a different movement.
 

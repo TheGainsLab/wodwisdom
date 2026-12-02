@@ -68,7 +68,7 @@ Deno.test("the write step runs the real writer and none of what changes a week a
   // The real writer, with the member's file as a build sends it.
   assert(src.includes('const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, "", PACK, pieces, (await buildMemberFile(supa, userId)).text);'));
   assert(src.includes("renderWeekSchemesInPlace(wk);"));
-  for (const notRun of ["applySurgicalFixes", "recomputeBenchmarks", "applyProgrammaticFixes", "clampLoadSanity"]) {
+  for (const notRun of ["recomputeBenchmarks", "clampLoadSanity", "finishWrittenWeeks"]) {
     assert(!src.includes(notRun), `the write step runs ${notRun}`);
   }
 });

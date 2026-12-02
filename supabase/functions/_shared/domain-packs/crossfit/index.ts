@@ -16,13 +16,11 @@ import { V3_SKELETON_SYSTEM_PROMPT } from "../../v3-skeleton-prompt.ts";
 import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "../../v2-system-prompt.ts";
 import { buildEmitSkeletonTool } from "../../v3-output-schema.ts";
 import { buildEmitWeekTool } from "../../v2-output-schema.ts";
-import { runAudits, runSoftAudits } from "../../audit-runner.ts";
 import {
   runSkeletonAudits,
   formatSkeletonViolationsForRetry,
   summarizeSkeletonAuditRun,
 } from "../../v3-skeleton-audits.ts";
-import { surgicallyRewriteBlock, spliceBlock } from "../../surgical-block-fix.ts";
 import {
   clampLoadSanity,
   stripInternalMarkers,
@@ -30,7 +28,7 @@ import {
 } from "../../programmatic-fixes.ts";
 import { attachBenchmarksToWriterOutput } from "../../compute-block-benchmark.ts";
 import { reviewSafety } from "../../safety-review.ts";
-import { DISPLAY_TO_LIFT_KEY } from "../../audits.ts";
+import { DISPLAY_TO_LIFT_KEY } from "../../lift-key.ts";
 
 export const CROSSFIT_PACK: DomainPack = {
   id: "crossfit@3",
@@ -68,15 +66,11 @@ export const CROSSFIT_PACK: DomainPack = {
     ].join("\n"),
   },
   audits: {
-    runHard: runAudits,
-    runSoft: runSoftAudits,
     runSkeleton: runSkeletonAudits,
     formatSkeletonViolationsForRetry,
     summarizeSkeleton: summarizeSkeletonAuditRun,
   },
   recovery: {
-    surgicallyRewriteBlock,
-    spliceBlock,
     clampLoadSanity,
     attachBenchmarks: attachBenchmarksToWriterOutput,
   },

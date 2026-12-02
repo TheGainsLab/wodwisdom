@@ -6,6 +6,7 @@ import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { renderEvaluationForCoach, type CoachState } from "../_shared/coach-state.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
+import { blockFormProblems } from "../_shared/form-check.ts";
 import { loadDayWriterPayload, writeDayChange } from "../_shared/day-writer.ts";
 import { buildMemberFile } from "../_shared/member-file.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
@@ -27,7 +28,6 @@ import {
   scopeOf,
   applyBlockProposal,
   sameWork,
-  validateBlockProposal,
 } from "../_shared/block-edit.ts";
 import { fetchAndFormatRecentHistory, formatDate, localDateAnchor, relativeDayMarker } from "../_shared/training-history.ts";
 import { conditioningForCoach } from "../_shared/engine-assessment.ts";
@@ -2092,7 +2092,7 @@ Deno.serve(async (req) => {
                     const dayInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, weekNum: d.week_num, dayNum: d.day_num, blocks: dayBlocks };
                     let out = await writeDayChange(dayInput);
                     // A malformed block sends the day back to the writer once, with what is wrong.
-                    const formProblems = (o: typeof out) => o.changed.flatMap((c) => validateBlockProposal(c.block).map((p) => `${c.block.block_type}: ${p}`));
+                    const formProblems = (o: typeof out) => o.changed.flatMap((c) => blockFormProblems(c.block).map((p) => `${c.block.block_type}: ${p}`));
                     let problems = out.error ? [] : formProblems(out);
                     if (problems.length > 0) {
                       out = await writeDayChange({ ...dayInput, retryProblems: problems });
@@ -2109,7 +2109,7 @@ Deno.serve(async (req) => {
                     let any = false;
                     for (const c of r.out.changed) {
                       const before = r.dayBlocks.find((b) => b.id === c.block_id)!;
-                      const stillMalformed = validateBlockProposal(c.block);
+                      const stillMalformed = blockFormProblems(c.block);
                       // A block that came back with the work it already had is
                       // not a change (structure only; nothing chosen is judged).
                       const same = sameWork(before.stored, c.block);

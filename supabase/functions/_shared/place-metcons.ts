@@ -115,35 +115,3 @@ export function slotsWithoutAPiece(slots: MetconSlot[], pieces: ComposedMetcon[]
   const have = new Set(pieces.map((p) => `W${p.week_num}D${p.day_num}`));
   return slots.map((s) => `W${s.week_num}D${s.day_num}`).filter((k) => !have.has(k));
 }
-
-interface FailureLike { rule: string; passed: boolean; violations: string[] }
-
-/**
- * A written week's failed checks, without the lines about a metcon the
- * composer wrote. Those same checks ran on that metcon when it was composed,
- * and its misses went back to the composer and were recorded there: the
- * block rewriter is not a second writer of it. A line is dropped only when
- * it names a block (Week W Day D block[i]) that is the metcon of a day with
- * a composed piece; a check left with no lines is no longer a failure.
- */
-export function withoutComposedMetconLines<F extends FailureLike>(
-  failures: F[],
-  output: { weeks?: Array<{ week_num: number; days?: Array<{ day_num: number; blocks?: Array<{ block_type?: string }> }> }> },
-  pieces: ComposedMetcon[] | null | undefined,
-): F[] {
-  const composedDays = new Set((pieces ?? []).filter((p) => p.scheme_format).map((p) => `${p.week_num}-${p.day_num}`));
-  if (composedDays.size === 0) return failures;
-  const isComposedMetcon = (line: string): boolean => {
-    const m = line.match(/^Week (\d+) Day (\d+) block\[(\d+)\]/);
-    if (!m || !composedDays.has(`${m[1]}-${m[2]}`)) return false;
-    const day = (output.weeks ?? []).find((w) => w.week_num === Number(m[1]))?.days?.find((d) => d.day_num === Number(m[2]));
-    return day?.blocks?.[Number(m[3])]?.block_type === "metcon";
-  };
-  const out: F[] = [];
-  for (const f of failures) {
-    const kept = f.violations.filter((v) => !isComposedMetcon(v));
-    if (kept.length === f.violations.length) out.push(f);
-    else if (kept.length > 0) out.push({ ...f, violations: kept });
-  }
-  return out;
-}

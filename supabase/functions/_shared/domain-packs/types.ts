@@ -11,13 +11,11 @@
  * All imports below are `import type` — signatures only, no runtime coupling.
  */
 
-import type { runAudits, runSoftAudits } from "../audit-runner.ts";
 import type {
   runSkeletonAudits,
   formatSkeletonViolationsForRetry,
   summarizeSkeletonAuditRun,
 } from "../v3-skeleton-audits.ts";
-import type { surgicallyRewriteBlock, spliceBlock } from "../surgical-block-fix.ts";
 import type {
   clampLoadSanity,
   stripInternalMarkers,
@@ -49,20 +47,16 @@ export interface DomainPack {
     skeletonRuleRecap: (daysPerWeek: number, tdi: TrainingDesignInput) => string;
   };
 
-  /** Deterministic audit rules (sport-specific logic lives inside these). */
+  /** The checks on a PLAN. (What is written into a week is checked by the one
+   *  form check, form-check.ts, which is the same for every pack.) */
   audits: {
-    runHard: typeof runAudits;
-    runSoft: typeof runSoftAudits;
     runSkeleton: typeof runSkeletonAudits;
     formatSkeletonViolationsForRetry: typeof formatSkeletonViolationsForRetry;
     summarizeSkeleton: typeof summarizeSkeletonAuditRun;
   };
 
-  /** Recovery + benchmarking — the surgical LLM rewrite, splicing, load clamp,
-   *  and cohort benchmark attach. Sport-coupled (metcon math, vocab, physics). */
+  /** The weight-above-max guard and the finish-time estimates. */
   recovery: {
-    surgicallyRewriteBlock: typeof surgicallyRewriteBlock;
-    spliceBlock: typeof spliceBlock;
     clampLoadSanity: typeof clampLoadSanity;
     attachBenchmarks: typeof attachBenchmarksToWriterOutput;
   };

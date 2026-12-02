@@ -108,7 +108,7 @@ Deno.test("the week writer's form offers no metcon when the week's metcons are a
 
 Deno.test("nobody is told to copy a metcon, and nobody is handed a load to work out", () => {
   const pipeline = read("./engine/pipeline.ts");
-  for (const text of [pipeline, V2_GENERATE_PROGRAM_SYSTEM_PROMPT, read("./surgical-block-fix.ts")]) {
+  for (const text of [pipeline, V2_GENERATE_PROGRAM_SYSTEM_PROMPT]) {
     for (const gone of ["PRE-COMPOSED", "transcribe each EXACTLY", "COMPOSED METCONS (2026-08 composer split)", "emit each EXACTLY", "load_class + load_band", "COMPOSED PIECE"]) {
       assert(!text.includes(gone), gone);
     }

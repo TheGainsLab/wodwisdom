@@ -25,7 +25,6 @@ import type { TrainingDesignInput } from "../../training-design-input.ts";
 import { buildEmitSkeletonTool, type SkeletonOutput } from "../../v3-output-schema.ts";
 import {
   auditSkeletonAllocation,
-  auditSkeletonBackToBack,
   auditSkeletonBlockTypeEnum,
   auditSkeletonDayCount,
   auditSkeletonStrengthFields,
@@ -123,7 +122,6 @@ function runClassSkeletonAudits(ctx: SkeletonAuditContext): SkeletonAuditRunResu
     auditSkeletonBlockTypeEnum(ctx.skeleton),
     auditClassCoverage(ctx.skeleton),
     auditSkeletonStrengthFields(ctx.skeleton),
-    auditSkeletonBackToBack(ctx.skeleton),
   ];
   if (ctx.trainingDesignInput) {
     all.push(auditSkeletonAllocation(ctx.skeleton, ctx.trainingDesignInput));
