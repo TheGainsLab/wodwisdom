@@ -101,14 +101,16 @@ export const CYCLING_LOAD_CLASSES: Record<string, LoadClassDef> = {
 export const AIR_BIKE_NAME_RULE =
   'An air bike is always written "Air Bike", whatever brand or model it is: never a brand name, and never "Bike" alone.';
 
-/** Dumbbell weights in metcons, per dumbbell (founder, 2026-11-27). */
+/** Dumbbell weights in metcons, per dumbbell (founder, 2026-11-27), in each
+ *  unit. A member is only ever shown their own unit (2026-12-02): shown
+ *  "50 lb / 22.5 kg", the composer wrote a pounds member "22.5 lbs". */
 export const DUMBBELL_METCON_WEIGHTS = {
-  standard: { men: "50 lb / 22.5 kg", women: "35 lb / 15 kg" },
-  strong: { men: "70 lb / 32 kg", women: "50 lb / 22.5 kg" },
+  standard: { men: { lbs: 50, kg: 22.5 }, women: { lbs: 35, kg: 15 } },
+  strong: { men: { lbs: 70, kg: 32 }, women: { lbs: 50, kg: 22.5 } },
 } as const;
 
 /** The medicine ball is one fixed weight per sex (founder, 2026-11-27). */
-export const MEDICINE_BALL_WEIGHTS = { men: "20 lb / 9 kg", women: "14 lb / 6 kg" } as const;
+export const MEDICINE_BALL_WEIGHTS = { men: { lbs: 20, kg: 9 }, women: { lbs: 14, kg: 6 } } as const;
 
 const normalize = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -167,29 +169,32 @@ export const SKILL_RATINGS_PROMPT = [
 // Rounding + prompt renders
 // ============================================================
 
-export const ROUNDING_RULE =
-  "Take the band midpoint of the athlete's parent-lift 1RM, round DOWN to the nearest plate-math step (5 lbs / 2.5 kg); round down on ties or equipment limits.";
+/** How a barbell weight is rounded, in the member's unit. */
+export function roundingRule(units: "lbs" | "kg"): string {
+  return `Take the band midpoint of the athlete's parent-lift 1RM, round DOWN to the nearest plate-math step (${units === "kg" ? "2.5 kg" : "5 lbs"}); round down on ties or equipment limits.`;
+}
 
-/** The load table rendered for prompts (composer + fill read the SAME text). */
-export const CYCLING_LOAD_BANDS_PROMPT = [
-  "CYCLING LOAD BANDS (% of THIS athlete's 1RM in the parent lift — the shared definition; adjectives without a band are a defect):",
-  ...Object.entries(CYCLING_LOAD_CLASSES).map(([cls, def]) => {
-    const bands = (Object.entries(def.bands) as Array<[LoadBand, [number, number] | null]>)
-      .filter(([, r]) => r != null)
-      .map(([b, r]) => `${b} ${r![0]}-${r![1]}%`)
-      .join(" · ");
-    return `  - ${cls} (parent 1RM: ${def.parents.join(" else ")}): ${bands}`;
-  }),
-  // Founder, 2026-11-27: the composer chooses dumbbell and kettlebell weights
-  // from the athlete's lifts (the fixed 35/50/70 and 20/35/50 table is gone);
-  // the medicine ball is always one weight per sex.
-  // Dumbbells in metcons are two fixed sizes per sex (founder, 2026-11-27:
-  // "Generally it's 50 pounds for men and 35 for women... for more advanced
-  // or stronger athletes 70 for men and 50 for women. We don't need the 40").
-  // Kettlebells stay the composer's choice.
-  `  - dumbbell (metcons): ${DUMBBELL_METCON_WEIGHTS.standard.men} for men and ${DUMBBELL_METCON_WEIGHTS.standard.women} for women; for a stronger or more advanced athlete, ${DUMBBELL_METCON_WEIGHTS.strong.men} for men and ${DUMBBELL_METCON_WEIGHTS.strong.women} for women. No other dumbbell weight. Pick which of the two fits THIS athlete and write it on the movement (weight, per dumbbell).`,
-  "  - kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight).",
-  `  - medicine ball: always ${MEDICINE_BALL_WEIGHTS.men} for men and ${MEDICINE_BALL_WEIGHTS.women} for women.`,
-  `  Rounding: ${ROUNDING_RULE}`,
-].join("\n");
-
+/** The load table rendered for the composer, in the member's unit only. */
+export function cyclingLoadBandsPrompt(units: "lbs" | "kg"): string {
+  const u = units === "kg" ? "kg" : "lbs";
+  const w = (x: { lbs: number; kg: number }) => `${x[u]} ${u}`;
+  const db = DUMBBELL_METCON_WEIGHTS, mb = MEDICINE_BALL_WEIGHTS;
+  return [
+    "CYCLING LOAD BANDS (% of THIS athlete's 1RM in the parent lift — the shared definition; adjectives without a band are a defect):",
+    ...Object.entries(CYCLING_LOAD_CLASSES).map(([cls, def]) => {
+      const bands = (Object.entries(def.bands) as Array<[LoadBand, [number, number] | null]>)
+        .filter(([, r]) => r != null)
+        .map(([b, r]) => `${b} ${r![0]}-${r![1]}%`)
+        .join(" · ");
+      return `  - ${cls} (parent 1RM: ${def.parents.join(" else ")}): ${bands}`;
+    }),
+    // Dumbbells in metcons are two fixed sizes per sex (founder, 2026-11-27:
+    // "Generally it's 50 pounds for men and 35 for women... for more advanced
+    // or stronger athletes 70 for men and 50 for women. We don't need the 40").
+    // Kettlebells are the composer's choice. The medicine ball is one weight per sex.
+    `  - dumbbell (metcons): ${w(db.standard.men)} for men and ${w(db.standard.women)} for women; for a stronger or more advanced athlete, ${w(db.strong.men)} for men and ${w(db.strong.women)} for women. No other dumbbell weight. Pick which of the two fits THIS athlete and write it on the movement (weight, per dumbbell).`,
+    "  - kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight).",
+    `  - medicine ball: always ${w(mb.men)} for men and ${w(mb.women)} for women.`,
+    `  Rounding: ${roundingRule(u)}`,
+  ].join("\n");
+}

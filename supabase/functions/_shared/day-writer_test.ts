@@ -10,8 +10,8 @@ import {
   buildDayWriterMessage, buildDayWriterTool, DAY_WRITER_FRAME, dayWriterModel, dayWriterRules, dayWriterSystemPrompt,
   readDayChanges, roundBarbellWeights, THE_REQUEST_AND_THE_FILE,
 } from "./day-writer.ts";
-import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
-import { METCON_COMPOSER_SYSTEM_PROMPT } from "./metcon-composer-prompt.ts";
+import { BLOCK_RULES_FOR_A_CHANGE, V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
+import { metconComposerSystemPrompt } from "./metcon-composer-prompt.ts";
 import { MODELS } from "./model-profiles.ts";
 import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
 
@@ -31,7 +31,20 @@ const input = { payload, memberFile: "=== THEIR PROFILE ===\n- Days per week: 5"
 Deno.test("every change is written on the top model, by the rules the program was written with", () => {
   assertEquals(dayWriterModel(), MODELS.fable);
   const system = dayWriterSystemPrompt();
-  assert(system.includes(V2_GENERATE_PROGRAM_SYSTEM_PROMPT) && system.includes(METCON_COMPOSER_SYSTEM_PROMPT) && system.endsWith(DAY_WRITER_FRAME));
+  assert(system.includes(BLOCK_RULES_FOR_A_CHANGE) && system.includes(metconComposerSystemPrompt("lbs")) && system.endsWith(DAY_WRITER_FRAME));
+  // The change writer rewrites any block, the metcon included. It is given the
+  // week writer's block rules WITHOUT "the metcon is not yours to write"
+  // (found 2026-12-02: sharing the week writer's text whole would have told
+  // the change writer never to write a metcon block).
+  for (const notForIt of ["THE METCON IS NOT YOURS TO WRITE", "Never write a metcon block", "you never write one"]) {
+    assert(!system.includes(notForIt), `the change writer is told: ${notForIt}`);
+    assert(V2_GENERATE_PROGRAM_SYSTEM_PROMPT.includes(notForIt), `the week writer is no longer told: ${notForIt}`);
+  }
+  // Apart from those two passages the two texts are the same rules.
+  assertEquals(BLOCK_RULES_FOR_A_CHANGE.length < V2_GENERATE_PROGRAM_SYSTEM_PROMPT.length, true);
+  assert(BLOCK_RULES_FOR_A_CHANGE.includes("STRENGTH EXECUTION") && BLOCK_RULES_FOR_A_CHANGE.includes("ACCESSORY DESIGN"));
+  // A kilogram member's change is written with the kilogram weights.
+  assert(dayWriterSystemPrompt("kg").includes("22.5 kg for men") && !dayWriterSystemPrompt("kg").includes("50 lbs for men"));
   const rules = dayWriterRules(payload);
   for (const r of [WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_BARBELL_MAX, WRITER_RULE_WORK, WRITER_RULE_ON_BARBELL, "- All weights in lbs."]) assert(rules.includes(r));
 });

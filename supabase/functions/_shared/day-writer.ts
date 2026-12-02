@@ -28,8 +28,8 @@
  * know about the preceding steps").
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
-import { METCON_COMPOSER_SYSTEM_PROMPT } from "./metcon-composer-prompt.ts";
+import { BLOCK_RULES_FOR_A_CHANGE } from "./v2-system-prompt.ts";
+import { metconComposerSystemPrompt } from "./metcon-composer-prompt.ts";
 import { buildEmitBlockTool, type BlockPrescription } from "./v2-output-schema.ts";
 import { buildWriterPayload, fetchMovementsByBlock, type WriterPayload } from "./build-writer-payload.ts";
 import { MODELS } from "./model-profiles.ts";
@@ -104,8 +104,11 @@ export interface DayChangeInput {
 }
 
 /** Pure: the system prompt — the original writers' own, whole. */
-export function dayWriterSystemPrompt(): string {
-  return METCON_COMPOSER_SYSTEM_PROMPT + "\n\n=== HOW A BLOCK IS WRITTEN OUT ===\n" + V2_GENERATE_PROGRAM_SYSTEM_PROMPT + DAY_WRITER_FRAME;
+export function dayWriterSystemPrompt(units: "lbs" | "kg" = "lbs"): string {
+  // The change writer rewrites any block, the metcon included: it gets the
+  // metcon composer's instructions and the block rules WITHOUT the week
+  // writer's "the metcon is not yours to write".
+  return metconComposerSystemPrompt(units) + "\n\n=== HOW A BLOCK IS WRITTEN OUT ===\n" + BLOCK_RULES_FOR_A_CHANGE + DAY_WRITER_FRAME;
 }
 
 /** Pure: the writing rules, the same sentences the week writer is sent.
@@ -259,7 +262,7 @@ export async function writeDayChange(input: DayChangeInput): Promise<DayChangeRe
         stream: false,
         // The rules are the same for every day: cached across the days of one
         // change and across changes.
-        system: [{ type: "text", text: dayWriterSystemPrompt(), cache_control: { type: "ephemeral" } }],
+        system: [{ type: "text", text: dayWriterSystemPrompt(input.payload.basics.units === "kg" ? "kg" : "lbs"), cache_control: { type: "ephemeral" } }],
         tools: [buildDayWriterTool(units, input.payload.training_context.session_length_minutes ?? null, input.blocks.map((b) => b.id))],
         tool_choice: { type: "tool", name: DAY_WRITER_TOOL },
         messages: [{ role: "user", content: buildDayWriterMessage(input) }],
