@@ -10,7 +10,8 @@
  * so it is safe to run again at any time: it only ever fills empty labels and
  * never changes one that is there.
  *
- * Auth: service role bearer only.
+ * Auth: this function's stored service key only (see isServiceRole).
+ * Called each hour by weekly-programming-cron.
  * Invoke: POST <fn-url>?dry_run=true&limit=150   (Authorization: Bearer $SERVICE_ROLE)
  *   dry_run=true  ask the AI and return its answers; write nothing.
  *   limit         distinct names this call (default 150, max 600), most used first.
@@ -98,19 +99,15 @@ async function askBatch(names: string[]): Promise<Map<number, string>> {
   return out;
 }
 
-/** Service role only. The platform verifies the token's signature before the
- *  function runs (verify_jwt is on for this function), so the role it carries
- *  can be trusted; the stored key is accepted too. */
+/** The caller must present this function's own stored service key, exactly.
+ *  The platform's token check is OFF for this function (config.toml,
+ *  2026-12-02) so that the hourly job can call it: that job holds the stored
+ *  key, which is not a token the platform check accepts. With the platform
+ *  check off, a role written inside a token proves nothing, so it is no
+ *  longer read. */
 function isServiceRole(header: string | null): boolean {
   const token = (header ?? "").replace(/^Bearer\s+/i, "").trim();
-  if (!token) return false;
-  if (token === SUPABASE_SERVICE_KEY) return true;
-  try {
-    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-    return payload?.role === "service_role";
-  } catch {
-    return false;
-  }
+  return token !== "" && token === SUPABASE_SERVICE_KEY;
 }
 
 Deno.serve(async (req) => {
