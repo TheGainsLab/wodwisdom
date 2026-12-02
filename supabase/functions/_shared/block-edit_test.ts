@@ -21,41 +21,7 @@ import {
   sameWork,
   purposeAfterEdit,
   reconcileReps,
-  validateBlockProposal,
 } from "./block-edit.ts";
-
-function proposal(movements: BlockPrescription["movements"]): BlockPrescription {
-  // Every prescription block declares its typed format (the checker requires it).
-  return { block_type: "strength", block_scheme: "4x5", scheme_format: { format: "straight_sets", rest_seconds: 90 }, movements };
-}
-
-Deno.test("a legal proposal passes", () => {
-  const p = proposal([{ movement: "Dumbbell Bench Press", sets: 4, reps: 8, weight: 50 }]);
-  assertEquals(validateBlockProposal(p, { doNotProgram: [] }), []);
-});
-
-Deno.test("the format check does not match names against the avoid list (2026-11-26): the restriction check reads the proposal by meaning", () => {
-  const p = proposal([{ movement: "Back Squat", sets: 4, reps: 5, weight: 225 }]);
-  assertEquals(validateBlockProposal(p, { doNotProgram: ["Back Squat"] }), []);
-  assertEquals(validateBlockProposal(p), []);
-});
-
-Deno.test("movement naming is free — off-catalog names pass (2026-09: Echo Bike / KB Row)", () => {
-  const p = proposal([{ movement: "Kettlebell Row", sets: 3, reps: 10, weight: 40 }]);
-  assertEquals(validateBlockProposal(p, { doNotProgram: [] }), []);
-});
-
-Deno.test("movements need a name and at least one volume specifier", () => {
-  const noWork = proposal([{ movement: "Strict Press" }]);
-  assert(validateBlockProposal(noWork, { doNotProgram: [] })
-    .some((s) => s.includes("no work specified")));
-  const empty = proposal([]);
-  assert(validateBlockProposal(empty, { doNotProgram: [] })
-    .some((s) => s.includes("no movements")));
-  // rep_scheme alone is a valid specifier (the writer's preferred shape).
-  const schemeOnly = proposal([{ movement: "Wall Ball", rep_scheme: [21, 15, 9] }]);
-  assertEquals(validateBlockProposal(schemeOnly, { doNotProgram: [] }), []);
-});
 
 Deno.test("reconcileReps matches the client: reps = sum of cleaned scheme", () => {
   assertEquals(reconcileReps(null, [21, 15, 9]), { reps: 45, rep_scheme: [21, 15, 9] });
@@ -116,6 +82,10 @@ Deno.test("no block type is shut out of a change, and there is no limit on how m
     assert(!src.includes(gone), gone);
   }
 });
+
+function proposal(movements: BlockPrescription["movements"]): BlockPrescription {
+  return { block_type: "strength", block_scheme: "4x5", scheme_format: { format: "straight_sets", rest_seconds: 90 }, movements };
+}
 
 Deno.test("a block sent back with the work it already has is not a change", () => {
   // The stored block (reps reconciled) and the same work as the coach writes it.

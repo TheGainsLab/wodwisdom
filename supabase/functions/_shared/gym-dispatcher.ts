@@ -35,7 +35,6 @@ import type { WeekPrescription, WriterOutput } from "./v2-output-schema.ts";
 import {
   HEARTBEAT_MS,
   LEASE_SECONDS,
-  type SurgicalCursor,
 } from "./v3-dispatcher.ts";
 export { MAX_DISPATCH_ATTEMPTS, STALENESS_SECONDS } from "./v3-dispatcher.ts";
 
@@ -53,7 +52,6 @@ export type GymStage =
   | "fill_week_3"
   | "fill_week_4"
   | "benchmark_audit"
-  | "surgical"
   | "safety_review"
   | "saving";
 
@@ -76,9 +74,8 @@ export interface GymResumeState {
   skeleton?: SkeletonOutput;
   /** Accumulated one per fill_week_N stage. */
   weeks?: WeekPrescription[];
-  /** Output after benchmark_audit; surgical carries its own cursor. */
+  /** Output after benchmark_audit. */
   output?: WriterOutput;
-  surgical?: SurgicalCursor;
   residualFailures?: unknown[];
   safety?: { safe: boolean; reasoning: string; errored: boolean };
   /** Session-time-budget audit findings the skeleton retries couldn't clear
@@ -253,7 +250,7 @@ export async function gymSelfRetrigger(jobId: string): Promise<void> {
 // ============================================================
 
 export interface GymStageOutcome {
-  /** Next stage, or "complete" to finish. Surgical may return "surgical" to re-enter. */
+  /** Next stage, or "complete" to finish. */
   next: GymStage | "complete";
   resumeState: GymResumeState;
   displayStage?: string;

@@ -10,7 +10,6 @@
 import { assert, assertEquals } from "jsr:@std/assert";
 import { fetchMovementsByBlock, groupMovementsByBlock, movementListFor } from "./build-writer-payload.ts";
 import { buildComposerInputs } from "./compose-metcons.ts";
-import { buildSurgicalUserMessage } from "./surgical-block-fix.ts";
 import { EQUIPMENT_TO_MOVEMENTS } from "./equipment-movements.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -56,7 +55,7 @@ Deno.test("reading the list by block never stops a build", async () => {
   assertEquals(await fetchMovementsByBlock(down), null);
 });
 
-Deno.test("the composer is shown the metcon part, the planner strength and skills, the rewriter its own block", () => {
+Deno.test("the composer is shown the metcon part, the planner strength and skills", () => {
   const payload: Any = {
     vocabulary: ROWS.map((r) => r.display_name), vocabulary_by_block: groupMovementsByBlock(ROWS),
     basics: { units: "lbs" }, lifts: {}, skills: {}, conditioning: {}, training_context: {}, athlete_model: {},
@@ -70,13 +69,6 @@ Deno.test("the composer is shown the metcon part, the planner strength and skill
   assert(gen.includes("resumeState: { ...rs, payload: payloadForBuild, trainingDesignInput },"));
   // The evaluation and the chat coach are not sent it: the shared payload builder does not set it.
   assert(!read("./build-writer-payload.ts").includes("vocabulary_by_block,"));
-  const block: Any = { block_type: "accessory", block_scheme: "3x10", movements: [{ movement: "Goblet Squat", sets: 3, reps: 10 }] };
-  const msg = buildSurgicalUserMessage(payload, null, 1, 1, 0, block, ["x"]);
-  assert(msg.includes('"Goblet Squat"'));
-  assert(!msg.includes('"Thruster"'));
-  // A block type with no marks (cool-down) gets the whole list.
-  const cool = buildSurgicalUserMessage(payload, null, 1, 1, 0, { ...block, block_type: "cool-down" }, ["x"]);
-  assert(cool.includes('"Thruster"'));
 });
 
 Deno.test("the writer is shown the list by block and told what it is; the flat list is dropped when marks exist", () => {

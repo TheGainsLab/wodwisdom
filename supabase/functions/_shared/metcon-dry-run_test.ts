@@ -66,9 +66,13 @@ Deno.test("a composed piece is shown as the member would read it, with each load
 Deno.test("the write step runs the real writer and none of what changes a week after it", () => {
   const src = Deno.readTextFileSync(new URL("../metcon-dry-run/index.ts", import.meta.url));
   // The real writer, with the member's file as a build sends it.
-  assert(src.includes('const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, "", PACK, pieces, (await buildMemberFile(supa, userId)).text);'));
+  assert(src.includes("const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, (await buildMemberFile(supa, userId)).text);"));
+  // A send-back can be exercised exactly as a build makes one: the same text, from the same function.
+  assert(src.includes("formSendBack(sb.problems, withoutComposedMetcons(sb.as_written, composedDaysForSendBack))"));
+  // The composer's metcons are put in as written, and the form check is the build's.
+  assert(src.includes("placeComposedMetcons(wk, pieces,") && src.includes("weekFormProblems(wk, {"));
   assert(src.includes("renderWeekSchemesInPlace(wk);"));
-  for (const notRun of ["applySurgicalFixes", "recomputeBenchmarks", "applyProgrammaticFixes", "clampLoadSanity"]) {
+  for (const notRun of ["recomputeBenchmarks", "clampLoadSanity", "finishWrittenWeeks"]) {
     assert(!src.includes(notRun), `the write step runs ${notRun}`);
   }
 });

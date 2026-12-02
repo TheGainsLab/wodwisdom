@@ -188,6 +188,7 @@ The strength block exists on every training day. You decide which lift each day 
   - A lift at or over its bar is a strength. Keep training it; never drop a lift because it is strong.
   - No lift family is left out of a month: squatting, pulling from the floor, pressing and the Olympic lifts each get strength days, unless the athlete's own words, their restrictions or their equipment rule one out.
   - Olympic lifts (snatch, clean & jerk, variants) are STRENGTH, never skills.
+  - Do not give two consecutive training days the same main lift.
   - Each lift you train progresses across weeks 1 to 3; the deload week reduces.
 
 ${STRENGTH_PRESCRIPTION}THE SKILLS BLOCK — FROM THE ATHLETE'S OWN RATINGS

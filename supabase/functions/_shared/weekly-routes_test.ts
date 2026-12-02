@@ -96,5 +96,5 @@ Deno.test("the week fill's one retry lives in callWeekFill and nowhere else", ()
   assert(fill.includes("throw new ClaudeHttpError(resp.status, body)"));
   assertEquals((pipeline.match(/withOneTransientRetry\(/g) ?? []).length, 1); // callWeekFill is its only caller
   // A writer stage that throws still fails the job: the dispatcher's rule is unchanged.
-  assert(read("_shared/v3-dispatcher.ts").includes('"fill_week_1",\n  "fill_week_2",\n  "fill_week_3",\n  "fill_week_4",\n  "surgical",\n]);'));
+  assert(read("_shared/v3-dispatcher.ts").includes('"fill_week_1",\n  "fill_week_2",\n  "fill_week_3",\n  "fill_week_4",\n]);'));
 });

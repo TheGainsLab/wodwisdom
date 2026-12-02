@@ -19,17 +19,8 @@ import {
 } from "./metcon-variety-audits.ts";
 
 import { movementListFor, type WriterPayload } from "./build-writer-payload.ts";
-import {
-  auditMaxEffort,
-  auditMetconBarbellLoads,
-  auditMetconDrills,
-  auditMetconMonostructural,
-  auditRequiredFields,
-  auditSchemeFormat,
-} from "./audits.ts";
-import { renderWeekSchemesInPlace } from "./compose-block-scheme.ts";
+import { blockFormProblems } from "./form-check.ts";
 import { metconBlockOf, slotsWithoutAPiece } from "./place-metcons.ts";
-import type { WriterOutput } from "./v2-output-schema.ts";
 import type { TrainingDesignInput } from "./training-design-input.ts";
 
 /**
@@ -60,26 +51,14 @@ export function buildComposerInputs(
 export type AuditOpts = Omit<Parameters<typeof auditMetconVariety>[1], "slots">;
 
 /**
- * The checks every saved metcon block gets, run on the composer's pieces as
- * the blocks they will be saved as (2026-12-02). They used to run only on
- * the written week, and a miss went to the block rewriter, a second AI. The
- * composer is now the only writer of a metcon, so its misses come back to
- * it. Each line names its slot (WxDx), which is how a send-back is read.
- * No check is new and none is changed.
+ * THE form check (form-check.ts), run on each composed piece as the block it
+ * will be saved as. A miss comes back to the composer, the only writer of a
+ * metcon. Each line names its slot (WxDx), which is how a send-back is read.
  */
 export function metconFormProblems(pieces: ComposedMetcon[]): string[] {
-  const out: string[] = [];
-  for (const piece of pieces) {
-    const week = { week_num: piece.week_num, days: [{ day_num: piece.day_num, blocks: [metconBlockOf(piece)] }] };
-    renderWeekSchemesInPlace(week as never);
-    const asWritten = { weeks: [week] } as unknown as WriterOutput;
-    for (const check of [auditSchemeFormat, auditRequiredFields, auditMaxEffort, auditMetconMonostructural, auditMetconDrills, auditMetconBarbellLoads]) {
-      for (const v of check(asWritten).violations) {
-        out.push(v.replace(/^Week (\d+) Day (\d+)(?: block\[\d+\])?(?: \(metcon\))?/, "W$1D$2"));
-      }
-    }
-  }
-  return out;
+  return pieces.flatMap((piece) =>
+    blockFormProblems(metconBlockOf(piece)).map((p) => `W${piece.week_num}D${piece.day_num} ${p}`)
+  );
 }
 
 export interface ComposeResult {

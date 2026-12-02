@@ -22,9 +22,9 @@ Deno.test("kickoff starts at payload_building", () => {
 });
 
 Deno.test("linear stage order is the full pipeline with no skips", () => {
-  // Walk the chain from the first stage; surgical is the only self-re-entering
-  // stage (handled inside its stage fn), so the linear walk passes through it
-  // exactly once. The walk must hit every stage in order and end at complete.
+  // Walk the chain from the first stage. The walk must hit every stage in
+  // order and end at complete. (A fill_week stage may run itself once more for
+  // the week's send-back; that is decided inside the stage, not here.)
   const walked: Stage[] = [];
   let s: Stage | "complete" = FIRST_STAGE;
   while (s !== "complete") {
@@ -41,7 +41,6 @@ Deno.test("linear stage order is the full pipeline with no skips", () => {
     "fill_week_3",
     "fill_week_4",
     "benchmark_audit",
-    "surgical",
     "safety_review",
     "saving",
   ]);
@@ -51,14 +50,13 @@ Deno.test("saving is terminal (advances to complete)", () => {
   assertEquals(nextLinearStage("saving"), "complete");
 });
 
-Deno.test("writer stages are exactly skeleton + the four fills + surgical", () => {
+Deno.test("writer stages are exactly skeleton + the four fills", () => {
   const writer: Stage[] = [
     "skeleton",
     "fill_week_1",
     "fill_week_2",
     "fill_week_3",
     "fill_week_4",
-    "surgical",
   ];
   for (const s of writer) {
     assertEquals(isWriterStage(s), true, `${s} should be a writer stage`);

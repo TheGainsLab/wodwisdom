@@ -21,8 +21,7 @@ import type { TrainingDesignInput } from "../training-design-input.ts";
 import type { SkeletonOutput } from "../v3-output-schema.ts";
 import type { WriterOutput, WeekPrescription } from "../v2-output-schema.ts";
 import type { SkeletonAuditResult } from "../v3-skeleton-audits.ts";
-import { renderBlockSchemeInPlace } from "../compose-block-scheme.ts";
-import type { runAudits } from "../audit-runner.ts";
+import { weekFormProblems } from "../form-check.ts";
 import { pieceAsText } from "../place-metcons.ts";
 import type { BlockLocation } from "../compute-block-benchmark.ts";
 import type { Gender } from "../compute-benchmarks.ts";
@@ -35,7 +34,6 @@ import { buildLiftsBrief } from "../strength-plan.ts";
 import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "../writer-rules.ts";
 
 /** Failure list shape from a hard-audit run (type-only; erased at runtime). */
-type AuditFailures = ReturnType<typeof runAudits>["failures"];
 
 // Pipeline-family key (program generation / evals) for spend attribution;
 // falls back to the shared key so a missing secret never breaks generation.
@@ -553,129 +551,8 @@ export async function generateSkeletonWithAudits(
   throw new SkeletonLoopExhausted(lastSkeleton, lastFailures);
 }
 
-/** Extract (week, day, blockIdx) tuples from block-local audit failures,
- *  grouping violation messages per block. One surgical call per unique block. */
-function groupBlockLocalFailures(
-  failures: AuditFailures,
-): Array<{ week: number; day: number; blockIdx: number; violations: string[] }> {
-  const map = new Map<string, { week: number; day: number; blockIdx: number; violations: string[] }>();
-  const pattern = /Week (\d+) Day (\d+) block\[(\d+)\]/;
-  for (const failure of failures) {
-    for (const v of failure.violations) {
-      const m = v.match(pattern);
-      if (!m) continue;
-      const week = parseInt(m[1], 10);
-      const day = parseInt(m[2], 10);
-      const blockIdx = parseInt(m[3], 10);
-      const key = `${week}-${day}-${blockIdx}`;
-      const entry = map.get(key) ?? { week, day, blockIdx, violations: [] };
-      entry.violations.push(v);
-      map.set(key, entry);
-    }
-  }
-  return [...map.values()];
-}
-
-/** Apply programmatic in-place patches for 'programmatic-fix' audit failures.
- *  Currently handles load_sanity. Output is mutated in place. */
-export function applyProgrammaticFixes(
-  output: WriterOutput,
-  programmaticFailures: AuditFailures,
-  payload: WriterPayload,
-  pack: DomainPack,
-): { patched: number; log: string[] } {
-  let totalPatched = 0;
-  const log: string[] = [];
-  for (const failure of programmaticFailures) {
-    if (failure.rule === "load_sanity") {
-      const r = pack.recovery.clampLoadSanity(output, payload.lifts);
-      totalPatched += r.patched;
-      log.push(...r.log);
-    }
-  }
-  return { patched: totalPatched, log };
-}
-
-/** One block as a single readable line, for the rewrite log: its header and
- *  each movement with its quantity. */
-export function blockLine(b: { block_type?: string; block_scheme?: string | null; movements?: Array<Record<string, unknown>> } | null | undefined): string {
-  if (!b) return "(none)";
-  const mv = (b.movements ?? []).map((m) => {
-    const q: string[] = [];
-    if (m.sets) q.push(`${m.sets}x`);
-    if (Array.isArray(m.rep_scheme) && m.rep_scheme.length) q.push(`[${(m.rep_scheme as number[]).join(",")}]`);
-    else if (m.reps) q.push(String(m.reps));
-    if (m.calories) q.push(`${m.calories} cal`);
-    if (m.distance) q.push(`${m.distance}${m.distance_unit ?? ""}`);
-    if (m.time_seconds) q.push(`${m.time_seconds}s`);
-    if (m.weight) q.push(`@${m.weight}${m.weight_unit ?? ""}`);
-    return `${m.movement}${q.length ? " " + q.join(" ") : ""}`;
-  });
-  return `${b.block_scheme ?? ""}${b.block_scheme ? ": " : ""}${mv.join("; ")}`.slice(0, 600);
-}
-
-/** What one block rewrite changed, for the log (2026-11-26: rewrites used to
- *  leave no record). */
-export interface BlockRewrite {
-  week: number;
-  day: number;
-  blockIdx: number;
-  block_type: string;
-  reasons: string[];
-  before: string;
-  after: string;
-}
-
-/** Run one round of surgical block rewrites for the supplied block-local
- *  failures. Each unique block gets ONE LLM call. Splices results back in place. */
-export async function applySurgicalFixes(
-  output: WriterOutput,
-  blockLocalFailures: AuditFailures,
-  payload: WriterPayload,
-  skeleton: SkeletonOutput,
-  pack: DomainPack,
-  /** The member's file (member-file.ts). Null for a gym class. */
-  memberFile: string | null = null,
-): Promise<{ rewritten: number; failed: number; locations: BlockLocation[]; rewrites: BlockRewrite[] }> {
-  const groups = groupBlockLocalFailures(blockLocalFailures);
-  const rewrites: BlockRewrite[] = [];
-  if (groups.length === 0) return { rewritten: 0, failed: 0, locations: [], rewrites };
-
-  let rewritten = 0;
-  let failed = 0;
-  const locations: BlockLocation[] = [];
-  for (const g of groups) {
-    const week = (output.weeks ?? []).find((w) => w.week_num === g.week);
-    const day = week?.days?.find((d) => d.day_num === g.day);
-    const block = day?.blocks?.[g.blockIdx];
-    if (!block) { failed++; continue; }
-    const before = blockLine(block as unknown as Parameters<typeof blockLine>[0]);
-
-    const corrected = await pack.recovery.surgicallyRewriteBlock(
-      payload, skeleton, g.week, g.day, g.blockIdx, block, g.violations, memberFile,
-    );
-    if (!corrected) { failed++; continue; }
-    // Corrected blocks carry scheme_format; render the header before splicing
-    // so re-audit and save see the final string.
-    renderBlockSchemeInPlace(corrected);
-
-    if (pack.recovery.spliceBlock(output, g.week, g.day, g.blockIdx, corrected)) {
-      rewritten++;
-      locations.push({ week: g.week, day: g.day, blockIdx: g.blockIdx });
-      rewrites.push({
-        week: g.week, day: g.day, blockIdx: g.blockIdx, block_type: String(corrected.block_type ?? block.block_type ?? ""),
-        reasons: g.violations, before, after: blockLine(corrected as unknown as Parameters<typeof blockLine>[0]),
-      });
-      console.log(`[engine] surgical rewrote w${g.week}d${g.day}b${g.blockIdx} (${g.violations.length} violation${g.violations.length === 1 ? "" : "s"})`);
-    } else {
-      failed++;
-    }
-  }
-  return { rewritten, failed, locations, rewrites };
-}
-
 // ============================================================
-// Benchmark + audit helpers shared by the benchmark_audit + surgical stages.
+// After the weeks are written: finish-time estimates and the weight guard.
 // ============================================================
 
 /** Resolve gender for benchmark cohort lookups (null gender → "men" at the
@@ -687,24 +564,29 @@ export function resolveGender(payload: WriterPayload): Gender | null {
       : null;
 }
 
-/** Run the hard audits with the standard argument set. */
-export function auditOutput(
+/**
+ * Everything done to weeks that are already written, for a path with no
+ * send-back of its own (a gym class; the engine's one-shot run): finish-time
+ * estimates, the weight-above-max guard, and THE form check's lines for the
+ * record. Nothing here rewrites a block. (A member's build checks each week
+ * as it is written and sends a miss back to the week writer once:
+ * generate-program-v3 stageFillWeek.)
+ */
+export async function finishWrittenWeeks(
   output: WriterOutput,
   payload: WriterPayload,
   skeleton: SkeletonOutput,
   pack: DomainPack,
-  /** Weeks the output should hold: 4 for a month, 1 for a weekly job. */
-  expectedWeeks = 4,
-) {
-  return pack.audits.runHard({
-    output,
-    expectedWeeks,
-    daysPerWeek: payload.training_context.days_per_week,
-    lifts: payload.lifts,
-    vocabulary: payload.vocabulary,
-    skeleton,
-    doNotProgram: payload.training_context.injuries_structured?.do_not_program ?? [],
-  });
+): Promise<{ guardLog: string[]; formProblems: string[] }> {
+  await recomputeBenchmarks(output, resolveGender(payload), [], pack);
+  const guard = pack.recovery.clampLoadSanity(output, payload.lifts);
+  const formProblems = (output.weeks ?? []).flatMap((wk) =>
+    weekFormProblems(wk, {
+      daysPerWeek: payload.training_context.days_per_week,
+      planDays: skeleton.weeks.find((w) => w.week_num === wk.week_num)?.days ?? null,
+    })
+  );
+  return { guardLog: guard.log, formProblems };
 }
 
 /**
@@ -741,6 +623,3 @@ export async function recomputeBenchmarks(
   );
   return stats.failedLocations;
 }
-
-/** Surgical halts when the failing-block count is stable for this many passes. */
-export const STALL_HALT_PASSES = 3;

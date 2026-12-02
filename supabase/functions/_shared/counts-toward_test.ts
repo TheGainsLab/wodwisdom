@@ -65,9 +65,11 @@ Deno.test("which lift a weight is judged against follows the AI's answer, not th
   assertEquals(liftKeyOf({ movement: "Deadlift", counts_toward: "toes_to_bar" }), undefined);
   // A weight the writer marked as not on a barbell is never judged against a barbell max.
   assertEquals(liftKeyOf({ movement: "Dumbbell Bench Press", counts_toward: "bench_press", on_barbell: false }), undefined);
-  // Nobody has answered yet: the old list still applies, so nothing loses its limit.
-  assertEquals(liftKeyOf({ movement: "Back Squat" }), "back_squat");
-  assertEquals(liftKeyOf({ movement: "Back Squat", counts_toward: null }), "back_squat");
+  // Nobody has answered yet: the name is NOT read in its place (2026-12-02).
+  // Every movement an AI writes carries the tag, and a hand-typed one is
+  // tagged within the hour; until then it is judged against no lift.
+  assertEquals(liftKeyOf({ movement: "Back Squat" }), undefined);
+  assertEquals(liftKeyOf({ movement: "Back Squat", counts_toward: null }), undefined);
   assertEquals(liftKeyOf({ movement: "Clean And Jerk" }), undefined);
 });
 
