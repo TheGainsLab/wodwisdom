@@ -24,17 +24,18 @@ function piece(movements: Row[], overrides: Partial<ComposedMetcon> = {}): Compo
     week_num: Math.floor(idx / 3) % 4 + 1,
     day_num: (idx % 3) + 1,
     format: "amrap",
-    block_scheme: "AMRAP 12",
+    scheme_format: { format: "amrap", minutes: 12 },
+    time_cap_seconds: 720,
     stated_duration_minutes: 12,
-    movements: movements.map((m) => (typeof m === "string" ? { movement: m, prescription: "10" } : m)),
+    movements: movements.map((m) => (typeof m === "string" ? { movement: m, rep_scheme: [10], counts_toward: "none" } : m)),
     stimulus_note: "Steady across all rounds.",
     monostructural: false,
     ...overrides,
   };
 }
-const row = (machine: ComposedMetconMovement["machine"], movement: string): ComposedMetconMovement => ({ movement, prescription: "12 cal", machine });
-const bar = (movement: string, load_class: string, load_band: ComposedMetconMovement["load_band"] = "moderate"): ComposedMetconMovement =>
-  ({ movement, prescription: "10", load_class, load_band });
+const row = (machine: ComposedMetconMovement["machine"], movement: string): ComposedMetconMovement => ({ movement, calories: 12, machine, counts_toward: "none" });
+const bar = (movement: string, counts_toward: string, weight = 95): ComposedMetconMovement =>
+  ({ movement, rep_scheme: [10], weight, weight_unit: "lbs", on_barbell: true, counts_toward });
 
 /** A 12-piece month that meets every count. */
 function goodMonth(): ComposedMetcon[] {
@@ -42,7 +43,7 @@ function goodMonth(): ComposedMetcon[] {
   return [
     piece([row("row", "Row"), "Wall Ball", "Burpee"], { format: "rft" }),
     piece(["Dumbbell Snatch", "Box Jump Over"], { format: "amrap" }),
-    piece([bar("Thruster", "thruster"), "Pull Up"], { format: "rep_scheme", block_scheme: "21-15-9 for time" }),
+    piece([bar("Thruster", "none"), "Pull Up"], { format: "rep_scheme", scheme_format: { format: "for_time", rounds_pattern: [21, 15, 9] } }),
     piece([row("run", "Run"), "Kettlebell Swing"], { format: "intervals" }),
     piece([row("bike", "Bike"), "Wall Walk", "Sit Up"], { format: "amrap" }),
     piece([bar("Deadlift", "deadlift"), "Bar Facing Burpee"], { format: "rft" }),
@@ -121,20 +122,12 @@ Deno.test("what is no longer counted: repeats, a movement in most pieces, no bar
   assertEquals(r.warnings, []);
 });
 
-Deno.test("a barbell load class needs a band that class defines; dumbbell, kettlebell and medicine ball need none", () => {
+Deno.test("no load band is counted: the composer writes the weight itself", () => {
   const m = goodMonth();
-  m[2] = piece([{ movement: "Thruster", prescription: "10", load_class: "thruster" }, "Pull Up"], { week_num: m[2].week_num, day_num: m[2].day_num, format: "rep_scheme" });
-  assert(auditMetconVariety({ metcons: m }).violations.some((v) => v.includes('load_class "thruster" and no load_band')));
-  const heavy = goodMonth();
-  heavy[5] = piece([bar("Back Squat", "back_squat", "heavy")], { week_num: heavy[5].week_num, day_num: heavy[5].day_num, format: "rft" });
-  assert(auditMetconVariety({ metcons: heavy }).violations.some((v) => v.includes("does not define")));
-  const implement = goodMonth();
-  implement[1] = piece([
-    { movement: "Dumbbell Snatch", prescription: "10", load_class: "dumbbell", weight: 22.5 },
-    { movement: "Kettlebell Swing", prescription: "15", load_class: "kettlebell", weight: 24 },
-    { movement: "Wall Ball", prescription: "20", load_class: "medicine_ball" },
-  ], { week_num: implement[1].week_num, day_num: implement[1].day_num });
-  assertEquals(auditMetconVariety({ metcons: implement }).passed, true);
+  m[2] = piece([{ movement: "Thruster", rep_scheme: [10], counts_toward: "none" }, "Pull Up"], { week_num: m[2].week_num, day_num: m[2].day_num, format: "rep_scheme" });
+  assertEquals(auditMetconVariety({ metcons: m }).violations, []);
+  const src = Deno.readTextFileSync(new URL("./metcon-variety-audits.ts", import.meta.url));
+  for (const gone of ["bandRange", "BARBELL_LOAD_CLASSES", "no load_band"]) assert(!src.includes(gone), gone);
 });
 
 Deno.test("slot coverage: missing, doubled, and orphan slots are counted; a length outside the time domain is logged only", () => {
@@ -162,14 +155,14 @@ Deno.test("the send-back says pieces already written this month cannot be change
 
 Deno.test("structural Rest rows are stripped before legality can see them (2026-08-31 hard-fail)", () => {
   const m = goodMonth();
-  m[1].movements.push({ movement: "Rest", prescription: "2:00" });
-  m[3].movements.push({ movement: "Rest 90s", prescription: "" });
+  m[1].movements.push({ movement: "Rest", time_seconds: 120 });
+  m[3].movements.push({ movement: "Rest 90s" });
   const stripped = stripStructuralRestRows({ metcons: m });
   assertEquals(stripped, 2);
   assert(!m[1].movements.some((mv) => mv.movement === "Rest"));
   // A real movement containing "rest" as a substring is untouched.
   const wrestler = goodMonth();
-  wrestler[0].movements.push({ movement: "Wrestler Squat", prescription: "10" });
+  wrestler[0].movements.push({ movement: "Wrestler Squat", rep_scheme: [10] });
   assertEquals(stripStructuralRestRows({ metcons: wrestler }), 0);
 });
 
@@ -203,16 +196,19 @@ Deno.test("repair: missing metcons array, junk root, junk pieces, junk movement 
         week_num: 1,
         day_num: 2,
         format: "amrap",
-        block_scheme: "AMRAP 12",
+        scheme_format: { format: "amrap", minutes: 12 },
+        time_cap_seconds: 720,
         stated_duration_minutes: 12,
         stimulus_note: "steady",
         monostructural: false,
-        movements: [{ movement: "Burpee", prescription: "10" }, { notaMovement: true }, null],
+        movements: [{ movement: "Burpee", rep_scheme: [10] }, { notaMovement: true }, null],
       },
     ],
   });
   assertEquals(mixed.output.metcons.length, 1);
   assertEquals(mixed.output.metcons[0].movements.length, 1);
+  // The typed format and the clock come through as emitted.
+  assertEquals([mixed.output.metcons[0].scheme_format, mixed.output.metcons[0].time_cap_seconds], [{ format: "amrap", minutes: 12 }, 720]);
   assert(mixed.repairs.some((r) => r.includes("non-object piece")));
   assert(mixed.repairs.some((r) => r.includes("malformed movement row")));
 });
@@ -229,11 +225,11 @@ Deno.test("no-throw guarantee: repair → strip → audit runs the full gauntlet
   const malformed = {
     metcons: [
       { week_num: 1, day_num: 1 }, // no movements — the crash shape
-      { week_num: 1, day_num: 2, movements: [{ movement: "Rest", prescription: "2:00" }] }, // all-Rest piece
+      { week_num: 1, day_num: 2, movements: [{ movement: "Rest", time_seconds: 120 }] }, // all-Rest piece
       {
         week_num: 1,
         day_num: 3,
-        movements: [{ movement: "Burpee", prescription: "10" }, { movement: "Rest 90s", prescription: "" }],
+        movements: [{ movement: "Burpee", rep_scheme: [10] }, { movement: "Rest 90s" }],
       },
       "garbage",
       null,

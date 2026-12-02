@@ -31,7 +31,7 @@ Deno.test("the composer and the rewriter are told about the member by the file a
   assert(composer.includes(memberFileBlock(FILE)));
   const payload: Any = { basics: { units: "kg" }, lifts: { back_squat: 987 }, vocabulary: ["Air Squat"], training_context: { injuries_structured: { do_not_program: ["LISTED"] } } };
   const block: Any = { block_type: "strength", movements: [{ movement: "Back Squat", sets: 5, reps: 5 }] };
-  const rewriter = buildSurgicalUserMessage(payload, null, 1, 1, 0, block, ["x"], null, FILE);
+  const rewriter = buildSurgicalUserMessage(payload, null, 1, 1, 0, block, ["x"], FILE);
   assert(rewriter.includes(memberFileBlock(FILE)));
   assert(rewriter.includes("All weights in kg."));
   for (const leaked of ["987", "LISTED", "do_not_program", "ATHLETE CONTEXT (slim"]) assert(!rewriter.includes(leaked), leaked);

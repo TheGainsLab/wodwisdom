@@ -40,8 +40,8 @@ export const CROSSFIT_PACK: DomainPack = {
     skeletonSystemPrompt: V3_SKELETON_SYSTEM_PROMPT,
     weekFillSystemPrompt: V2_GENERATE_PROGRAM_SYSTEM_PROMPT,
     buildSkeletonTool: (daysPerWeek) => buildEmitSkeletonTool(daysPerWeek, "individual"),
-    buildWeekTool: (daysPerWeek, units, sessionLen) =>
-      buildEmitWeekTool(daysPerWeek, units, sessionLen),
+    buildWeekTool: (daysPerWeek, units, sessionLen, opts) =>
+      buildEmitWeekTool(daysPerWeek, units, sessionLen, opts),
     // The skills block is on every training day without exception (founder,
     // 2026-11-26); this line used to allow skills on only some days.
     skeletonRuleRecap: (daysPerWeek, tdi) => [

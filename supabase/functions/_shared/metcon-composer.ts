@@ -22,8 +22,16 @@
  * pace word, a focus label, or minutes from the planner. Those were steering
  * the metcons ("longer sustained efforts") and are gone.
  *
- * Output: one workout per slot. metcon-variety-audits.ts counts the few
- * things code counts (one send-back). The writer transcribes the pieces.
+ * Output: one workout per slot, IN ITS FINAL SAVED FORM (2026-12-02): the
+ * typed format, each movement's typed numbers and its weight. Code puts that
+ * block into the day unchanged (place-metcons.ts); no AI copies it. Until
+ * then the composer wrote a design (reps as text, a load class and band) and
+ * the week writer transcribed it: 20 of 136 saved metcons came out as a
+ * different workout from the one designed.
+ *
+ * metcon-variety-audits.ts counts the few things code counts, and the form
+ * checks every saved block gets run on these too; a miss goes back to the
+ * composer once.
  */
 
 import { timeDomainForMinutes } from "./conditioning-definitions.ts";
@@ -35,6 +43,8 @@ import {
 } from "./metcon-composer-prompt.ts";
 import type { EngineTrainingPayload } from "./build-writer-payload.ts";
 import { memberFileBlock } from "./writer-rules.ts";
+import { buildMovementSchema, buildSchemeFormatSchema, type MovementPrescription, type SchemeFormat } from "./v2-output-schema.ts";
+import { movementAsText, pieceHeader } from "./place-metcons.ts";
 
 // ============================================================
 // Types
@@ -78,32 +88,31 @@ export interface MetconSlot {
 export const METCON_MACHINES = ["row", "bike", "ski", "run", "swim"] as const;
 export type MetconMachine = typeof METCON_MACHINES[number];
 
-export interface ComposedMetconMovement {
-  /** The movement's name only. */
-  movement: string;
-  /** Reps ("15"), calories ("12 cal"), distance ("400m"). */
-  prescription: string;
-  /** BARBELL movements: the class from the shared cycling-load table, with
-   *  load_band. The writer works out the weight from the athlete's 1RM.
-   *  Also "dumbbell" / "kettlebell" / "medicine_ball" to name the implement. */
-  load_class?: string | null;
-  /** Barbell only. */
-  load_band?: "light" | "moderate" | "heavy" | null;
-  /** DUMBBELL and KETTLEBELL: the weight the composer chose for this athlete,
-   *  per implement, in the athlete's units. The writer uses it as given. */
-  weight?: number | null;
+/** One movement of a composed metcon: a saved movement row (the same typed
+ *  fields the week writer fills for every other block), plus the composer's
+ *  own machine flag, which the one-machine count reads. */
+export interface ComposedMetconMovement extends MovementPrescription {
   /** Set by the composer when the movement is done on a machine, or is a run
    *  or swim. The one-machine count reads THIS, never the movement's name. */
   machine?: MetconMachine | null;
+  // ── Only on pieces stored before 2026-12-02 (read back as "this month so
+  // far" and "last month" lines; never written now). ──
+  /** Reps ("15"), calories ("12 cal"), distance ("400m"), as text. */
+  prescription?: string;
+  load_class?: string | null;
+  load_band?: "light" | "moderate" | "heavy" | null;
 }
 
 export interface ComposedMetcon {
   week_num: number;
   day_num: number;
+  /** The kind of workout, for the month's format count. */
   format: MetconFormat;
-  /** The athlete-readable header: "AMRAP 12", "21-15-9 for time", "5 rounds:
-   *  3 min on / 90 sec off", "'DT' — 5 rounds for time". */
-  block_scheme: string;
+  /** The workout's structure as typed fields. Code renders the header the
+   *  member reads from it and the rows. */
+  scheme_format?: SchemeFormat;
+  /** The clock for an AMRAP / EMOM; a stated cap for a for-time piece. */
+  time_cap_seconds?: number;
   /** Expected completion / clock minutes — must land in the slot's bucket. */
   stated_duration_minutes: number;
   movements: ComposedMetconMovement[];
@@ -114,6 +123,8 @@ export interface ComposedMetcon {
   /** True when the piece is monostructural cardio only (max 2 per month,
    *  always deliberate). */
   monostructural: boolean;
+  /** Only on pieces stored before 2026-12-02: the header as text. */
+  block_scheme?: string;
 }
 
 export interface MetconComposerOutput {
@@ -253,106 +264,99 @@ export function deriveMetconSlots(skeleton: SkeletonLike): MetconSlot[] {
 // EMIT tool
 // ============================================================
 
-export const EMIT_METCON_MONTH_TOOL = {
-  name: "emit_metcon_month",
-  description:
-    "Emit exactly one composed metcon per slot, each inside its slot's time domain, " +
-    "following the rules in the system prompt.",
-  input_schema: {
-    type: "object",
-    properties: {
-      metcons: {
-        type: "array",
-        minItems: 1,
-        items: {
-          type: "object",
-          properties: {
-            week_num: { type: "integer", minimum: 1, maximum: 4 },
-            day_num: { type: "integer", minimum: 1, maximum: 7 },
-            format: { type: "string", enum: [...METCON_FORMATS] },
-            block_scheme: { type: "string", minLength: 4, maxLength: 200 },
-            stated_duration_minutes: { type: "integer", minimum: 1, maximum: 22 },
-            movements: {
-              type: "array",
-              minItems: 1,
-              maxItems: 8,
-              items: {
-                type: "object",
-                properties: {
-                  movement: { type: "string", minLength: 2, maxLength: 60 },
-                  prescription: { type: "string", minLength: 1, maxLength: 80 },
-                  load_class: {
-                    type: "string",
-                    description:
-                      "The implement. A barbell movement: its class from the shared cycling-load table, with load_band. A dumbbell or kettlebell movement: \"dumbbell\" or \"kettlebell\", with weight. A medicine ball movement: \"medicine_ball\" (its weight is fixed). Omit for bodyweight, gymnastics, and machine work.",
-                    enum: [
-                      "deadlift",
-                      "clean",
-                      "snatch",
-                      "thruster",
-                      "shoulder_to_overhead",
-                      "back_squat",
-                      "dumbbell",
-                      "kettlebell",
-                      "medicine_ball",
-                    ],
-                  },
-                  load_band: {
-                    type: "string",
-                    description:
-                      "BARBELL movements only, alongside load_class: the band from the shared table. The writer works out the exact weight from the athlete's 1RM.",
-                    enum: ["light", "moderate", "heavy"],
-                  },
-                  weight: {
-                    type: "number",
-                    description:
-                      "DUMBBELL and KETTLEBELL movements only, in the athlete's units. Dumbbell: one of the fixed weights in the shared table, per dumbbell. Kettlebell: the weight you chose for this athlete from their lifts.",
-                  },
-                  machine: {
-                    type: "string",
-                    description:
-                      "Set on every movement done on a machine, and on a run or a swim. Omit on every other movement.",
-                    enum: [...METCON_MACHINES],
+/** The five structures a metcon can have (a subset of the block formats). */
+export const METCON_SCHEME_FORMATS = ["amrap", "emom", "rft", "for_time", "intervals"] as const;
+
+/**
+ * The composer's form. Each movement is a saved movement row: the SAME typed
+ * fields the week writer's form has (v2-output-schema.ts buildMovementSchema),
+ * so what the composer emits is what is saved. Two differences: the machine
+ * flag is added (the one-machine count reads it), and the two fields that
+ * belong to strength work are not offered.
+ */
+export function buildEmitMetconMonthTool(units: "lbs" | "kg") {
+  const row = buildMovementSchema(units);
+  const { target_pct_1rm: _strengthOnly, cardio_modality: _theMachineFlagSaysIt, ...rowProps } = row.properties;
+  const scheme = buildSchemeFormatSchema();
+  return {
+    name: "emit_metcon_month",
+    description:
+      "Emit exactly one metcon per slot, each inside its slot's time domain, in its final form: " +
+      "what you emit is saved as the member's workout exactly as written.",
+    input_schema: {
+      type: "object",
+      properties: {
+        metcons: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: {
+              week_num: { type: "integer", minimum: 1, maximum: 4 },
+              day_num: { type: "integer", minimum: 1, maximum: 7 },
+              format: { type: "string", enum: [...METCON_FORMATS], description: "The kind of workout, for the month's format spread." },
+              scheme_format: {
+                ...scheme,
+                description: "The workout's structure as TYPED fields. Code renders the header the member reads from this and the movement rows, so never restate a movement's numbers here.",
+                properties: { ...scheme.properties, format: { type: "string", enum: [...METCON_SCHEME_FORMATS] } },
+              },
+              time_cap_seconds: { type: "integer", minimum: 60, maximum: 2400, description: "AMRAP / EMOM: the clock, in seconds. For-time / rounds-for-time: only when the workout states a cap." },
+              stated_duration_minutes: { type: "integer", minimum: 1, maximum: 22 },
+              movements: {
+                type: "array",
+                minItems: 1,
+                maxItems: 8,
+                items: {
+                  ...row,
+                  properties: {
+                    ...rowProps,
+                    machine: {
+                      type: "string",
+                      description: "Set on every movement done on a machine, and on a run or a swim. Omit on every other movement.",
+                      enum: [...METCON_MACHINES],
+                    },
                   },
                 },
-                required: ["movement", "prescription"],
-                additionalProperties: false,
               },
+              stimulus_note: { type: "string", minLength: 10, maxLength: 300 },
+              monostructural: { type: "boolean" },
             },
-            stimulus_note: { type: "string", minLength: 10, maxLength: 300 },
-            monostructural: { type: "boolean" },
+            required: [
+              "week_num",
+              "day_num",
+              "format",
+              "scheme_format",
+              "stated_duration_minutes",
+              "movements",
+              "stimulus_note",
+              "monostructural",
+            ],
+            additionalProperties: false,
           },
-          required: [
-            "week_num",
-            "day_num",
-            "format",
-            "block_scheme",
-            "stated_duration_minutes",
-            "movements",
-            "stimulus_note",
-            "monostructural",
-          ],
-          additionalProperties: false,
         },
       },
+      required: ["metcons"],
+      additionalProperties: false,
     },
-    required: ["metcons"],
-    additionalProperties: false,
-  },
-};
+  };
+}
 
 // ============================================================
 // User-message assembly + the call
 // ============================================================
 
 /** One composed piece on one line, as the composer is shown the month so far
- *  and last month: where it sat, its header, and its movements as written. */
+ *  and last month: where it sat, its header, and its movements as written.
+ *  Reads a piece stored before 2026-12-02 (reps as text, header as text) as
+ *  well as one written since (typed rows, header rendered from the format). */
 export function describeComposedPiece(m: ComposedMetcon): string {
   const moves = (m.movements ?? [])
-    .map((x) => `${(x.prescription ?? "").trim()} ${(x.movement ?? "").trim()}`.trim())
+    .map((x) => typeof x.prescription === "string"
+      ? `${x.prescription.trim()} ${(x.movement ?? "").trim()}`.trim()
+      : movementAsText(x))
     .filter(Boolean)
     .join(", ");
-  return `W${m.week_num}D${m.day_num} · ${(m.block_scheme ?? "").trim() || m.format} (${m.stated_duration_minutes} min): ${moves}`;
+  return `W${m.week_num}D${m.day_num} · ${pieceHeader(m) || m.format} (${m.stated_duration_minutes} min): ${moves}`;
 }
 
 export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
@@ -456,7 +460,7 @@ export async function callMetconComposer(
       system: METCON_COMPOSER_SYSTEM_PROMPT +
         (inputs.engine_training ? METCON_COMPOSER_ENGINE_ADDENDUM : "") +
         (slotsPerWeekMax <= 2 ? TWO_DAY_COMPOSER_ADDENDUM : ""),
-      tools: [EMIT_METCON_MONTH_TOOL],
+      tools: [buildEmitMetconMonthTool(inputs.units === "kg" ? "kg" : "lbs")],
       tool_choice: { type: "tool", name: "emit_metcon_month" },
       messages: [{ role: "user", content: userMessage }],
     }),

@@ -10,7 +10,7 @@
  */
 
 import { MODELS } from "./model-profiles.ts";
-import { callMetconComposer, describeComposedPiece, type ComposedMetcon, type MetconComposerInputs, type MetconSlot } from "./metcon-composer.ts";
+import { callMetconComposer, describeComposedPiece, type ComposedMetcon, type MetconComposerInputs, type MetconComposerOutput, type MetconSlot } from "./metcon-composer.ts";
 import {
   auditMetconVariety,
   formatMetconVarietyViolationsForRetry,
@@ -19,6 +19,17 @@ import {
 } from "./metcon-variety-audits.ts";
 
 import { movementListFor, type WriterPayload } from "./build-writer-payload.ts";
+import {
+  auditMaxEffort,
+  auditMetconBarbellLoads,
+  auditMetconDrills,
+  auditMetconMonostructural,
+  auditRequiredFields,
+  auditSchemeFormat,
+} from "./audits.ts";
+import { renderWeekSchemesInPlace } from "./compose-block-scheme.ts";
+import { metconBlockOf, slotsWithoutAPiece } from "./place-metcons.ts";
+import type { WriterOutput } from "./v2-output-schema.ts";
 import type { TrainingDesignInput } from "./training-design-input.ts";
 
 /**
@@ -48,8 +59,33 @@ export function buildComposerInputs(
 
 export type AuditOpts = Omit<Parameters<typeof auditMetconVariety>[1], "slots">;
 
+/**
+ * The checks every saved metcon block gets, run on the composer's pieces as
+ * the blocks they will be saved as (2026-12-02). They used to run only on
+ * the written week, and a miss went to the block rewriter, a second AI. The
+ * composer is now the only writer of a metcon, so its misses come back to
+ * it. Each line names its slot (WxDx), which is how a send-back is read.
+ * No check is new and none is changed.
+ */
+export function metconFormProblems(pieces: ComposedMetcon[]): string[] {
+  const out: string[] = [];
+  for (const piece of pieces) {
+    const week = { week_num: piece.week_num, days: [{ day_num: piece.day_num, blocks: [metconBlockOf(piece)] }] };
+    renderWeekSchemesInPlace(week as never);
+    const asWritten = { weeks: [week] } as unknown as WriterOutput;
+    for (const check of [auditSchemeFormat, auditRequiredFields, auditMaxEffort, auditMetconMonostructural, auditMetconDrills, auditMetconBarbellLoads]) {
+      for (const v of check(asWritten).violations) {
+        out.push(v.replace(/^Week (\d+) Day (\d+)(?: block\[\d+\])?(?: \(metcon\))?/, "W$1D$2"));
+      }
+    }
+  }
+  return out;
+}
+
 export interface ComposeResult {
   pieces: ComposedMetcon[];
+  /** Slots still without a piece after the send-back. A build stops on any. */
+  emptySlots: string[];
   violations: string[];
   warnings: string[];
   retried: boolean;
@@ -88,26 +124,30 @@ export async function composeMetconsForSlots(opts: {
     return { output, repairs };
   };
 
+  // What code counts across the month, plus the form of each new piece.
+  const check = (o: MetconComposerOutput) => {
+    const counts = auditMetconVariety(o, auditOpts);
+    const form = metconFormProblems(onlyNew(o.metcons));
+    return { violations: [...counts.violations, ...form], warnings: counts.warnings };
+  };
   let { output, repairs } = await composeRepaired();
-  let audit = auditMetconVariety(output, auditOpts);
+  let audit = check(output);
   let retried = false;
   let firstPassViolations: string[] = [];
-  if (!audit.passed) {
+  if (audit.violations.length > 0) {
     retried = true;
     firstPassViolations = audit.violations;
-    console.warn(`${tag} metcon count misses (sending back once): ${audit.violations.join(" | ")}`);
+    console.warn(`${tag} metcon misses (sending back once): ${audit.violations.join(" | ")}`);
     const retry = await composeRepaired(formatMetconVarietyViolationsForRetry(audit.violations));
     output = retry.output;
     repairs = [...repairs, ...retry.repairs];
-    audit = auditMetconVariety(output, auditOpts);
-    if (!audit.passed) {
-      // Nothing content-shaped fails a job, and no composed piece is deleted
-      // (2026-11-26): pieces used to be dropped here when a movement's name
-      // was on the avoid list, off the movement list, or contained a machine
-      // word the athlete had unticked. What is left after the retry ships.
-      if (!audit.passed) console.warn(`${tag} metcon count misses remain (accepting): ${audit.violations.join(" | ")}`);
-    }
+    audit = check(output);
+    // Nothing content-shaped fails a job, and no composed piece is deleted
+    // or rewritten by another writer: what is left after the send-back ships
+    // and is recorded.
+    if (audit.violations.length > 0) console.warn(`${tag} metcon misses remain (accepting): ${audit.violations.join(" | ")}`);
   }
   if (audit.warnings.length) console.log(`${tag} metcon warnings: ${audit.warnings.join(" | ")}`);
-  return { pieces: onlyNew(output.metcons), violations: audit.violations, warnings: audit.warnings, retried, firstPassViolations, repairs };
+  const pieces = onlyNew(output.metcons);
+  return { pieces, emptySlots: slotsWithoutAPiece(opts.slots, pieces), violations: audit.violations, warnings: audit.warnings, retried, firstPassViolations, repairs };
 }

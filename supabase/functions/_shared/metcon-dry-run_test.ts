@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert";
-import { movementAsText, pieceAsText, planForBlock, timeDomainTable, weekAsText } from "./metcon-dry-run-text.ts";
+import { movementAsText, planForBlock, timeDomainTable, weekAsText } from "./metcon-dry-run-text.ts";
+import { pieceAsText } from "./place-metcons.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -42,21 +43,21 @@ Deno.test("the plan is shown as one line of time domains per week", () => {
 
 Deno.test("a composed piece is shown as the member would read it, with each load", () => {
   const text = pieceAsText({
-    week_num: 1, day_num: 2, format: "rft", block_scheme: "3 rounds for time", stated_duration_minutes: 9,
+    week_num: 1, day_num: 2, format: "rft", scheme_format: { format: "rft", rounds: 3 }, stated_duration_minutes: 9,
     stimulus_note: "Fast and unbroken.", monostructural: false,
     movements: [
-      { movement: "Power Clean", prescription: "10", load_class: "clean", load_band: "moderate" },
-      { movement: "Dumbbell Snatch", prescription: "12", load_class: "dumbbell", weight: 50 },
-      { movement: "Wall Ball", prescription: "15", load_class: "medicine_ball" },
-      { movement: "Row", prescription: "15 cal", machine: "row" },
+      { movement: "Power Clean", rep_scheme: [10, 10, 10], weight: 135, weight_unit: "lbs", on_barbell: true },
+      { movement: "Dumbbell Snatch", rep_scheme: [12, 12, 12], weight: 50, weight_unit: "lbs", on_barbell: false },
+      { movement: "Box Jump", rep_scheme: [15, 15, 15], scaling_note: "24-inch box" },
+      { movement: "Row", calories: 15, sets: 3, machine: "row" },
     ],
   });
   assertEquals(text, [
     "W1D2 · rft · 9 min",
     "3 rounds for time",
-    "  10 Power Clean (clean moderate)",
-    "  12 Dumbbell Snatch (50 per dumbbell)",
-    "  15 Wall Ball (medicine ball)",
+    "  10 Power Clean @ 135 lbs",
+    "  12 Dumbbell Snatch @ 50 lbs",
+    "  15 Box Jump [24-inch box]",
     "  15 cal Row",
     "  Note: Fast and unbroken.",
   ].join("\n"));

@@ -59,7 +59,8 @@ import {
   describeComposedPiece,
   normalizeMetconTimeDomains,
 } from "../_shared/metcon-composer.ts";
-import { pieceAsText, timeDomainTable, weekAsText } from "../_shared/metcon-dry-run-text.ts";
+import { timeDomainTable, weekAsText } from "../_shared/metcon-dry-run-text.ts";
+import { pieceAsText, placeComposedMetcons, withoutComposedMetconLines } from "../_shared/place-metcons.ts";
 import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-metcons.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { loadMonthStore } from "../_shared/weekly-fill.ts";
@@ -397,28 +398,29 @@ Deno.serve(async (req) => {
     }
 
     if (step === "write") {
-      // The writer, for one week, exactly as a build calls it: the plan, that
-      // week's composed metcons, and the weeks before it. The rewriter and the
-      // finish-time estimates are NOT run, so this is the writer's own work.
+      // The week, exactly as a build makes it: the writer writes every block
+      // but the metcon, and the composer's metcons are put in as written.
+      // The rewriter and the finish-time estimates are NOT run.
       if (!body.skeleton?.weeks) return json({ error: 'write needs "skeleton": the skeleton returned by the plan step' }, 400);
       const skeleton = normalizeMetconTimeDomains(body.skeleton as SkeletonOutput);
       const week = Number.isInteger(body.week) ? body.week : 1;
       const pieces: ComposedMetcon[] = (Array.isArray(body.pieces) ? body.pieces : []).filter((p: ComposedMetcon) => p.week_num === week);
       const priorWeeks = Array.isArray(body.prior_weeks) ? body.prior_weeks : [];
       const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, "", PACK, pieces, (await buildMemberFile(supa, userId)).text);
+      // What the week writer itself returned for a metcon (its form offers none).
+      const writerWroteMetcon = (wk.days ?? []).filter((d) => (d.blocks ?? []).some((b) => b.block_type === "metcon")).map((d) => d.day_num);
+      placeComposedMetcons(wk, pieces, (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null);
       renderWeekSchemesInPlace(wk);
-      // As a build does: the composer's purpose goes on the metcon block.
-      for (const m of pieces) {
-        const metconBlock = wk.days?.find((d) => d.day_num === m.day_num)?.blocks?.find((b) => b.block_type === "metcon");
-        if (metconBlock && m.stimulus_note?.trim()) (metconBlock as { stimulus_note?: string }).stimulus_note = m.stimulus_note.trim().slice(0, 500);
-      }
-      // What the checks after the writer would send for a rewrite. Listed, not acted on.
-      const audit = auditOutput({ month_plan: skeleton.month_plan, weeks: [wk] } as never, build.payload, skeleton, PACK, 1);
+      // What the checks after the writer would send for a rewrite, as a build
+      // counts them (a composed metcon's lines are left to the composer).
+      const raw = auditOutput({ month_plan: skeleton.month_plan, weeks: [wk] } as never, build.payload, skeleton, PACK, 1);
+      const audit = { failures: withoutComposedMetconLines((raw as { failures: Array<{ rule: string; passed: boolean; violations: string[] }> }).failures ?? [], { weeks: [wk] }, pieces) };
       const skeletonWeek = (skeleton.weeks ?? []).find((w) => w.week_num === week);
       return json({
         dry_run: true, saved: "nothing", from, week,
         list_by_block: build.payload.vocabulary_by_block != null,
         composed_metcons_given: pieces.length,
+        week_writer_wrote_a_metcon_on_days: writerWroteMetcon,
         checks_would_flag: (audit as { failures?: unknown }).failures ?? audit,
         text: weekAsText(wk, skeletonWeek),
         week_written: wk,
@@ -451,6 +453,7 @@ Deno.serve(async (req) => {
       sent_back: composed.retried,
       first_pass_violations: composed.firstPassViolations,
       violations: composed.violations,
+      empty_slots: composed.emptySlots,
       warnings: composed.warnings,
       text: composed.pieces.map(pieceAsText).join("\n\n"),
       pieces: composed.pieces,

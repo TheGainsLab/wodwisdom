@@ -19,7 +19,6 @@ import { buildEmitBlockTool } from "./v2-output-schema.ts";
 import type { SkeletonOutput } from "./v3-output-schema.ts";
 import { MOVEMENT_BLOCKS, type MovementBlock, movementListFor, type WriterPayload } from "./build-writer-payload.ts";
 import { memberFileBlock } from "./writer-rules.ts";
-import type { ComposedMetcon } from "./metcon-composer.ts";
 import { MODELS } from "./model-profiles.ts";
 
 const MODEL = MODELS.sonnet;
@@ -45,7 +44,7 @@ You will emit: ONE corrected block via the \`emit_block\` tool, matching the sam
 RULES (honor every one):
 - Stay true to the skeleton's intent: the rewrite is the same kind of block, with the violations fixed.
 - Time domain: the skeleton gives a metcon's time domain (short / medium / long) in metcon_time_domain; on a month planned before that field, it is the first word of metcon_focus. Keep the block in it: ${TIME_DOMAINS_LINE}. No check rewrites a block for its duration.
-- COMPOSED METCON: when the user message carries a COMPOSED PIECE, the block is a metcon that a month-sighted composer already designed. It is NOT yours to redesign. Keep its movements, format, scheme, duration and purpose exactly, and change ONLY what the audit violations name (a missing field, a misplaced max_effort flag, a format field that does not match the rows). If a violation can only be fixed by changing a movement, change that one movement and nothing else.
+- A member's metcon is never sent to you: it is written by the metcon writer, and its misses go back to that writer. A metcon you are given is a group class's.
 - Write around what the member said about their body. Equipment they have unticked is not used.
 - All weights in the athlete's units.
 - Plate math: lbs → nearest 5, kg → nearest 2.5.
@@ -84,7 +83,6 @@ export function buildSurgicalUserMessage(
   blockIndex: number,
   originalBlock: BlockPrescription,
   violations: string[],
-  composed: ComposedMetcon | null = null,
   /** The member's file (member-file.ts). Null for a gym class. */
   memberFile: string | null = null,
 ): string {
@@ -111,9 +109,6 @@ export function buildSurgicalUserMessage(
     "",
     violationBlock,
     "",
-    ...(composed
-      ? [`COMPOSED PIECE (the metcon as its composer designed it — keep it; change only what the violations name):\n${JSON.stringify(composed, null, 2)}`, ""]
-      : []),
     who,
     "",
     `All weights in ${payload.basics.units ?? "lbs"}.`,
@@ -137,8 +132,6 @@ export async function surgicallyRewriteBlock(
   blockIndex: number,
   originalBlock: BlockPrescription,
   violations: string[],
-  /** The composer's piece when the block is a composed metcon; else null. */
-  composed: ComposedMetcon | null = null,
   /** The member's file (member-file.ts). Null for a gym class. */
   memberFile: string | null = null,
 ): Promise<BlockPrescription | null> {
@@ -151,7 +144,7 @@ export async function surgicallyRewriteBlock(
   const sessionLengthMinutes = payload.training_context.session_length_minutes ?? null;
   const skeletonDay = findSkeletonDay(skeleton, weekNum, dayNum);
   const userMessage = buildSurgicalUserMessage(
-    payload, skeletonDay, weekNum, dayNum, blockIndex, originalBlock, violations, composed, memberFile,
+    payload, skeletonDay, weekNum, dayNum, blockIndex, originalBlock, violations, memberFile,
   );
 
   try {

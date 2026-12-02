@@ -286,7 +286,7 @@ export interface WriterOutput {
  * or miles; carries/lunges follow the athlete's units). The system
  * prompt enforces the convention.
  */
-function buildMovementSchema(units: "lbs" | "kg") {
+export function buildMovementSchema(units: "lbs" | "kg") {
   return {
     type: "object",
     properties: {
@@ -357,7 +357,7 @@ function blockTimeCapMax(sessionLengthMinutes: number | null): number {
   return Math.max(60, cap);
 }
 
-function buildSchemeFormatSchema() {
+export function buildSchemeFormatSchema() {
   return {
     type: "object",
     description: "The block's workout format as TYPED fields — code renders the human header from these plus the movement rows, so never restate movement quantities anywhere. REQUIRED for strength/accessory/metcon/skills/cardio blocks. Per-format fields: amrap → minutes. emom → minutes (+ stations as movement-INDEX slots, [[0],[1],[2]] = min 1/2/3 rotating — minutes MUST be a multiple of the slot count, and EVERY movement row must appear in a station (a slot may hold two movement indexes done back to back); + rest_remainder). rft → rounds. for_time → rounds_pattern for 21-15-9-style ladders (must exactly equal the movements' varying rep_scheme/cal_scheme). intervals → rounds + work_seconds + rest_seconds (+ amrap_each_interval). steady → optional pace_note. work_sets → rest_seconds. work_up → nothing (the top-set row carries the target). complex → rest_seconds. straight_sets → rest_seconds (+ rest_seconds_max for a 60–90s range). rounds_ntf → rounds.",
@@ -379,11 +379,11 @@ function buildSchemeFormatSchema() {
   };
 }
 
-function buildBlockSchema(units: "lbs" | "kg", sessionLengthMinutes: number | null) {
+function buildBlockSchema(units: "lbs" | "kg", sessionLengthMinutes: number | null, blockTypes: readonly string[] = BLOCK_TYPES) {
   return {
     type: "object",
     properties: {
-      block_type: { type: "string", enum: BLOCK_TYPES },
+      block_type: { type: "string", enum: blockTypes },
       block_label: { type: "string", maxLength: 100 },
       scheme_format: buildSchemeFormatSchema(),
       time_cap_seconds: { type: "integer", minimum: 60, maximum: blockTimeCapMax(sessionLengthMinutes) },
@@ -405,7 +405,7 @@ function buildBlockSchema(units: "lbs" | "kg", sessionLengthMinutes: number | nu
  * schema lets the writer emit day_num up to 7, and the day_count
  * audit (which requires 1..daysPerWeek) rejects the mismatch.
  */
-function buildDaySchema(daysPerWeek: number, units: "lbs" | "kg", sessionLengthMinutes: number | null) {
+function buildDaySchema(daysPerWeek: number, units: "lbs" | "kg", sessionLengthMinutes: number | null, blockTypes: readonly string[] = BLOCK_TYPES) {
   return {
     type: "object",
     properties: {
@@ -414,7 +414,7 @@ function buildDaySchema(daysPerWeek: number, units: "lbs" | "kg", sessionLengthM
         type: "array",
         minItems: 1,
         maxItems: 8,
-        items: buildBlockSchema(units, sessionLengthMinutes),
+        items: buildBlockSchema(units, sessionLengthMinutes, blockTypes),
       },
     },
     required: ["day_num", "blocks"],
@@ -428,7 +428,7 @@ function buildDaySchema(daysPerWeek: number, units: "lbs" | "kg", sessionLengthM
  * schema lets the writer emit 3–6 days regardless of intake, and the
  * day_count audit rejects the mismatch.
  */
-function buildWeekSchema(daysPerWeek: number, units: "lbs" | "kg", sessionLengthMinutes: number | null) {
+function buildWeekSchema(daysPerWeek: number, units: "lbs" | "kg", sessionLengthMinutes: number | null, blockTypes: readonly string[] = BLOCK_TYPES) {
   return {
     type: "object",
     properties: {
@@ -437,7 +437,7 @@ function buildWeekSchema(daysPerWeek: number, units: "lbs" | "kg", sessionLength
         type: "array",
         minItems: daysPerWeek,
         maxItems: daysPerWeek,
-        items: buildDaySchema(daysPerWeek, units, sessionLengthMinutes),
+        items: buildDaySchema(daysPerWeek, units, sessionLengthMinutes, blockTypes),
       },
     },
     required: ["week_num", "days"],
@@ -507,12 +507,20 @@ export function buildEmitBlockTool(units: "lbs" | "kg", sessionLengthMinutes: nu
  * `tool_choice: { type: "tool", name: "emit_week" }`. The assembled weeks become
  * a WriterOutput (month_plan supplied from the skeleton).
  */
-export function buildEmitWeekTool(daysPerWeek: number, units: "lbs" | "kg", sessionLengthMinutes: number | null) {
+export function buildEmitWeekTool(
+  daysPerWeek: number,
+  units: "lbs" | "kg",
+  sessionLengthMinutes: number | null,
+  // When the week's metcons are already written (by the composer), the form
+  // does not offer a metcon block: the writer cannot write one.
+  opts: { metconsAlreadyWritten?: boolean } = {},
+) {
+  const blockTypes = opts.metconsAlreadyWritten ? BLOCK_TYPES.filter((t) => t !== "metcon") : BLOCK_TYPES;
   return {
     name: "emit_week",
     description:
       "Emit ONE week of the structured program: week_num plus days[] (one entry per training day, day_num 1..N), each day with blocks[] from the canonical block_type enum and movements[] using movement names (use the spelling from the movement list when a movement is on it; the list is a guide, never a limit). Fill ONLY the requested week, honoring that week's skeleton structure.",
-    input_schema: buildWeekSchema(daysPerWeek, units, sessionLengthMinutes),
+    input_schema: buildWeekSchema(daysPerWeek, units, sessionLengthMinutes, blockTypes),
   };
 }
 
