@@ -23,6 +23,7 @@ import type { WriterOutput, WeekPrescription } from "../v2-output-schema.ts";
 import type { SkeletonAuditResult } from "../v3-skeleton-audits.ts";
 import { renderBlockSchemeInPlace } from "../compose-block-scheme.ts";
 import type { runAudits } from "../audit-runner.ts";
+import { pieceAsText } from "../place-metcons.ts";
 import type { BlockLocation } from "../compute-block-benchmark.ts";
 import type { Gender } from "../compute-benchmarks.ts";
 import type { DomainPack } from "../domain-packs/types.ts";
@@ -309,9 +310,10 @@ export async function callWeekFill(
   priorWeeks: WeekPrescription[],
   extraContext: string,
   pack: DomainPack,
-  // 2026-08 composer split: this week's pre-composed metcons. When present the
-  // fill TRANSCRIBES each piece (movements/scheme/format as given) and its job
-  // shrinks to exact loads, calories/distances, and typed fields.
+  // This week's metcons, already written in full by the composer. When
+  // present the writer writes NO metcon (its form does not offer one) and is
+  // shown them so the rest of each day fits around its metcon. The caller
+  // puts them into the week afterwards (place-metcons.ts).
   composedMetcons?: ComposedMetcon[],
   // The member's file (member-file.ts): what the writer is told about the
   // member, the same text every other writer reads. Null for a gym class,
@@ -358,7 +360,7 @@ export async function callWeekFill(
       ]
       : []),
     hasComposed
-      ? "- Metcons for days listed in COMPOSED METCONS are PRE-COMPOSED: emit each EXACTLY — same movements, same scheme, same format, same duration. Your job on those is exact loads from the athlete's 1RMs, calories/distances from their pacing, and the typed per-movement fields. NEVER redesign, swap, add, or drop a composed movement. If a metcon day is NOT in the list (its piece was removed), compose that day's metcon YOURSELF from the skeleton's metcon_focus and the athlete's data — distinct from the composed pieces, expected time inside the focus window."
+      ? "- THE WEEK'S METCONS ARE ALREADY WRITTEN (below). Each is put into its day for you exactly as shown. Do NOT write a metcon block: the form does not offer one. Write every other block of the day around it."
       : "- The metcon's EXPECTED completion time must land inside the skeleton's stated metcon_focus window; a time cap may sit above it as a ceiling, never below.",
     priorWeeks.length > 0
       ? `- PROGRESS from the prior weeks below per the month_plan's arc (add load/volume, advance schemes) — do NOT copy them verbatim. ` +
@@ -366,12 +368,14 @@ export async function callWeekFill(
         `that were lifted and the results that were logged; do not progress from a day or block that was not done.`
       : `- This is week 1 — set the cycle's opening baseline.`,
     ...(memberFile
-      ? ["- WHAT THEY HAVE ASKED THE COACH TO KEEP, in their file, applies to this week: honour each request inside the skeleton's day types and the composed metcons (emphasis, volume and movement choice, never the day count)."]
+      ? ["- WHAT THEY HAVE ASKED THE COACH TO KEEP, in their file, applies to this week: honour each request inside the skeleton's day types, in the blocks you write (emphasis, volume and movement choice, never the day count)."]
       : []),
   ].join("\n");
 
+  // The week's metcons, as the member will read them. Context only: the
+  // writer is shown them so the rest of each day fits, and writes none.
   const composedBlock = hasComposed
-    ? `COMPOSED METCONS FOR THIS WEEK (transcribe each EXACTLY as this day's metcon block — assign loads, don't redesign):\n${JSON.stringify(composedMetcons, null, 2)}`
+    ? `THE WEEK'S METCONS ARE ALREADY WRITTEN (do not write a metcon block; write the rest of each day around its metcon):\n\n${composedMetcons!.map(pieceAsText).join("\n\n")}`
     : "";
   const thisWeekBlock = `THIS WEEK TO FILL (week ${weekNum} skeleton):\n${JSON.stringify(weekSkeleton, null, 2)}`;
   const arcBlock = `FULL 4-WEEK SKELETON (context — the whole arc + month_plan was already decided):\n${JSON.stringify(skeleton, null, 2)}`;
@@ -423,7 +427,7 @@ export async function callWeekFill(
   const systemPrompt = (daysPerWeek === 2
     ? pack.writer.weekFillSystemPrompt + TWO_DAY_FILL_ADDENDUM
     : pack.writer.weekFillSystemPrompt) + (WEEK_FILL_FORCED_TOOL_OK ? "" : WEEK_FILL_TOOL_INSTRUCTION);
-  const weekTool = pack.writer.buildWeekTool(daysPerWeek, units, payload.training_context.session_length_minutes ?? null);
+  const weekTool = pack.writer.buildWeekTool(daysPerWeek, units, payload.training_context.session_length_minutes ?? null, { metconsAlreadyWritten: hasComposed });
   // Thinking-on models spend part of the budget before the tool call; a full
   // 5-day week is ~10-12K tokens of JSON on its own.
   const maxTokens = WEEK_FILL_FORCED_TOOL_OK ? 16000 : 32000;
@@ -630,11 +634,6 @@ export async function applySurgicalFixes(
   payload: WriterPayload,
   skeleton: SkeletonOutput,
   pack: DomainPack,
-  /** This month's composed metcons. A metcon block being rewritten is shown
-   *  its composed piece and told to change only what the failed check names
-   *  (2026-11-26): the rewrite used to work from the planner's one line and
-   *  could return a different workout from the one the composer designed. */
-  composedMetcons: ComposedMetcon[] = [],
   /** The member's file (member-file.ts). Null for a gym class. */
   memberFile: string | null = null,
 ): Promise<{ rewritten: number; failed: number; locations: BlockLocation[]; rewrites: BlockRewrite[] }> {
@@ -652,20 +651,10 @@ export async function applySurgicalFixes(
     if (!block) { failed++; continue; }
     const before = blockLine(block as unknown as Parameters<typeof blockLine>[0]);
 
-    const composed = block.block_type === "metcon"
-      ? composedMetcons.find((m) => m.week_num === g.week && m.day_num === g.day) ?? null
-      : null;
     const corrected = await pack.recovery.surgicallyRewriteBlock(
-      payload, skeleton, g.week, g.day, g.blockIdx, block, g.violations, composed, memberFile,
+      payload, skeleton, g.week, g.day, g.blockIdx, block, g.violations, memberFile,
     );
     if (!corrected) { failed++; continue; }
-    // The composed piece's purpose stays on the block: the rewrite emits a new
-    // block, and the purpose line is the composer's, not the rewriter's.
-    if (composed?.stimulus_note?.trim() && corrected.block_type === "metcon") {
-      const note = composed.stimulus_note.trim().slice(0, 500);
-      corrected.block_notes = note;
-      (corrected as { stimulus_note?: string }).stimulus_note = note;
-    }
     // Corrected blocks carry scheme_format; render the header before splicing
     // so re-audit and save see the final string.
     renderBlockSchemeInPlace(corrected);

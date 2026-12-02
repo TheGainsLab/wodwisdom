@@ -90,7 +90,7 @@ const GEN = Deno.readTextFileSync(new URL("generate-program-v3/index.ts", FN));
 const stage = (name: string, next: string) => GEN.slice(GEN.indexOf(`async function ${name}(`), GEN.indexOf(`async function ${next}(`));
 
 Deno.test("the plan check runs with the audits, in the stages BEFORE the fit gate and the restriction gate", () => {
-  assert(/function auditOutput\([\s\S]{0,300}withPlanChecks\(/.test(GEN), "the generator's audit must include the plan checks");
+  assert(/function auditOutput\([\s\S]{0,900}withPlanChecks\(/.test(GEN), "the generator's audit must include the plan checks");
   assert(stage("stageBenchmarkAudit", "stageSurgical").includes("auditOutput("));
   assert(stage("stageSurgical", "stageSafetyReview").includes("auditOutput("));
   // The order of the stages is fixed by the dispatcher: audits, then the gates, then the save.

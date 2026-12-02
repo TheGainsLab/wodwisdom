@@ -51,5 +51,5 @@ Deno.test("a re-planned month keeps its written weeks, and the mix is counted on
 Deno.test("every job tells the check how many weeks to expect", async () => {
   const gen = await Deno.readTextFile(new URL("../generate-program-v3/index.ts", import.meta.url));
   assertEquals(/auditOutput\(output, payload, skeleton, PACK\)/.test(gen), false);
-  assertEquals((gen.match(/auditOutput\(output, payload, skeleton, PACK, rs\.weekly \? 1 : 4\)/g) ?? []).length >= 5, true);
+  assertEquals((gen.match(/auditOutput\(output, payload, skeleton, PACK, rs\.weekly \? 1 : 4, rs\.composedMetcons\)/g) ?? []).length >= 5, true);
 });

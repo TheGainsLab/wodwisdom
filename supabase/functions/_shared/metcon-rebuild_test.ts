@@ -22,7 +22,7 @@ import {
   buildComposerUserMessage,
   deriveMetconSlots,
   describeComposedPiece,
-  EMIT_METCON_MONTH_TOOL,
+  buildEmitMetconMonthTool,
   metconTimeDomainOfDay,
   type MetconComposerInputs,
   normalizeMetconTimeDomains,
@@ -261,7 +261,7 @@ Deno.test("the composer's rules: which are counted, which are its own, and what 
   assert(p.includes("each is judged across the whole month: THIS MONTH SO FAR together with what you write now"));
   assert(TWO_DAY_COMPOSER_ADDENDUM.includes("variety is judged across the month"));
   // A stated length cannot be over the long cap.
-  const piece = (EMIT_METCON_MONTH_TOOL.input_schema as Any).properties.metcons.items.properties;
+  const piece = (buildEmitMetconMonthTool("lbs").input_schema as Any).properties.metcons.items.properties;
   assertEquals(piece.stated_duration_minutes.maximum, 22);
   const mv = piece.movements.items.properties;
   assertEquals(mv.machine.enum, ["row", "bike", "ski", "run", "swim"]);
@@ -269,18 +269,32 @@ Deno.test("the composer's rules: which are counted, which are its own, and what 
 });
 
 Deno.test("loads: the medicine ball is one weight per sex, dumbbells are two fixed sizes per sex, and the composer chooses kettlebell weights", () => {
-  for (const text of [METCON_COMPOSER_SYSTEM_PROMPT, V2_GENERATE_PROGRAM_SYSTEM_PROMPT]) {
+  for (const text of [METCON_COMPOSER_SYSTEM_PROMPT]) {
     assert(text.includes("medicine ball: always 20 lb / 9 kg for men and 14 lb / 6 kg for women."));
     assert(text.includes("dumbbell (metcons): 50 lb / 22.5 kg for men and 35 lb / 15 kg for women; for a stronger or more advanced athlete, 70 lb / 32 kg for men and 50 lb / 22.5 kg for women. No other dumbbell weight."));
-    assert(text.includes("kettlebell: no band and no default. The composer chooses the weight for THIS athlete from their lifts"));
+    assert(text.includes("kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight)."));
   }
+  // The week writer writes no metcon, so it is not given the metcon load table at all.
+  assert(!V2_GENERATE_PROGRAM_SYSTEM_PROMPT.includes("CYCLING LOAD BANDS"));
   // The fixed table is gone.
   assert(!/light 35 · moderate 50 · heavy 70/.test(CYCLING_LOAD_BANDS_PROMPT));
   assert(!read("./conditioning-definitions.ts").includes("IMPLEMENT_TIER_DEFAULTS"));
-  assert(V2_GENERATE_PROGRAM_SYSTEM_PROMPT.includes("A dumbbell or kettlebell movement carries the composer's chosen weight: use it as given."));
+  // Nobody hands a weight to anybody: each writer of a metcon writes its own.
+  for (const text of [METCON_COMPOSER_SYSTEM_PROMPT, V2_GENERATE_PROGRAM_SYSTEM_PROMPT, CYCLING_LOAD_BANDS_PROMPT]) {
+    for (const gone of ["the writer uses it as given", "the composer's chosen weight", "(from the composer)", "the writer works out"]) assert(!text.includes(gone), gone);
+  }
 });
 
-Deno.test("a composed piece is described on one line, with what the athlete does", () => {
+Deno.test("a composed piece is described on one line, with what the athlete does: one written now, and one stored before", () => {
+  assertEquals(
+    describeComposedPiece({
+      week_num: 2, day_num: 3, format: "amrap", scheme_format: { format: "amrap", minutes: 12 }, time_cap_seconds: 720, stated_duration_minutes: 12,
+      stimulus_note: "x", monostructural: false,
+      movements: [{ movement: "Thruster", rep_scheme: [10], weight: 95, weight_unit: "lbs", on_barbell: true }, { movement: "Row", calories: 12, machine: "row" }],
+    }),
+    "W2D3 · AMRAP 12 (12 min): 10 Thruster @ 95 lbs, 12 cal Row",
+  );
+  // A month composed before 2026-12-02 is stored with reps as text and its header as text.
   assertEquals(
     describeComposedPiece({
       week_num: 2, day_num: 3, format: "amrap", block_scheme: "AMRAP 12", stated_duration_minutes: 12,

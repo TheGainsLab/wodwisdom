@@ -9,6 +9,7 @@ import { classifyFailuresByKind, runAudits, runSoftAudits } from "./audit-runner
 import { missingBenchmarkLines } from "./compute-block-benchmark.ts";
 import { buildSurgicalUserMessage, SURGICAL_SYSTEM_PROMPT } from "./surgical-block-fix.ts";
 import { applySurgicalFixes } from "./engine/pipeline.ts";
+import { withoutComposedMetconLines } from "./place-metcons.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
 const read = (p: string) => Deno.readTextFileSync(new URL(p, import.meta.url));
@@ -64,50 +65,56 @@ Deno.test("a metcon outside its time domain is logged and never sent for a rewri
 });
 
 const COMPOSED: Any = {
-  week_num: 1, day_num: 1, format: "amrap", block_scheme: "AMRAP 12", stated_duration_minutes: 12, monostructural: false,
+  week_num: 1, day_num: 1, format: "amrap", scheme_format: { format: "amrap", minutes: 12 }, time_cap_seconds: 720, stated_duration_minutes: 12, monostructural: false,
   stimulus_note: "Sustained: unbroken wall balls through round three.",
-  movements: [{ movement: "Wall Ball", prescription: "15 reps" }, { movement: "Row", prescription: "12 cal" }],
+  movements: [{ movement: "Wall Ball", rep_scheme: [15], weight: 20, weight_unit: "lbs", on_barbell: false, counts_toward: "none" }, { movement: "Row", calories: 12, machine: "row", counts_toward: "none" }],
 };
 const BLOCK: Any = { block_type: "metcon", block_scheme: "AMRAP 12", movements: [{ movement: "Wall Ball", reps: 15 }, { movement: "Row" }] };
 const PAYLOAD: Any = { basics: { units: "lbs" }, lifts: {}, vocabulary: ["Wall Ball", "Row"], training_context: {} };
 
-Deno.test("a metcon being rewritten is shown its composed piece and told to change only what the check names", () => {
-  const withPiece = buildSurgicalUserMessage(PAYLOAD, null, 1, 1, 0, BLOCK, ["required_fields: Row has no volume"], COMPOSED);
-  assert(withPiece.includes("COMPOSED PIECE (the metcon as its composer designed it — keep it; change only what the violations name):"));
-  assert(withPiece.includes("Sustained: unbroken wall balls through round three."));
-  // A block that is not a composed metcon gets the message it always got.
-  assert(!buildSurgicalUserMessage(PAYLOAD, null, 1, 1, 0, BLOCK, ["x"]).includes("COMPOSED PIECE"));
-  assert(SURGICAL_SYSTEM_PROMPT.includes("It is NOT yours to redesign."));
-  assert(SURGICAL_SYSTEM_PROMPT.includes("change ONLY what the audit violations name"));
+Deno.test("the rewriter is never shown a composed piece: a member's metcon is not its to rewrite", () => {
+  const msg = buildSurgicalUserMessage(PAYLOAD, null, 1, 1, 0, BLOCK, ["required_fields: Row has no volume"]);
+  assert(!msg.includes("COMPOSED PIECE"));
+  assert(SURGICAL_SYSTEM_PROMPT.includes("A member's metcon is never sent to you"));
+  for (const gone of ["It is NOT yours to redesign.", "COMPOSED PIECE"]) assert(!SURGICAL_SYSTEM_PROMPT.includes(gone), gone);
   // The rewriter takes the time domain from the planner's field, and is not told a duration check rewrites.
   assert(SURGICAL_SYSTEM_PROMPT.includes("metcon_time_domain"));
   assert(!SURGICAL_SYSTEM_PROMPT.includes("long aerobic chipper"));
   assert(!SURGICAL_SYSTEM_PROMPT.includes("The audit will reject rewrites whose computed duration"));
 });
 
-Deno.test("the rewrite is handed the right composed piece, only for a metcon, and the composer's purpose stays on the block", async () => {
+Deno.test("a composed metcon's failed lines are left to the composer; the rewriter gets every other block's", async () => {
   const seen: Any[] = [];
   const pack: Any = { recovery: {
-    surgicallyRewriteBlock: (_p: Any, _s: Any, w: number, d: number, i: number, b: Any, _v: Any, composed: Any) => {
-      seen.push([w, d, i, composed?.block_scheme ?? null]);
-      return Promise.resolve({ block_type: b.block_type, block_scheme: "", block_notes: "rewriter's own words", scheme_format: { format: b.block_type === "metcon" ? "amrap" : "straight_sets", minutes: 12 }, movements: b.movements });
+    surgicallyRewriteBlock: (_p: Any, _s: Any, w: number, d: number, i: number, b: Any) => {
+      seen.push([w, d, i, b.block_type]);
+      return Promise.resolve({ block_type: b.block_type, block_notes: "rewriter's own words", scheme_format: { format: "straight_sets" }, movements: b.movements });
     },
     spliceBlock: (out: Any, w: number, d: number, i: number, nb: Any) => { out.weeks[0].days[0].blocks[i] = nb; return w === 1 && d === 1; },
   } };
   const output: Any = { month_plan: {}, weeks: [{ week_num: 1, days: [{ day_num: 1, blocks: [
     { block_type: "strength", movements: [{ movement: "Back Squat", sets: 5, reps: 5 }] },
     { ...BLOCK },
-  ] }] }] };
-  const failures: Any = [{ rule: "required_fields", passed: false, violations: [
-    "Week 1 Day 1 block[0] (strength): something", "Week 1 Day 1 block[1] (metcon): something",
-  ] }];
-  const other = { ...COMPOSED, day_num: 2, block_scheme: "OTHER DAY" };
-  const r = await applySurgicalFixes(output, failures, PAYLOAD, { weeks: [] } as Any, pack, [other, COMPOSED]);
-  assertEquals(r.rewritten, 2);
-  assertEquals(seen, [[1, 1, 0, null], [1, 1, 1, "AMRAP 12"]]);
-  const [strength, metcon] = output.weeks[0].days[0].blocks;
-  assertEquals(strength.block_notes, "rewriter's own words");
-  assertEquals([metcon.block_notes, metcon.stimulus_note], [COMPOSED.stimulus_note, COMPOSED.stimulus_note]);
-  // The generator passes this month's composed metcons in.
-  assert(read("../generate-program-v3/index.ts").includes('applySurgicalFixes(output, byKind["block-local"], payload, skeleton, PACK, rs.composedMetcons ?? [], await memberFileFor(supa, job.user_id))'));
+  ] }, { day_num: 2, blocks: [{ ...BLOCK }] }] }] };
+  const failures: Any = [
+    { rule: "required_fields", passed: false, violations: ["Week 1 Day 1 block[0] (strength): something", "Week 1 Day 1 block[1] (metcon): something"] },
+    { rule: "metcon_no_drills", passed: false, violations: ["Week 1 Day 1 block[1] (metcon): a drill"] },
+    { rule: "metcon_one_piece", passed: false, violations: ["Week 1 Day 2: has 2 metcon blocks"] },
+  ];
+  // Day 1's metcon was written by the composer; day 2 has no composed piece.
+  const kept = withoutComposedMetconLines(failures, output, [COMPOSED]);
+  assertEquals(kept.map((f: Any) => [f.rule, f.violations]), [
+    ["required_fields", ["Week 1 Day 1 block[0] (strength): something"]],
+    ["metcon_one_piece", ["Week 1 Day 2: has 2 metcon blocks"]],
+  ]);
+  // A piece stored in the old design form, or no pieces at all (a gym class), changes nothing.
+  assertEquals(withoutComposedMetconLines(failures, output, [{ ...COMPOSED, scheme_format: undefined }]), failures);
+  assertEquals(withoutComposedMetconLines(failures, output, []), failures);
+  const r = await applySurgicalFixes(output, [kept[0]], PAYLOAD, { weeks: [] } as Any, pack);
+  assertEquals(r.rewritten, 1);
+  assertEquals(seen, [[1, 1, 0, "strength"]]);
+  assertEquals(output.weeks[0].days[0].blocks[1], BLOCK); // the metcon is untouched
+  const gen = read("../generate-program-v3/index.ts");
+  assert(gen.includes('applySurgicalFixes(output, byKind["block-local"], payload, skeleton, PACK, await memberFileFor(supa, job.user_id))'));
+  assert(gen.includes("const failures = withoutComposedMetconLines(run.failures, output, composedMetcons);"));
 });

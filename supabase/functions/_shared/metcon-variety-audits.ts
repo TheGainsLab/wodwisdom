@@ -3,8 +3,8 @@
  *
  * What code COUNTS about the composed metcons (rebuilt 2026-11-27 on the
  * founder's decisions). Every count reads a field the composer itself set —
- * the format, the monostructural flag, the machine field, the load class and
- * band — and never a movement's name. A miss goes back to the composer once;
+ * the format, the monostructural flag, the machine field — and never a
+ * movement's name. A miss goes back to the composer once;
  * what comes back ships.
  *
  * Counted, across the month so far:
@@ -13,7 +13,11 @@
  *   - monostructural-only pieces: at most 2 (0 for an Engine athlete)
  *   - named benchmarks: at most 2
  *   - one machine per round-based piece
- *   - a barbell load class carries a band that class defines
+ *
+ * (Until 2026-12-02 it also counted that a barbell movement stated a load
+ * band: the composer now writes the weight itself, so there is no band.)
+ * The form of each piece (a valid format, every row with its numbers) is
+ * checked by the same checks every saved block gets: compose-metcons.ts.
  *
  * NOT counted any more (instruction only, the composer's judgment): every
  * piece distinct, no repeat from last month, no movement in more than a third
@@ -30,7 +34,7 @@ import type {
   MetconComposerOutput,
   MetconSlot,
 } from "./metcon-composer.ts";
-import { bandRange, TIME_DOMAINS } from "./conditioning-definitions.ts";
+import { TIME_DOMAINS } from "./conditioning-definitions.ts";
 
 export interface MetconVarietyAuditResult {
   passed: boolean;
@@ -40,9 +44,6 @@ export interface MetconVarietyAuditResult {
 }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-
-/** The barbell classes of the shared cycling-load table. */
-const BARBELL_LOAD_CLASSES = new Set(["deadlift", "clean", "snatch", "thruster", "shoulder_to_overhead", "back_squat"]);
 
 /**
  * Strip structural "Rest" rows the composer sometimes emits when making
@@ -77,7 +78,7 @@ export function stripStructuralRestRows(output: MetconComposerOutput): number {
  *
  * Repairs: missing/invalid metcons array → empty; non-object pieces dropped;
  * pieces with a missing/empty movements array dropped; malformed movement
- * rows dropped; missing prescription/stimulus_note defaulted. Returns the
+ * rows dropped; a missing stimulus_note defaulted. Returns the
  * repaired output plus human-readable repair notes for the log.
  */
 export function repairComposerEmission(
@@ -109,7 +110,7 @@ export function repairComposerEmission(
         if (!ok) repairs.push(`${loc}: malformed movement row dropped`);
         return ok;
       })
-      .map((mv) => ({ prescription: "", ...(mv as object) })) as ComposedMetcon["movements"];
+      .map((mv) => ({ ...(mv as object) })) as ComposedMetcon["movements"];
     if (movements.length === 0) {
       repairs.push(`${loc}: no valid movement rows — piece dropped (slot coverage will flag it)`);
       continue;
@@ -118,7 +119,10 @@ export function repairComposerEmission(
       week_num: typeof piece.week_num === "number" ? piece.week_num : 0,
       day_num: typeof piece.day_num === "number" ? piece.day_num : 0,
       format: (typeof piece.format === "string" ? piece.format : "amrap") as ComposedMetcon["format"],
-      block_scheme: typeof piece.block_scheme === "string" ? piece.block_scheme : "",
+      // The typed format and the clock, as emitted. A piece with no usable
+      // format is kept: the form check names it and it goes back once.
+      ...(piece.scheme_format && typeof piece.scheme_format === "object" ? { scheme_format: piece.scheme_format as ComposedMetcon["scheme_format"] } : {}),
+      ...(typeof piece.time_cap_seconds === "number" ? { time_cap_seconds: piece.time_cap_seconds } : {}),
       stated_duration_minutes: typeof piece.stated_duration_minutes === "number" ? piece.stated_duration_minutes : 0,
       stimulus_note: typeof piece.stimulus_note === "string" ? piece.stimulus_note : "",
       monostructural: piece.monostructural === true,
@@ -220,25 +224,12 @@ export function auditMetconVariety(
     }
   }
 
-  // A barbell load class carries a band that class defines.
-  for (const m of pieces) {
-    for (const mv of m.movements ?? []) {
-      const cls = mv?.load_class ?? "";
-      if (!BARBELL_LOAD_CLASSES.has(cls)) continue;
-      if (!mv.load_band) {
-        violations.push(`${at(m)}: "${mv.movement}" has load_class "${cls}" and no load_band — state the band from the shared table.`);
-      } else if (bandRange(cls, mv.load_band) == null) {
-        violations.push(`${at(m)}: "${mv.movement}" declares band "${mv.load_band}", which class "${cls}" does not define — pick a defined band.`);
-      }
-    }
-  }
-
   return { passed: violations.length === 0, violations, warnings };
 }
 
 export function formatMetconVarietyViolationsForRetry(violations: string[]): string {
   return [
-    "The metcons you wrote missed the counts below. Re-emit every slot you were asked to write via emit_metcon_month, with these fixed.",
+    "The metcons you wrote missed what is listed below. Re-emit every slot you were asked to write via emit_metcon_month, with these fixed.",
     "- A line naming a slot (WxDx): rewrite THAT piece. Keep pieces no line names unchanged.",
     "- A line about the month (formats, monostructural-only pieces, named benchmarks): choose which of the pieces you are writing now to change, and change enough of them that the count is met. Pieces already written this month cannot be changed.",
     "",

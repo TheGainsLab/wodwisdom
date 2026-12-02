@@ -43,6 +43,8 @@ import {
 } from "../_shared/weekly-fill.ts";
 import { priorWeeksForWeekJob } from "../_shared/written-weeks.ts";
 import { withPlanChecks } from "../_shared/plan-fidelity.ts";
+import { placeComposedMetcons, withoutComposedMetconLines } from "../_shared/place-metcons.ts";
+import type { ComposedMetcon } from "../_shared/metcon-composer.ts";
 import { formatAuditFailuresForLog, logGenerationAudit } from "../_shared/generation-audit-log.ts";
 import {
   enqueueSignatureDraftsForWeeks,
@@ -130,8 +132,14 @@ function auditOutput(
   pack: typeof PACK,
   /** Weeks the output should hold: 4 for a month, 1 for a weekly job. */
   expectedWeeks = 4,
+  /** The metcons the composer wrote. Their failed lines are not a job for
+   *  the block rewriter: the same checks ran when they were composed and the
+   *  misses went back to the composer (place-metcons.ts). */
+  composedMetcons: ComposedMetcon[] | null | undefined = null,
 ) {
-  return withPlanChecks(auditOutputHard(output, payload, skeleton, pack, expectedWeeks), output, skeleton);
+  const run = withPlanChecks(auditOutputHard(output, payload, skeleton, pack, expectedWeeks), output, skeleton);
+  const failures = withoutComposedMetconLines(run.failures, output, composedMetcons);
+  return { ...run, failures, passed: failures.length === 0 };
 }
 
 /** Transition from surgical (or benchmark_audit) into safety_review: drop the
@@ -586,6 +594,12 @@ async function stageMetcons(
     auditOpts: auditOptsSansSlots,
     logPrefix: "[generate-program-v3]",
   });
+  // A slot still empty after the send-back stops the build (it is retried
+  // like any failed stage). There is no second writer to fill it in: the
+  // week writer used to write such a day's metcon itself.
+  if (composed.emptySlots.length > 0) {
+    throw new Error(`[generate-program-v3] the composer left ${composed.emptySlots.length} metcon slot(s) empty after its send-back: ${composed.emptySlots.join(", ")}`);
+  }
   const output = { metcons: [...priorPieces, ...composed.pieces] };
   const audit = {
     violations: composed.violations,
@@ -649,21 +663,19 @@ async function stageFillWeek(
   // Movement names are left exactly as the writer wrote them (2026-11-26):
   // the repair that trimmed a name back to a movement-list prefix is gone.
   // The writer is told never to append notes to a name.
-  // Persist each composed piece's stimulus into its metcon block's notes
-  // (deterministic — never trust transcription for it). The note is the
-  // workout's PURPOSE; it reaches storage, the athlete's UI, and the AI Coach
-  // chat, which needs it to adjust sessions without destroying their intent.
-  for (const m of weekMetcons) {
-    const day = wk.days?.find((d) => d.day_num === m.day_num);
-    const metconBlock = day?.blocks?.find((b) => b.block_type === "metcon");
-    if (metconBlock && m.stimulus_note?.trim()) {
-      metconBlock.block_notes = m.stimulus_note.trim().slice(0, 500);
-      // Its OWN field too (2026-11-24): block_notes is never shown to the
-      // athlete (it also holds internal working), so the purpose never
-      // reached their screen. stimulus_note is what the app displays.
-      (metconBlock as { stimulus_note?: string }).stimulus_note = m.stimulus_note.trim().slice(0, 500);
-    }
+  // The week's metcons were written in full by the composer. Each goes into
+  // its day exactly as written, with its purpose line (place-metcons.ts);
+  // then its header is rendered like every other block's.
+  // A job that was mid-flight when this release went out can hold pieces in
+  // the old design form (reps as text, no typed rows). They cannot be saved
+  // as they are, and nobody transcribes them any more: stop, so the job is
+  // run again and composes them in the final form.
+  const oldForm = weekMetcons.filter((m) => !m.scheme_format);
+  if (oldForm.length > 0) {
+    throw new Error(`[generate-program-v3] week ${weekNum}: ${oldForm.length} metcon(s) were composed before 2026-12-02 in the old design form; run the job again`);
   }
+  placeComposedMetcons(wk, weekMetcons, skeleton.weeks.find((w) => w.week_num === weekNum)?.days ?? null);
+  renderWeekSchemesInPlace(wk);
   // A week job carries forward ONLY the week it wrote: the earlier weeks are
   // already saved, and saving them again duplicated their days.
   const weeks = weeksToCarryForward(rs.weeklyFill != null, priorWeeks, wk);
@@ -699,7 +711,7 @@ async function stageBenchmarkAudit(
   // invocation, then the first hard audit + any programmatic patches.
   let pendingFailures = await recomputeBenchmarks(output, gender, [], PACK);
 
-  let auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4);
+  let auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4, rs.composedMetcons);
   console.log(`[generate-program-v3] audits: ${summarizeAuditRun(auditResult)}`);
   if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
 
@@ -713,7 +725,7 @@ async function stageBenchmarkAudit(
       for (const line of patch.log) console.log(`  - ${line}`);
       await logLoadClamp(supa, job, rs, patch.log);
       pendingFailures = await recomputeBenchmarks(output, gender, pendingFailures, PACK, []);
-      auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4);
+      auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4, rs.composedMetcons);
       console.log(`[generate-program-v3] audits after patch: ${summarizeAuditRun(auditResult)}`);
       if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
       byKind = classifyFailuresByKind(auditResult.failures);
@@ -758,13 +770,13 @@ async function stageSurgical(
   // triggered it, so nothing bounded the loop. Past the ceiling the program
   // ships with what remains logged, as on a stall.
   if (pass > MAX_SURGICAL_PASSES) {
-    const remaining = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4);
+    const remaining = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4, rs.composedMetcons);
     console.log(`[generate-program-v3] surgical stopped at the pass ceiling (${MAX_SURGICAL_PASSES}); shipping residuals`);
     return { next: "safety_review", resumeState: toSafety(rs, output, remaining.passed ? [] : remaining.failures), displayStage: "safety_review" };
   }
 
   // Re-derive current failures (audits are pure + cheap — no LLM).
-  let auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4);
+  let auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4, rs.composedMetcons);
   if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
   let byKind = classifyFailuresByKind(auditResult.failures);
   if (byKind["block-local"].length === 0) {
@@ -774,7 +786,7 @@ async function stageSurgical(
   // ONE surgical pass this invocation (fresh wall-clock). Each block ~30s,
   // sequential. A killed pass persists nothing → the reaper redoes it from the
   // last clean state.
-  const sg = await applySurgicalFixes(output, byKind["block-local"], payload, skeleton, PACK, rs.composedMetcons ?? [], await memberFileFor(supa, job.user_id));
+  const sg = await applySurgicalFixes(output, byKind["block-local"], payload, skeleton, PACK, await memberFileFor(supa, job.user_id));
   console.log(`[generate-program-v3] surgical pass ${pass}: rewritten=${sg.rewritten} failed=${sg.failed}`);
   // Every rewrite is recorded: what the block was, what it became, and why
   // (founder, 2026-11-26 — rewrites used to leave no record). Changes nothing.
@@ -796,7 +808,7 @@ async function stageSurgical(
   }
 
   pendingFailures = await recomputeBenchmarks(output, gender, pendingFailures, PACK, sg.locations);
-  auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4);
+  auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4, rs.composedMetcons);
   console.log(`[generate-program-v3] audits after surgical pass ${pass}: ${summarizeAuditRun(auditResult)}`);
   if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
   byKind = classifyFailuresByKind(auditResult.failures);
@@ -808,7 +820,7 @@ async function stageSurgical(
       for (const line of patch2.log) console.log(`  - ${line}`);
       await logLoadClamp(supa, job, rs, patch2.log);
       pendingFailures = await recomputeBenchmarks(output, gender, pendingFailures, PACK, []);
-      auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4);
+      auditResult = auditOutput(output, payload, skeleton, PACK, rs.weekly ? 1 : 4, rs.composedMetcons);
       if (auditResult.passed) return { next: "safety_review", resumeState: toSafety(rs, output, []), displayStage: "safety_review" };
       byKind = classifyFailuresByKind(auditResult.failures);
     }

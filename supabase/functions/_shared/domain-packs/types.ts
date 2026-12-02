@@ -40,7 +40,7 @@ export interface DomainPack {
     skeletonSystemPrompt: string;
     weekFillSystemPrompt: string;
     buildSkeletonTool: (daysPerWeek: number) => unknown;
-    buildWeekTool: (daysPerWeek: number, units: "lbs" | "kg", sessionLen: number | null) => unknown;
+    buildWeekTool: (daysPerWeek: number, units: "lbs" | "kg", sessionLen: number | null, opts?: { metconsAlreadyWritten?: boolean }) => unknown;
     /** The skeleton call's KEY-RULES recap (day-composition template). Moved
      *  from a pipeline hardcode to the pack so a variant pack can supply a
      *  different day shape (e.g. the 60-min class template) without touching

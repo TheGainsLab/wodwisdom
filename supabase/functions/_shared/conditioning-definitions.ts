@@ -187,8 +187,8 @@ export const CYCLING_LOAD_BANDS_PROMPT = [
   // "Generally it's 50 pounds for men and 35 for women... for more advanced
   // or stronger athletes 70 for men and 50 for women. We don't need the 40").
   // Kettlebells stay the composer's choice.
-  `  - dumbbell (metcons): ${DUMBBELL_METCON_WEIGHTS.standard.men} for men and ${DUMBBELL_METCON_WEIGHTS.standard.women} for women; for a stronger or more advanced athlete, ${DUMBBELL_METCON_WEIGHTS.strong.men} for men and ${DUMBBELL_METCON_WEIGHTS.strong.women} for women. No other dumbbell weight. The composer picks which of the two fits THIS athlete and states it on the movement (weight, per dumbbell); the writer uses it as given.`,
-  "  - kettlebell: no band and no default. The composer chooses the weight for THIS athlete from their lifts and states it on the movement (weight); the writer uses it as given.",
+  `  - dumbbell (metcons): ${DUMBBELL_METCON_WEIGHTS.standard.men} for men and ${DUMBBELL_METCON_WEIGHTS.standard.women} for women; for a stronger or more advanced athlete, ${DUMBBELL_METCON_WEIGHTS.strong.men} for men and ${DUMBBELL_METCON_WEIGHTS.strong.women} for women. No other dumbbell weight. Pick which of the two fits THIS athlete and write it on the movement (weight, per dumbbell).`,
+  "  - kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight).",
   `  - medicine ball: always ${MEDICINE_BALL_WEIGHTS.men} for men and ${MEDICINE_BALL_WEIGHTS.women} for women.`,
   `  Rounding: ${ROUNDING_RULE}`,
 ].join("\n");
