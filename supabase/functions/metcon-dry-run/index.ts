@@ -59,6 +59,7 @@ import {
   evaluationAsText,
   evaluationTexts,
   generateEvaluation,
+  loadEvaluationIntake,
   generateMonthReview,
   hasCycleToReview,
   proseProblems,
@@ -235,13 +236,16 @@ Deno.serve(async (req) => {
     const started = Date.now();
     const seconds = () => Math.round((Date.now() - started) / 1000);
     try {
-      const payload = await buildWriterPayload(supa, userId, { readOnly: true });
       const onFile = await pullEvaluations(supa, userId, await loadArchiveCutoff(supa, userId));
       let sentBackFor: string[] = [];
       if (step === "evaluation") {
-        const evaluation = await generateEvaluation(payload, (problems) => { sentBackFor = problems; });
+        // Exactly what the evaluation is given: tier 1, tier 2 and the
+        // figures computed from them. Returned as `given`, to read beside it.
+        const intake = await loadEvaluationIntake(supa, userId);
+        const evaluation = await generateEvaluation(intake, (problems) => { sentBackFor = problems; });
         return json({
           seconds: seconds(),
+          given: intake,
           evaluation,
           text: evaluationAsText(evaluation),
           as_a_coach_sees_it: renderSavedEvaluationForCoach({ structured: evaluation, analysis: null, created_at: null }).trim(),
@@ -253,6 +257,7 @@ Deno.serve(async (req) => {
           saved: "nothing",
         });
       }
+      const payload = await buildWriterPayload(supa, userId, { readOnly: true });
       if (!hasCycleToReview(payload)) {
         return json({ seconds: seconds(), review: null, why: "this member has no finished cycle to review, so a build would write none", on_file: onFile.training, saved: "nothing" });
       }

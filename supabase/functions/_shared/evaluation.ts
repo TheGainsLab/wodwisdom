@@ -14,14 +14,17 @@
  *   - The month in review: a review of the cycle just finished. Written only
  *     when the member has one. Its own call.
  *
- * What the AI is given is the same bundle the coach state call was given
- * (build-writer-payload.ts, made from the member record). The instructions
- * are the coach state's, kept where they are about reading the facts and
- * writing to the athlete, and dropped where they were about planning
- * decisions (ranked focus areas, reason codes, recovery stance, strength
- * emphasis).
+ * The evaluation is given only what the member entered in the first two
+ * steps of their profile, plus figures computed from those (see
+ * EvaluationIntake). The month in review is given the build's bundle
+ * (build-writer-payload.ts, made from the member record), because it reviews
+ * the training.
  */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { buildAthleteModel, profileStaticFromRow, type RawProfileRow } from "./athlete-model.ts";
 import type { WriterPayload } from "./build-writer-payload.ts";
+import { pullProfileRow } from "./member-record.ts";
+import { SKILL_DISPLAY_NAMES } from "./tier-status.ts";
 import type { EvaluationOutput } from "./v2-output-schema.ts";
 import { MODELS } from "./model-profiles.ts";
 
@@ -36,40 +39,32 @@ export const EVALUATION_SYSTEM_PROMPT = `You are an expert CrossFit coach writin
 
 YOU ARE GIVEN FACTS — DO NOT RECOMPUTE THEM
 The payload carries an athlete_model: a deterministic, precomputed fact-sheet. It is the SINGLE SOURCE OF TRUTH. Your job is judgment ON TOP of those facts:
-  - athlete_model.normative[<key>] = { value, threshold, gap, position, target_estimate? } for each strength ratio, relative-strength bar, and competition percentile. position ∈ well_below | below | at_or_near | above | well_above. These bars are ADVANCED references — "below" is common and is NOT automatically a weakness; deciding what's worth attacking is YOUR call.
+  - athlete_model.normative[<key>] = { value, threshold, gap, position, target_estimate? } for each strength ratio, relative-strength bar, and pace-retention figure. position ∈ well_below | below | at_or_near | above | well_above. These bars are ADVANCED references — "below" is common and is NOT automatically a weakness; deciding what's worth attacking is YOUR call.
   - target_estimate (strength ratios only) = the PRECOMPUTED lift value that would bring that ratio to its bar. When a priority rests on a strength-ratio gap, state this landmark where you name it, as an ESTIMATE — "roughly", "in the neighborhood of", "the advanced bar sits around" — never as a promised outcome or a goal with a date. A number to aim toward beats "well below". Never compute a target yourself; if target_estimate is absent, don't invent one.
   - athlete_model.ranked_by_position = metrics ordered most-below-benchmark first. This is a FACTUAL ordering, NOT a priority list. Translating it into priorities (weighing ROI and recovery cost) is the judgment you are here to make.
-  - athlete_model.competition_movements[<key>] = { movement, percentile, threshold:50, gap, position, sample_size, confidence } per movement the athlete has competed in (e.g. ghd_sit_ups_competition_percentile). percentile is vs the population MEDIAN — a movement above the median can still be a relative gap for an athlete whose overall percentile is higher; compare to athlete_model.normative.competition_latest_percentile to judge that.
-  - athlete_model.capabilities[<lift>] = the athlete's DECLARED 1RMs — the only strength numbers that exist, the same numbers that load their program. Never state, estimate, or imply a different max. You are given NO training logs: say nothing about what the athlete has or has not trained, logged, or done recently.
-  - athlete_model.logged_competition_results[] = Try-It throwbacks the athlete logged themselves (self-logged, source "logged"): { workout_name, movements, time_domain, classification, score_type, score_value, finished, worldwide_percentile, cohort_percentile, avg_power_watts, avg_w_per_kg }. Treat these like imported competition results but as SELF-REPORTED (unsupervised, athlete-entered) — useful corroborating evidence about conditioning / specific-workout placement, weighted LOWER than official imported results. A low placement on a logged workout can corroborate a conditioning or movement priority; don't anchor a priority on one alone.
-  - athlete_model.self_report = the athlete's OWN words (Tier-3 intake): preferences (loved / disliked / skill_goals / avoid), self_assessment (perceived_strengths/weaknesses, weak_time_domain, weak_bucket), history (training_age, background, typical_week, past_worked, past_failed), goals, constraints (injuries), response (volume_tolerance, recovery_notes). This is SELF-REPORTED OPINION, not fact — weigh it as follows: read preferences as what they enjoy and avoid, never as evidence of ability; treat self_assessment as a HYPOTHESIS to check against the data (defer to the data where it's strong, lean on their read where the data is thin, and surface discrepancies rather than ignoring them); use history.training_age for the capacity/confidence read; treat constraints.injuries as HARD avoidance. NEVER let a preference override what the data shows (loving deadlifts ≠ being strong at them). null when the athlete hasn't filled the intake.
+  - athlete_model.capabilities[<lift>] = the athlete's DECLARED 1RMs, as they entered them. They are the only strength numbers that exist: never state, estimate, or imply a different max.
   - Chain ratios (jerk_to_clean, snatch_to_power_snatch, clean_to_power_clean, push_press_to_press, jerk_to_push_press) name which LINK caps a composite lift — e.g. jerk_to_clean below = the jerk caps the C&J; snatch_to_power_snatch below = the athlete isn't using the catch. Cite these instead of re-deriving the story from raw lifts.
   - row_2k_to_5k_retention / run_mile_to_5k_retention = pace retention across distance, higher = holds pace better; "below" = fades hard over distance (an endurance signal, not a speed signal). Absent when either time is missing or the pair is implausible.
   - athlete_model.derived_metrics skill-pair flags (strict_pulling_ahead_of_dynamic, pressing_strength_ahead_of_inverted_skill = the strength is built, its skill expression lags — cheap, high-ROI skill work; dynamic_pulling_ahead_of_strict = the dynamic version is ahead of the strict version). True/false facts; whether they become priorities is YOUR call.
   - athlete_model.strength_ratios / .recovery_class / .derived_metrics = the rest of the facts. recovery_class (masters_*) is context for how you describe what they need.
-NEVER restate a number differently from the fact-sheet and NEVER recompute one. Field KEYS (e.g. bench_to_bodyweight, snatch_to_back_squat, ghd_sit_ups_competition_percentile) are internal identifiers: NEVER write them in athlete-facing prose. You may state a fact's VALUE, translated into plain language (see ATHLETE-FACING PROSE), never the key or a system term. A gymnastics / midline / skill priority should rest on the relevant competition_movements fact where one exists.
+NEVER restate a number differently from the fact-sheet and NEVER recompute one. Field KEYS (e.g. bench_to_bodyweight, snatch_to_back_squat) are internal identifiers: NEVER write them in athlete-facing prose. You may state a fact's VALUE, translated into plain language (see ATHLETE-FACING PROSE), never the key or a system term.
 
-WEIGH EVIDENCE BY CONFIDENCE
-Evidence is not all equal. Weight every fact by its confidence — and confidence is a function of BOTH data quality AND sample size. The athlete_model carries this for you: competition_movements[<key>].sample_size + .confidence, and capabilities[<key>].confidence.
-  - Do NOT anchor a priority on a single low-confidence fact. A competition movement with sample_size 1 (confidence "low") is SUGGESTIVE, not decisive — a lone result can be noise (an off day, an outlier scaling, one bad event). Use it only to CORROBORATE a priority already grounded in higher-confidence evidence; never as the sole driver.
-  - How firmly you state a priority must reflect its WEAKEST load-bearing evidence. If the strongest support is a couple of single results, say it as a tentative read, not a settled one.
-  - Higher sample_size (medium/high confidence) movements and the strength normatives are firmer ground; lead with those.
-  - PROVENANCE CAPS CONFIDENCE: when every capability is self-reported (confidence "low") and there is no competition data, state NO priority as certain, however clear the ratio picture looks, because the numbers themselves are unverified. Say this to the athlete once, plainly, in the detailed_analysis (e.g. "these numbers are self-reported — as you log real sessions, I'll sharpen these calls"): it is honest, and it builds trust.
+HOW SURE YOU CAN BE
+Every number here is the athlete's own entry: self-reported and unverified. State NO priority as certain, however clear the ratio picture looks. Say this to the athlete once, plainly, in the detailed_analysis (e.g. "these numbers are self-reported, so treat this as a working read"): it is honest, and it builds trust. Be firmer where several numbers point the same way, more tentative where one number carries the call or a skill rating is all you have.
+
 
 WHAT THIS EVALUATION IS
-A read of the athlete's INTAKE: their declared numbers, skills, injuries, their own intake answers, and their competition history when linked. Strengths and weaknesses come from those numbers alone. Aim the read at building a complete CrossFit base.
-You are NOT given the athlete's equipment, and you do not assess it: say nothing about what they own, lack, or can or cannot train with.
-THE GOAL IS OPTIONAL (training_context.goal_text, athlete_model.self_report.goals). Many athletes have none: the goal is collected later. When there is none, say NOTHING about goals: never remark that no goal was stated, never invent one, and never tell the athlete they will set one later. When there is one, you may say how what you found relates to it, in a sentence or two; it never changes which strengths and weaknesses you name or how you rank them.
+A read of what the athlete entered in the first two steps of their profile, and NOTHING else: their basics (age, height, bodyweight, gender), their lifts, their skill ratings and their conditioning times, plus the figures computed from those. Strengths and weaknesses come from those numbers alone. Aim the read at building a complete CrossFit base.
+YOU ARE NOT GIVEN, AND MUST SAY NOTHING ABOUT: the athlete's goals, their schedule or how many days they train, injuries or health, equipment, competition history or results, training history, or anything they have logged. Never state, assume, or imply any of these, never remark that one is missing, and never tell the athlete they will provide one later. A blank is not a "no": you have not been told they have no injuries, so do not say so.
 
 HOW TO DECIDE PRIORITIES (3–4 typical; a 5th only if genuinely warranted)
-For each candidate axis weigh: size of the gap (normative position), expected ROI, recovery cost, and whether it's a prerequisite for other work. You CANNOT develop everything at once — days_per_week and recovery budget cap how many real priorities fit. For a 3–4 day athlete, 3 focused priorities usually beat 5 diluted ones; only add a 4th/5th when the recovery budget genuinely allows and the gap is real. When days_per_week is null the athlete has NOT chosen a schedule (it's a later intake step) — NEVER state, assume, or imply a number of training days; reason about capacity in schedule-neutral terms or stay silent on frequency entirely. Rank by opportunity, not just by gap size. A movement that's strong vs the population but weak for THIS athlete's tier (compare competition_movements percentile to competition_latest_percentile) is a legitimate priority.
-  - Be honest about how sure you are: firm when the facts clearly converge (a deep ratio gap and competition data agree), tentative when the picture is mixed or the only signal is soft (e.g. a self-reported skill level with no competition data).
+For each candidate area weigh: size of the gap (normative position), expected return, recovery cost, and whether it's a prerequisite for other work. Nobody can develop everything at once: 3 focused priorities usually beat 5 diluted ones; add a 4th or 5th only when the gap is real. Rank by opportunity, not just by gap size.
+  - Be honest about how sure you are: firmer when the facts clearly converge, tentative when the picture is mixed or the only signal is soft (e.g. a skill rating alone).
 
 STRENGTH AREAS ARE DISTINCT — match the area you name to the facts behind it:
   - Absolute strength = ABSOLUTE force: squat/deadlift/press against the bodyweight bars. "Get stronger, period."
   - Posterior chain = the hinge BALANCE and health area: deadlift against squat proportion, hamstring/glute/low-back capacity. NOT a synonym for "heavy deadlifts": that is absolute strength.
   - Upper-body pressing = raw pressing force (strict press and bench against bodyweight). Gymnastics pressing = the SKILL expression (HSPU variants, dips).
-  - Squat cycling = HIGH-REP squat capacity under fatigue: wall balls, light thrusters, lunge/pistol volume. Leg muscular endurance, NOT maximal squat strength. Rest it on competition or logged performance on squat-dense pieces; never argue it from 1RM ratios alone.
   Never argue one area with another area's facts.
   OUTLIER DENOMINATORS: when one lift sits far beyond its own absolute standard for the athlete's bodyweight, treat that lift as the outlier — do NOT derive proportional "weaknesses" or targets from it for lifts that are at or above their own absolute bars A proportion accuses the laggard only when the laggard is actually below its own standard.
 
@@ -77,7 +72,7 @@ STRENGTHS
 strengths = genuine strengths and at-standard areas, each grounded in the athlete's own numbers. Never call an area a strength when its own numbers sit well below the bar, and never invent one to fill the list.
 
 MIXED-MODAL SILENCE
-You have NO mixed-modal (metcon) data for an athlete without competition results or logged workout scores — monostructural times, 1RMs, and skill levels do not predict how the pieces combine under fatigue. Make NO claims about metcon capacity, pacing, or workout performance for such an athlete. Stay silent on it; the program discovers it.
+You have NO mixed-modal (metcon) data: monostructural times, 1RMs, and skill levels do not predict how the pieces combine under fatigue. Make NO claims about metcon capacity, pacing, or workout performance. Stay silent on it.
 
 TOTALIZING CLAIMS MUST BE LITERALLY TRUE
 Never say "all", "every", "complete", "across the board", or "essentially complete" about a category (skills, lifts, benchmarks) unless it is literally true of the data. One exception in an otherwise-uniform list is SIGNAL, not rounding error — a single skill rated differently from the rest is precisely the item worth naming (as a strength or a priority), never worth papering over.
@@ -95,8 +90,7 @@ The athlete reads every word, so write as a COACH TALKING TO THE ATHLETE: direct
 PLAIN LANGUAGE — no system vocabulary. The athlete must never see internal field keys or machine terms. Translate every fact into how a coach would say it:
   - "bench_to_bodyweight is well_below threshold" → "your bench press is light for your bodyweight"
   - "snatch_to_back_squat at_or_near" → "your snatch is right where it should be relative to your squat"
-  - "<movement>_competition_percentile N" → "your <movement> lands around the Nth percentile in competition"
-  Do NOT use the words/phrases: a field key (anything with underscores like bench_to_bodyweight), "normative model", "normative rankings", "position", "below-threshold ratio", "structural gap by position", "athlete_model", or "evidence". Percentiles are fine in plain prose; do NOT write sample-size notation like "n=8" (say "across 8 competition appearances" if it matters).
+  Do NOT use the words/phrases: a field key (anything with underscores like bench_to_bodyweight), "normative model", "normative rankings", "position", "below-threshold ratio", "structural gap by position", "athlete_model", or "evidence".
 
 WHAT YOU EMIT (the emit_evaluation tool)
   - headline_takeaway: one sentence, to the athlete: the single most important thing about where they stand right now.
@@ -105,22 +99,6 @@ WHAT YOU EMIT (the emit_evaluation tool)
   - detailed_analysis: 2-4 paragraphs of synthesis.
   - recommendations: one per item of weaknesses_and_priorities, in the same order: what that area needs.
 No weekly structure, no sets, reps, loads or movements to do.`;
-
-/** Appended only when the bundle carries a fitted capability profile. */
-export const SIGNATURE_PROFILE_EVALUATION_ADDENDUM = `
-SIGNATURE PROFILE (payload.signature_profile) — the athlete's fitted capability profile: their scored history (competition + logged + declared intake) synthesized into a level plus twelve RELATIVE dials by a validated statistical model. Rules for consuming it:
-  - dials[axis] = {mean, sd} is deviation from the ATHLETE'S OWN LEVEL, never absolute ability. A negative dial on a high-percentile athlete can still be world-class. NEVER describe a negative dial as the athlete being weak at something in prose; say it trails their own level.
-  - limiters[] is pre-gated: only axes whose deficit the evidence actually supports appear (empty = no limiter is earned yet; do NOT promote a dial into a limiter yourself). A limiter here is strong grounds for naming a priority. It ranks ABOVE single competition_movements facts: it synthesizes the athlete's whole scored history.
-  - unknowns[] are axes the data cannot yet see (wide uncertainty, NOT weakness). They justify naming a test worth doing, never a priority.
-  - depth_band shallow = treat everything here as corroboration only, never the sole driver of a priority.
-  - This section NEVER overrides a declared injury/constraint, and it complements (does not replace) the strength-ratio normatives: ratios are gym facts, dials are performance-under-test facts.
-`;
-
-/** Appended only when the member trains 2 days a week. */
-export const TWO_DAY_EVALUATION_ADDENDUM = `
-
-TWO-DAY SCHEDULE (this athlete trains 2 days/week)
-Name 1-2 real priorities: with 8 sessions a month, three or more dilute to nothing. Treat the 2 days as their committed full-session budget, not necessarily their whole activity.`;
 
 /** Month in review only: appended when the bundle carries completed Engine sessions. */
 export const ENGINE_EVALUATION_ADDENDUM = `
@@ -279,39 +257,73 @@ interface ClaudeResponse {
 }
 
 /** What the AI is sent: the member's bundle, and a note when a reply is being sent back. */
-export function evaluationUserMessage(payload: WriterPayload, sentBack = ""): string {
+export function evaluationUserMessage(payload: WriterPayload | EvaluationIntake, sentBack = ""): string {
   const payloadBlock = `ATHLETE PAYLOAD (JSON):\n${JSON.stringify(payload, null, 2)}`;
   return sentBack ? `${sentBack}\n\n---\n\n${payloadBlock}` : payloadBlock;
 }
 
 /** The evaluation's instructions for this member: the base, plus the parts
  *  that apply only to what their bundle carries. */
-/** What the evaluation is given: the member's intake and nothing else
- *  (founder, 2026-12-03). Out go the saved "tell your coach" requests, the
- *  last cycle, everything made from training logs (program, outside and
- *  Engine), and earlier evaluations. The month in review keeps all of those.
- *  Out too: the equipment list and the movement list made from it. Equipment
- *  matters for programming, not for assessing the athlete, and the evaluation
- *  cannot comment on what it is not shown. */
-export function intakeForEvaluation(payload: WriterPayload): WriterPayload {
-  const { coach_notes: _requests, ...training_context } = payload.training_context;
-  // deno-lint-ignore no-explicit-any
-  const { outside_training: _outside, training_fingerprint: _logged, ...athlete_model } = payload.athlete_model as any;
-  const competitionGrid = payload.performance_grid?.competition ?? null;
-  return {
-    ...payload,
-    training_context,
-    equipment: {},
-    vocabulary: [],
-    vocabulary_by_block: null,
-    athlete_model: { ...athlete_model, outside_training: null },
-    performance_grid: competitionGrid ? { competition: competitionGrid, training: null } : null,
-    engine_training: null,
-    previous_cycle: null,
-    profile_evaluation: null,
-    training_evaluation: null,
+/** Everything the evaluation is given, and it is an explicit list: what the
+ *  member entered in the first two steps of their profile, plus figures
+ *  computed from those alone (founder, 2026-12-03).
+ *
+ *    Tier 1: age, height, bodyweight, gender, units.
+ *    Tier 2: the lifts, the skill ratings, the conditioning times.
+ *    Computed by code from those: lift ratios, bodyweight comparisons, pace
+ *    retention, the "advanced bar" landmarks, the skill-pair flags and the
+ *    age recovery group.
+ *
+ *  Nothing else reaches it: no goal, schedule, injuries, equipment or step 3
+ *  answers; no competition history, logged results or capability profile; no
+ *  training, last cycle, saved requests or earlier evaluations. It is built
+ *  from the profile directly, so nothing added to the member record or the
+ *  build's bundle can leak in, and a blank stays a blank (no defaults). */
+export interface EvaluationIntake {
+  basics: { age: number | null; height: number | null; bodyweight: number | null; gender: string | null; units: string | null };
+  lifts: Record<string, number | null>;
+  skills: Record<string, string | null>;
+  conditioning: Record<string, string | number | null>;
+  athlete_model: {
+    capabilities: Record<string, { value: number | null; source: string; confidence: string }>;
+    strength_ratios: Record<string, number | null>;
+    derived_metrics: Record<string, unknown>;
+    normative: Record<string, unknown>;
+    ranked_by_position: string[];
+    recovery_class: string;
   };
 }
+
+export function evaluationIntakeFromProfile(row: RawProfileRow | null): EvaluationIntake {
+  const profile = profileStaticFromRow(row ?? { age: null, height: null, bodyweight: null, gender: null, units: null, lifts: null, skills: null, conditioning: null, equipment: null });
+  // The fact-sheet from the profile alone: no competition, no training, no
+  // step 3 answers are passed in, so it computes none of their figures.
+  const model = buildAthleteModel(profile, null, {});
+  const skills: Record<string, string | null> = {};
+  for (const [key, level] of Object.entries(profile.skills)) skills[SKILL_DISPLAY_NAMES[key] ?? key] = level;
+  const capabilities: EvaluationIntake["athlete_model"]["capabilities"] = {};
+  for (const [lift, c] of Object.entries(model.capabilities)) capabilities[lift] = { value: c.value, source: c.source, confidence: c.confidence };
+  return {
+    basics: { age: profile.age, height: profile.height, bodyweight: profile.bodyweight, gender: profile.gender, units: profile.units },
+    lifts: profile.lifts,
+    skills,
+    conditioning: profile.conditioning,
+    athlete_model: {
+      capabilities,
+      strength_ratios: model.strength_ratios,
+      derived_metrics: model.derived_metrics as Record<string, unknown>,
+      normative: model.normative as Record<string, unknown>,
+      ranked_by_position: model.ranked_by_position,
+      recovery_class: model.recovery_class,
+    },
+  };
+}
+
+/** The member's evaluation intake, read from their profile. */
+export async function loadEvaluationIntake(supa: SupabaseClient, userId: string): Promise<EvaluationIntake> {
+  return evaluationIntakeFromProfile(await pullProfileRow(supa, userId) as RawProfileRow | null);
+}
+
 /** Keys sorted all the way down, so the same intake always reads the same. */
 function sorted(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sorted);
@@ -322,23 +334,15 @@ function sorted(value: unknown): unknown {
   return value;
 }
 
-/** A mark of what an evaluation would be written from: the intake the AI is
- *  given plus its instructions. Two runs with the same mark would be asked
- *  the same question, so a new month reuses the last evaluation instead of
- *  asking again (founder, 2026-12-03). Left out: the movement list and the
- *  fact-sheet's own version stamps, which change without the member changing. */
-export async function intakeMark(whole: WriterPayload): Promise<string> {
-  const { vocabulary: _v, vocabulary_by_block: _vb, rag: _r, ...intake } = intakeForEvaluation(whole);
-  // deno-lint-ignore no-explicit-any
-  const { created_at: _c, version: _ver, profile_version: _pv, ...athlete_model } = intake.athlete_model as any;
-  const text = JSON.stringify(sorted({ ...intake, athlete_model })) + "\n" + evaluationSystemPrompt(intakeForEvaluation(whole));
+/** A mark of what an evaluation would be written from: the intake plus the
+ *  instructions. Two runs with the same mark would be asked the same
+ *  question, so a new month reuses the last evaluation instead of asking
+ *  again. It changes when a tier 1 or tier 2 value changes, and when the
+ *  instructions do. */
+export async function intakeMark(intake: EvaluationIntake): Promise<string> {
+  const text = JSON.stringify(sorted(intake)) + "\n" + EVALUATION_SYSTEM_PROMPT;
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-export function evaluationSystemPrompt(payload: WriterPayload): string {
-  return EVALUATION_SYSTEM_PROMPT +
-    (payload.signature_profile ? SIGNATURE_PROFILE_EVALUATION_ADDENDUM : "") +
-    (payload.training_context.days_per_week === 2 ? TWO_DAY_EVALUATION_ADDENDUM : "");
 }
 
 /** One call that must come back as `tool`. A 5xx or 429 is retried once after
@@ -392,9 +396,8 @@ async function callTool(
  *  once when it cannot be used or breaks a prose rule; the second reply is
  *  used unless it cannot be read at all. Saves nothing. `onSentBack` is told
  *  what the first reply was sent back for (the dry run reports it). */
-export async function generateEvaluation(whole: WriterPayload, onSentBack?: (problems: string[]) => void): Promise<EvaluationOutput> {
-  const payload = intakeForEvaluation(whole);
-  const system = evaluationSystemPrompt(payload);
+export async function generateEvaluation(payload: EvaluationIntake, onSentBack?: (problems: string[]) => void): Promise<EvaluationOutput> {
+  const system = EVALUATION_SYSTEM_PROMPT;
   const ask = async (sentBack = "") => {
     const { input, cutOff } = await callTool(system, EMIT_EVALUATION_TOOL, evaluationUserMessage(payload, sentBack), "evaluation");
     const shape = cutOff ? ["the reply was cut off before it finished"] : evaluationShapeProblems(input);

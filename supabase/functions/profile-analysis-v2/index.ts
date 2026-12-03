@@ -22,7 +22,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { buildWriterPayload } from "../_shared/build-writer-payload.ts";
-import { evaluationAsText, generateEvaluation } from "../_shared/evaluation.ts";
+import { evaluationAsText, generateEvaluation, loadEvaluationIntake } from "../_shared/evaluation.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -78,10 +78,12 @@ Deno.serve(async (req) => {
       `[profile-analysis-v2] payload built (competition_linked=${payload.competition != null} vocabulary_size=${payload.vocabulary.length})`,
     );
 
-    // 4. The evaluation, written by an AI straight from the bundle
-    //    (_shared/evaluation.ts). No coach state is made or reused: every
-    //    run is a fresh read, so `force` no longer changes anything.
-    const evaluation = await generateEvaluation(payload);
+    // 4. The evaluation, written by an AI from what the member entered in
+    //    the first two steps of their profile, and only that
+    //    (_shared/evaluation.ts). Every run here is a fresh read, so `force`
+    //    no longer changes anything. The bundle above is only for the saved
+    //    snapshot.
+    const evaluation = await generateEvaluation(await loadEvaluationIntake(supa, targetUserId));
     let evaluationId: string | null = null;
     try {
       const { data: row, error: insErr } = await supa

@@ -63,74 +63,98 @@ Deno.test("the evaluation is asked for as five parts, with no coach state decisi
   }
   for (const gone of ["emit_coach_state", "REASON CODES", "RECOVERY POSTURE", "STRENGTH EMPHASIS", "deprioritize", "recovery_stance", "evidence array", "month_in_review", "low_adherence", "largest_competition_gap"]) {
     assert(!p.includes(gone), `the evaluation prompt still says "${gone}"`);
-    assert(!ev.SIGNATURE_PROFILE_EVALUATION_ADDENDUM.includes(gone), `the signature add-on still says "${gone}"`);
     assert(!ev.ENGINE_EVALUATION_ADDENDUM.includes(gone), `the Engine add-on still says "${gone}"`);
   }
   // The rules about reading the facts and writing to the athlete are kept.
-  for (const kept of ["DO NOT RECOMPUTE THEM", "WEIGH EVIDENCE BY CONFIDENCE", "MIXED-MODAL SILENCE", "TOTALIZING CLAIMS MUST BE LITERALLY TRUE", "DESCRIBE, NEVER PROMISE", "SECOND PERSON THROUGHOUT", "PLAIN LANGUAGE"]) {
+  for (const kept of ["DO NOT RECOMPUTE THEM", "HOW SURE YOU CAN BE", "MIXED-MODAL SILENCE", "TOTALIZING CLAIMS MUST BE LITERALLY TRUE", "DESCRIBE, NEVER PROMISE", "SECOND PERSON THROUGHOUT", "PLAIN LANGUAGE"]) {
     assert(p.includes(kept), kept);
   }
 });
 
-Deno.test("the add-ons ride only with what the member's bundle carries", () => {
-  assertEquals(ev.evaluationSystemPrompt(PAYLOAD), ev.EVALUATION_SYSTEM_PROMPT);
-  const all = ev.evaluationSystemPrompt({ ...PAYLOAD, signature_profile: {}, engine_training: {}, training_context: { days_per_week: 2 } });
-  assert(all.includes("SIGNATURE PROFILE") && all.includes("TWO-DAY SCHEDULE"));
-  // Engine sessions are training logs: the evaluation is never told about them.
-  assert(!all.includes("ENGINE TRAINING CONTEXT"));
+// A whole profile row, with everything a member could have entered or the
+// system could have filled in, to prove what does and does not get through.
+const ROW: Any = {
+  age: 41, height: 70, bodyweight: 200, gender: "male", units: "lbs",
+  lifts: { back_squat: 300, deadlift: 400, bench_press: 200, snatch: 150, clean_and_jerk: 200, press: 120, clean: 205, jerk: 190 },
+  skills: { strict_pull_ups: "advanced", kipping_pull_ups: "beginner", butterfly_pull_ups: "none", bar_muscle_ups: "none", hspu: "beginner", strict_hspu: "none" },
+  conditioning: { "2k_row": "7:30", "5k_row": "20:30", "1_mile_run": "7:00" },
+  // Step 3 and everything else on the row: never given.
+  equipment: { ghd: false, sled: true },
+  goal: "QUALIFY FOR SEMIFINALS", days_per_week: 5, session_length_minutes: 60,
+  injuries_constraints: "LEFT KNEE", self_perception_level: "advanced",
+  competition_athlete_id: "COMP-123", coaching_intake: { freeform_notes: "LIKES VARIANCE" },
+};
+
+Deno.test("the evaluation is given tier 1, tier 2 and figures computed from them, and nothing else", () => {
+  const intake: Any = ev.evaluationIntakeFromProfile(ROW);
+  // An explicit list: these keys and no others.
+  assertEquals(Object.keys(intake).sort(), ["athlete_model", "basics", "conditioning", "lifts", "skills"]);
+  assertEquals(intake.basics, { age: 41, height: 70, bodyweight: 200, gender: "male", units: "lbs" });
+  assertEquals([intake.lifts.back_squat, intake.lifts.front_squat], [300, null]);
+  assertEquals(Object.keys(intake.lifts).length, 14);
+  assertEquals(Object.keys(intake.skills).length, 20);
+  assertEquals([intake.skills["Strict Pull-Ups"], intake.skills["Pistols"]], ["advanced", null]);
+  assertEquals(Object.keys(intake.conditioning).length, 7);
+  assertEquals([intake.conditioning["2k_row"], intake.conditioning["5k_run"]], ["7:30", null]);
+  // Computed by code from those alone.
+  assertEquals(Object.keys(intake.athlete_model).sort(), ["capabilities", "derived_metrics", "normative", "ranked_by_position", "recovery_class", "strength_ratios"]);
+  assertEquals(intake.athlete_model.strength_ratios.back_squat_to_bodyweight, 1.5);
+  assertEquals(intake.athlete_model.recovery_class, "masters_40");
+  assert(typeof intake.athlete_model.derived_metrics.row_2k_to_5k_retention === "number");
+  assertEquals(intake.athlete_model.derived_metrics.strict_pulling_ahead_of_dynamic, true);
+  assert(typeof intake.athlete_model.normative.bench_to_bodyweight.target_estimate === "number");
+  assertEquals(intake.athlete_model.capabilities.back_squat, { value: 300, source: "self_reported", confidence: "low" });
+  // Nothing from step 3, competition, or anything else on the row.
+  const text = JSON.stringify(intake);
+  for (const gone of ["SEMIFINALS", "LEFT KNEE", "COMP-123", "LIKES VARIANCE", "days_per_week", "session_length", "equipment", "sled", "goal", "injur", "competition", '"self_report"', "outside_training", "logged_", "training_fingerprint", "signature", "self_perception", "as_of", "created_at", "version"]) {
+    assert(!text.includes(gone), `the evaluation is still given "${gone}"`);
+  }
+  // A blank stays a blank: no defaults are filled in.
+  const empty: Any = ev.evaluationIntakeFromProfile(null);
+  assertEquals(empty.basics, { age: null, height: null, bodyweight: null, gender: null, units: null });
+  assert(!JSON.stringify(empty).includes("None"));
 });
 
-Deno.test("the evaluation is given the intake only: no requests, no logs, no last cycle, no earlier evaluations", async () => {
-  const whole = {
-    ...PAYLOAD,
-    lifts: { back_squat: 300 },
-    equipment: { ghd: false, sled: true },
-    vocabulary: ["SLED PUSH"],
-    vocabulary_by_block: { strength: ["SLED DRAG"] },
-    training_context: { days_per_week: 5, goal_text: "a 60 minute 10k", coach_notes: ["more squats please"], injuries_constraints_text: "left knee" },
-    athlete_model: { capabilities: { back_squat: 300 }, self_report: { freeform_notes: "likes variance" }, outside_training: { total_count: 9 }, training_fingerprint: { sessions_logged: 8 } },
-    competition: { competition_summary: { seasons: 3 } },
-    performance_grid: { competition: { grid: [], skill_cost: [], scored: 4 }, training: { grid: [], skill_cost: [], scored: 2 } },
-    engine_training: { sessions: 6 },
-    previous_cycle: { program_name: "LAST CYCLE" },
-    profile_evaluation: "EARLIER EVALUATION",
-    training_evaluation: "EARLIER MONTH REVIEW",
-  };
-  const intake = ev.intakeForEvaluation(whole);
-  // Kept: the profile, the goal when there is one, injuries, intake answers, competition.
-  assertEquals(intake.lifts, { back_squat: 300 });
-  assertEquals(intake.training_context, { days_per_week: 5, goal_text: "a 60 minute 10k", injuries_constraints_text: "left knee" });
-  assertEquals(intake.athlete_model.self_report, { freeform_notes: "likes variance" });
-  assertEquals(intake.competition, { competition_summary: { seasons: 3 } });
-  assertEquals(intake.performance_grid, { competition: { grid: [], skill_cost: [], scored: 4 }, training: null });
-  // Gone.
-  assertEquals([intake.equipment, intake.vocabulary, intake.vocabulary_by_block], [{}, [], null]);
-  assertEquals(intake.athlete_model.outside_training, null);
-  assert(!("training_fingerprint" in intake.athlete_model));
-  assertEquals([intake.engine_training, intake.previous_cycle, intake.profile_evaluation, intake.training_evaluation], [null, null, null, null]);
-  assertEquals(ev.intakeForEvaluation({ ...whole, performance_grid: { competition: null, training: { scored: 2 } } }).performance_grid, null);
-  // And that is what the AI is actually sent; the whole bundle is not changed.
+Deno.test("the AI is sent that intake and the plain instructions, with no add-ons", async () => {
   const claude = stubClaude([FIVE], "emit_evaluation");
   try {
-    await ev.generateEvaluation(whole);
+    await ev.generateEvaluation(ev.evaluationIntakeFromProfile(ROW));
     const sent = claude.sent[0].messages[0].content;
-    for (const gone of ["more squats please", "LAST CYCLE", "EARLIER EVALUATION", "EARLIER MONTH REVIEW", "sessions_logged", "total_count", "ghd", "SLED PUSH", "SLED DRAG"]) assert(!sent.includes(gone), gone);
-    assert(sent.includes("a 60 minute 10k") && sent.includes("left knee"));
-    assert(!claude.sent[0].system.includes("ENGINE TRAINING CONTEXT"));
+    assert(sent.includes('"back_squat": 300') && sent.includes("Strict Pull-Ups"));
+    for (const gone of ["SEMIFINALS", "LEFT KNEE", "COMP-123", "LIKES VARIANCE", "equipment", "days_per_week"]) assert(!sent.includes(gone), gone);
+    assertEquals(claude.sent[0].system, ev.EVALUATION_SYSTEM_PROMPT);
   } finally {
     claude.restore();
   }
-  assertEquals(whole.training_context.coach_notes, ["more squats please"]);
 });
 
-Deno.test("the evaluation's instructions: the goal is optional, and nothing is said about setting one later", () => {
+Deno.test("the instructions name what the evaluation is not given and must say nothing about", () => {
   const p = ev.EVALUATION_SYSTEM_PROMPT;
-  assert(p.includes("THE GOAL IS OPTIONAL"));
-  assert(p.includes("You are NOT given the athlete's equipment"));
-  assert(p.includes("never tell the athlete they will set one later"));
-  for (const gone of ["opportunity to set their goal", "NORTH STAR", "coach_notes", "outside_training", "how it serves the stated goal"]) assert(!p.includes(gone), gone);
+  assert(p.includes("YOU ARE NOT GIVEN, AND MUST SAY NOTHING ABOUT"));
+  assert(p.includes('A blank is not a "no"'));
+  for (const gone of ["opportunity to set their goal", "NORTH STAR", "THE GOAL IS OPTIONAL", "coach_notes", "outside_training", "competition_movements", "logged_competition_results", "self_report", "training_context", "days_per_week", "sample_size", "SIGNATURE PROFILE", "TWO-DAY", "ENGINE TRAINING CONTEXT", "how it serves the stated goal"]) {
+    assert(!p.includes(gone), `the evaluation's instructions still say "${gone}"`);
+  }
   // The month in review still reads the training.
   assert(ev.MONTH_REVIEW_SYSTEM_PROMPT.includes("outside_training"));
+});
+
+Deno.test("the intake mark changes with a tier 1 or tier 2 value, and with nothing else", async () => {
+  const mark = await ev.intakeMark(ev.evaluationIntakeFromProfile(ROW));
+  assertEquals(mark.length, 64);
+  // A goal, an injury, equipment, the schedule, a competition link: no change.
+  const later = { ...ROW, goal: "A 10K", injuries_constraints: "SHOULDER", equipment: { ghd: true }, days_per_week: 3, competition_athlete_id: "OTHER", updated_at: "2027-01-01" };
+  assertEquals(await ev.intakeMark(ev.evaluationIntakeFromProfile(later)), mark);
+  // A lift, a skill, a time, bodyweight, age: changed.
+  for (const changed of [
+    { lifts: { ...ROW.lifts, back_squat: 305 } },
+    { skills: { ...ROW.skills, hspu: "intermediate" } },
+    { conditioning: { ...ROW.conditioning, "2k_row": "7:25" } },
+    { bodyweight: 195 },
+    { age: 42 },
+  ]) {
+    assert(await ev.intakeMark(ev.evaluationIntakeFromProfile({ ...ROW, ...changed })) !== mark, JSON.stringify(changed));
+  }
 });
 
 Deno.test("an internal field name or a promise about the program is counted; plain coaching is not", () => {
@@ -299,7 +323,7 @@ Deno.test("nothing makes, saves or reads a coach state any more", () => {
     }
   }
   // Both evaluation functions write the five parts straight from the bundle.
-  assert(read("../profile-analysis-v2/index.ts").includes("const evaluation = await generateEvaluation(payload);"));
+  assert(read("../profile-analysis-v2/index.ts").includes("const evaluation = await generateEvaluation(await loadEvaluationIntake(supa, targetUserId));"));
   assert(read("../profile-analysis/index.ts").includes("await evaluationForRun(supa, userId, { monthNumber, evalId })"));
   assert(read("../profile-analysis/index.ts").includes("intake_mark: mark"));
   // The month in review is asked for by service calls only.
@@ -321,7 +345,8 @@ Deno.test("the dry run writes an evaluation and a month in review with the real 
   assert(dry.includes('"member_file", "evaluation", "month_review"];'));
   const step = dry.slice(dry.indexOf('if (step === "evaluation" || step === "month_review") {'), dry.indexOf("// ── One day, changed by the program's day writer"));
   assert(step.includes("const payload = await buildWriterPayload(supa, userId, { readOnly: true });"));
-  assert(step.includes("await generateEvaluation(payload,"));
+  assert(step.includes("const intake = await loadEvaluationIntake(supa, userId);"));
+  assert(step.includes("await generateEvaluation(intake,") && step.includes("given: intake,"));
   assert(step.includes("await generateMonthReview(payload,"));
   assert(step.includes("if (!hasCycleToReview(payload)) {"));
   for (const write of [".insert(", ".update(", ".upsert(", ".delete(", "writeMonthReview("]) assert(!step.includes(write), write);
@@ -340,35 +365,13 @@ Deno.test("what a reply was sent back for is reported to the caller", async () =
   }
 });
 
-Deno.test("the intake mark changes with the intake and not with what the evaluation is never given", async () => {
-  const base = { ...PAYLOAD, lifts: { back_squat: 300 }, training_context: { days_per_week: 4, goal_text: null, coach_notes: [] }, athlete_model: { version: 3, created_at: "2026-11-01", capabilities: { back_squat: 300 } }, vocabulary: ["a"], rag: "" };
-  const mark = await ev.intakeMark(base);
-  assertEquals(mark.length, 64);
-  // Same member, a month of training later: logs, last cycle, requests, a new fact-sheet version, a longer movement list.
-  const later = {
-    ...base,
-    training_context: { coach_notes: ["more squats"], goal_text: null, days_per_week: 4 },
-    athlete_model: { capabilities: { back_squat: 300 }, version: 9, created_at: "2026-12-01", outside_training: { total_count: 4 }, training_fingerprint: { sessions_logged: 20 } },
-    previous_cycle: { program_name: "x" }, engine_training: { sessions: 3 }, vocabulary: ["a", "b"], training_evaluation: "t", profile_evaluation: "p",
-    performance_grid: { competition: null, training: { scored: 5 } },
-  };
-  assertEquals(await ev.intakeMark(later), mark);
-  // The intake itself changing: a lift, a goal, an injury, competition history.
-  assertEquals(await ev.intakeMark({ ...base, equipment: { sled: true } }), mark);
-  assert(await ev.intakeMark({ ...base, lifts: { back_squat: 305 } }) !== mark);
-  assert(await ev.intakeMark({ ...base, training_context: { ...base.training_context, goal_text: "a 10k" } }) !== mark);
-  assert(await ev.intakeMark({ ...base, training_context: { ...base.training_context, injuries_constraints_text: "knee" } }) !== mark);
-  assert(await ev.intakeMark({ ...base, competition: { competition_summary: { seasons: 1 } } }) !== mark);
-});
-
 Deno.test("a new month uses the last evaluation again when the intake is unchanged, and writes fresh when it changed", async () => {
   const { evaluationForRun } = await import("./evaluation-run.ts");
-  const payload = { ...PAYLOAD, lifts: { back_squat: 300 } };
-  const mark = await ev.intakeMark(payload);
+  const mark = await ev.intakeMark(ev.evaluationIntakeFromProfile({ ...ROW, lifts: { back_squat: 300 } }));
   const OLD = { ...FIVE, headline_takeaway: "Last month's evaluation." };
   let calls = 0;
-  const deps = (last: Any, lifts = payload.lifts): Any => ({
-    buildPayload: () => Promise.resolve({ ...payload, lifts }),
+  const deps = (last: Any, lifts: Any = { back_squat: 300 }): Any => ({
+    loadIntake: () => Promise.resolve(ev.evaluationIntakeFromProfile({ ...ROW, lifts })),
     generate: () => { calls++; return Promise.resolve(FIVE); },
     last: () => (last instanceof Error ? Promise.reject(last) : Promise.resolve(last)),
   });
