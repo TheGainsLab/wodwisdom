@@ -134,6 +134,10 @@ export interface ResumeState {
   /** Built once in payload_building — rebuilding re-fires parse-injuries +
    *  re-hits the DB and can drift. */
   payload?: WriterPayload;
+  /** The member's record (member-record.ts), read ONCE in payload_building.
+   *  The bundle above and the member's file at every later stage are made
+   *  from this copy, so every stage of one build sees the same member. */
+  memberRecord?: import("./member-record.ts").MemberRecord;
   /** The planner's typed input: the member's training constraints. Nothing
    *  from the evaluation (2026-12-01). */
   trainingDesignInput?: TrainingDesignInput;

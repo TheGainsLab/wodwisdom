@@ -57,7 +57,7 @@ Deno.test("a failed re-plan is carried to the save, which then keeps the old bui
 
 Deno.test("after a save only the notes the job read are marked used — on every route", () => {
   assertEquals(GEN.includes("markUserNotesConsumed"), false);
-  assert(stage("stagePayloadBuilding", "stageCoachState").includes("noteIdsForTexts(ns, payload.training_context.coach_notes, new Date(), { programId: rs.continuation.programId ?? null, month: monthNumber })"));
+  assert(stage("stagePayloadBuilding", "stageCoachState").includes("noteIdsForTexts(record.sections.saved_requests.data, payload.training_context.coach_notes, new Date(), { programId: rs.continuation.programId ?? null, month: monthNumber })"));
   assert(/markNotesConsumed\(\s*supa,\s*noteIdsToConsume\(rs\.coachNoteIds, rs\.replan \?\? \{ failed: false, notesNeededIt: false \}\),\s*"programming",\s*\)/.test(SAVING));
   assertEquals((GEN.match(/markNotesConsumed\(/g) ?? []).length, 1);
 });

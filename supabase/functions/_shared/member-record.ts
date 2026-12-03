@@ -23,7 +23,9 @@
  * training-program.ts, block-edit.ts, athlete-activities.ts, coach-notes.ts,
  * day-trained.ts, v3-workout-prose.ts) call these pulls and no longer read
  * for themselves. The bundle (build-writer-payload.ts) is made from the
- * record too, with the same content as before.
+ * record too, with the same content as before. A program build
+ * (generate-program-v3) reads the record once, at its first stage, keeps it
+ * on the job, and writes the bundle and the member's file from that copy.
  *
  * Still to do: the windows. The same logs are read here four ways (62 days
  * for the file, 56 days for the training summary, the latest 200 for the
@@ -81,7 +83,7 @@ export const MEMBER_PROFILE_COLUMNS = [
   "injuries_avoidance_confirmed", "self_perception_level",
   "competition_athlete_id", "coaching_intake", "coaching_intake_raw", "updated_at",
   "engine_program_version", "engine_current_day", "engine_goal", "engine_ai_sequencing",
-  "programs_archived_at",
+  "programs_archived_at", "programming_weekly",
 ] as const;
 
 export type ProfileRow = Record<string, unknown>;
@@ -787,6 +789,17 @@ export async function loadMemberRecord(
       competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, last_cycle, evaluations, engine, signature,
     },
   };
+}
+
+/** The copy of the record a job keeps between its stages. Everything, less
+ *  the raw career results inside the competition history: they are large,
+ *  and the one thing made from them (the performance grid) is worked out at
+ *  the job's first stage, from the full record. */
+export function recordForJob(record: MemberRecord): MemberRecord {
+  const linked = record.sections.competition_linked;
+  if (!linked.data || !("all_results" in linked.data)) return record;
+  const { all_results: _raw, ...rest } = linked.data;
+  return { ...record, sections: { ...record.sections, competition_linked: { ...linked, data: rest as Tier4Bundle } } };
 }
 
 /** The names of the sections that could not be read. */

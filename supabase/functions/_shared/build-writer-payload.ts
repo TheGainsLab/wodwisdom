@@ -759,6 +759,12 @@ export interface BuildWriterPayloadOptions {
    * evaluation is still never read; the payload just carries none).
    */
   requireFreshEvaluation?: boolean;
+  /**
+   * The member's record, when the caller has already read it (a program build
+   * reads it once and uses it at every stage). Without it the record is read
+   * here.
+   */
+  record?: MemberRecord;
 }
 
 /** Everything the bundle is made of, worked out from the member's record.
@@ -1058,7 +1064,8 @@ export async function buildWriterPayload(
   userId: string,
   options: BuildWriterPayloadOptions = {},
 ): Promise<WriterPayload> {
-  const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
+  const record = options.record ??
+    await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
   const { payload, modelContent, profileStatic, trainingSummary } = writerPayloadFromRecord(record, options);
 
   // Persist a versioned snapshot (best-effort) — powers the "what changed in

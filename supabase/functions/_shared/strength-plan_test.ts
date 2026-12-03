@@ -43,7 +43,7 @@ Deno.test("an individual program's planner input holds the member's training con
   for (const gone of ["coachState", "dedicated_cardio", "cardio_allowed", "coach_state_version"]) assert(!src.includes(gone), `${gone} is still in the planner input`);
   // The build hands the planner the member's file and never the evaluation.
   const gen = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
-  assert(gen.includes("plannerDocument(await memberFileFor(supa, job.user_id), rs.payload!, plannerArticles)"));
+  assert(gen.includes("plannerDocument(await memberFileFor(supa, job, rs), rs.payload!, plannerArticles)"));
   assert(gen.includes("const trainingDesignInput = plannerInputFor(payloadForBuild);"));
   for (const gone of ["tdiForPlanner", "rs.coachState", "stripCardioBlocks", "auditCardioPlan", "cardioAllowed", "user_entitlements"]) assert(!gen.includes(gone), `the build still has ${gone}`);
   // A week job does not run the evaluation at all.

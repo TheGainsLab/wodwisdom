@@ -104,7 +104,7 @@ Deno.test("a skills day that names no skill, too many, or one off the list goes 
   assert(counts.violations.some((v) => v.includes("names no skill")));
   const gen = read("../generate-program-v3/index.ts");
   assert(gen.includes("let mix = planCounts(skeleton, o.fromWeek);"));
-  assert(gen.includes("const intentDocument = plannerDocument(await memberFileFor(supa, job.user_id), rs.payload!, plannerArticles);"));
+  assert(gen.includes("const intentDocument = plannerDocument(await memberFileFor(supa, job, rs), rs.payload!, plannerArticles);"));
 });
 
 Deno.test("the named skills reach the writer, the composer, the stored block and the dry-run text", () => {

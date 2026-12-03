@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert";
-import { failedSections, loadMemberRecord, LOGGED_SETS_DAYS, MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
+import { failedSections, loadMemberRecord, LOGGED_SETS_DAYS, MEMBER_PROFILE_COLUMNS, recordForJob } from "./member-record.ts";
 import { TRAINING_WINDOW_DAYS } from "./training-summary.ts";
 import { writerPayloadFromRecord } from "./build-writer-payload.ts";
 import { memberFileFromRecord } from "./member-file.ts";
@@ -191,4 +191,37 @@ Deno.test("a bundle cannot be made when the profile could not be read or does no
 
 Deno.test("the record reads logged sets over the training summary's window", () => {
   assertEquals(LOGGED_SETS_DAYS, TRAINING_WINDOW_DAYS);
+});
+
+Deno.test("a program build reads the member once and every stage uses that record", () => {
+  const gen = read("../generate-program-v3/index.ts");
+  // One read of the record, at the first stage, kept on the job.
+  assertEquals((gen.match(/loadMemberRecord\(/g) ?? []).length, 1);
+  assert(gen.includes("const record = await readRecordForBuild(supa, userId);"));
+  assert(gen.includes("memberRecord: recordForJob(record)"));
+  // The bundle is made from it, and so is the file at every later stage.
+  assert(gen.includes("const payload = await buildWriterPayload(supa, userId, {\n    record,"));
+  assertEquals((gen.match(/await memberFileFor\(supa, job, rs\)/g) ?? []).length, 3);
+  assert(gen.includes("rs.memberRecord ? memberFileFromRecord(rs.memberRecord) : await buildMemberFile(supa, job.user_id)"));
+  // The first stage no longer reads the profile row or the saved requests for itself.
+  const first = gen.slice(gen.indexOf("async function stagePayloadBuilding("), gen.indexOf("async function stageCoachState("));
+  assertEquals((first.match(/\.from\("/g) ?? []).length, 0);
+  assert(!first.includes("loadCoachNotes("));
+  // A record that could not be read whole stops the build.
+  assert(gen.includes("if (failed.length === 0) return record;"));
+  assert(gen.includes("could not be read whole"));
+  // When the job re-plans the month, its record carries the new plan.
+  assert(gen.includes("memberRecord = withMonthPlan(memberRecord, rs.continuation.monthNumber, skeleton);"));
+});
+
+Deno.test("the copy of the record kept on a job writes the same file, without the raw career results", async () => {
+  const { supa } = db(full);
+  const record = await loadMemberRecord(supa, "u", settings);
+  record.sections.competition_linked = { status: "loaded", data: { all_results: [{ workout_name: "24.1" }], competency: { a: 1 } } as Any };
+  const kept = JSON.parse(JSON.stringify(recordForJob(record)));
+  assertEquals("all_results" in kept.sections.competition_linked.data, false);
+  assertEquals(kept.sections.competition_linked.data.competency, { a: 1 });
+  assertEquals(memberFileFromRecord(kept).text, memberFileFromRecord(record).text);
+  // The record itself is not changed by making the copy.
+  assert("all_results" in (record.sections.competition_linked.data as Any));
 });
