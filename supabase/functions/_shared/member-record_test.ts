@@ -228,3 +228,33 @@ Deno.test("the copy of the record kept on a job writes the same file, without th
   // The record itself is not changed by making the copy.
   assert("all_results" in (record.sections.competition_linked.data as Any));
 });
+
+Deno.test("the sections read only when named: not read by default, read when asked, and a failed one does not fail the record", async () => {
+  const extraTables = [
+    "engine_time_trials", "engine_user_performance_metrics", "engine_user_modality_preferences", "engine_assessments",
+    "food_entries", "nutrition_evaluations", "workout_reviews", "chat_messages", "ai_edit_log", "signature_evidence", "athlete_gate_possession",
+  ];
+  // By default none of them is read, and none is on the record.
+  const plain = db(full);
+  const before = await loadMemberRecord(plain.supa, "u", settings);
+  for (const t of extraTables) assert(!plain.asked.includes(t), `${t} was read without being asked for`);
+  assertEquals(before.sections.nutrition, undefined);
+
+  // Named: read, and marked loaded or empty like any other section.
+  const some = db({ ...full, engine_time_trials: [{ id: "t1", modality: "row", calculated_rpm: 20, date: today }], chat_messages: [{ id: "m1", question: "q", answer: "a" }], food_entries: "fail" });
+  const rec = await loadMemberRecord(some.supa, "u", settings, ["engine_detail", "chat_history", "nutrition", "coach_changes"]);
+  assertEquals(rec.sections.engine_detail?.status, "loaded");
+  assertEquals(rec.sections.engine_detail?.data.timeTrials.length, 1);
+  assertEquals(rec.sections.chat_history?.status, "loaded");
+  assertEquals(rec.sections.coach_changes?.status, "empty");
+  assertEquals(rec.sections.nutrition?.status, "failed");
+  assert(failedSections(rec).includes("nutrition"));
+  // Not named, so not read.
+  assertEquals(rec.sections.workout_reviews, undefined);
+  assert(!some.asked.includes("workout_reviews") && !some.asked.includes("signature_evidence"));
+
+  // The Engine's other settings and the calorie override come with the profile row.
+  for (const col of ["engine_curve", "engine_reset_at", "engine_restarts", "engine_months_unlocked", "engine_targets_v2", "tdee_override"]) {
+    assert((MEMBER_PROFILE_COLUMNS as readonly string[]).includes(col), col);
+  }
+});

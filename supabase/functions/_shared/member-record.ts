@@ -85,6 +85,10 @@ export const MEMBER_PROFILE_COLUMNS = [
   "competition_athlete_id", "coaching_intake", "coaching_intake_raw", "updated_at",
   "engine_program_version", "engine_current_day", "engine_goal", "engine_ai_sequencing",
   "programs_archived_at", "programming_weekly",
+  // The rest of the Engine's settings and the calorie override (2026-12-03),
+  // so no reader has to read the profile row for itself to get them.
+  "engine_curve", "engine_reset_at", "engine_restarts", "engine_months_unlocked", "engine_targets_v2",
+  "tdee_override",
 ] as const;
 
 export type ProfileRow = Record<string, unknown>;
@@ -694,6 +698,83 @@ export async function pullEngine(supa: SupabaseClient, userId: string, profile: 
   return { entitled, sessions, recent: true, catalog, dayTypes, overrides, generated, mapping };
 }
 
+// ── The sections a reader asks for by name (2026-12-03) ─────────────────────
+// Member information that was only ever read by the one function that used
+// it. Each is a section of the record, read ONLY when a reader names it
+// (loadMemberRecord's `also`), so a program build does not carry a food log.
+// Rows are returned whole, as the database holds them, newest first.
+
+type Rows = Array<Record<string, unknown>>;
+
+async function rowsOf(
+  supa: SupabaseClient, table: string, userId: string,
+  opts: { order: string; limit: number; since?: { column: string; value: string } },
+): Promise<Rows> {
+  let q = supa.from(table).select("*").eq("user_id", userId);
+  if (opts.since) q = q.gte(opts.since.column, opts.since.value);
+  const res = await q.order(opts.order, { ascending: false }).limit(opts.limit);
+  return (must(res, table) ?? []) as Rows;
+}
+
+/** The Engine beyond its sessions: every time trial, the pacing history per
+ *  day type and machine, the machine and unit preferences, and the saved
+ *  assessments. Nothing is cut at a reset: engine_reset_at is on the profile
+ *  section and the reader applies it. */
+export interface EngineDetailRows { timeTrials: Rows; pacing: Rows; preferences: Rows; assessments: Rows }
+export async function pullEngineDetail(supa: SupabaseClient, userId: string): Promise<EngineDetailRows> {
+  const [timeTrials, pacing, preferences, assessments] = await Promise.all([
+    rowsOf(supa, "engine_time_trials", userId, { order: "date", limit: 500 }),
+    rowsOf(supa, "engine_user_performance_metrics", userId, { order: "day_type", limit: 500 }),
+    rowsOf(supa, "engine_user_modality_preferences", userId, { order: "user_id", limit: 50 }),
+    rowsOf(supa, "engine_assessments", userId, { order: "created_at", limit: 5 }),
+  ]);
+  return { timeTrials, pacing, preferences, assessments };
+}
+
+/** How far back the food log is read: the same window as the training logs. */
+export const FOOD_LOG_DAYS = 62;
+/** What they logged eating, and their nutrition evaluations. */
+export interface NutritionRows { since: string; food: Rows; evaluations: Rows }
+export async function pullNutrition(supa: SupabaseClient, userId: string, now: Date = new Date()): Promise<NutritionRows> {
+  const since = new Date(now.getTime() - FOOD_LOG_DAYS * 86400_000).toISOString();
+  const [food, evaluations] = await Promise.all([
+    rowsOf(supa, "food_entries", userId, { order: "logged_at", limit: 5000, since: { column: "logged_at", value: since } }),
+    rowsOf(supa, "nutrition_evaluations", userId, { order: "created_at", limit: 24 }),
+  ]);
+  return { since, food, evaluations };
+}
+
+/** Their saved workout reviews, the latest 30. */
+export function pullWorkoutReviews(supa: SupabaseClient, userId: string): Promise<Rows> {
+  return rowsOf(supa, "workout_reviews", userId, { order: "created_at", limit: 30 });
+}
+
+/** What they asked the coach and what it answered, the latest 30. */
+export function pullChatHistory(supa: SupabaseClient, userId: string): Promise<Rows> {
+  return rowsOf(supa, "chat_messages", userId, { order: "created_at", limit: 30 });
+}
+
+/** The changes the coach made to their program (each with what it replaced,
+ *  for Undo), the latest 100. */
+export function pullCoachChanges(supa: SupabaseClient, userId: string): Promise<Rows> {
+  return rowsOf(supa, "ai_edit_log", userId, { order: "created_at", limit: 100 });
+}
+
+/** What their fitted profile was fitted from: the results ledger (the latest
+ *  500, as the fit reads it) and which gated movements they have. */
+export interface SignatureEvidenceRows { evidence: Rows; gates: Rows }
+export async function pullSignatureEvidence(supa: SupabaseClient, userId: string): Promise<SignatureEvidenceRows> {
+  const [evidence, gates] = await Promise.all([
+    rowsOf(supa, "signature_evidence", userId, { order: "performed_at", limit: 500 }),
+    rowsOf(supa, "athlete_gate_possession", userId, { order: "updated_at", limit: 200 }),
+  ]);
+  return { evidence, gates };
+}
+
+/** The sections read only when named. */
+export const ASKED_SECTIONS = ["engine_detail", "nutrition", "workout_reviews", "chat_history", "coach_changes", "signature_evidence"] as const;
+export type AskedSection = typeof ASKED_SECTIONS[number];
+
 // ── The record ───────────────────────────────────────────────────────────────
 
 /** How far back the logs are read: this month and last. Shorter windows are
@@ -748,6 +829,19 @@ export interface MemberRecord {
     engine: Section<EngineRows>;
     /** Their fitted capability profile. */
     signature: Section<SignatureRows>;
+    // Present only when the reader named them (loadMemberRecord's `also`).
+    /** Engine time trials, pacing history, machine preferences, assessments. */
+    engine_detail?: Section<EngineDetailRows>;
+    /** The food log (this month and last) and nutrition evaluations. */
+    nutrition?: Section<NutritionRows>;
+    /** Their saved workout reviews. */
+    workout_reviews?: Section<Rows>;
+    /** What they asked the coach and what it answered. */
+    chat_history?: Section<Rows>;
+    /** The changes the coach made to their program. */
+    coach_changes?: Section<Rows>;
+    /** What their fitted profile was fitted from. */
+    signature_evidence?: Section<SignatureEvidenceRows>;
   };
 }
 
@@ -772,6 +866,8 @@ export async function loadMemberRecord(
   supa: SupabaseClient,
   userId: string,
   settings: MemberRecordSettings,
+  /** Sections read only when named here (ASKED_SECTIONS). */
+  also: readonly AskedSection[] = [],
 ): Promise<MemberRecord> {
   // The profile row first: it says whether there is an archive date, a
   // competition link and an Engine track, which the reads below depend on.
@@ -811,6 +907,21 @@ export async function loadMemberRecord(
     section<SignatureRows>({ header: null, vectors: [] }, (v) => v.header == null && v.vectors.length === 0, () => pullSignature(supa, userId)),
   ]);
 
+  const rows = (load: () => Promise<Rows>) => section<Rows>([], (v) => v.length === 0, load);
+  const askedLoads: { [K in AskedSection]: () => Promise<unknown> } = {
+    engine_detail: () => section<EngineDetailRows>(
+      { timeTrials: [], pacing: [], preferences: [], assessments: [] },
+      (v) => v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.assessments.length === 0,
+      () => pullEngineDetail(supa, userId)),
+    nutrition: () => section<NutritionRows>({ since: readAt, food: [], evaluations: [] }, (v) => v.food.length === 0 && v.evaluations.length === 0, () => pullNutrition(supa, userId)),
+    workout_reviews: () => rows(() => pullWorkoutReviews(supa, userId)),
+    chat_history: () => rows(() => pullChatHistory(supa, userId)),
+    coach_changes: () => rows(() => pullCoachChanges(supa, userId)),
+    signature_evidence: () => section<SignatureEvidenceRows>({ evidence: [], gates: [] }, (v) => v.evidence.length === 0 && v.gates.length === 0, () => pullSignatureEvidence(supa, userId)),
+  };
+  const askedNames = [...new Set(also)].filter((n) => (ASKED_SECTIONS as readonly string[]).includes(n));
+  const askedPromise = Promise.all(askedNames.map((n) => askedLoads[n]()));
+
   // The rest hangs off the program: which days are trained, the stored plans,
   // and the written blocks of this month and last.
   const { program: header, days } = program.data;
@@ -835,12 +946,14 @@ export async function loadMemberRecord(
         : pullDayBlocks(supa, inTwoMonths.map((d) => d.id), settings.blockColumns, settings.movementColumns)),
   ]);
 
+  const asked = Object.fromEntries((await askedPromise).map((value, i) => [askedNames[i], value]));
   return {
     userId,
     readAt,
     sections: {
       profile, saved_requests, program, trained, month_plans, day_blocks, recent_training, outside_training,
       competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, last_cycle, evaluations, engine, signature,
+      ...asked,
     },
   };
 }
