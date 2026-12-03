@@ -58,7 +58,6 @@ const retailTabs: Tab[] = [
       p.startsWith('/programs') ||
       p.startsWith('/athletedata') ||
       p === '/training-log' ||
-      p.startsWith('/ailog') ||
       p === '/workout-review' ||
       p.startsWith('/workout'),
     icon: (

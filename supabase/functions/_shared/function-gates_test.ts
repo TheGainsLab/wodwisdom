@@ -24,7 +24,7 @@ const TRUSTS_TOKEN_ROLE = /payload\?\.role === "service_role"/;
 
 Deno.test("no function with the platform check off trusts a role written inside the token", () => {
   const off = checkOff();
-  assert(off.length > 90, `expected the config's functions, found ${off.length}`);
+  assert(off.length > 80, `expected the config's functions, found ${off.length}`);
   for (const fn of off) {
     let src: string;
     try { src = source(fn); } catch { continue; } // an entry for a function no longer in the repo
@@ -34,7 +34,7 @@ Deno.test("no function with the platform check off trusts a role written inside 
 
 Deno.test("the functions turned off on 2026-12-02 each check their caller themselves", () => {
   const off = new Set(checkOff());
-  const byUser = ["admin-generate-next-month", "admin-rebuild-month", "analyze-workout", "apply-profile-update", "engine-resequence", "log-throwback", "parse-activity", "sync-resend-audiences"];
+  const byUser = ["admin-generate-next-month", "admin-rebuild-month", "apply-profile-update", "engine-resequence", "log-throwback", "parse-activity", "sync-resend-audiences"];
   for (const fn of byUser) {
     assert(off.has(fn), `${fn} is not turned off in config.toml`);
     const src = source(fn);

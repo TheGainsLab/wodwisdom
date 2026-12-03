@@ -15,7 +15,7 @@
  *   - the whole profile, with the member's own sign-up words and injury note
  *   - their equipment
  *   - their saved requests to the coach
- *   - where they are in the program, and which days are trained
+ *   - which days of their program are trained, and which are not
  *   - the month's plan and every week written
  *   - last month's metcons
  *   - what they logged, this month and last, numbers and notes in full
@@ -34,7 +34,7 @@
  * it saves nothing.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { editViewFromRows, positionLine, type ProgramPosition } from "./block-edit.ts";
+import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
 import { activeNotes, type CoachNote, type NoteReaderPosition } from "./coach-notes.ts";
 import { trainedDayLogs } from "./day-trained.ts";
 import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
@@ -202,22 +202,20 @@ export function memberFileFromRecord(record: MemberRecord, library = ""): Member
   const profile = (r.profile.data ?? null) as NumbersRow | null;
   const { program, days } = r.program.data;
 
-  // Where they are: from the program's days and the logs that make them trained.
+  // Their program days: from the program's days and the logs that make them
+  // trained. Facts only (block-edit.ts programDaysFacts): which days are
+  // trained, and on what date, and which are not. Nothing says which day
+  // they are "on" (founder, 2026-12-03).
   const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks);
-  const position = r.program.status === "failed" || r.trained.status === "failed"
+  const view = r.program.status === "failed" || r.trained.status === "failed"
     ? null
-    : editViewFromRows(program?.id ?? null, days, trainedLogs).position;
+    : editViewFromRows(program?.id ?? null, days, trainedLogs);
+  const position = view?.position ?? null;
 
   const saved = from("their saved requests", [r.saved_requests], () =>
     savedRequestsSection(r.saved_requests.data, position ? { programId: position.programId, month: position.month } : null));
 
-  const trained = from("which days are trained", [r.program, r.trained], () => {
-    if (!position) return "";
-    const inMonth = days.filter((d) => (d.month_number ?? 1) === position.month && d.status !== "outline");
-    const list = inMonth.filter((d) => trainedLogs.has(d.id)).sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num)
-      .map((d) => `Week ${d.week_num} Day ${d.day_num}`);
-    return `Days of this month already trained: ${list.length ? list.join(", ") : "none"}`;
-  });
+  const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");
 
   const month = currentMonthOf(days);
   const planOf = (m: number) => r.month_plans.data.find((p) => p.month_number === m) ?? null;
@@ -248,7 +246,7 @@ export function memberFileFromRecord(record: MemberRecord, library = ""): Member
     { key: "numbers", title: "THEIR NUMBERS (as they entered them)", text: numbersSection(profile) },
     { key: "profile", title: "THEIR PROFILE", text: buildProfileOnFileBlock(profile) },
     { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
-    { key: "position", title: "WHERE THEY ARE", text: [position ? positionLine(position) : "", trained].filter(Boolean).join("\n") },
+    { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
     { key: "logged", title: "WHAT THEY LOGGED (this month and last)", text: logged },

@@ -642,15 +642,9 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
           .select('id, program_workout_id, scheduled_date')
           .in('program_workout_id', batch),
       ),
-      // v1 path: prose blocks from program_workout_blocks.
-      isV3 ? Promise.resolve([]) : fetchInBatches<ProgramBlock>(
-        workoutIds,
-        (batch) => supabase
-          .from('program_workout_blocks')
-          .select('id, program_workout_id, block_type, block_order, block_text')
-          .in('program_workout_id', batch)
-          .order('block_order'),
-      ),
+      // Old-format programs (before v3) show each day's stored text: their
+      // separate block rows are no longer read.
+      Promise.resolve([] as ProgramBlock[]),
       // v3 path: structured blocks from program_blocks_v2.
       isV3 ? fetchInBatches<Omit<ProgramBlockV2, 'movements'> & { program_workout_id: string }>(
         workoutIds,
@@ -719,9 +713,9 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
           .not('block_type', 'in', SKIP_BLOCK_TYPES),
       ),
       fetchInBatches<{ program_workout_id: string }>(
-        inProgress.map((l) => l.source_id as string),
+        isV3 ? inProgress.map((l) => l.source_id as string) : [],
         (batch) => supabase
-          .from(isV3 ? 'program_blocks_v2' : 'program_workout_blocks')
+          .from('program_blocks_v2')
           .select('program_workout_id')
           .in('program_workout_id', batch)
           .not('block_type', 'in', SKIP_BLOCK_TYPES),

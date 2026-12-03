@@ -69,6 +69,9 @@ Deno.test("a dry run sends back what would have been saved: the days read, each 
   }
   // The tool that runs it calls the real chat function with the service key.
   const tool = read("../metcon-dry-run/index.ts");
-  assert(tool.includes("fetch(`${SUPABASE_URL}/functions/v1/chat`"));
+  // The live chat, or with "preview": true the same code deployed as chat-preview.
+  assert(tool.includes('const chatFunction = body.preview === true ? "chat-preview" : "chat";'));
+  assert(tool.includes("fetch(`${SUPABASE_URL}/functions/v1/${chatFunction}`"));
+  assertEquals(Deno.readTextFileSync(new URL("../chat-preview/index.ts", import.meta.url)).split("\n").filter((l) => l.startsWith("import ")), ['import "../chat/index.ts";']);
   assert(tool.includes("dry_run_user_id: userId,"));
 });

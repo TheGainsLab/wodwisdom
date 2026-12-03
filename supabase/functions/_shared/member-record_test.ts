@@ -128,11 +128,14 @@ Deno.test("the file is written from the record alone: writing it reads nothing",
   const before = asked.length;
   const file = memberFileFromRecord(record);
   assertEquals(asked.length, before);
-  for (const title of ["THEIR NUMBERS", "THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHERE THEY ARE", "THEIR PROGRAM", "WHAT THEY LOGGED", "TRAINING OUTSIDE THE PROGRAM"]) {
+  for (const title of ["THEIR NUMBERS", "THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHICH DAYS THEY HAVE TRAINED", "THEIR PROGRAM", "WHAT THEY LOGGED", "TRAINING OUTSIDE THE PROGRAM"]) {
     assert(file.text.includes(`=== ${title}`), title);
   }
   assert(file.text.includes('"more pulling"'));
-  assert(file.text.includes("Days of this month already trained: Week 1 Day 1"));
+  // Facts only: which days are trained, and none they are said to be "on".
+  assert(file.text.includes("THEIR PROGRAM DAYS, MONTH 1"));
+  assert(/Week 1: Day 1 trained/.test(file.text));
+  for (const guess of ["Their training week", "next session", "WHERE THEY ARE"]) assert(!file.text.includes(guess), guess);
   assert(file.text.includes('athlete note: "felt heavy"'));
 });
 
@@ -153,8 +156,9 @@ Deno.test("the member's file and the loaders it was built from read the database
   // The record saves nothing.
   const record = read("./member-record.ts");
   for (const write of [".insert(", ".update(", ".upsert(", ".delete("]) assert(!record.includes(write), write);
-  // Its one database function only reads (the summary of the last cycle).
-  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("user_previous_cycle_summary"']);
+  // Its two database functions only read: today's question count (the
+  // account) and the summary of the last cycle.
+  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("user_previous_cycle_summary"', '.rpc("get_daily_usage"']);
 });
 
 Deno.test("the bundle is worked out from the record alone: it reads nothing and saves nothing", async () => {
@@ -224,4 +228,45 @@ Deno.test("the copy of the record kept on a job writes the same file, without th
   assertEquals(memberFileFromRecord(kept).text, memberFileFromRecord(record).text);
   // The record itself is not changed by making the copy.
   assert("all_results" in (record.sections.competition_linked.data as Any));
+});
+
+Deno.test("the sections read only when named: not read by default, read when asked, and a failed one does not fail the record", async () => {
+  const extraTables = [
+    "engine_time_trials", "engine_user_performance_metrics", "engine_user_modality_preferences", "engine_assessments",
+    "food_entries", "nutrition_evaluations", "workout_reviews", "chat_messages", "ai_edit_log", "signature_evidence", "athlete_gate_possession",
+  ];
+  // By default none of them is read, and none is on the record.
+  const plain = db(full);
+  const before = await loadMemberRecord(plain.supa, "u", settings);
+  for (const t of extraTables) assert(!plain.asked.includes(t), `${t} was read without being asked for`);
+  assertEquals(before.sections.nutrition, undefined);
+
+  // Named: read, and marked loaded or empty like any other section.
+  const some = db({ ...full, engine_time_trials: [{ id: "t1", modality: "row", calculated_rpm: 20, date: today }], chat_messages: [{ id: "m1", question: "q", answer: "a" }], food_entries: "fail" });
+  const rec = await loadMemberRecord(some.supa, "u", settings, ["engine_detail", "chat_history", "nutrition", "coach_changes"]);
+  assertEquals(rec.sections.engine_detail?.status, "loaded");
+  assertEquals(rec.sections.engine_detail?.data.timeTrials.length, 1);
+  assertEquals(rec.sections.chat_history?.status, "loaded");
+  assertEquals(rec.sections.coach_changes?.status, "empty");
+  assertEquals(rec.sections.nutrition?.status, "failed");
+  assert(failedSections(rec).includes("nutrition"));
+  // Not named, so not read.
+  assertEquals(rec.sections.workout_reviews, undefined);
+  assert(!some.asked.includes("workout_reviews") && !some.asked.includes("signature_evidence"));
+
+  // The account: who they are, what they pay for, how they pay, and usage.
+  const acct = db({ ...full, profiles: [{ full_name: "A Member", role: "user", timezone: "UTC" }], user_entitlements: [{ feature: "programming", expires_at: null }], paid_periods: [{ cadence: "monthly" }] });
+  const withAccount = await loadMemberRecord(acct.supa, "u", settings, ["account"]);
+  assertEquals(withAccount.sections.account?.status, "loaded");
+  assertEquals(withAccount.sections.account?.data.person?.full_name, "A Member");
+  assertEquals(withAccount.sections.account?.data.entitlements.length, 1);
+  assertEquals(withAccount.sections.account?.data.paidPeriods.length, 1);
+  assert(acct.asked.includes("rpc:get_daily_usage"));
+  assert(!plain.asked.includes("paid_periods") && !plain.asked.includes("rpc:get_daily_usage"));
+  assert((MEMBER_PROFILE_COLUMNS as readonly string[]).includes("eval_credits_remaining"));
+
+  // The Engine's other settings and the calorie override come with the profile row.
+  for (const col of ["engine_curve", "engine_reset_at", "engine_restarts", "engine_months_unlocked", "engine_targets_v2", "tdee_override"]) {
+    assert((MEMBER_PROFILE_COLUMNS as readonly string[]).includes(col), col);
+  }
 });

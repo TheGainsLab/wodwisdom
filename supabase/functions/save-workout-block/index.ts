@@ -449,22 +449,9 @@ Deno.serve(async (req) => {
         .eq("log_id", logId)
         .not("block_type", "in", UNCOUNTED_BLOCK_TYPES_FILTER);
 
-      // Resolve program version so we count totals from the right table.
-      // v3 programs store blocks in program_blocks_v2; v1 in program_workout_blocks.
-      const { data: workoutRow } = await supa
-        .from("program_workouts")
-        .select("program_id, programs:programs!inner(program_version)")
-        .eq("id", sourceId)
-        .maybeSingle();
-      const programVersion =
-        (workoutRow as { programs?: { program_version?: string } } | null)
-          ?.programs?.program_version ?? null;
-      const totalsTable =
-        programVersion === "v3" ? "program_blocks_v2" : "program_workout_blocks";
-
       // Count total program blocks for this workout (same list)
       const { count: totalCount } = await supa
-        .from(totalsTable)
+        .from("program_blocks_v2")
         .select("id", { count: "exact", head: true })
         .eq("program_workout_id", sourceId)
         .not("block_type", "in", UNCOUNTED_BLOCK_TYPES_FILTER);

@@ -393,7 +393,7 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
   const goBack = onExit ?? (() => navigate(-1));
   const goDone = onDone ?? (() => navigate('/training-log'));
 
-  // Fetch blocks from program_workout_blocks on mount
+  // Fetch the day's blocks on mount
   useEffect(() => {
     if (!sourceState?.source_id && !sourceState?.edit_log_id) {
       setLoading(false);
@@ -432,12 +432,7 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
       setResolvedSourceId(localSourceId);
 
       // Fetch blocks, work rates, and user units in parallel
-      const [blocksRes, ratesRes, unitsRes] = await Promise.all([
-        supabase
-          .from('program_workout_blocks')
-          .select('id, block_type, block_text, block_order, parsed_tasks')
-          .eq('program_workout_id', localSourceId!)
-          .order('block_order'),
+      const [ratesRes, unitsRes] = await Promise.all([
         supabase
           .from('movements')
           .select('canonical_name, display_name, work_rate, weight_degradation_rate, modality, aliases')
@@ -456,23 +451,11 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
         setUserUnits('kg');
       }
 
-      const { data, error: fetchErr } = blocksRes;
       let loaded: Block[];
 
-      if (!fetchErr && data && data.length > 0) {
-        // v1 path — block_text already prose in program_workout_blocks.
-        loaded = data.map(row => ({
-          id: row.id,
-          label: BLOCK_TYPE_LABELS[row.block_type] || row.block_type,
-          type: row.block_type,
-          text: row.block_text,
-          parsed_tasks: row.parsed_tasks as any[] | null,
-        }));
-      } else {
-        // v3 fallback — reconstruct block_text + parsed_tasks from
-        // program_blocks_v2 + program_movements_v2. v1 had a parse step
-        // (extract-movements-ai); v3 movements are already structured,
-        // so we can populate parsed_tasks directly from them.
+      {
+        // The day's blocks and movements. The movements are already
+        // structured, so parsed_tasks is filled straight from them.
         const { data: v3Blocks } = await supabase
           .from('program_blocks_v2')
           .select('id, block_type, block_label, block_scheme, time_cap_seconds, cardio_modality, block_notes, sort_order, expected_benchmark')
@@ -617,32 +600,8 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
               distance_unit: (['ft', 'm', 'cal'].includes(m.distance_unit || '') ? m.distance_unit : undefined) as MetconEntryValues['distance_unit'],
             }));
           } else {
-            // Call LLM to parse, write result back to DB
-            try {
-              const { data: fnData, error: fnErr } = await supabase.functions.invoke('parse-metcon', {
-                body: { block_text: block.text, block_id: block.id },
-              });
-              if (fnErr || !fnData?.movements) {
-                console.error('parse-metcon failed:', fnErr);
-                // Fallback to regex parser
-                movements = parseMetconMovements(block.text);
-              } else {
-                movements = (fnData.movements as { movement: string; category?: string; reps: number | null; calories: number | null; weight: number | null; weight_unit: string | null; distance: number | null; distance_unit: string | null }[]).map(m => ({
-                  movement: m.movement,
-                  category: (['weighted', 'bodyweight', 'monostructural'].includes(m.category || '') ? m.category : 'bodyweight') as MetconEntryValues['category'],
-                  reps: m.reps ?? undefined,
-                  calories: m.calories ?? undefined,
-                  weight: m.weight ?? undefined,
-                  weight_unit: (m.weight_unit === 'kg' ? 'kg' : 'lbs') as 'lbs' | 'kg',
-                  distance: m.distance ?? undefined,
-                  distance_unit: (['ft', 'm', 'cal'].includes(m.distance_unit || '') ? m.distance_unit : undefined) as MetconEntryValues['distance_unit'],
-                }));
-              }
-            } catch (e) {
-              console.error('parse-metcon call error:', e);
-              // Fallback to regex parser
-              movements = parseMetconMovements(block.text);
-            }
+            // No stored movements: read them out of the block's text.
+            movements = parseMetconMovements(block.text);
           }
 
           // Merge duplicate movements (e.g. 15-12-9 expanded per round → single entry with total reps)
@@ -684,26 +643,7 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
               hold_seconds: s.hold_seconds ?? undefined,
             }));
           } else {
-            // Call LLM to parse, write result back to DB
-            try {
-              const { data: fnData, error: fnErr } = await supabase.functions.invoke('parse-skills', {
-                body: { block_text: block.text, block_id: block.id },
-              });
-              if (fnErr || !fnData?.skills) {
-                console.error('parse-skills failed:', fnErr);
-                skills = [];
-              } else {
-                skills = (fnData.skills as { movement: string; sets: number | null; reps: number | null; hold_seconds: number | null; notes: string | null }[]).map(s => ({
-                  movement: s.movement,
-                  sets: s.sets ?? undefined,
-                  reps_completed: s.reps ?? undefined,
-                  hold_seconds: s.hold_seconds ?? undefined,
-                }));
-              }
-            } catch (e) {
-              console.error('parse-skills call error:', e);
-              skills = [];
-            }
+            skills = [];
           }
 
           skills.forEach((sk, si) => {
@@ -751,30 +691,7 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
               distance_unit: m.distance_unit === 'm' || m.distance_unit === 'ft' ? m.distance_unit : undefined,
             }));
           } else {
-            try {
-              const { data: fnData, error: fnErr } = await supabase.functions.invoke('parse-accessory', {
-                body: { block_text: block.text, block_id: block.id },
-              });
-              if (fnErr || !fnData?.movements) {
-                console.error('parse-accessory failed:', fnErr);
-                movements = [];
-              } else {
-                movements = (fnData.movements as { movement: string; sets: number | null; reps: number | null; weight: number | null; weight_unit: 'lbs' | 'kg' | null; hold_seconds: number | null; distance: number | null; distance_unit: 'm' | 'ft' | null; notes: string | null }[]).map(m => ({
-                  movement: m.movement,
-                  sets: m.sets ?? undefined,
-                  reps_completed: m.reps ?? undefined,
-                  weight: m.weight ?? undefined,
-                  weight_unit: m.weight_unit ?? undefined,
-                  hold_seconds: m.hold_seconds ?? undefined,
-                  distance: m.distance ?? undefined,
-                  distance_unit: m.distance_unit ?? undefined,
-                  notes: m.notes ?? undefined,
-                }));
-              }
-            } catch (e) {
-              console.error('parse-accessory call error:', e);
-              movements = [];
-            }
+            movements = [];
           }
 
           movements.forEach((mv, mi) => {

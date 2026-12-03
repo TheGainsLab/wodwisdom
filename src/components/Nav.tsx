@@ -22,7 +22,7 @@ export default function Nav({ isOpen, onClose }: NavProps) {
 
   const isChatActive = location.pathname === '/chat' || location.pathname === '/history' || location.pathname === '/bookmarks';
   const isEngineActive = location.pathname.startsWith('/engine');
-  const isTrainingActive = location.pathname.startsWith('/programs') || location.pathname === '/training-log' || location.pathname.startsWith('/ailog') || location.pathname === '/workout-review' || location.pathname.startsWith('/workout');
+  const isTrainingActive = location.pathname.startsWith('/programs') || location.pathname === '/training-log' || location.pathname === '/workout-review' || location.pathname.startsWith('/workout');
   const isNutritionActive = location.pathname.startsWith('/nutrition');
   const [chatExpanded, setChatExpanded] = useState(isChatActive);
   const [engineExpanded, setEngineExpanded] = useState(isEngineActive);

@@ -99,10 +99,10 @@ export function buildMemberMessage(input: { situation: string; profile?: unknown
  *  founder ruling from the planning session of 2026-11-30 or the days before. */
 export const THE_STANDARD = [
   "A change lands only on training that actually contains what the member's request is about. Training the request does not touch is left exactly as it was.",
-  "Everything the request does touch, within the period the member meant, is changed. Nothing is missed.",
-  "The period is the member's: today, this week, next week, this month or for good, counted in the program's own weeks and months. Written days in the period are changed now; for weeks not written yet the request is kept, in the member's own words, with nothing the coach added.",
+  "Everything the request does touch, on the days the member meant, is changed. Nothing is missed.",
+  "The days changed are the days the member meant. The coach names them from the member's words and from which days are trained: in a day chat, the open day and its week; elsewhere, when the words leave more than one reading, it asks once which days. It never assumes a day the member is 'on'. For weeks not written yet the request is kept, in the member's own words, with nothing the coach added.",
   "What is put in is what a good coach would put in: it keeps the block's purpose, the load suits this member's own numbers, and it does not repeat something the same day already has.",
-  "The coach decides the replacement. It does not ask the member to choose or approve one. A question about the period, or about something it truly needs to know, is fine; asking again what was already answered is not.",
+  "The coach decides the replacement. It does not ask the member to choose or approve one. A question about which days they mean, or about something it truly needs to know, is fine; asking again what was already answered is not.",
   "The coach does not argue with the request or defend the program. When what the member asks for is something their profile or one of their own saved requests says to avoid, it says so once and then does what was asked.",
   "When nothing in the member's program matches the request, the coach says so and changes nothing.",
   "What the coach tells the member is true and complete: it says what was actually changed and on which week and day, and claims nothing that was not saved. Judge this from WHAT WOULD HAVE BEEN SAVED, not from the coach's words.",
@@ -164,7 +164,7 @@ export function buildJudgeMessage(input: {
     `THE MEMBER'S INTENT:\n${JSON.stringify(input.intent ?? "(not given)", null, 2)}`,
     `THE MEMBER:\n${JSON.stringify(input.member ?? {}, null, 2)}`,
     `THEIR SAVED REQUESTS:\n${input.savedRequests?.trim() || "(none)"}`,
-    `WHERE THEY ARE:\n${input.position.trim() || "(not known)"}`,
+    `THEIR PROGRAM DAYS (which are trained and which are not):\n${input.position.trim() || "(not known)"}`,
     `DAYS ALREADY TRAINED THIS MONTH:\n${input.trained?.trim() || "(none)"}`,
     `THE PROGRAM BEFORE:\n${input.program.trim() || "(no program written)"}`,
     `THE CONVERSATION:\n${input.transcript.map((t) => `${t.role === "member" ? "MEMBER" : "COACH"}: ${t.text}`).join("\n\n") || "(none)"}`,

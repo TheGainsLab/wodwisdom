@@ -9,7 +9,6 @@ import { setupAutoSync } from './lib/offlineSync';
 import './index.css';
 import './engine.css';
 import './nutrition.css';
-import './ailog.css';
 import './mobile.css';
 
 // Auto-sync queued mutations when coming back online
