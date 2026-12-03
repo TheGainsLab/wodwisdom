@@ -260,3 +260,27 @@ Deno.test("the evaluation a coach is shown is the latest one the member has been
     assert(pull.includes(filter), filter);
   }
 });
+
+Deno.test("the dry run writes an evaluation and a month in review with the real calls and saves nothing", () => {
+  const dry = read("../metcon-dry-run/index.ts");
+  assert(dry.includes('"member_file", "evaluation", "month_review"];'));
+  const step = dry.slice(dry.indexOf('if (step === "evaluation" || step === "month_review") {'), dry.indexOf("// ── One day, changed by the program's day writer"));
+  assert(step.includes("const payload = await buildWriterPayload(supa, userId, { readOnly: true });"));
+  assert(step.includes("await generateEvaluation(payload,"));
+  assert(step.includes("await generateMonthReview(payload,"));
+  assert(step.includes("if (!hasCycleToReview(payload)) {"));
+  for (const write of [".insert(", ".update(", ".upsert(", ".delete(", "writeMonthReview("]) assert(!step.includes(write), write);
+});
+
+Deno.test("what a reply was sent back for is reported to the caller", async () => {
+  const bad = { ...FIVE, headline_takeaway: "Your program will fix your bench." };
+  const claude = stubClaude([bad, FIVE], "emit_evaluation");
+  try {
+    let told: string[] = [];
+    await ev.generateEvaluation(PAYLOAD, (problems) => { told = problems; });
+    assertEquals(told.length, 1);
+    assert(told[0].includes("promises what the program will do"));
+  } finally {
+    claude.restore();
+  }
+});

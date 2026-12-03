@@ -340,8 +340,9 @@ async function callTool(
 
 /** The member's evaluation, written from their bundle. One call; sent back
  *  once when it cannot be used or breaks a prose rule; the second reply is
- *  used unless it cannot be read at all. Saves nothing. */
-export async function generateEvaluation(payload: WriterPayload): Promise<EvaluationOutput> {
+ *  used unless it cannot be read at all. Saves nothing. `onSentBack` is told
+ *  what the first reply was sent back for (the dry run reports it). */
+export async function generateEvaluation(payload: WriterPayload, onSentBack?: (problems: string[]) => void): Promise<EvaluationOutput> {
   const system = evaluationSystemPrompt(payload);
   const ask = async (sentBack = "") => {
     const { input, cutOff } = await callTool(system, EMIT_EVALUATION_TOOL, evaluationUserMessage(payload, sentBack), "evaluation");
@@ -352,6 +353,7 @@ export async function generateEvaluation(payload: WriterPayload): Promise<Evalua
   let problems = reply.shape.length ? reply.shape : proseProblems(evaluationTexts(reply.input as unknown as EvaluationOutput));
   if (problems.length) {
     console.warn(`[evaluation] sent back once: ${problems.join(" | ")}`);
+    onSentBack?.(problems);
     reply = await ask(
       "YOUR PREVIOUS REPLY WAS SENT BACK. Fix ONLY what is named below and emit the complete emit_evaluation input again; keep everything else as it was.\n" +
         problems.map((p) => `  - ${p}`).join("\n"),
@@ -378,7 +380,7 @@ export function hasCycleToReview(payload: { previous_cycle?: unknown }): boolean
 
 /** The member's month in review, written from their bundle, or null when
  *  they have no finished cycle. One call, sent back once. Saves nothing. */
-export async function generateMonthReview(payload: WriterPayload): Promise<string | null> {
+export async function generateMonthReview(payload: WriterPayload, onSentBack?: (problems: string[]) => void): Promise<string | null> {
   if (!hasCycleToReview(payload)) return null;
   const system = MONTH_REVIEW_SYSTEM_PROMPT +
     (payload.engine_training ? ENGINE_EVALUATION_ADDENDUM : "");
@@ -391,6 +393,7 @@ export async function generateMonthReview(payload: WriterPayload): Promise<strin
   let problems = reply.usable ? proseProblems([reply.text]) : ["the reply was cut off or empty; keep month_in_review within its length"];
   if (problems.length) {
     console.warn(`[month-review] sent back once: ${problems.join(" | ")}`);
+    onSentBack?.(problems);
     reply = await ask(
       "YOUR PREVIOUS REPLY WAS SENT BACK. Fix ONLY what is named below and emit month_in_review again.\n" +
         problems.map((p) => `  - ${p}`).join("\n"),

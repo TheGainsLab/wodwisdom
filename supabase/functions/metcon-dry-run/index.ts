@@ -36,6 +36,16 @@
  *       judge's verdict on a whole conversation, or two weeks side by side.
  *       Run by scripts/coach-suite/run.mjs. Saves nothing.
  *
+ *   POST { "user_id": "...", "step": "evaluation" }
+ *     → { evaluation, text, as_a_coach_sees_it, sent_back_for, still_wrong, on_file }
+ *   The member's evaluation, written now by the same call the evaluation
+ *   function makes (evaluation.ts), beside the one they have on file.
+ *
+ *   POST { "user_id": "...", "step": "month_review" }
+ *     → { review, sent_back_for, still_wrong, cycle_reviewed, on_file }
+ *   The member's month in review, written now by the same call. null when
+ *   they have no finished cycle to review.
+ *
  *   POST { "user_id": "...", "step": "write", "skeleton": <from plan>,
  *          "week": 1, "pieces": <from compose>, "prior_weeks": [] }
  *     → { text, checks_would_flag, week_written }
@@ -45,6 +55,17 @@
  *   plan they trained).
  */
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  evaluationAsText,
+  evaluationTexts,
+  generateEvaluation,
+  generateMonthReview,
+  hasCycleToReview,
+  proseProblems,
+  renderSavedEvaluationForCoach,
+} from "../_shared/evaluation.ts";
+import { pullEvaluations } from "../_shared/member-record.ts";
+import { loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
@@ -133,7 +154,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file"];
+  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "month_review"];
   if (!userId || !STEPS.includes(step)) {
     return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
@@ -200,6 +221,53 @@ Deno.serve(async (req) => {
       });
     } catch (e) {
       return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
+
+  // ── The evaluation and the month in review, written now (2026-12-03) ──
+  //   POST { user_id, step: "evaluation" }
+  //   POST { user_id, step: "month_review" }
+  // The same bundle the evaluation function builds (read-only here) and the
+  // same AI call it makes. Nothing is saved: no evaluation row, no training
+  // evaluation, no new version of the member's facts. What the member has on
+  // file is returned beside it, to read the two together.
+  if (step === "evaluation" || step === "month_review") {
+    const started = Date.now();
+    const seconds = () => Math.round((Date.now() - started) / 1000);
+    try {
+      const payload = await buildWriterPayload(supa, userId, { readOnly: true });
+      const onFile = await pullEvaluations(supa, userId, await loadArchiveCutoff(supa, userId));
+      let sentBackFor: string[] = [];
+      if (step === "evaluation") {
+        const evaluation = await generateEvaluation(payload, (problems) => { sentBackFor = problems; });
+        return json({
+          seconds: seconds(),
+          evaluation,
+          text: evaluationAsText(evaluation),
+          as_a_coach_sees_it: renderSavedEvaluationForCoach({ structured: evaluation, analysis: null, created_at: null }).trim(),
+          sent_back_for: sentBackFor,
+          still_wrong: proseProblems(evaluationTexts(evaluation)),
+          on_file: onFile.shown
+            ? { written: onFile.shown.created_at, evaluation: onFile.shown.structured, text: onFile.shown.analysis }
+            : null,
+          saved: "nothing",
+        });
+      }
+      if (!hasCycleToReview(payload)) {
+        return json({ seconds: seconds(), review: null, why: "this member has no finished cycle to review, so a build would write none", on_file: onFile.training, saved: "nothing" });
+      }
+      const review = await generateMonthReview(payload, (problems) => { sentBackFor = problems; });
+      return json({
+        seconds: seconds(),
+        review,
+        sent_back_for: sentBackFor,
+        still_wrong: review ? proseProblems([review]) : [],
+        cycle_reviewed: payload.previous_cycle,
+        on_file: onFile.training,
+        saved: "nothing",
+      });
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e), seconds: seconds() }, 500);
     }
   }
 
