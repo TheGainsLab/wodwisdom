@@ -97,13 +97,19 @@ Deno.test("the evaluation is given tier 1, tier 2 and figures computed from them
   assertEquals(Object.keys(intake.conditioning).length, 7);
   assertEquals([intake.conditioning["2k_row"], intake.conditioning["5k_run"]], ["7:30", null]);
   // Computed by code from those alone.
-  assertEquals(Object.keys(intake.athlete_model).sort(), ["capabilities", "derived_metrics", "normative", "ranked_by_position", "recovery_class", "strength_ratios"]);
+  assertEquals(Object.keys(intake.athlete_model).sort(), ["capabilities", "derived_metrics", "normative", "ranked_by_position", "recovery_class", "skill_summary", "strength_ratios"]);
   assertEquals(intake.athlete_model.strength_ratios.back_squat_to_bodyweight, 1.5);
   assertEquals(intake.athlete_model.recovery_class, "masters_40");
   assert(typeof intake.athlete_model.derived_metrics.row_2k_to_5k_retention === "number");
   assertEquals(intake.athlete_model.derived_metrics.strict_pulling_ahead_of_dynamic, true);
   assert(typeof intake.athlete_model.normative.bench_to_bodyweight.target_estimate === "number");
   assertEquals(intake.athlete_model.capabilities.back_squat, { value: 300, source: "self_reported", confidence: "low" });
+  // The skill sheet is counted by code: the AI reads the totals, it does not tally.
+  const sum = intake.athlete_model.skill_summary;
+  assertEquals(sum.counts, { advanced: 1, intermediate: 0, beginner: 2, none: 3, unrated: 14 });
+  assertEquals(sum.by_level.advanced, ["Strict Pull-Ups"]);
+  assertEquals(sum.by_level.beginner.sort(), ["HSPU", "Kipping Pull-Ups"]);
+  assertEquals(Object.values(sum.counts).reduce((a: number, b: number) => a + b, 0), 20);
   // Nothing from step 3, competition, or anything else on the row.
   const text = JSON.stringify(intake);
   for (const gone of ["SEMIFINALS", "LEFT KNEE", "COMP-123", "LIKES VARIANCE", "days_per_week", "session_length", "equipment", "sled", "goal", "injur", "competition", '"self_report"', "outside_training", "logged_", "training_fingerprint", "signature", "self_perception", "as_of", "created_at", "version"]) {
@@ -404,4 +410,15 @@ Deno.test("the month in review is told to quote hit rates as given and make no s
   const p = ev.MONTH_REVIEW_SYSTEM_PROMPT;
   assert(p.includes("HIT RATES AND SWEEPING CLAIMS MUST BE LITERALLY TRUE"));
   assert(p.includes("A hit rate is quoted as given") && p.includes("any lift below 100% is an exception too"));
+});
+
+Deno.test("the instructions point whole-sheet and group claims about skills at the counts, and define the ambiguous skill names", () => {
+  const p = ev.EVALUATION_SYSTEM_PROMPT;
+  assert(p.includes("athlete_model.skill_summary = the skill sheet ALREADY COUNTED"));
+  assert(p.includes("OR ABOUT A GROUP OF THEM") && p.includes("MUST MATCH athlete_model.skill_summary"));
+  assert(p.includes('ONLY when by_level shows no other skill at that level or below it'));
+  assert(p.includes('"HSPU" = kipping handstand push-ups with the back to the wall. NOT freestanding.'));
+  assert(p.includes('"Muscle-Ups" = kipping muscle-ups on the RINGS.'));
+  assert(p.includes('"Wall-Facing HSPU" = handstand push-ups with the chest to the wall.'));
+  assertEquals(ev.skillSummary({ A: "advanced", B: "none", C: null, D: "bogus" }).counts, { advanced: 1, intermediate: 0, beginner: 0, none: 1, unrated: 2 });
 });

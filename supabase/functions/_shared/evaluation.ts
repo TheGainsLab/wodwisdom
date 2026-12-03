@@ -46,6 +46,7 @@ The payload carries an athlete_model: a deterministic, precomputed fact-sheet. I
   - Chain ratios (jerk_to_clean, snatch_to_power_snatch, clean_to_power_clean, push_press_to_press, jerk_to_push_press) name which LINK caps a composite lift — e.g. jerk_to_clean below = the jerk caps the C&J; snatch_to_power_snatch below = the athlete isn't using the catch. Cite these instead of re-deriving the story from raw lifts.
   - row_2k_to_5k_retention / run_mile_to_5k_retention = pace retention across distance, higher = holds pace better; "below" = fades hard over distance (an endurance signal, not a speed signal). Absent when either time is missing or the pair is implausible.
   - athlete_model.derived_metrics skill-pair flags (strict_pulling_ahead_of_dynamic, pressing_strength_ahead_of_inverted_skill = the strength is built, its skill expression lags — cheap, high-ROI skill work; dynamic_pulling_ahead_of_strict = the dynamic version is ahead of the strict version). True/false facts; whether they become priorities is YOUR call.
+  - athlete_model.skill_summary = the skill sheet ALREADY COUNTED: counts = how many skills sit at each level (advanced / intermediate / beginner / none / unrated), by_level = which skills those are. Never count or tally the ratings yourself: read the counts.
   - athlete_model.strength_ratios / .recovery_class / .derived_metrics = the rest of the facts. recovery_class (masters_*) is context for how you describe what they need.
 NEVER restate a number differently from the fact-sheet and NEVER recompute one. Field KEYS (e.g. bench_to_bodyweight, snatch_to_back_squat) are internal identifiers: NEVER write them in athlete-facing prose. You may state a fact's VALUE, translated into plain language (see ATHLETE-FACING PROSE), never the key or a system term.
 
@@ -75,6 +76,13 @@ You have NO mixed-modal (metcon) data: monostructural times, 1RMs, and skill lev
 
 TOTALIZING CLAIMS MUST BE LITERALLY TRUE
 Never say "all", "every", "complete", "across the board", or "essentially complete" about a category (skills, lifts, benchmarks) unless it is literally true of the data. One exception in an otherwise-uniform list is SIGNAL, not rounding error — a single skill rated differently from the rest is precisely the item worth naming (as a strength or a priority), never worth papering over.
+ANY STATEMENT ABOUT THE SKILLS AS A WHOLE, OR ABOUT A GROUP OF THEM (the pulling skills, the handstand push-ups, the muscle-ups), MUST MATCH athlete_model.skill_summary. Before you write "broad", "even", "well-rounded", "no holes", "mostly", "nearly everything", or "all your <group>", check the counts and the lists: 9 intermediate and 11 none is not a broad skill set. Call a skill "the one", "the only", or "the lone" gap or exception ONLY when by_level shows no other skill at that level or below it.
+
+SKILL NAMES THAT ARE EASY TO MISREAD
+  - "HSPU" = kipping handstand push-ups with the back to the wall. NOT freestanding. "Strict HSPU" is the same position without the kip; "Deficit HSPU" adds depth.
+  - "Wall-Facing HSPU" = handstand push-ups with the chest to the wall.
+  - "Muscle-Ups" = kipping muscle-ups on the RINGS. "Bar Muscle-Ups" are on the bar; "Strict Ring Muscle-Ups" are on the rings with no kip.
+Name a skill as its rating names it; do not add a description the name does not carry.
 
 MISSING INTAKE NUMBERS → NAME THE TEST THAT WOULD HELP
 Intake only requires a 2k row and one run (mile or 5k) — any other benchmark or lift may be null. A null is an absence, not a weakness: never penalize it, never guess a value, never infer capacity from a blank. When a blank number would have informed a decision you're making, name the test that would sharpen the read: say it in the matching recommendation (or once in the detailed_analysis) as a number worth getting. Say what knowing it would tell them. Do NOT say when, or whether, their program will include it. Name only the one or two tests that would actually change your read — a list of every blank field is noise, not coaching.
@@ -270,8 +278,8 @@ export function evaluationUserMessage(payload: WriterPayload | EvaluationIntake,
  *    Tier 1: age, height, bodyweight, gender, units.
  *    Tier 2: the lifts, the skill ratings, the conditioning times.
  *    Computed by code from those: lift ratios, bodyweight comparisons, pace
- *    retention, the "advanced bar" landmarks, the skill-pair flags and the
- *    age recovery group.
+ *    retention, the "advanced bar" landmarks, the skill-pair flags, the
+ *    age recovery group, and the skill ratings counted by level.
  *
  *  Nothing else reaches it: no goal, schedule, injuries, equipment or step 3
  *  answers; no competition history, logged results or capability profile; no
@@ -290,7 +298,24 @@ export interface EvaluationIntake {
     normative: Record<string, unknown>;
     ranked_by_position: string[];
     recovery_class: string;
+    /** The skill sheet counted by code, so the AI never tallies it itself:
+     *  how many skills sit at each level, and which ones. A skill with no
+     *  rating is "unrated". */
+    skill_summary: { counts: Record<SkillLevelName, number>; by_level: Record<SkillLevelName, string[]> };
   };
+}
+
+const SKILL_LEVELS = ["advanced", "intermediate", "beginner", "none", "unrated"] as const;
+type SkillLevelName = (typeof SKILL_LEVELS)[number];
+
+/** Counts and lists of the skill ratings, by level. */
+export function skillSummary(skills: Record<string, string | null>): EvaluationIntake["athlete_model"]["skill_summary"] {
+  const by_level = Object.fromEntries(SKILL_LEVELS.map((l) => [l, [] as string[]])) as Record<SkillLevelName, string[]>;
+  for (const [name, level] of Object.entries(skills)) {
+    by_level[(SKILL_LEVELS as readonly string[]).includes(level ?? "") ? level as SkillLevelName : "unrated"].push(name);
+  }
+  const counts = Object.fromEntries(SKILL_LEVELS.map((l) => [l, by_level[l].length])) as Record<SkillLevelName, number>;
+  return { counts, by_level };
 }
 
 export function evaluationIntakeFromProfile(row: RawProfileRow | null): EvaluationIntake {
@@ -314,6 +339,7 @@ export function evaluationIntakeFromProfile(row: RawProfileRow | null): Evaluati
       normative: model.normative as Record<string, unknown>,
       ranked_by_position: model.ranked_by_position,
       recovery_class: model.recovery_class,
+      skill_summary: skillSummary(skills),
     },
   };
 }
