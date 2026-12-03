@@ -4,7 +4,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
-import { Plus, Zap, Brain, Calendar } from 'lucide-react';
+import { Zap, Brain, Calendar } from 'lucide-react';
 import { isSinceArchive } from '../lib/programArchive';
 
 interface Program {
@@ -379,17 +379,6 @@ export default function ProgramsListPage({ session }: { session: Session }) {
                     );
                   });
                 })}
-
-                {/* Add Program button — admin only */}
-                {isAdmin && (
-                  <button
-                    className="auth-btn"
-                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '14px 16px', fontSize: 14, width: '100%', marginTop: 16 }}
-                    onClick={() => navigate('/ailog/upload')}
-                  >
-                    <Plus size={16} /> Add Program
-                  </button>
-                )}
               </div>
             )}
 

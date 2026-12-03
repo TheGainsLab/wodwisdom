@@ -452,21 +452,10 @@ async function runReview(
 
     const sources: { title: string; author: string; source: string }[] = [];
 
-    // Fetch pre-extracted blocks from DB. v1 stored these in
-    // program_workout_blocks (one row per block, text-formatted).
-    // v3 stores structured data in program_blocks_v2 + program_movements_v2;
-    // fall back to that when v1 query returns empty.
+    // The day's blocks, as text, rebuilt from the structured rows
+    // (program_blocks_v2 + program_movements_v2).
     let blockRows: { block_type: string; block_text: string; block_order: number }[] = [];
-    if (sourceId) {
-      const { data } = await supa
-        .from("program_workout_blocks")
-        .select("block_type, block_text, block_order")
-        .eq("program_workout_id", sourceId)
-        .order("block_order");
-      blockRows = (data || []) as typeof blockRows;
-    }
 
-    // v3 fallback — reconstruct block_text from structured rows.
     if (blockRows.length === 0 && sourceId) {
       const { data: v3Blocks } = await supa
         .from("program_blocks_v2")
