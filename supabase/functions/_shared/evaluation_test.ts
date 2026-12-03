@@ -128,10 +128,12 @@ Deno.test("the AI is sent that intake and the plain instructions, with no add-on
   }
 });
 
-Deno.test("the instructions name what the evaluation is not given and must say nothing about", () => {
+Deno.test("the instructions say what the evaluation reads, and do not name what it is not given", () => {
   const p = ev.EVALUATION_SYSTEM_PROMPT;
-  assert(p.includes("YOU ARE NOT GIVEN, AND MUST SAY NOTHING ABOUT"));
-  assert(p.includes('A blank is not a "no"'));
+  // No list of forbidden topics: the evaluation is simply not given them
+  // (founder, 2026-12-03: naming a topic invites comment on it).
+  assert(!p.includes("YOU ARE NOT GIVEN"));
+  for (const unnamed of ["equipment", "injur", "goal", "schedule", "competition"]) assert(!p.toLowerCase().includes(unnamed), unnamed);
   for (const gone of ["opportunity to set their goal", "NORTH STAR", "THE GOAL IS OPTIONAL", "coach_notes", "outside_training", "competition_movements", "logged_competition_results", "self_report", "training_context", "days_per_week", "sample_size", "SIGNATURE PROFILE", "TWO-DAY", "ENGINE TRAINING CONTEXT", "how it serves the stated goal"]) {
     assert(!p.includes(gone), `the evaluation's instructions still say "${gone}"`);
   }
