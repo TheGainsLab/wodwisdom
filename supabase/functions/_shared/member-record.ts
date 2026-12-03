@@ -1,0 +1,862 @@
+/**
+ * member-record — THE one reader of a member's data (founder, 2026-12-03:
+ * "The only way anybody gets any information out of the database is through
+ * the thing we're building.").
+ *
+ * What it is. One object holding everything we know about one member, in
+ * named sections, read from the database once. Every section says whether it
+ * was loaded, is empty (the member has none) or failed (it could not be
+ * read). It saves nothing, and it works nothing out: a section here is what
+ * the database holds.
+ *
+ * Why. The same member was read and packaged in several places: the bundle
+ * (build-writer-payload.ts), the member's file (member-file.ts), the
+ * planner's briefs, and the views the coach chat and the briefing built for
+ * themselves. The profile row was read three times in one build and the
+ * program's days three times in one file, and two packages could disagree
+ * about the same member.
+ *
+ * Where this stands. This is the first step: the record exists, and the
+ * member's file is made from it with the same text as before. The pulls
+ * below are the ONLY code that reads these tables; the older fetch-and-
+ * format functions other callers still use (training-history.ts,
+ * training-program.ts, block-edit.ts, athlete-activities.ts, coach-notes.ts,
+ * day-trained.ts, v3-workout-prose.ts) call these pulls and no longer read
+ * for themselves. The bundle (build-writer-payload.ts) is made from the
+ * record too, with the same content as before. A program build
+ * (generate-program-v3) reads the record once, at its first stage, keeps it
+ * on the job, and writes the bundle and the member's file from that copy.
+ *
+ * Still to do: the windows. The same logs are read here four ways (62 days
+ * for the file, 56 days for the training summary, the latest 200 for the
+ * performance grid, 28 days of Engine for the Engine block) because each
+ * reader was built with its own. They are kept as they were so nothing a
+ * reader is shown changes in this step.
+ *
+ * Nothing here imports from a file that imports this one, except as a type.
+ */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { ActivityRow, BenchmarkRow } from "./athlete-activities.ts";
+import type { CoachNote } from "./coach-notes.ts";
+import type { DayLog } from "./day-trained.ts";
+import type { EngineSessionRow, WorkoutLogBlockRow, WorkoutLogEntryRow, WorkoutLogRow } from "./training-history.ts";
+import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
+import type { SavedEvaluation } from "./evaluation.ts";
+
+// ── What a section is ────────────────────────────────────────────────────────
+
+/** loaded: read, and it holds something. empty: read, and the member has
+ *  none. failed: it could not be read; `data` is then the empty value. */
+export type SectionStatus = "loaded" | "empty" | "failed";
+
+export interface Section<T> {
+  status: SectionStatus;
+  data: T;
+  /** Why it failed, when it did. */
+  error?: string;
+}
+
+/** Run one pull. A pull that throws is a failed section, never a thrown
+ *  record: the reader decides what a failed section means for it. */
+async function section<T>(empty: T, isEmpty: (v: T) => boolean, load: () => Promise<T>): Promise<Section<T>> {
+  try {
+    const data = await load();
+    return { status: isEmpty(data) ? "empty" : "loaded", data };
+  } catch (e) {
+    return { status: "failed", data: empty, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** A database error is a failed read, not an empty answer. */
+function must<T>(res: { data: T | null; error: { message?: string } | null }, what: string): T | null {
+  if (res.error) throw new Error(`${what}: ${res.error.message ?? "read failed"}`);
+  return res.data;
+}
+
+// ── The pulls. Each reads one thing, once. ───────────────────────────────────
+
+/** Every athlete_profiles column any reader uses. ONE list. */
+export const MEMBER_PROFILE_COLUMNS = [
+  "age", "height", "bodyweight", "gender", "units",
+  "lifts", "skills", "conditioning", "equipment",
+  "days_per_week", "session_length_minutes",
+  "goal", "injuries_constraints", "injuries_structured", "injuries_constraints_hash",
+  "injuries_avoidance_confirmed", "self_perception_level",
+  "competition_athlete_id", "coaching_intake", "coaching_intake_raw", "updated_at",
+  "engine_program_version", "engine_current_day", "engine_goal", "engine_ai_sequencing",
+  "programs_archived_at", "programming_weekly",
+] as const;
+
+export type ProfileRow = Record<string, unknown>;
+
+/** The member's profile row, or null when they have none. */
+export async function pullProfileRow(supa: SupabaseClient, userId: string): Promise<ProfileRow | null> {
+  const res = await supa.from("athlete_profiles").select(MEMBER_PROFILE_COLUMNS.join(", ")).eq("user_id", userId).maybeSingle();
+  return must(res, "athlete_profiles") as ProfileRow | null;
+}
+
+/** Every saved request the member has, newest first. The reader decides which
+ *  are in force (coach-notes.ts activeNotes). */
+export async function pullCoachNotes(supa: SupabaseClient, userId: string, limit = 60): Promise<CoachNote[]> {
+  const cols = "id, text, horizon, created_at, expires_at, week_num, consumed_engine_at, consumed_programming_at, program_id";
+  const read = (c: string) => supa.from("coach_notes").select(c).eq("user_id", userId).order("created_at", { ascending: false }).limit(limit);
+  // deno-lint-ignore no-explicit-any
+  let { data, error }: { data: any; error: any } = await read(`${cols}, month_number`);
+  // Before the month_number column exists, read without it.
+  if (error && /month_number/.test(error.message ?? "")) ({ data, error } = await read(cols));
+  if (error) throw new Error(`coach_notes: ${error.message ?? "read failed"}`);
+  return (data ?? []) as CoachNote[];
+}
+
+export interface ProgramHeader { id: string; name: string; program_version?: string | null }
+export interface ProgramDayRow {
+  id: string;
+  week_num: number;
+  day_num: number;
+  workout_text: string | null;
+  sort_order: number;
+  status?: string | null;
+  month_number?: number | null;
+}
+export interface ProgramRows {
+  /** The member's newest program that is not archived, or null. */
+  program: ProgramHeader | null;
+  /** Every day of it, written or outline, in sort order. */
+  days: ProgramDayRow[];
+}
+
+/** The member's current program and all of its days. */
+export async function pullProgram(supa: SupabaseClient, userId: string): Promise<ProgramRows> {
+  const program = must(
+    await supa
+      .from("programs")
+      .select("id, name, program_version")
+      .eq("user_id", userId)
+      .is("archived_at", null)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    "programs",
+  ) as ProgramHeader | null;
+  if (!program) return { program: null, days: [] };
+  const days = must(
+    await supa
+      .from("program_workouts")
+      .select("id, week_num, day_num, workout_text, sort_order, status, month_number")
+      .eq("program_id", program.id)
+      .order("sort_order"),
+    "program_workouts",
+  ) as ProgramDayRow[] | null;
+  return { program, days: days ?? [] };
+}
+
+export interface TrainedRows {
+  /** The in-progress and completed logs that point at the given days. */
+  logs: DayLog[];
+  /** The ids of those logs that have at least one saved block. */
+  logIdsWithBlocks: string[];
+}
+
+/** The logs that can make these program days "trained" (day-trained.ts has
+ *  the rule). */
+export async function pullTrainedRows(supa: SupabaseClient, userId: string, workoutIds: string[]): Promise<TrainedRows> {
+  if (workoutIds.length === 0) return { logs: [], logIdsWithBlocks: [] };
+  const logs = (must(
+    await supa
+      .from("workout_logs")
+      .select("id, source_id, workout_date, status")
+      .eq("user_id", userId)
+      .eq("source_type", "program")
+      .in("status", ["in_progress", "completed"])
+      .in("source_id", workoutIds),
+    "workout_logs",
+  ) ?? []) as DayLog[];
+  if (logs.length === 0) return { logs: [], logIdsWithBlocks: [] };
+  const blocks = (must(
+    await supa.from("workout_log_blocks").select("log_id").in("log_id", logs.map((l) => l.id)),
+    "workout_log_blocks",
+  ) ?? []) as Array<{ log_id: string }>;
+  return { logs, logIdsWithBlocks: blocks.map((b) => b.log_id) };
+}
+
+/** One month's stored plan, as program_month_skeletons holds it. */
+export interface MonthPlanRow {
+  id: string;
+  month_number: number;
+  skeleton: unknown;
+  composed_metcons: unknown[] | null;
+  written_weeks: unknown[] | null;
+  replan_count: number | null;
+  built_from: unknown;
+}
+
+/** The stored plans of the given months of one program. */
+export async function pullMonthPlans(supa: SupabaseClient, programId: string, months: number[]): Promise<MonthPlanRow[]> {
+  const wanted = [...new Set(months.filter((m) => Number.isInteger(m) && m >= 1))];
+  if (wanted.length === 0) return [];
+  const rows = must(
+    await supa
+      .from("program_month_skeletons")
+      .select("id, month_number, skeleton, composed_metcons, written_weeks, replan_count, built_from")
+      .eq("program_id", programId)
+      .in("month_number", wanted),
+    "program_month_skeletons",
+  ) as MonthPlanRow[] | null;
+  return rows ?? [];
+}
+
+/** The written blocks of some program days and their movements, as saved.
+ *  `blockColumns` and `movementColumns` are v3-workout-prose.ts's lists. */
+export interface DayBlockRows {
+  // deno-lint-ignore no-explicit-any
+  blocks: any[];
+  // deno-lint-ignore no-explicit-any
+  movements: any[];
+}
+
+export async function pullDayBlocks(
+  supa: SupabaseClient,
+  workoutIds: string[],
+  blockColumns: string,
+  movementColumns: string,
+): Promise<DayBlockRows> {
+  if (workoutIds.length === 0) return { blocks: [], movements: [] };
+  const blocks = (must(
+    await supa.from("program_blocks_v2").select(blockColumns).in("program_workout_id", workoutIds).order("sort_order"),
+    "program_blocks_v2",
+  ) ?? []) as unknown as Array<{ id: string }>;
+  if (blocks.length === 0) return { blocks: [], movements: [] };
+  const movements = must(
+    await supa.from("program_movements_v2").select(movementColumns).in("block_id", blocks.map((b) => b.id)).order("sort_order"),
+    "program_movements_v2",
+  ) as unknown[] | null;
+  return { blocks, movements: movements ?? [] };
+}
+
+export interface RecentTrainingRows {
+  /** The member's time zone ("UTC" when none is saved). */
+  timezone: string;
+  /** How many days back this was read over. */
+  days: number;
+  /** Workout logs in the window, newest first. */
+  logs: Array<WorkoutLogRow & { source_id?: string | null }>;
+  blocks: WorkoutLogBlockRow[];
+  entries: WorkoutLogEntryRow[];
+  /** Completed Engine sessions in the window, newest first. */
+  engineSessions: EngineSessionRow[];
+  /** Which of the logs' program days belong to an archived program. */
+  archivedDayIds: string[];
+}
+
+/** What the member logged in the last `days` days: program and manual logs
+ *  with their blocks and entries, and completed Engine sessions. */
+export async function pullRecentTraining(supa: SupabaseClient, userId: string, days: number): Promise<RecentTrainingRows> {
+  const profileRow = must(
+    await supa.from("profiles").select("timezone").eq("id", userId).maybeSingle(),
+    "profiles",
+  ) as { timezone?: string | null } | null;
+  const timezone: string = profileRow?.timezone || "UTC";
+  const cutoffStr = new Date(Date.now() - days * 86400000).toLocaleDateString("en-CA", { timeZone: timezone });
+
+  const [logsRes, engineRes] = await Promise.all([
+    supa
+      .from("workout_logs")
+      .select("id, workout_date, workout_text, workout_type, source_id")
+      .eq("user_id", userId)
+      .gte("workout_date", cutoffStr)
+      .order("workout_date", { ascending: false }),
+    supa
+      .from("engine_workout_sessions")
+      .select("id, date, day_type, modality, units, target_pace, actual_pace, total_output, performance_ratio, average_heart_rate, peak_heart_rate, perceived_exertion, workout_data")
+      .eq("user_id", userId)
+      .eq("completed", true)
+      .gte("date", cutoffStr)
+      .order("date", { ascending: false }),
+  ]);
+  const logs = (must(logsRes, "workout_logs") ?? []) as Array<WorkoutLogRow & { source_id?: string | null }>;
+  const engineSessions = (must(engineRes, "engine_workout_sessions") ?? []) as EngineSessionRow[];
+
+  // Which of these logs point at a day of an archived program.
+  const dayIds = [...new Set(logs.map((l) => l.source_id).filter((id): id is string => typeof id === "string" && id !== ""))];
+  let archivedDayIds: string[] = [];
+  if (dayIds.length > 0) {
+    const archived = must(
+      await supa.from("program_workouts").select("id, programs!inner(archived_at)").in("id", dayIds).not("programs.archived_at", "is", null),
+      "program_workouts (archived)",
+    ) as Array<{ id: string }> | null;
+    archivedDayIds = (archived ?? []).map((r) => r.id);
+  }
+
+  let blocks: WorkoutLogBlockRow[] = [];
+  let entries: WorkoutLogEntryRow[] = [];
+  const logIds = logs.map((l) => l.id);
+  if (logIds.length > 0) {
+    const [blocksRes, entriesRes] = await Promise.all([
+      supa
+        .from("workout_log_blocks")
+        .select("id, log_id, block_type, block_label, block_text, score, rx, rpe, capped, capped_reps, notes, sort_order")
+        .in("log_id", logIds),
+      supa
+        .from("workout_log_entries")
+        .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason")
+        .in("log_id", logIds),
+    ]);
+    blocks = (must(blocksRes, "workout_log_blocks") ?? []) as WorkoutLogBlockRow[];
+    entries = (must(entriesRes, "workout_log_entries") ?? []) as WorkoutLogEntryRow[];
+  }
+  return { timezone, days, logs, blocks, entries, engineSessions, archivedDayIds };
+}
+
+export interface OutsideTrainingRows {
+  /** Activities the member logged outside their programs, newest first. */
+  activities: ActivityRow[];
+  /** Their observed benchmark results, newest first. */
+  benchmarks: BenchmarkRow[];
+}
+
+/** Training logged outside the program, and observed benchmarks. */
+export async function pullOutsideTraining(supa: SupabaseClient, userId: string): Promise<OutsideTrainingRows> {
+  const [acts, bms] = await Promise.all([
+    supa
+      .from("athlete_activities")
+      .select("date, raw_text, workout_type, activity_type, duration_minutes, distance, distance_unit, calories, score, rpe, avg_hr, peak_hr, parsed, is_benchmark")
+      .eq("user_id", userId)
+      .order("date", { ascending: false })
+      .limit(1000),
+    supa
+      .from("athlete_benchmarks")
+      .select("name, value, unit, date, is_current")
+      .eq("user_id", userId)
+      .order("date", { ascending: false })
+      .limit(100),
+  ]);
+  return {
+    activities: (must(acts, "athlete_activities") ?? []) as ActivityRow[],
+    benchmarks: (must(bms, "athlete_benchmarks") ?? []) as BenchmarkRow[],
+  };
+}
+
+// ── The pulls the bundle was built from ──────────────────────────────────────
+
+/** The member's official competition history, from the competition service
+ *  (not our database). Null when they have not linked it, or the service did
+ *  not answer. */
+export const COMPETITION_INCLUDE = ["all_results", "competency", "signature", "power_profile"];
+export function pullLinkedCompetition(competitionAthleteId: unknown): Promise<Tier4Bundle | null> {
+  if (!competitionAthleteId) return Promise.resolve(null);
+  return fetchTier4Bundle(competitionAthleteId as Parameters<typeof fetchTier4Bundle>[0], { include: COMPETITION_INCLUDE });
+}
+
+/** Competition workouts the member logged by hand, newest first (latest 50). */
+export async function pullLoggedCompetition(supa: SupabaseClient, userId: string): Promise<Array<Record<string, unknown>>> {
+  const res = await supa
+    .from("competition_workout_results")
+    .select(
+      "workout_name, movements, time_domain, classification, score_type, score_value, finished, worldwide_percentile, cohort_percentile, avg_power_watts, avg_w_per_kg, performed_at",
+    )
+    .eq("user_id", userId)
+    .order("performed_at", { ascending: false })
+    .limit(50);
+  return (must(res, "competition_workout_results") ?? []) as Array<Record<string, unknown>>;
+}
+
+export interface ScoredMetconRows {
+  blocks: Array<{ id: string; log_id: string; block_label: string | null; time_domain: string | null; percentile: number | string }>;
+  entries: Array<{ log_id: string; block_id: string | null; block_label: string | null; movement: string | null }>;
+}
+
+/** The member's scored metcons (up to 200 logs, since the archive when there
+ *  is one) and the movements logged in them. */
+export async function pullScoredMetcons(supa: SupabaseClient, userId: string, loggedAfter: string | null): Promise<ScoredMetconRows> {
+  let logQuery = supa.from("workout_logs").select("id").eq("user_id", userId);
+  if (loggedAfter) logQuery = logQuery.gt("created_at", loggedAfter);
+  const { data: logRows } = await logQuery.limit(200);
+  const logIds = ((logRows ?? []) as Array<{ id: string }>).map((l) => l.id);
+  if (logIds.length === 0) return { blocks: [], entries: [] };
+  const [{ data: blocks }, { data: entries }] = await Promise.all([
+    supa.from("workout_log_blocks")
+      .select("id, log_id, block_label, time_domain, percentile")
+      .in("log_id", logIds).eq("block_type", "metcon").not("percentile", "is", null),
+    supa.from("workout_log_entries")
+      .select("log_id, block_id, block_label, movement")
+      .in("log_id", logIds),
+  ]);
+  return { blocks: (blocks ?? []) as ScoredMetconRows["blocks"], entries: (entries ?? []) as ScoredMetconRows["entries"] };
+}
+
+/** Every set the member logged since `sinceDate` (and since the archive when
+ *  there is one), as the training summary reads them. */
+export async function pullLoggedSets(
+  supa: SupabaseClient,
+  userId: string,
+  sinceDate: string,
+  loggedAfter: string | null,
+): Promise<Array<Record<string, unknown>>> {
+  let query = supa
+    .from("workout_log_entries")
+    .select("movement, reps, weight, weight_unit, rpe, sets, workout_log_blocks(rpe), workout_logs!inner(user_id, workout_date)")
+    .eq("workout_logs.user_id", userId)
+    .gte("workout_logs.workout_date", sinceDate);
+  if (loggedAfter) query = query.gt("workout_logs.created_at", loggedAfter);
+  return (must(await query, "workout_log_entries (sets)") ?? []) as Array<Record<string, unknown>>;
+}
+
+/** The names on the movement list, A to Z. */
+export async function pullMovementNames(supa: SupabaseClient): Promise<Array<{ display_name: unknown }>> {
+  const res = await supa
+    .from("movements")
+    .select("display_name")
+    .order("display_name", { ascending: true });
+  return (must(res, "movements") ?? []) as Array<{ display_name: unknown }>;
+}
+
+/** The movement list with the blocks each movement is marked for. */
+export async function pullMovementBlocks(supa: SupabaseClient): Promise<Array<{ display_name?: unknown; blocks?: unknown }>> {
+  const res = await supa.from("movements").select("display_name, blocks");
+  return (must(res, "movements (blocks)") ?? []) as Array<{ display_name?: unknown; blocks?: unknown }>;
+}
+
+/** The summary of the member's last program cycle, or null when they have
+ *  none. Worked out by the database (user_previous_cycle_summary). */
+export async function pullLastCycle(supa: SupabaseClient, userId: string): Promise<unknown | null> {
+  const res = await supa.rpc("user_previous_cycle_summary", {
+    target_user_id: userId,
+  });
+  return must(res, "user_previous_cycle_summary") ?? null;
+}
+
+export interface EvaluationRows {
+  /** The latest complete profile evaluation's text. */
+  profile: string | null;
+  /** The latest training evaluation's text. */
+  training: string | null;
+  /** The latest evaluation the member has been SHOWN (complete and visible):
+   *  its five parts, its one text and when it was written. Null: none. */
+  shown: SavedEvaluation | null;
+}
+
+/** The member's latest finished evaluation other than `exceptId`, with the
+ *  mark of the intake it was written from (null on evaluations written before
+ *  the mark existed). Read when a new month asks for an evaluation: an
+ *  unchanged intake reuses this one (evaluation-run.ts). */
+export async function pullLastEvaluationWithMark(
+  supa: SupabaseClient,
+  userId: string,
+  since: string | null,
+  exceptId: string | null,
+): Promise<{ structured: unknown; analysis: string; mark: string | null } | null> {
+  let query = supa
+    .from("profile_evaluations")
+    .select("id, structured_evaluation, analysis, profile_snapshot")
+    .eq("user_id", userId)
+    .eq("status", "complete")
+    .not("analysis", "is", null);
+  if (since) query = query.gt("created_at", since);
+  if (exceptId) query = query.neq("id", exceptId);
+  const row = must(await query.order("created_at", { ascending: false }).limit(1).maybeSingle(), "profile_evaluations (last)") as
+    | { structured_evaluation?: unknown; analysis?: unknown; profile_snapshot?: { intake_mark?: unknown } | null }
+    | null;
+  if (!row || typeof row.analysis !== "string" || !row.structured_evaluation || typeof row.structured_evaluation !== "object") return null;
+  const mark = row.profile_snapshot?.intake_mark;
+  return { structured: row.structured_evaluation, analysis: row.analysis, mark: typeof mark === "string" ? mark : null };
+}
+
+/** The latest evaluation the member has been shown (since the archive when
+ *  there is one). An evaluation written for a month still being built is not
+ *  visible yet and is not this one. */
+export async function pullShownEvaluation(supa: SupabaseClient, userId: string, since: string | null): Promise<SavedEvaluation | null> {
+  let query = supa
+    .from("profile_evaluations")
+    .select("structured_evaluation, analysis, created_at")
+    .eq("user_id", userId)
+    .eq("status", "complete")
+    .eq("visible", true)
+    .not("analysis", "is", null);
+  if (since) query = query.gt("created_at", since);
+  const row = must(await query.order("created_at", { ascending: false }).limit(1).maybeSingle(), "profile_evaluations (shown)") as
+    | { structured_evaluation?: unknown; analysis?: unknown; created_at?: unknown }
+    | null;
+  if (!row) return null;
+  return {
+    structured: row.structured_evaluation && typeof row.structured_evaluation === "object" ? row.structured_evaluation as SavedEvaluation["structured"] : null,
+    analysis: typeof row.analysis === "string" ? row.analysis : null,
+    created_at: typeof row.created_at === "string" ? row.created_at : null,
+  };
+}
+
+/** The member's latest evaluations (since the archive when there is one). */
+export async function pullEvaluations(supa: SupabaseClient, userId: string, since: string | null): Promise<EvaluationRows> {
+  let peQuery = supa
+    .from("profile_evaluations")
+    .select("analysis")
+    .eq("user_id", userId)
+    .eq("status", "complete")
+    .not("analysis", "is", null);
+  if (since) peQuery = peQuery.gt("created_at", since);
+  let teQuery = supa
+    .from("training_evaluations")
+    .select("analysis")
+    .eq("user_id", userId)
+    .not("analysis", "is", null);
+  if (since) teQuery = teQuery.gt("created_at", since);
+  const [pe, te, shown] = await Promise.all([
+    peQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    teQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    pullShownEvaluation(supa, userId, since),
+  ]);
+  const text = (row: unknown) => {
+    const a = (row as { analysis?: unknown } | null)?.analysis;
+    return a ? (a as string) : null;
+  };
+  return { profile: text(must(pe, "profile_evaluations")), training: text(must(te, "training_evaluations")), shown };
+}
+
+export interface SignatureRows {
+  header: Record<string, unknown> | null;
+  vectors: Array<Record<string, unknown>>;
+}
+
+/** The member's fitted capability profile, as stored. */
+export async function pullSignature(supa: SupabaseClient, userId: string): Promise<SignatureRows> {
+  const [h, v] = await Promise.all([
+    supa.from("athlete_signature_profiles")
+      .select("level_mean, level_sd, cohort, limiter, n_evidence, fitted_at")
+      .eq("user_id", userId).maybeSingle(),
+    supa.from("athlete_capability_vectors")
+      .select("axis, mean_pct, sd_pct, prior_sd_pct")
+      .eq("user_id", userId),
+  ]);
+  return {
+    header: (must(h, "athlete_signature_profiles") ?? null) as Record<string, unknown> | null,
+    vectors: (must(v, "athlete_capability_vectors") ?? []) as Array<Record<string, unknown>>,
+  };
+}
+
+/** Does the member have this feature? Admins have every feature. */
+export async function pullEntitled(supa: SupabaseClient, userId: string, feature: string): Promise<boolean> {
+  // Check admin role first (admins bypass all entitlement checks)
+  const { data: profile } = await supa
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .single();
+
+  if (profile?.role === "admin") return true;
+
+  // Check for active entitlement
+  const { data } = await supa
+    .from("user_entitlements")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("feature", feature)
+    .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
+    .limit(1);
+
+  return (data?.length ?? 0) > 0;
+}
+
+// Legacy version strings → current program ids (mirrors engineService.ts).
+const ENGINE_VERSION_ALIASES: Record<string, string> = {
+  "5-day": "main_5day",
+  "3-day": "main_3day",
+};
+
+/** The member's Engine settings, read off their profile row. */
+export function engineSettingsOf(profile: ProfileRow | null): { track: string | null; startPos: number; sequenced: boolean } {
+  const raw = typeof profile?.engine_program_version === "string" && profile.engine_program_version.trim() !== ""
+    ? profile.engine_program_version.trim()
+    : null;
+  const day = profile?.engine_current_day;
+  return {
+    track: raw ? (ENGINE_VERSION_ALIASES[raw] ?? raw) : null,
+    startPos: typeof day === "number" && day >= 1 ? day : 1,
+    sequenced: profile?.engine_ai_sequencing === true,
+  };
+}
+
+/** How many Engine days the member's pace over the last 28 days comes to
+ *  over the next four weeks. */
+export function engineDaysAhead(sessionsIn28Days: number): number {
+  return Math.min(24, Math.max(1, Math.round((sessionsIn28Days / 4) * 4)));
+}
+
+export interface EngineCatalogRow { day_number: number; day_type: string | null; total_duration_minutes: number | null }
+export interface EngineRows {
+  /** Has an Engine track and the Engine feature. */
+  entitled: boolean;
+  /** Completed sessions in the last 28 days, newest first. */
+  sessions: Array<{ date: string; day_type: string | null; program_day_number: number | null }>;
+  /** At least 2 sessions in 28 days and the latest within 21 days. Nothing
+   *  below is read otherwise. */
+  recent: boolean;
+  /** Catalog days the sessions and the days ahead point at. */
+  catalog: EngineCatalogRow[];
+  dayTypes: Array<{ id: string; max_duration_minutes: number | null }>;
+  /** A sequenced member's generated days ahead, in order (null when the
+   *  member is not sequenced). */
+  overrides: Array<{ sequence_position: number; engine_workout_id: string }> | null;
+  generated: Array<EngineCatalogRow & { id: string }>;
+  /** Everyone else: the fixed sequence ahead. */
+  mapping: Array<{ program_sequence_order: number; engine_workout_day_number: number }>;
+}
+
+const NO_ENGINE: EngineRows = { entitled: false, sessions: [], recent: false, catalog: [], dayTypes: [], overrides: null, generated: [], mapping: [] };
+
+/** The member's Engine training: what they completed in the last 28 days
+ *  and the days ahead of them. */
+export async function pullEngine(supa: SupabaseClient, userId: string, profile: ProfileRow | null): Promise<EngineRows> {
+  const { track, startPos, sequenced } = engineSettingsOf(profile);
+  if (!track) return { ...NO_ENGINE };
+
+  const entitled = await pullEntitled(supa, userId, "engine");
+  if (!entitled) return { ...NO_ENGINE };
+
+  // Completed sessions, trailing 28 days — ALL tracks. Completed Engine
+  // work is real training load regardless of which track served it.
+  const since = new Date(Date.now() - 28 * 86_400_000).toISOString().slice(0, 10);
+  const { data: sessRows } = await supa
+    .from("engine_workout_sessions")
+    .select("date, day_type, program_day_number")
+    .eq("user_id", userId)
+    .eq("completed", true)
+    .gte("date", since)
+    .order("date", { ascending: false });
+  const sessions = (sessRows ?? []) as EngineRows["sessions"];
+
+  if (sessions.length < 2) return { ...NO_ENGINE, entitled, sessions };
+  const latestMs = new Date(`${sessions[0].date}T00:00:00Z`).getTime();
+  if (!Number.isFinite(latestMs) || Date.now() - latestMs > 21 * 86_400_000) return { ...NO_ENGINE, entitled, sessions };
+
+  const sessionDayNums = [
+    ...new Set(
+      sessions
+        .map((s) => s.program_day_number)
+        .filter((n): n is number => typeof n === "number"),
+    ),
+  ];
+  const catalog: EngineCatalogRow[] = [];
+  if (sessionDayNums.length > 0) {
+    const { data: cat } = await supa
+      .from("engine_workouts")
+      .select("day_number, day_type, total_duration_minutes")
+      .eq("program_type", "main_5day")
+      .in("day_number", sessionDayNums);
+    catalog.push(...((cat ?? []) as EngineCatalogRow[]));
+  }
+  const { data: dtRows } = await supa
+    .from("engine_day_types")
+    .select("id, max_duration_minutes");
+  const dayTypes = (dtRows ?? []) as EngineRows["dayTypes"];
+
+  let overrides: EngineRows["overrides"] = null;
+  let generated: EngineRows["generated"] = [];
+  let mapping: EngineRows["mapping"] = [];
+  if (sequenced) {
+    const { data: ovs } = await supa
+      .from("engine_user_day_overrides")
+      .select("sequence_position, engine_workout_id")
+      .eq("user_id", userId)
+      .eq("program_version", track)
+      .is("archived_at", null) // days retired by an Engine reset are history, not the block ahead (2026-11-21)
+      .gte("sequence_position", startPos)
+      .order("sequence_position");
+    overrides = (ovs ?? []) as NonNullable<EngineRows["overrides"]>;
+    const ids = overrides.map((o) => o.engine_workout_id as string).filter(Boolean);
+    if (ids.length > 0) {
+      const { data: gen } = await supa
+        .from("engine_workouts")
+        .select("id, day_type, total_duration_minutes")
+        .in("id", ids);
+      generated = (gen ?? []) as EngineRows["generated"];
+    }
+  } else {
+    const { data: mapRows } = await supa
+      .from("engine_program_mapping")
+      .select("program_sequence_order, engine_workout_day_number")
+      .eq("engine_program_id", track)
+      .gte("program_sequence_order", startPos)
+      .order("program_sequence_order")
+      .limit(engineDaysAhead(sessions.length));
+    mapping = (mapRows ?? []) as EngineRows["mapping"];
+  }
+
+  const have = new Set(catalog.map((c) => c.day_number));
+  const upcomingDayNums = [...new Set(mapping.map((m) => m.engine_workout_day_number))]
+    .filter((n) => !have.has(n));
+  if (upcomingDayNums.length > 0) {
+    const { data: cat } = await supa
+      .from("engine_workouts")
+      .select("day_number, day_type, total_duration_minutes")
+      .eq("program_type", "main_5day")
+      .in("day_number", upcomingDayNums);
+    catalog.push(...((cat ?? []) as EngineCatalogRow[]));
+  }
+  return { entitled, sessions, recent: true, catalog, dayTypes, overrides, generated, mapping };
+}
+
+// ── The record ───────────────────────────────────────────────────────────────
+
+/** How far back the logs are read: this month and last. Shorter windows are
+ *  cut from this one read. */
+export const MEMBER_RECORD_LOG_DAYS = 62;
+
+export interface MemberRecordSettings {
+  /** The block and movement column lists (v3-workout-prose.ts). Passed in so
+   *  this file imports nothing that reads through it. */
+  blockColumns: string;
+  movementColumns: string;
+}
+
+export interface MemberRecord {
+  userId: string;
+  /** When it was read. */
+  readAt: string;
+  sections: {
+    /** The profile row: basics, lifts, skills, conditioning, equipment, days,
+     *  session length, goal, injury note, sign-up answers, Engine settings,
+     *  competition link, archive date. */
+    profile: Section<ProfileRow | null>;
+    /** Every saved request to the coach. */
+    saved_requests: Section<CoachNote[]>;
+    /** The current program and all of its days. */
+    program: Section<ProgramRows>;
+    /** The logs that make the program's written days trained. */
+    trained: Section<TrainedRows>;
+    /** The stored plan of the current month and of the month before. */
+    month_plans: Section<MonthPlanRow[]>;
+    /** The written blocks and movements of the current month and the month before. */
+    day_blocks: Section<DayBlockRows>;
+    /** What the member logged, this month and last. */
+    recent_training: Section<RecentTrainingRows>;
+    /** Training outside the program, and observed benchmarks. */
+    outside_training: Section<OutsideTrainingRows>;
+    /** Official competition history (null when not linked). */
+    competition_linked: Section<Tier4Bundle | null>;
+    /** Competition workouts the member logged by hand. */
+    competition_logged: Section<Array<Record<string, unknown>>>;
+    /** Their scored metcons and the movements in them. */
+    scored_metcons: Section<ScoredMetconRows>;
+    /** Every set logged in the last 8 weeks, from `since`. */
+    logged_sets: Section<{ since: string; rows: Array<Record<string, unknown>> }>;
+    /** The names on the movement list. */
+    movement_list: Section<Array<{ display_name: unknown }>>;
+    /** The summary of their last program cycle. */
+    last_cycle: Section<unknown | null>;
+    /** Their latest evaluations. */
+    evaluations: Section<EvaluationRows>;
+    /** Their Engine training and the days ahead. */
+    engine: Section<EngineRows>;
+    /** Their fitted capability profile. */
+    signature: Section<SignatureRows>;
+  };
+}
+
+/** When the member's programs were last archived, or null: never. What was
+ *  logged or evaluated before it is not read. */
+export function archivedAtOf(profile: ProfileRow | null): string | null {
+  const value = profile?.programs_archived_at;
+  return typeof value === "string" && value.trim() !== "" && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+/** How far back the training summary reads logged sets (8 weeks). */
+export const LOGGED_SETS_DAYS = 56;
+
+/** The current month of a program: the newest month any of its days is in. */
+export function currentMonthOf(days: ProgramDayRow[]): number {
+  return Math.max(1, ...days.map((d) => d.month_number ?? 1));
+}
+
+/** Read the member's record. Never throws: a section that cannot be read is
+ *  marked failed and the rest is still returned. */
+export async function loadMemberRecord(
+  supa: SupabaseClient,
+  userId: string,
+  settings: MemberRecordSettings,
+): Promise<MemberRecord> {
+  // The profile row first: it says whether there is an archive date, a
+  // competition link and an Engine track, which the reads below depend on.
+  const profile = await section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
+  const archivedAt = archivedAtOf(profile.data);
+  const readAt = new Date().toISOString();
+  const setsSince = new Date(Date.parse(readAt.slice(0, 10)) - LOGGED_SETS_DAYS * 86400_000).toISOString().slice(0, 10);
+
+  const [
+    saved_requests, program, recent_training, outside_training,
+    competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, last_cycle, evaluations, engine, signature,
+  ] = await Promise.all([
+    section<CoachNote[]>([], (v) => v.length === 0, () => pullCoachNotes(supa, userId)),
+    section<ProgramRows>({ program: null, days: [] }, (v) => v.program == null, () => pullProgram(supa, userId)),
+    section<RecentTrainingRows>(
+      { timezone: "UTC", days: MEMBER_RECORD_LOG_DAYS, logs: [], blocks: [], entries: [], engineSessions: [], archivedDayIds: [] },
+      (v) => v.logs.length === 0 && v.engineSessions.length === 0,
+      () => pullRecentTraining(supa, userId, MEMBER_RECORD_LOG_DAYS),
+    ),
+    section<OutsideTrainingRows>(
+      { activities: [], benchmarks: [] },
+      (v) => v.activities.length === 0 && v.benchmarks.length === 0,
+      () => pullOutsideTraining(supa, userId),
+    ),
+    section<Tier4Bundle | null>(null, (v) => v == null, () => pullLinkedCompetition(profile.data?.competition_athlete_id)),
+    section<Array<Record<string, unknown>>>([], (v) => v.length === 0, () => pullLoggedCompetition(supa, userId)),
+    section<ScoredMetconRows>({ blocks: [], entries: [] }, (v) => v.blocks.length === 0, () => pullScoredMetcons(supa, userId, archivedAt)),
+    section<{ since: string; rows: Array<Record<string, unknown>> }>(
+      { since: setsSince, rows: [] },
+      (v) => v.rows.length === 0,
+      async () => ({ since: setsSince, rows: await pullLoggedSets(supa, userId, setsSince, archivedAt) }),
+    ),
+    section<Array<{ display_name: unknown }>>([], (v) => v.length === 0, () => pullMovementNames(supa)),
+    section<unknown | null>(null, (v) => v == null, () => pullLastCycle(supa, userId)),
+    section<EvaluationRows>({ profile: null, training: null, shown: null }, (v) => v.profile == null && v.training == null && v.shown == null, () => pullEvaluations(supa, userId, archivedAt)),
+    section<EngineRows>({ ...NO_ENGINE }, (v) => v.sessions.length === 0, () => pullEngine(supa, userId, profile.data)),
+    section<SignatureRows>({ header: null, vectors: [] }, (v) => v.header == null && v.vectors.length === 0, () => pullSignature(supa, userId)),
+  ]);
+
+  // The rest hangs off the program: which days are trained, the stored plans,
+  // and the written blocks of this month and last.
+  const { program: header, days } = program.data;
+  const written = days.filter((d) => d.status !== "outline");
+  const month = currentMonthOf(days);
+  const inTwoMonths = written.filter((d) => {
+    const m = d.month_number ?? 1;
+    return m === month || m === month - 1;
+  });
+  const [trained, month_plans, day_blocks] = await Promise.all([
+    section<TrainedRows>({ logs: [], logIdsWithBlocks: [] }, (v) => v.logs.length === 0, () =>
+      program.status === "failed"
+        ? Promise.reject(new Error("the program could not be read"))
+        : pullTrainedRows(supa, userId, written.map((d) => d.id))),
+    section<MonthPlanRow[]>([], (v) => v.length === 0, () =>
+      program.status === "failed"
+        ? Promise.reject(new Error("the program could not be read"))
+        : header ? pullMonthPlans(supa, header.id, [month, month - 1]) : Promise.resolve([])),
+    section<DayBlockRows>({ blocks: [], movements: [] }, (v) => v.blocks.length === 0, () =>
+      program.status === "failed"
+        ? Promise.reject(new Error("the program could not be read"))
+        : pullDayBlocks(supa, inTwoMonths.map((d) => d.id), settings.blockColumns, settings.movementColumns)),
+  ]);
+
+  return {
+    userId,
+    readAt,
+    sections: {
+      profile, saved_requests, program, trained, month_plans, day_blocks, recent_training, outside_training,
+      competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, last_cycle, evaluations, engine, signature,
+    },
+  };
+}
+
+/** The copy of the record a job keeps between its stages. Everything, less
+ *  the raw career results inside the competition history: they are large,
+ *  and the one thing made from them (the performance grid) is worked out at
+ *  the job's first stage, from the full record. */
+export function recordForJob(record: MemberRecord): MemberRecord {
+  const linked = record.sections.competition_linked;
+  if (!linked.data || !("all_results" in linked.data)) return record;
+  const { all_results: _raw, ...rest } = linked.data;
+  return { ...record, sections: { ...record.sections, competition_linked: { ...linked, data: rest as Tier4Bundle } } };
+}
+
+/** The names of the sections that could not be read. */
+export function failedSections(record: MemberRecord): string[] {
+  return Object.entries(record.sections).filter(([, s]) => s.status === "failed").map(([k]) => k);
+}

@@ -4,10 +4,11 @@ import { conditioningForCoach } from "../_shared/engine-assessment.ts";
 import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shared/rag.ts";
 import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { renderEvaluationForCoach, type CoachState } from "../_shared/coach-state.ts";
+import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
+import { pullShownEvaluation } from "../_shared/member-record.ts";
 import { buildProfileOnFileBlock, PROFILE_ON_FILE_COLUMNS, type OnFileProfile } from "../_shared/profile-on-file.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
-import { isSinceArchive, loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { loadArchiveCutoff } from "../_shared/program-archive.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -808,24 +809,15 @@ Deno.serve(async (req) => {
       // The evaluation the athlete reads, labelled as an assessment (the same
       // text every chat gets). One written before the athlete's programs
       // were archived is not used, as in the chats. Soft-fails to "".
-      Promise.all([
-        supa.from("coach_states")
-          .select("coach_state, created_at")
-          .eq("user_id", user.id)
-          .order("version", { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-        loadArchiveCutoff(supa, user.id),
-      ]).then(
-        ([{ data }, archiveCutoff]) =>
-          data?.coach_state && isSinceArchive(data.created_at as string | null, archiveCutoff)
-            ? renderEvaluationForCoach(data.coach_state as CoachState)
-            : "",
-        (e) => {
-          console.error("[workout-review] evaluation fetch failed (continuing without):", e);
-          return "";
-        },
-      ),
+      loadArchiveCutoff(supa, user.id)
+        .then((archiveCutoff) => pullShownEvaluation(supa, user.id, archiveCutoff))
+        .then(
+          (saved) => renderSavedEvaluationForCoach(saved),
+          (e) => {
+            console.error("[workout-review] evaluation fetch failed (continuing without):", e);
+            return "";
+          },
+        ),
       // The athlete's notes to their coach, as the chats see them.
       buildCoachNotesBlock(supa, user.id, "coach").then((n) => n.text, () => ""),
     ]);

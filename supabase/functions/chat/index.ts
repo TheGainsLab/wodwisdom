@@ -3,7 +3,8 @@ import { MODELS } from "../_shared/model-profiles.ts";
 import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loadCoachNotes, NOTE_TTL_DAYS, recurringNotes } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
-import { renderEvaluationForCoach, type CoachState } from "../_shared/coach-state.ts";
+import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
+import { pullShownEvaluation } from "../_shared/member-record.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
@@ -33,7 +34,7 @@ import { fetchAndFormatRecentHistory, formatDate, localDateAnchor, relativeDayMa
 import { conditioningForCoach } from "../_shared/engine-assessment.ts";
 import { buildActivityChatContext, fetchOutsideTraining } from "../_shared/athlete-activities.ts";
 import { fetchAndFormatProgramContext } from "../_shared/training-program.ts";
-import { isArchived, isSinceArchive, loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { isArchived, loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import {
@@ -1261,14 +1262,10 @@ Deno.serve(async (req) => {
       }
     }
 
-    // ── The coach's letter (Pair 6, 2026-08-11; widened 2026-08-12): the
-    //    evaluation persists a CoachState for ANY athlete who completes it, so
-    //    every paid tier chats inside the same judgment — one coach, four
-    //    renders (eval, review, program, conversation). Programming tiers also
-    //    get the ADJUSTMENT RULES lever (chat is their official adjustment
-    //    channel); engine/standalone get the judgment without the lever (no
-    //    program exists to adjust). Athletes with no evaluation simply have no
-    //    row. Soft-fails to "" (chat never blocks on it). ──
+    // ── The athlete's evaluation: every paid tier's chat is shown the
+    //    evaluation the athlete last read on their profile, as an assessment
+    //    (not as the plan). Athletes with no evaluation have none. Soft-fails
+    //    to "" (chat never blocks on it). ──
     let coachLetterContext = "";
     if (userTier !== "free_trial") {
       try {
@@ -1276,24 +1273,12 @@ Deno.serve(async (req) => {
         // athlete's programs were archived is the judgment behind the program
         // they left — the coach does not speak from it. A fresh evaluation
         // writes a new one. No cut-off (never archived) keeps today's read.
-        const [{ data: csRow }, archiveCutoff] = await Promise.all([
-          supa
-            .from("coach_states")
-            .select("coach_state, created_at")
-            .eq("user_id", user.id)
-            .order("version", { ascending: false })
-            .limit(1)
-            .maybeSingle(),
-          loadArchiveCutoff(supa, user.id),
-        ]);
-        if (csRow?.coach_state && isSinceArchive(csRow.created_at as string | null, archiveCutoff)) {
-          // The evaluation text the athlete reads, labelled as an assessment
-          // (founder, 2026-11-28). The ranked priorities, the maintain /
-          // set-aside lists and the "work within this plan, never re-litigate
-          // it" rules are no longer shown to any coach: the program no longer
-          // follows that ranking.
-          coachLetterContext = renderEvaluationForCoach(csRow.coach_state as CoachState);
-        }
+        const archiveCutoff = await loadArchiveCutoff(supa, user.id);
+        // The evaluation text the athlete reads, labelled as an assessment
+        // (founder, 2026-11-28): the latest evaluation they have been shown,
+        // read through the member record (2026-12-03; it used to be rendered
+        // from the stored coach state).
+        coachLetterContext = renderSavedEvaluationForCoach(await pullShownEvaluation(supa, user.id, archiveCutoff));
       } catch (err) {
         console.error("[chat] coach letter context failed (continuing without):", err);
       }

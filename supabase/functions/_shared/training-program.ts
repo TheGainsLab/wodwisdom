@@ -10,7 +10,8 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { reassembleV3Days } from "./v3-workout-prose.ts";
+import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow, v3DaysFromRows } from "./v3-workout-prose.ts";
+import { currentMonthOf, pullDayBlocks, pullMonthPlans, pullProgram } from "./member-record.ts";
 
 interface ProgramRow {
   id: string;
@@ -62,74 +63,93 @@ export function formatProgramContext(
 }
 
 /**
+ * Pure: the member's current program as the coach reads it, from the rows
+ * member-record.ts read. "" when there is no program or nothing is written.
+ *   - program, days: the newest program that is not archived, and every day
+ *     of it in sort order (written and outline).
+ *   - skeleton: the stored plan of the current month (read only for the
+ *     weeks not written yet).
+ *   - blocks, movements: the saved blocks of the written days, in sort order.
+ */
+export function programContextFromRows(input: {
+  program: (ProgramRow & { program_version?: string | null }) | null;
+  days: Array<ProgramWorkoutRow & { id: string; month_number?: number | null; status?: string | null }>;
+  skeleton: unknown;
+  blocks: BlockRow[];
+  movements: MovementRow[];
+}): string {
+  const { program } = input;
+  if (!program) return "";
+  const allRows = input.days;
+
+  // Written days only: weekly Programming keeps the unwritten weeks as
+  // outline rows (status='outline', no blocks), which would render here
+  // as empty days. The count of outline weeks is appended instead.
+  const workouts = allRows.filter((w) => w.status !== "outline");
+  const outlineWeeks = [...new Set(allRows.filter((w) => w.status === "outline").map((w) => w.week_num as number))].sort((a, b) => a - b);
+  const outlineNote = outlineWeeks.length
+    ? `\nWeek${outlineWeeks.length === 1 ? "" : "s"} ${outlineWeeks.join(", ")}: not yet written — each week is written once every day of the week before has something logged, or on its weekly date from when the month was built, whichever comes first.`
+    : "";
+
+  if (workouts.length === 0) return "";
+
+  // v3 programs leave workout_text NULL — the program is read from the
+  // structured rows, IN FULL for the current month (founder, 2026-11-28: the
+  // coach used to get one line per day, cut at 120 characters).
+  if (program.program_version === "v3") {
+    const month = Math.max(1, ...allRows.map((r) => r.month_number ?? 1));
+    const inMonth = allRows.filter((r) => (r.month_number ?? 1) === month);
+    const written = inMonth.filter((r) => r.status !== "outline");
+    const outline = inMonth.filter((r) => r.status === "outline");
+    const writtenIds = new Set(written.map((w) => w.id));
+    const blocks = input.blocks.filter((b) => b.program_workout_id != null && writtenIds.has(b.program_workout_id));
+    const blockIds = new Set(blocks.map((b) => b.id));
+    return formatV3ProgramMonth(
+      program,
+      month,
+      written,
+      v3DaysFromRows(blocks, input.movements.filter((m) => blockIds.has(m.block_id))),
+      outlineWeeksText([...new Set(outline.map((o) => o.week_num))].sort((a, b) => a - b), outline.length ? input.skeleton : null),
+    ) + outlineNote;
+  }
+
+  return formatProgramContext(program, workouts) + outlineNote;
+}
+
+/**
  * Fetch the user's most recent program and format it for AI context.
- * Returns an empty string if the user has no programs.
+ * Returns an empty string if the user has no programs. The rows are read by
+ * member-record.ts; a read that fails reads as nothing there.
  */
 export async function fetchAndFormatProgramContext(
   supa: SupabaseClient,
   userId: string
 ): Promise<string> {
-  // Grab the most recently created program
-  const { data: program } = await supa
-    .from("programs")
-    .select("id, name, program_version")
-    .eq("user_id", userId)
-    .is("archived_at", null) // the AI Coach does not see archived programs (2026-11-21)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (!program) return "";
-
-  // Written days only: weekly Programming keeps the unwritten weeks as
-  // outline rows (status='outline', no blocks), which would render here
-  // as empty days. The count of outline weeks is appended instead.
-  const { data: allRows } = await supa
-    .from("program_workouts")
-    .select("id, week_num, day_num, workout_text, sort_order, status, month_number")
-    .eq("program_id", program.id)
-    .order("sort_order");
-  const workouts = (allRows ?? []).filter((w) => (w as { status?: string | null }).status !== "outline");
-  const outlineWeeks = [...new Set((allRows ?? []).filter((w) => (w as { status?: string | null }).status === "outline").map((w) => w.week_num as number))].sort((a, b) => a - b);
-  const outlineNote = outlineWeeks.length
-    ? `\nWeek${outlineWeeks.length === 1 ? "" : "s"} ${outlineWeeks.join(", ")}: not yet written — each week is written once every day of the week before has something logged, or on its weekly date from when the month was built, whichever comes first.`
-    : "";
-
-  if (!workouts || workouts.length === 0) return "";
-
-  // v3 programs leave workout_text NULL — the program is read from the
-  // structured rows, IN FULL for the current month (founder, 2026-11-28: the
-  // coach used to get one line per day, cut at 120 characters).
-  if ((program as { program_version?: string }).program_version === "v3") {
-    type Row = ProgramWorkoutRow & { id: string; month_number?: number | null; status?: string | null };
-    const rows = (allRows ?? []) as Row[];
-    const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
-    const inMonth = rows.filter((r) => (r.month_number ?? 1) === month);
-    const written = inMonth.filter((r) => r.status !== "outline");
-    const outline = inMonth.filter((r) => r.status === "outline");
-    let skeleton: unknown = null;
-    if (outline.length) {
-      const { data: sk } = await supa
-        .from("program_month_skeletons")
-        .select("skeleton")
-        .eq("program_id", program.id)
-        .eq("month_number", month)
-        .maybeSingle();
-      skeleton = (sk as { skeleton?: unknown } | null)?.skeleton ?? null;
-    }
-    return formatV3ProgramMonth(
-      program as ProgramRow,
-      month,
-      written,
-      await reassembleV3Days(supa, written.map((w) => w.id)),
-      outlineWeeksText([...new Set(outline.map((o) => o.week_num))].sort((a, b) => a - b), skeleton),
-    ) + outlineNote;
+  let rows: Awaited<ReturnType<typeof pullProgram>>;
+  try {
+    rows = await pullProgram(supa, userId);
+  } catch {
+    return "";
   }
-
-  return formatProgramContext(
-    program as ProgramRow,
-    workouts as ProgramWorkoutRow[]
-  ) + outlineNote;
+  if (!rows.program) return "";
+  const month = currentMonthOf(rows.days);
+  const inMonth = rows.days.filter((r) => (r.month_number ?? 1) === month);
+  const written = inMonth.filter((r) => r.status !== "outline");
+  const v3 = rows.program.program_version === "v3";
+  let skeleton: unknown = null;
+  if (v3 && inMonth.some((r) => r.status === "outline")) {
+    skeleton = (await pullMonthPlans(supa, rows.program.id, [month]).catch(() => []))[0]?.skeleton ?? null;
+  }
+  const dayBlocks = v3
+    ? await pullDayBlocks(supa, written.map((w) => w.id), BLOCK_COLUMNS, MOVEMENT_COLUMNS).catch(() => ({ blocks: [], movements: [] }))
+    : { blocks: [], movements: [] };
+  return programContextFromRows({
+    program: rows.program,
+    days: rows.days,
+    skeleton,
+    blocks: dayBlocks.blocks as BlockRow[],
+    movements: dayBlocks.movements as MovementRow[],
+  });
 }
 
 /** What the plan says an unwritten week will train, one line per day. Read

@@ -15,6 +15,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { pullCoachNotes } from "./member-record.ts";
 
 export const NOTE_TTL_DAYS = 21;
 export type NoteProduct = "engine" | "programming";
@@ -106,15 +107,14 @@ export function recurringNotes(notes: CoachNote[], minTimes = 3): Array<{ text: 
   return [...groups.values()].filter((g) => g.dates.size >= minTimes).map((g) => ({ text: g.text, times: g.dates.size }));
 }
 
-/** Every note the athlete has, newest first (the reader filters). */
+/** Every note the athlete has, newest first (the reader filters). The rows
+ *  are read by member-record.ts; a read that fails reads as none. */
 export async function loadCoachNotes(supa: SupabaseClient, userId: string, limit = 60): Promise<CoachNote[]> {
-  const cols = "id, text, horizon, created_at, expires_at, week_num, consumed_engine_at, consumed_programming_at, program_id";
-  const read = (c: string) => supa.from("coach_notes").select(c).eq("user_id", userId).order("created_at", { ascending: false }).limit(limit);
-  // deno-lint-ignore no-explicit-any
-  let { data, error }: { data: any; error: any } = await read(`${cols}, month_number`);
-  // Before the month_number column exists, read without it.
-  if (error && /month_number/.test(error.message ?? "")) ({ data } = await read(cols));
-  return (data ?? []) as CoachNote[];
+  try {
+    return await pullCoachNotes(supa, userId, limit);
+  } catch {
+    return [];
+  }
 }
 
 /** Active notes for an audience, formatted; "" when none. Best-effort. */

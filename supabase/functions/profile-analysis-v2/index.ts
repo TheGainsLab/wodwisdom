@@ -22,35 +22,10 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { buildWriterPayload } from "../_shared/build-writer-payload.ts";
-import {
-  type CoachStateContent,
-  evaluationFromCoachState,
-} from "../_shared/coach-state.ts";
-import { generateAndPersistCoachState } from "../_shared/generate-coach-state.ts";
+import { evaluationAsText, generateEvaluation, loadEvaluationIntake } from "../_shared/evaluation.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-
-/** Render the derived evaluation into the prose `analysis` column the program
- *  generator reads (build-writer-payload). Keeps the generator working
- *  unchanged in Step 2 — its narrative is now provably derived from the typed
- *  CoachState. Markdown, athlete/coach voice. */
-function renderAnalysisProse(cs: CoachStateContent): string {
-  const ev = evaluationFromCoachState(cs);
-  const lines: string[] = [];
-  lines.push(`**${ev.headline_takeaway}**`, "");
-  lines.push(ev.detailed_analysis, "");
-  if (ev.strengths.length) {
-    lines.push("### Strengths", ...ev.strengths.map((s) => `- ${s}`), "");
-  }
-  if (ev.weaknesses_and_priorities.length) {
-    lines.push("### Priorities", ...ev.weaknesses_and_priorities.map((s) => `- ${s}`), "");
-  }
-  if (ev.recommendations.length) {
-    lines.push("### Recommendations", ...ev.recommendations.map((s) => `- ${s}`), "");
-  }
-  return lines.join("\n").trim();
-}
 
 Deno.serve(async (req) => {
   const cors = getCorsHeaders(req);
@@ -89,11 +64,10 @@ Deno.serve(async (req) => {
     }
 
     // 2b. Target athlete — admin may evaluate any user via body.user_id; defaults
-    //     to the caller. `force` (the "Re-run" override) bypasses reuse-if-current.
+    //     to the caller. Every run is a fresh evaluation (`force` is accepted and ignored).
     let body: { user_id?: string; force?: boolean } = {};
     if (req.method === "POST") body = await req.json().catch(() => ({}));
     const targetUserId = body.user_id ?? user.id;
-    const force = body.force === true;
 
     const t0 = Date.now();
 
@@ -104,23 +78,12 @@ Deno.serve(async (req) => {
       `[profile-analysis-v2] payload built (competition_linked=${payload.competition != null} vocabulary_size=${payload.vocabulary.length})`,
     );
 
-    // 4. Get the CoachState (judgment) — reuse-if-current by (athlete_model_version,
-    //    coach_state_builder_version); generate + persist on a miss or when forced
-    //    ("Re-run"). Shared with the program generator's coach_state stage, so eval
-    //    and program build CoachState identically. The persisted snapshot IS the
-    //    source of truth.
-    const { coach_state: coachState, version: coachStateVersion, reused } =
-      await generateAndPersistCoachState(supa, targetUserId, payload, { force });
-    console.log(
-      `[profile-analysis-v2] coach_state v${coachStateVersion} (reused=${reused}, refs athlete_model v${payload.athlete_model.version})`,
-    );
-
-    // 5. Derive the athlete-facing evaluation FROM the typed CoachState (the
-    //     eval renders from the decisions, so it can't drift) and persist it to
-    //     profile_evaluations: structured_evaluation keeps the existing UI shape,
-    //     analysis keeps the prose the program generator reads (Step 2 leaves
-    //     the generator untouched — it consumes the typed object in Step 3).
-    const evaluation = evaluationFromCoachState(coachState);
+    // 4. The evaluation, written by an AI from what the member entered in
+    //    the first two steps of their profile, and only that
+    //    (_shared/evaluation.ts). Every run here is a fresh read, so `force`
+    //    no longer changes anything. The bundle above is only for the saved
+    //    snapshot.
+    const evaluation = await generateEvaluation(await loadEvaluationIntake(supa, targetUserId));
     let evaluationId: string | null = null;
     try {
       const { data: row, error: insErr } = await supa
@@ -129,13 +92,12 @@ Deno.serve(async (req) => {
           user_id: targetUserId,
           evaluation_version: "v2",
           structured_evaluation: evaluation,
-          analysis: renderAnalysisProse(coachState),
+          analysis: evaluationAsText(evaluation),
           profile_snapshot: {
             basics: payload.basics,
             training_context: payload.training_context,
             competition_linked: payload.competition != null,
             athlete_model_version: payload.athlete_model.version,
-            coach_state_version: coachStateVersion,
           },
         })
         .select("id")
@@ -159,9 +121,7 @@ Deno.serve(async (req) => {
         ok: true,
         elapsed_ms: elapsedMs,
         evaluation_id: evaluationId,
-        coach_state_version: coachStateVersion,
         athlete_model_version: payload.athlete_model.version,
-        coach_state: coachState,
         evaluation,
       }),
       { status: 200, headers: { ...cors, "Content-Type": "application/json" } },

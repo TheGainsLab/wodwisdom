@@ -26,7 +26,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { buildWriterPayload, daysPerWeekLogLine, fetchMovementsByBlock, type WriterPayload } from "../_shared/build-writer-payload.ts";
-import { generateAndPersistCoachState } from "../_shared/generate-coach-state.ts";
+import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import { deriveMetconSlots, describeComposedPiece } from "../_shared/metcon-composer.ts";
 import { planCounts, plannerDocument, plannerInputFor } from "../_shared/planner-inputs.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
@@ -50,7 +50,7 @@ import {
   formatEnqueueStats,
   triggerDraftWorker,
 } from "../_shared/signature-draft-queue.ts";
-import { loadCoachNotes, markNotesConsumed, noteIdsForTexts } from "../_shared/coach-notes.ts";
+import { markNotesConsumed, noteIdsForTexts } from "../_shared/coach-notes.ts";
 import { isArchived, isProgramArchived, loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { buildProgramEvidenceContext } from "../_shared/program-evidence.ts";
 import { type SkeletonOutput } from "../_shared/v3-output-schema.ts";
@@ -61,7 +61,9 @@ import {
 import { formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { clampLoadSanity, stripInternalMarkers, enforceNoLabelOnCoachedBlocks } from "../_shared/programmatic-fixes.ts";
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
-import { buildMemberFile } from "../_shared/member-file.ts";
+import { buildMemberFile, memberFileFromRecord } from "../_shared/member-file.ts";
+import { failedSections, loadMemberRecord, type MemberRecord, recordForJob } from "../_shared/member-record.ts";
+import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-block-benchmark.ts";
 // Engine core — the extracted generation pipeline. This function now CONSUMES the
 // Engine (payload -> skeleton -> audits -> fill -> audit suite -> recovery)
@@ -93,12 +95,73 @@ const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const FUNCTION_NAME = "generate-program-v3";
 
 /** The member's file, as every writer in this build is sent it
- *  (member-file.ts). Read fresh at each stage. A build never writes for a
- *  member whose file could not be read: the stage fails and is retried. */
-async function memberFileFor(supa: SupabaseClient, userId: string): Promise<string> {
-  const file = await buildMemberFile(supa, userId);
+ *  (member-file.ts): written from the record this job read at its first
+ *  stage, so every stage sees the same member. A build never writes for a
+ *  member whose file came out empty: the stage fails. A job started before
+ *  the record was kept on the job has none, and reads the file as before. */
+async function memberFileFor(supa: SupabaseClient, job: ProgramJobRow, rs: ResumeState): Promise<string> {
+  const file = rs.memberRecord ? memberFileFromRecord(rs.memberRecord) : await buildMemberFile(supa, job.user_id);
   if (!file.text.trim()) throw new Error("the member's file came back empty");
   return file.text;
+}
+
+/** The job's record with one month's stored plan replaced: used when the job
+ *  itself re-plans the month, so its record matches what it just saved. */
+function withMonthPlan(record: MemberRecord | undefined, month: number, skeleton: SkeletonOutput): MemberRecord | undefined {
+  if (!record) return record;
+  const plans = record.sections.month_plans;
+  return {
+    ...record,
+    sections: {
+      ...record.sections,
+      month_plans: { ...plans, data: plans.data.map((p) => (p.month_number === month ? { ...p, skeleton } : p)) },
+    },
+  };
+}
+
+/** Ask the evaluation function to write the month in review. Answered at
+ *  once (the writing happens there, in the background). Never throws and
+ *  never fails the build: a review that cannot be asked for is logged. */
+async function askForMonthReview(
+  userId: string,
+  monthNumber: number,
+  programId: string | null,
+  o: { visible: boolean; onlyIfMissing: boolean },
+): Promise<void> {
+  try {
+    const resp = await fetchWithTimeout(`${SUPABASE_URL}/functions/v1/profile-analysis`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`,
+        "x-webhook-user-id": userId,
+      },
+      body: JSON.stringify({ month_review: true, month_number: monthNumber, program_id: programId, visible: o.visible, only_if_missing: o.onlyIfMissing }),
+    }, 15_000);
+    if (!resp.ok) console.warn(`[generate-program-v3] month in review not started (HTTP ${resp.status}); the build goes on`);
+    else console.log(`[generate-program-v3] month in review asked for (month ${monthNumber}, ${o.onlyIfMissing ? "only if missing" : "at the start of the build"})`);
+  } catch (e) {
+    console.warn("[generate-program-v3] month in review not started (the build goes on):", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** How many times the first stage reads the record before it gives up. */
+const RECORD_READ_TRIES = 3;
+
+/** The member's record, read once for this job. A section that could not be
+ *  read is never taken for "the member has none": the record is read again,
+ *  and the job stops if it still cannot be read whole. */
+async function readRecordForBuild(supa: SupabaseClient, userId: string): Promise<MemberRecord> {
+  let failed: string[] = [];
+  for (let attempt = 1; attempt <= RECORD_READ_TRIES; attempt++) {
+    const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
+    // No profile at all is not a failed read: the bundle says so below.
+    failed = failedSections(record);
+    if (failed.length === 0) return record;
+    console.warn(`[generate-program-v3] member record: could not read ${failed.join(", ")} (try ${attempt} of ${RECORD_READ_TRIES})`);
+    if (attempt < RECORD_READ_TRIES) await new Promise((r) => setTimeout(r, 1500 * attempt));
+  }
+  throw new Error(`[generate-program-v3] the member's record could not be read whole (${failed.join(", ")}); nothing was written.`);
 }
 
 // wodwisdom is the first Engine consumer; it pins the CrossFit pack. The Engine
@@ -128,7 +191,11 @@ async function stagePayloadBuilding(
   // parser call and no confirmation guard here. Every writer reads the
   // member's own words in their file.
 
+  // The member is read ONCE, here. The bundle below, and the member's file at
+  // every later stage, are made from this record.
+  const record = await readRecordForBuild(supa, userId);
   const payload = await buildWriterPayload(supa, userId, {
+    record,
     includeAllResults: false,
     includeEvaluations: true,
     monthNumber,
@@ -147,8 +214,7 @@ async function stagePayloadBuilding(
 
   // WEEKLY MODE opt-in (2026-11-13): week 1 filled, weeks 2-4 as outline,
   // the weekly cron fills the rest. Per-athlete while it rolls out.
-  const { data: weeklyRow } = await supa
-    .from("athlete_profiles").select("programming_weekly, days_per_week").eq("user_id", userId).maybeSingle();
+  const weeklyRow = record.sections.profile.data as { programming_weekly?: boolean | null; days_per_week?: number | null } | null;
   // Days per week: the default of 5 stays, but a build that used it, or a
   // number outside 2 to 6, is recorded (founder, 2026-11-26).
   const daysNote = daysPerWeekLogLine((weeklyRow as { days_per_week?: number | null } | null)?.days_per_week ?? null);
@@ -168,27 +234,23 @@ async function stagePayloadBuilding(
   // The ids of the notes this payload carries (2026-11-23). After the save
   // only THESE are marked as used: marking every active note also spent notes
   // written while the job was running, which nothing had read. Best-effort:
-  // on a read failure nothing is marked and the notes are read again.
+  // Taken from the same record the payload's notes came from.
   const coachNoteIds = (payload.training_context.coach_notes ?? []).length > 0
-    ? await loadCoachNotes(supa, userId)
-      .then((ns) => noteIdsForTexts(ns, payload.training_context.coach_notes, new Date(), { programId: rs.continuation.programId ?? null, month: monthNumber }))
-      .catch(() => [] as string[])
+    ? noteIdsForTexts(record.sections.saved_requests.data, payload.training_context.coach_notes, new Date(), { programId: rs.continuation.programId ?? null, month: monthNumber })
     : [];
 
   return {
     next: "coach_state",
-    resumeState: { ...rs, payload, weekly, coachNoteIds, startedAtMs: rs.startedAtMs ?? Date.now() },
+    resumeState: { ...rs, payload, memberRecord: recordForJob(record), weekly, coachNoteIds, startedAtMs: rs.startedAtMs ?? Date.now() },
     displayStage: "payload_built",
   };
 }
 
 /**
- * coach_state stage (Step 3) — the judgment layer in the pipeline. Reuse-if-
- * current by (athlete_model_version, coach_state_builder_version); generate +
- * persist on a miss. Then project the FIXED CoachState into the TrainingDesign
- * contract the skeleton + week-fill consume. Re-entry is safe (reuse-if-current
- * returns the cached snapshot), so the 2-attempt retry only guards transient
- * LLM errors before this writer stage gives up.
+ * coach_state stage. The name is kept because jobs and the dispatcher know
+ * the stage by it; no coach state is made (2026-12-03). It asks for the
+ * month in review, adds the movement list by block to the bundle, and makes
+ * the planner's typed input. No AI call: re-entry is safe.
  */
 async function stageCoachState(
   supa: SupabaseClient,
@@ -197,66 +259,16 @@ async function stageCoachState(
 ): Promise<StageOutcome> {
   const payload = rs.payload!;
 
-  // The evaluation is a document the member reads. It is not an input to the
-  // program (founder, 2026-12-01): the planner reads the member's file and
-  // decides the month itself. A MONTH build still runs it here, because its
-  // month_in_review is that month's training evaluation. A WEEK job has no
-  // use for it and does not run it.
-  let coachState: Awaited<ReturnType<typeof generateAndPersistCoachState>>["coach_state"] | null = null;
+  // No coach state is made here any more (2026-12-03). The evaluation and the
+  // month in review are documents the member reads, not inputs to the
+  // program, and the evaluation function writes both.
+  //
+  // A MONTH build asks for the review of the cycle just finished, here, and
+  // goes on without waiting: it is saved hidden and revealed with the month
+  // when the build saves. If it has not arrived by then, the saving stage
+  // asks once more. A WEEK job has no use for it and does not ask.
   if (!rs.weeklyFill) {
-    let result: Awaited<ReturnType<typeof generateAndPersistCoachState>> | undefined;
-    let lastErr: unknown;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        result = await generateAndPersistCoachState(supa, job.user_id, payload);
-        break;
-      } catch (e) {
-        lastErr = e;
-        console.warn(`[generate-program-v3] coach_state attempt ${attempt}/2 failed:`, e);
-      }
-    }
-    if (!result) throw lastErr ?? new Error("coach_state generation failed");
-    coachState = result.coach_state;
-    console.log(
-      `[generate-program-v3] coach_state v${result.version} (reused=${result.reused}, refs AM v${payload.athlete_model.version})`,
-    );
-  }
-
-  // v1.7: the CoachState's month_in_review IS the training evaluation — one
-  // judgment, rendered for both audiences (replaces the separate Sonnet
-  // training-analysis call generate-next-month used to make). Written invisible;
-  // the completion stage's existing flip makes it visible with the rest of the
-  // month's evaluations. Delete-then-insert keeps retries idempotent. Best-effort:
-  // a failed insert must never fail generation.
-  const monthNumber = rs.continuation.monthNumber;
-  // A WEEK JOB leaves the month's evaluation alone (2026-11-23). It used to
-  // delete it and re-insert it hidden here, to be revealed only by a
-  // successful save: a week job that failed in between left the athlete
-  // without their evaluation until a later week succeeded. Only a month build
-  // writes (and, in saving, reveals) evaluations.
-  const review = typeof coachState?.month_in_review === "string" ? coachState.month_in_review.trim() : "";
-  if (review && !rs.weeklyFill) {
-    try {
-      // Keyed by user + month NUMBER: a returner's new Month 1 must not wipe
-      // the review their archived program's Month 1 left behind. Only rows
-      // written since the archive belong to this program (2026-11-21).
-      const archiveCutoff = await loadArchiveCutoff(supa, job.user_id);
-      let staleReview = supa.from("training_evaluations").delete()
-        .eq("user_id", job.user_id).eq("month_number", monthNumber);
-      if (archiveCutoff) staleReview = staleReview.gt("created_at", archiveCutoff);
-      await staleReview;
-      const { error: reviewErr } = await supa.from("training_evaluations").insert({
-        user_id: job.user_id,
-        analysis: review,
-        month_number: monthNumber,
-        visible: false,
-        ...(rs.continuation.programId ? { program_id: rs.continuation.programId } : {}),
-      });
-      if (reviewErr) console.error("[generate-program-v3] month_in_review save failed:", reviewErr);
-      else console.log(`[generate-program-v3] month_in_review saved as training evaluation (month ${monthNumber})`);
-    } catch (e) {
-      console.error("[generate-program-v3] month_in_review save failed:", e);
-    }
+    await askForMonthReview(job.user_id, rs.continuation.monthNumber, rs.continuation.programId ?? null, { visible: false, onlyIfMissing: false });
   }
 
   // The movement list by training block, for the planner, composer, writer
@@ -351,7 +363,7 @@ async function stageSkeleton(
   // The planner also reads the Theoretical Template article (founder,
   // 2026-11-27). "" when the library cannot be read: the build goes on.
   const plannerArticles = await loadArticleBlock(supa, PLANNER_ARTICLES);
-  const intentDocument = plannerDocument(await memberFileFor(supa, job.user_id), rs.payload!, plannerArticles);
+  const intentDocument = plannerDocument(await memberFileFor(supa, job, rs), rs.payload!, plannerArticles);
 
   // WEEK JOB (PR 4): the month's skeleton already exists. Load it; if the
   // athlete's notes touch what the skeleton owns (which lifts, how much
@@ -371,6 +383,7 @@ async function stageSkeleton(
     const daysChanged = drift.some((d) => d.startsWith("training days"));
     const verdict = drift.length ? "replan" : notes.length ? await classifyNotesForReplan(notes) : "fill";
     let skeleton = store.skeleton;
+    let memberRecord = rs.memberRecord;
     let replanned = false;
     // What the save needs to know when the re-plan fails (2026-11-23): it
     // must not record the new built_from, and must not spend notes that asked
@@ -407,6 +420,9 @@ async function stageSkeleton(
         await supa.from("program_month_skeletons")
           .update({ skeleton, replanned_at: new Date().toISOString(), replan_count: (store.replan_count ?? 0) + 1, built_from: builtFromOf(rs.payload!.training_context, rs.payload!.equipment) })
           .eq("id", store.id);
+        // This job just changed the month's plan: its record says so too, so
+        // the file the composer and the week writer read shows the new plan.
+        memberRecord = withMonthPlan(memberRecord, rs.continuation.monthNumber, skeleton);
       } catch (e) {
         // A days change cannot fall back: the fill tool is sized to the NEW
         // day count and the stored skeleton has the old one. Fail the job;
@@ -442,7 +458,7 @@ async function stageSkeleton(
     console.log(`[generate-program-v3] week ${weekNum}: ${prior.weeks.length} prior week(s) from ${prior.source === "rows" ? "the current program rows" : "the stored copy (rows unreadable)"}`);
     return {
       next: "metcons",
-      resumeState: { ...rs, skeleton, weeks: [], priorWrittenWeeks: prior.weeks, replan, composedMetcons: store.composed_metcons ?? [] },
+      resumeState: { ...rs, memberRecord, skeleton, weeks: [], priorWrittenWeeks: prior.weeks, replan, composedMetcons: store.composed_metcons ?? [] },
       displayStage: "skeleton_done",
       extraPatch: { skeleton_json: skeleton, ...(replanned ? { replanned: true } : {}) },
     };
@@ -534,7 +550,7 @@ async function stageMetcons(
       console.warn("[generate-program-v3] last month's metcons could not be read (continuing without):", e instanceof Error ? e.message : String(e));
     }
   }
-  const memberFile = await memberFileFor(supa, job.user_id);
+  const memberFile = await memberFileFor(supa, job, rs);
   const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons, memberFile });
   const auditOpts = {
     slots,
@@ -622,7 +638,7 @@ async function stageFillWeek(
   // On a send-back the week writer is told, first, what could not be saved.
   const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten) : "";
   const context = [sentBack, evidence].filter(Boolean).join("\n\n");
-  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, await memberFileFor(supa, job.user_id));
+  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, await memberFileFor(supa, job, rs));
   // Render every header from scheme_format + rows BEFORE audits/benchmarks —
   // downstream stages read block_scheme text and must see the final strings.
   renderWeekSchemesInPlace(wk);
@@ -945,6 +961,9 @@ async function stageSaving(
     } catch (visErr) {
       console.warn("[generate-program-v3] eval visibility flip failed (non-fatal):", visErr);
     }
+    // The month in review, once more: writes it (visible) only if the ask at
+    // the start of the build left none, and reveals one that arrived late.
+    await askForMonthReview(userId, monthNumber, programId, { visible: true, onlyIfMissing: true });
   }
 
   // Every metcon that ships with no estimate, and why (2026-11-26). The reason

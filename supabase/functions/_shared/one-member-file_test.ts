@@ -76,5 +76,5 @@ Deno.test("the week writer: a member is written from their file; a gym class fro
   assert(src.includes("? `${memberFileBlock(memberFile)}\\n\\nTHE MOVEMENT LIST:\\n${JSON.stringify(payload.vocabulary_by_block ?? payload.vocabulary)}`"));
   assert(src.includes(": `ATHLETE PAYLOAD (JSON):\\n${JSON.stringify(fillPayload, null, 2)}\\n\\n${HOW_TO_READ_THE_FILE}`;"));
   const gen = read("../generate-program-v3/index.ts");
-  assert(gen.includes("callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, await memberFileFor(supa, job.user_id))"));
+  assert(gen.includes("callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, await memberFileFor(supa, job, rs))"));
 });

@@ -17,6 +17,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { ALL_LIFT_KEYS } from "./tier-status.ts";
 import { normalizeMovementKey } from "./athlete-model.ts";
+import { pullLoggedSets } from "./member-record.ts";
 
 export const TRAINING_SUMMARY_VERSION = "v1";
 
@@ -213,10 +214,37 @@ export function summarizeTrainingEntries(entries: RawLogEntry[], asOf: string): 
   };
 }
 
+/** Pure: the summary of the logged sets the record read. */
+export function trainingSummaryFromRows(rows: Array<Record<string, unknown>>, asOf: string): TrainingSummary {
+  const entries: RawLogEntry[] = rows.map((raw) => {
+    const r = raw as Record<string, unknown>;
+    // The embedded relation can deserialize as an object (1:1) or an array;
+    // normalize either to a single workout_date.
+    const wl = r.workout_logs as { workout_date?: string } | Array<{ workout_date?: string }> | null;
+    const workout_date = Array.isArray(wl) ? (wl[0]?.workout_date ?? "") : (wl?.workout_date ?? "");
+    // Effort moved to the block in the logging-fidelity redesign
+    // (workout_log_entries.rpe is null on every post-redesign log); the
+    // block's RPE is the live signal, per-set rpe still wins on old logs.
+    const wlb = r.workout_log_blocks as { rpe?: number | null } | Array<{ rpe?: number | null }> | null;
+    const blockRpe = (Array.isArray(wlb) ? wlb[0]?.rpe : wlb?.rpe) ?? null;
+    return {
+      movement: String(r.movement ?? ""),
+      reps: (r.reps as number | null) ?? null,
+      weight: (r.weight as number | null) ?? null,
+      weight_unit: (r.weight_unit as string | null) ?? null,
+      rpe: (r.rpe as number | null) ?? blockRpe,
+      sets: (r.sets as number | null) ?? null,
+      workout_date,
+    };
+  }).filter((e) => e.workout_date);
+  return summarizeTrainingEntries(entries, asOf);
+}
+
 /**
- * DB fetch + summarize. Reads the athlete's logged sets in the window and
- * returns the TrainingSummary. Soft-fails to an EMPTY summary (never throws):
- * no logs = no evidence = the Model stays intake-based (no-penalty).
+ * Read + summarize. Reads the athlete's logged sets in the window (through the
+ * member record) and returns the TrainingSummary. Soft-fails to an EMPTY
+ * summary (never throws): no logs = no evidence = the Model stays intake-based
+ * (no-penalty).
  */
 export async function buildTrainingSummary(
   supa: SupabaseClient,
@@ -230,36 +258,7 @@ export async function buildTrainingSummary(
   const cutoff = new Date(Date.parse(asOf) - TRAINING_WINDOW_DAYS * 86400_000)
     .toISOString().slice(0, 10);
   try {
-    let query = supa
-      .from("workout_log_entries")
-      .select("movement, reps, weight, weight_unit, rpe, sets, workout_log_blocks(rpe), workout_logs!inner(user_id, workout_date)")
-      .eq("workout_logs.user_id", userId)
-      .gte("workout_logs.workout_date", cutoff);
-    if (loggedAfter) query = query.gt("workout_logs.created_at", loggedAfter);
-    const { data, error } = await query;
-    if (error) throw error;
-    const entries: RawLogEntry[] = (data ?? []).map((raw) => {
-      const r = raw as Record<string, unknown>;
-      // The embedded relation can deserialize as an object (1:1) or an array;
-      // normalize either to a single workout_date.
-      const wl = r.workout_logs as { workout_date?: string } | Array<{ workout_date?: string }> | null;
-      const workout_date = Array.isArray(wl) ? (wl[0]?.workout_date ?? "") : (wl?.workout_date ?? "");
-      // Effort moved to the block in the logging-fidelity redesign
-      // (workout_log_entries.rpe is null on every post-redesign log); the
-      // block's RPE is the live signal, per-set rpe still wins on old logs.
-      const wlb = r.workout_log_blocks as { rpe?: number | null } | Array<{ rpe?: number | null }> | null;
-      const blockRpe = (Array.isArray(wlb) ? wlb[0]?.rpe : wlb?.rpe) ?? null;
-      return {
-        movement: String(r.movement ?? ""),
-        reps: (r.reps as number | null) ?? null,
-        weight: (r.weight as number | null) ?? null,
-        weight_unit: (r.weight_unit as string | null) ?? null,
-        rpe: (r.rpe as number | null) ?? blockRpe,
-        sets: (r.sets as number | null) ?? null,
-        workout_date,
-      };
-    }).filter((e) => e.workout_date);
-    return summarizeTrainingEntries(entries, asOf);
+    return trainingSummaryFromRows(await pullLoggedSets(supa, userId, cutoff, loggedAfter), asOf);
   } catch (err) {
     console.warn(`[training-summary] fetch failed for ${userId} (empty summary, no-penalty):`, err);
     return summarizeTrainingEntries([], asOf);

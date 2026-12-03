@@ -12,15 +12,13 @@
  * aborts with a "TypeError: Load failed" error when the device locks or
  * the tab backgrounds.
  *
- * The evaluation BRAIN is the v2 evaluator: it consumes the same
- * structured buildWriterPayload the program generator uses (canonical
- * Tier 1–4 + competition/power + previous_cycle) and emits a structured
- * 5-section evaluation via the emit_evaluation tool. That structured
- * output is stored in structured_evaluation jsonb AND serialized into the
- * `analysis` text column — which is what v3 generation reads and the eval
- * UI renders today. (The old v1 prose pipeline — derive-athlete-diagnostic
- * + formatters + RAG + recent-history — was retired; the richer raw payload
- * produces a sharper, more data-grounded evaluation.)
+ * The evaluation is written by an AI from the member's bundle
+ * (buildWriterPayload, made from the member record) as five parts: see
+ * _shared/evaluation.ts. The five parts are stored in structured_evaluation
+ * and, as one text, in `analysis`.
+ *
+ * The same function writes the MONTH IN REVIEW when a program build asks for
+ * it ({ month_review: true }, service calls only): see _shared/month-review.ts.
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -28,11 +26,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { buildConditioningState } from "../_shared/conditioning-state.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { getTierStatus } from "../_shared/tier-status.ts";
-import { buildWriterPayload } from "../_shared/build-writer-payload.ts";
-import { type EvaluationOutput } from "../_shared/v2-output-schema.ts";
-import { generateAndPersistCoachState } from "../_shared/generate-coach-state.ts";
+import { evaluationForRun } from "../_shared/evaluation-run.ts";
+import { writeMonthReview } from "../_shared/month-review.ts";
 import { ALERT_EMAIL, buildEvalCompletedAlert, sendViaResend } from "../_shared/checkout-emails.ts";
-import { evaluationFromCoachState } from "../_shared/coach-state.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -121,30 +117,6 @@ function buildComparisonContext(
   return `CHANGES SINCE LAST EVALUATION (${date}):\n${changes.join("\n")}`;
 }
 
-// (Step 4 cutover) The standalone evaluator was retired: the eval is now the
-// CoachState projection (see runAnalysis) — same judgment as the program,
-// training-aware via the synthesized Athlete Model. This also removed the
-// hardcoded model pin; the CoachState path uses the current model.
-
-/**
- * Flatten the structured evaluation into the markdown `analysis` text column —
- * what v3 generation reads (build-writer-payload's profile_evaluation) and the
- * eval UI renders today. The structured_evaluation jsonb is stored alongside it
- * for future section-card rendering.
- */
-function serializeEvaluation(e: EvaluationOutput): string {
-  const bullets = (xs: string[]) => (xs ?? []).map((x) => `- ${x}`).join("\n");
-  return [
-    e.headline_takeaway,
-    `**Strengths**\n${bullets(e.strengths)}`,
-    `**Weaknesses & Priorities**\n${bullets(e.weaknesses_and_priorities)}`,
-    e.detailed_analysis,
-    `**Recommendations**\n${bullets(e.recommendations)}`,
-  ]
-    .filter((s) => s && s.trim())
-    .join("\n\n");
-}
-
 /** Background task: does the heavy work and writes result back to the evaluation row. */
 async function runAnalysis(
   evalId: string,
@@ -163,28 +135,24 @@ async function runAnalysis(
       .update({ status: "processing" })
       .eq("id", evalId);
 
-    // Step 4 cutover: the eval IS the CoachState projection — the SAME judgment
-    // the program is built from (aligned by construction), and training-aware via
-    // the synthesized Athlete Model that buildWriterPayload computes + persists
-    // (capabilities revised from logged evidence). reuse-if-current keeps the
-    // eval and the program on a single CoachState. The old standalone-evaluator
-    // path (recent-training/comparison context fed to a separate prompt) is
-    // retired — that awareness now lives in the Model itself.
-    const payload = await buildWriterPayload(supa, userId);
-    const { coach_state, version: csVersion, reused } = await generateAndPersistCoachState(
-      supa,
-      userId,
-      payload,
-    );
-    console.log(`[profile-analysis] coach_state v${csVersion} (reused=${reused}, AM v${payload.athlete_model.version})`);
-    const evaluation = evaluationFromCoachState(coach_state);
-    const analysis = serializeEvaluation(evaluation);
+    // The evaluation is written by an AI straight from the member's bundle,
+    // which is made from the member record (2026-12-03). It used to be
+    // rendered from a stored coach state; there is none now, and nothing is
+    // reused: each run reads the member as they are.
+    //
+    // A new month writes fresh only when the member's intake changed since
+    // their last evaluation; otherwise that one is used again, with no AI
+    // call (evaluation-run.ts). The row is saved either way.
+    const { evaluation, analysis, mark, reused } = await evaluationForRun(supa, userId, { monthNumber, evalId });
+    if (reused) console.log(`[profile-analysis] Job ${evalId}: intake unchanged, last evaluation used again`);
+    const { data: started } = await supa.from("profile_evaluations").select("profile_snapshot").eq("id", evalId).maybeSingle();
 
     await supa
       .from("profile_evaluations")
       .update({
         analysis,
         structured_evaluation: evaluation,
+        profile_snapshot: { ...((started?.profile_snapshot as Record<string, unknown> | null) ?? {}), intake_mark: mark },
         evaluation_version: "v2",
         status: "complete",
         ready_at: new Date().toISOString(),
@@ -282,6 +250,40 @@ Deno.serve(async (req) => {
       userId = user.id;
     }
 
+    // The request, read once.
+    // deno-lint-ignore no-explicit-any
+    const body: any = await req.json().catch(() => ({}));
+
+    // MONTH IN REVIEW (2026-12-03): a program build asks for the review of
+    // the cycle the member just finished. Service calls only. Answered at
+    // once; the review is written in the background and saved as that month's
+    // training evaluation. Nothing waits for it, and a failure is only logged.
+    if (body?.month_review === true) {
+      if (!isServiceCall) {
+        return new Response(JSON.stringify({ error: "Forbidden" }), {
+          status: 403,
+          headers: { ...cors, "Content-Type": "application/json" },
+        });
+      }
+      const request = {
+        monthNumber: typeof body.month_number === "number" ? body.month_number : 1,
+        programId: typeof body.program_id === "string" ? body.program_id : null,
+        visible: body.visible === true,
+        onlyIfMissing: body.only_if_missing === true,
+      };
+      // deno-lint-ignore no-explicit-any
+      (globalThis as any).EdgeRuntime?.waitUntil?.(
+        writeMonthReview(supa, userId, request).then(
+          (outcome) => console.log(`[profile-analysis] month in review (month ${request.monthNumber}, user ${userId}): ${outcome}`),
+          (e) => console.error(`[profile-analysis] month in review FAILED (month ${request.monthNumber}, user ${userId}):`, e instanceof Error ? e.message : String(e)),
+        ),
+      );
+      return new Response(JSON.stringify({ ok: true, month_review: "started" }), {
+        status: 202,
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
+    }
+
     const { data: athleteProfile } = await supa
       .from("athlete_profiles")
       .select("lifts, skills, conditioning, equipment, bodyweight, units, age, height, gender, goal, self_perception_level, days_per_week, session_length_minutes, injuries_constraints, competition_athlete_id, athletic_reviewed_at")
@@ -310,15 +312,8 @@ Deno.serve(async (req) => {
 
     const profileData: ProfileData = athleteProfile || {};
 
-    let monthNumber = 1;
-    let programId: string | null = null;
-    try {
-      const body = await req.json().catch(() => ({}));
-      monthNumber = body?.month_number ?? 1;
-      programId = body?.program_id ?? null;
-    } catch {
-      // no body — defaults are fine
-    }
+    const monthNumber: number = body?.month_number ?? 1;
+    const programId: string | null = body?.program_id ?? null;
     const isContinuation = monthNumber > 1;
 
     // Credit gate. Free users get one manual eval (month_number=1).

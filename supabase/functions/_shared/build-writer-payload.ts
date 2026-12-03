@@ -33,7 +33,7 @@
  *     prompt, not a parallel channel.
  */
 
-import { activeNotes, loadCoachNotes } from "./coach-notes.ts";
+import { activeNotes } from "./coach-notes.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   ALL_SKILL_KEYS,
@@ -43,7 +43,7 @@ import {
   hydrateEquipment,
 } from "./tier-status.ts";
 import { computeEquipmentBlockedMovements } from "./equipment-movements.ts";
-import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
+import type { Tier4Bundle } from "./fetch-tier4-bundle.ts";
 import {
   computeGrid,
   computeSkillCost,
@@ -60,8 +60,21 @@ import {
   type LoggedCompetitionResult,
   profileStaticFromRow,
 } from "./athlete-model.ts";
-import { buildTrainingSummary } from "./training-summary.ts";
-import { buildOutsideTrainingFacts, fetchOutsideTraining } from "./athlete-activities.ts";
+import { trainingSummaryFromRows } from "./training-summary.ts";
+import { buildOutsideTrainingFacts, outsideTrainingFromRows } from "./athlete-activities.ts";
+import {
+  archivedAtOf,
+  engineDaysAhead,
+  type EngineCatalogRow,
+  type EngineRows,
+  engineSettingsOf,
+  loadMemberRecord,
+  type MemberRecord,
+  pullMovementBlocks,
+  pullMovementNames,
+  type SignatureRows,
+} from "./member-record.ts";
+import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 import type { CoachingIntake } from "./coaching-intake.ts";
 import { persistAthleteModel } from "./persist-athlete-model.ts";
 import { persistTrainingSummary } from "./persist-training-summary.ts";
@@ -70,8 +83,6 @@ import {
   type ZoneMinutes,
   zonesTouched,
 } from "./engine-spectrum.ts";
-import { checkEntitlement } from "./entitlements.ts";
-import { loadArchiveCutoff } from "./program-archive.ts";
 
 /** Minutes per session when the athlete has never set one. Matches the profile page. */
 export const DEFAULT_SESSION_LENGTH_MINUTES = 60;
@@ -336,22 +347,12 @@ export interface SignatureProfilePayload {
   unknowns: string[];
 }
 
-/** Read the persisted signature profile and apply the display rulings
- *  (two-card split, shallow suppression) server-side. Soft-fails to null. */
-async function fetchSignatureProfile(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<SignatureProfilePayload | null> {
-  const [{ data: header }, { data: vectors }] = await Promise.all([
-    supa.from("athlete_signature_profiles")
-      .select("level_mean, level_sd, cohort, limiter, n_evidence, fitted_at")
-      .eq("user_id", userId).maybeSingle(),
-    supa.from("athlete_capability_vectors")
-      .select("axis, mean_pct, sd_pct, prior_sd_pct")
-      .eq("user_id", userId),
-  ]);
+/** The stored signature profile with the display rulings applied (two-card
+ *  split, shallow suppression). Null when there is none. */
+function signatureProfileFromRows(rows: SignatureRows): SignatureProfilePayload | null {
+  const { header, vectors } = rows;
   if (!header || !vectors || vectors.length === 0) return null;
-  const h = header as {
+  const h = header as unknown as {
     level_mean: number; level_sd: number; cohort: string | null;
     limiter: Array<{ axis: string; p: number }> | null;
     n_evidence: number; fitted_at: string;
@@ -360,7 +361,7 @@ async function fetchSignatureProfile(
   const band = n < 10 ? "shallow" : n < 20 ? "mid" : "deep";
   const dials: SignatureProfilePayload["dials"] = {};
   const unknowns: string[] = [];
-  for (const v of vectors as Array<{ axis: string; mean_pct: number; sd_pct: number; prior_sd_pct: number | null }>) {
+  for (const v of vectors as unknown as Array<{ axis: string; mean_pct: number; sd_pct: number; prior_sd_pct: number | null }>) {
     const mean = Number(v.mean_pct);
     const sd = Number(v.sd_pct);
     dials[v.axis] = { mean, sd };
@@ -538,46 +539,29 @@ function sliceTier4Bundle(bundle: Tier4Bundle, includeAllResults: boolean): Comp
 }
 
 /**
- * Read the athlete's enriched Try-It throwbacks (competition_workout_results,
- * with the catalog metadata log-throwback captured) → typed
- * LoggedCompetitionResult[]. Best-effort: [] on any error. Most recent first,
- * capped — this is supplementary evidence, not the backbone.
+ * The athlete's enriched Try-It throwbacks (competition_workout_results, with
+ * the catalog metadata log-throwback captured), as the record read them →
+ * typed LoggedCompetitionResult[]. Most recent first, capped — this is
+ * supplementary evidence, not the backbone.
  */
-async function fetchLoggedCompetitionResults(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<LoggedCompetitionResult[]> {
-  try {
-    const { data, error } = await supa
-      .from("competition_workout_results")
-      .select(
-        "workout_name, movements, time_domain, classification, score_type, score_value, finished, worldwide_percentile, cohort_percentile, avg_power_watts, avg_w_per_kg, performed_at",
-      )
-      .eq("user_id", userId)
-      .order("performed_at", { ascending: false })
-      .limit(50);
-    if (error) throw error;
-    return (data ?? []).map((raw) => {
-      const r = raw as Record<string, unknown>;
-      return {
-        workout_name: typeof r.workout_name === "string" && r.workout_name ? r.workout_name : "Competition workout",
-        movements: Array.isArray(r.movements) ? (r.movements as string[]) : [],
-        time_domain: (r.time_domain as string | null) ?? null,
-        classification: (r.classification as string | null) ?? null,
-        score_type: String(r.score_type ?? ""),
-        score_value: typeof r.score_value === "number" ? r.score_value : 0,
-        finished: (r.finished as boolean | null) ?? null,
-        worldwide_percentile: (r.worldwide_percentile as number | null) ?? null,
-        cohort_percentile: (r.cohort_percentile as number | null) ?? null,
-        avg_power_watts: (r.avg_power_watts as number | null) ?? null,
-        avg_w_per_kg: (r.avg_w_per_kg as number | null) ?? null,
-        performed_at: String(r.performed_at ?? ""),
-      };
-    });
-  } catch (err) {
-    console.warn(`[build-writer-payload] logged competition results fetch failed for ${userId}:`, err);
-    return [];
-  }
+function loggedCompetitionResultsFromRows(rows: Array<Record<string, unknown>>): LoggedCompetitionResult[] {
+  return rows.map((raw) => {
+    const r = raw as Record<string, unknown>;
+    return {
+      workout_name: typeof r.workout_name === "string" && r.workout_name ? r.workout_name : "Competition workout",
+      movements: Array.isArray(r.movements) ? (r.movements as string[]) : [],
+      time_domain: (r.time_domain as string | null) ?? null,
+      classification: (r.classification as string | null) ?? null,
+      score_type: String(r.score_type ?? ""),
+      score_value: typeof r.score_value === "number" ? r.score_value : 0,
+      finished: (r.finished as boolean | null) ?? null,
+      worldwide_percentile: (r.worldwide_percentile as number | null) ?? null,
+      cohort_percentile: (r.cohort_percentile as number | null) ?? null,
+      avg_power_watts: (r.avg_power_watts as number | null) ?? null,
+      avg_w_per_kg: (r.avg_w_per_kg as number | null) ?? null,
+      performed_at: String(r.performed_at ?? ""),
+    };
+  });
 }
 
 // ============================================================
@@ -622,12 +606,7 @@ export function groupMovementsByBlock(
  *  does not have the blocks column yet): the build goes on with the whole list. */
 export async function fetchMovementsByBlock(supa: SupabaseClient): Promise<MovementsByBlock | null> {
   try {
-    const { data, error } = await supa.from("movements").select("display_name, blocks");
-    if (error) {
-      console.warn("[build-writer-payload] movement list by block not read (using the whole list):", error.message);
-      return null;
-    }
-    return groupMovementsByBlock((data ?? []) as Array<{ display_name?: unknown; blocks?: unknown }>);
+    return groupMovementsByBlock(await pullMovementBlocks(supa));
   } catch (e) {
     console.warn("[build-writer-payload] movement list by block not read (using the whole list):", e instanceof Error ? e.message : String(e));
     return null;
@@ -657,17 +636,17 @@ export async function fetchVocabulary(
   supa: SupabaseClient,
   opts?: { onError: "signal" },
 ): Promise<string[] | { vocabulary: string[]; error: string | null }> {
-  const { data, error } = await supa
-    .from("movements")
-    .select("display_name")
-    .order("display_name", { ascending: true });
-
-  const vocabulary = (data ?? [])
-    .map((row) => (row as { display_name: unknown }).display_name)
-    .filter((s): s is string => typeof s === "string" && s.trim() !== "");
+  let rows: Array<{ display_name: unknown }> = [];
+  let error: string | null = null;
+  try {
+    rows = await pullMovementNames(supa);
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  const vocabulary = vocabularyFromRows(rows);
 
   if (opts?.onError === "signal") {
-    return { vocabulary, error: error ? error.message : null };
+    return { vocabulary, error };
   }
   if (error) {
     console.warn(
@@ -677,6 +656,13 @@ export async function fetchVocabulary(
     return [];
   }
   return vocabulary;
+}
+
+/** Pure: the names on the movement list, blanks dropped. */
+function vocabularyFromRows(rows: Array<{ display_name: unknown }>): string[] {
+  return rows
+    .map((row) => row.display_name)
+    .filter((s): s is string => typeof s === "string" && s.trim() !== "");
 }
 
 // ============================================================
@@ -718,14 +704,6 @@ interface AthleteProfileRow {
   engine_goal: string | null;
 }
 
-const PROFILE_COLS =
-  "age, height, bodyweight, gender, units, " +
-  "lifts, skills, conditioning, equipment, " +
-  "days_per_week, session_length_minutes, " +
-  "goal, injuries_constraints, injuries_structured, " +
-  "injuries_constraints_hash, injuries_avoidance_confirmed, self_perception_level, " +
-  "competition_athlete_id, coaching_intake, updated_at, " +
-  "engine_program_version, engine_current_day, engine_goal, engine_ai_sequencing";
 
 // ============================================================
 // Main entry point.
@@ -781,54 +759,62 @@ export interface BuildWriterPayloadOptions {
    * evaluation is still never read; the payload just carries none).
    */
   requireFreshEvaluation?: boolean;
+  /**
+   * The member's record, when the caller has already read it (a program build
+   * reads it once and uses it at every stage). Without it the record is read
+   * here.
+   */
+  record?: MemberRecord;
 }
 
-export async function buildWriterPayload(
-  supa: SupabaseClient,
-  userId: string,
+/** Everything the bundle is made of, worked out from the member's record.
+ *  Pure: it reads nothing and saves nothing. `payload.athlete_model` is the
+ *  unsaved fact sheet (version 0); buildWriterPayload saves it. */
+export interface WriterPayloadFromRecord {
+  payload: WriterPayload;
+  modelContent: ReturnType<typeof buildAthleteModel>;
+  profileStatic: ReturnType<typeof profileStaticFromRow>;
+  trainingSummary: ReturnType<typeof trainingSummaryFromRows>;
+}
+
+export function writerPayloadFromRecord(
+  record: MemberRecord,
   options: BuildWriterPayloadOptions = {},
-): Promise<WriterPayload> {
+): WriterPayloadFromRecord {
+  const userId = record.userId;
+  const sections = record.sections;
   const includeAllResults = options.includeAllResults ?? true;
   const includeEvaluations = options.includeEvaluations ?? false;
   const monthNumber = options.monthNumber ?? 1;
   const includeEngineTraining = options.includeEngineTraining ?? false;
-  // Programming archive cut-off (2026-11-21): null for anyone never archived.
-  // When set, evaluations and logs from before it belong to an archived
-  // program and are not read below. Its own read so a failure degrades to
-  // "no cut-off" rather than failing the payload.
-  const archiveCutoff = await loadArchiveCutoff(supa, userId);
 
   // 1. Athlete profile row — hard requirement.
-  const { data: profile, error: profileErr } = await supa
-    .from("athlete_profiles")
-    .select(PROFILE_COLS)
-    .eq("user_id", userId)
-    .maybeSingle<AthleteProfileRow>();
-
-  if (profileErr) {
+  if (sections.profile.status === "failed") {
     throw new Error(
-      `[build-writer-payload] athlete_profiles fetch failed for ${userId}: ${profileErr.message}`,
+      `[build-writer-payload] athlete_profiles fetch failed for ${userId}: ${sections.profile.error ?? "read failed"}`,
     );
   }
+  const profile = sections.profile.data as unknown as AthleteProfileRow | null;
   if (!profile) {
     throw new Error(
       `[build-writer-payload] athlete_profiles row not found for user ${userId}`,
     );
   }
+  // Programming archive cut-off (2026-11-21): null for anyone never archived.
+  // When set, evaluations and logs from before it belong to an archived
+  // program; the record did not read them.
+  const archiveCutoff = archivedAtOf(sections.profile.data);
 
-  // 2. Tier 4 bundle — only when linked. Soft-fails to null on any
-  // upstream error (matches fetchTier4Bundle's existing contract).
+  // 2. Tier 4 bundle — only when linked. Null when the competition service
+  // did not answer.
   let competition: CompetitionPayload | null = null;
   let gridCompetition: PerformanceGridPayload["competition"] = null;
   let gridTraining: PerformanceGridPayload["training"] = null;
-  if (profile.competition_athlete_id) {
-    // all_results is always fetched now: the performance grid computes from
-    // raw events server-side. Whether the RAW events ride into the payload
-    // is still gated on includeAllResults (size), as before.
-    const tier4Include = ["all_results", "competency", "signature", "power_profile"];
-    const bundle = await fetchTier4Bundle(profile.competition_athlete_id, {
-      include: tier4Include,
-    });
+  {
+    // all_results is always read: the performance grid computes from raw
+    // events. Whether the RAW events ride into the payload is still gated on
+    // includeAllResults (size), as before.
+    const bundle = sections.competition_linked.data;
     if (bundle) {
       competition = sliceTier4Bundle(bundle, includeAllResults);
       try {
@@ -855,29 +841,19 @@ export async function buildWriterPayload(
     }
   }
 
+
   // 2b. Self-logged Try-It throwbacks (competition_workout_results, enriched at
   // log time). Surfaced on the Athlete Model (below) — independent of whether the
   // athlete linked official history — so CoachState (→ the eval) and, via
   // CoachState, the generator read them the same way imported results are read.
-  const loggedResults = await fetchLoggedCompetitionResults(supa, userId);
+  const loggedResults = loggedCompetitionResultsFromRows(sections.competition_logged.data);
 
   // 2c. Training performance grid — scored logged program metcon blocks,
   // entry movements matched by block_id with the legacy block_label
   // fallback (same matching the Training Log page uses). Soft-fails.
   try {
-    let logQuery = supa.from("workout_logs").select("id").eq("user_id", userId);
-    if (archiveCutoff) logQuery = logQuery.gt("created_at", archiveCutoff);
-    const { data: logRows } = await logQuery.limit(200);
-    const logIds = ((logRows ?? []) as Array<{ id: string }>).map((l) => l.id);
-    if (logIds.length > 0) {
-      const [{ data: blocks }, { data: entries }] = await Promise.all([
-        supa.from("workout_log_blocks")
-          .select("id, log_id, block_label, time_domain, percentile")
-          .in("log_id", logIds).eq("block_type", "metcon").not("percentile", "is", null),
-        supa.from("workout_log_entries")
-          .select("log_id, block_id, block_label, movement")
-          .in("log_id", logIds),
-      ]);
+    const { blocks, entries } = sections.scored_metcons.data;
+    if (blocks.length > 0 || entries.length > 0) {
       type BlockRow = { id: string; log_id: string; block_label: string | null; time_domain: string | null; percentile: number | string };
       type EntryRow = { log_id: string; block_id: string | null; block_label: string | null; movement: string | null };
       const trainRows: GridSourceRow[] = ((blocks ?? []) as BlockRow[]).map((bRow): GridSourceRow => {
@@ -905,51 +881,24 @@ export async function buildWriterPayload(
   }
 
   // 3. Vocabulary — display_name list.
-  const vocabulary = await fetchVocabulary(supa);
+  const vocabulary = vocabularyFromRows(sections.movement_list.data);
 
   // 3b. Previous-cycle summary (Step 27 carry-forward). NULL when the
-  // athlete has no completed logs against any prior program. Soft-fails
-  // to null on error — carry-forward is informational, not a hard
-  // requirement for program generation.
-  let previous_cycle: PreviousCycleSummary | null = null;
-  try {
-    const { data: prev } = await supa.rpc("user_previous_cycle_summary", {
-      target_user_id: userId,
-    });
-    if (prev) previous_cycle = prev as PreviousCycleSummary;
-  } catch (err) {
-    console.warn(
-      `[build-writer-payload] user_previous_cycle_summary failed for ${userId}:`,
-      err,
-    );
-  }
+  // athlete has no completed logs against any prior program, or it could not
+  // be read — carry-forward is informational, not a hard requirement.
+  const previous_cycle: PreviousCycleSummary | null = sections.last_cycle.data
+    ? sections.last_cycle.data as PreviousCycleSummary
+    : null;
 
-  // 3c. Coaching evaluations — GENERATOR ONLY (includeEvaluations). Both
-  // soft-fail to null — a missing evaluation never blocks generation (same
-  // contract as previous_cycle).
-  //   - profile_evaluation: latest COMPLETE profile eval narrative. Read on
-  //     every generation; the athlete's profile/eval can change between cycles.
+  // 3c. Coaching evaluations — GENERATOR ONLY (includeEvaluations). A missing
+  // evaluation never blocks generation (same contract as previous_cycle).
+  //   - profile_evaluation: latest COMPLETE profile eval narrative.
   //   - training_evaluation: latest training eval narrative — continuation only
   //     (month >= 2). Month 1 has no training history to review.
   let profile_evaluation: string | null = null;
   let training_evaluation: string | null = null;
   if (includeEvaluations) {
-    try {
-      let peQuery = supa
-        .from("profile_evaluations")
-        .select("analysis")
-        .eq("user_id", userId)
-        .eq("status", "complete")
-        .not("analysis", "is", null);
-      if (archiveCutoff) peQuery = peQuery.gt("created_at", archiveCutoff);
-      const { data: pe } = await peQuery
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (pe?.analysis) profile_evaluation = pe.analysis as string;
-    } catch (err) {
-      console.warn(`[build-writer-payload] profile_evaluations read failed for ${userId}:`, err);
-    }
+    profile_evaluation = sections.evaluations.data.profile;
     // A returner's NEW program: no evaluation since the archive is a hard
     // stop, not the usual soft null (founder, 2026-11-21).
     if (archiveCutoff && options.requireFreshEvaluation && !profile_evaluation) {
@@ -957,24 +906,7 @@ export async function buildWriterPayload(
         "Run a new evaluation first. (No evaluation since your previous program was archived.)",
       );
     }
-
-    if (monthNumber >= 2) {
-      try {
-        let teQuery = supa
-          .from("training_evaluations")
-          .select("analysis")
-          .eq("user_id", userId)
-          .not("analysis", "is", null);
-        if (archiveCutoff) teQuery = teQuery.gt("created_at", archiveCutoff);
-        const { data: te } = await teQuery
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (te?.analysis) training_evaluation = te.analysis as string;
-      } catch (err) {
-        console.warn(`[build-writer-payload] training_evaluations read failed for ${userId}:`, err);
-      }
-    }
+    if (monthNumber >= 2) training_evaluation = sections.evaluations.data.training;
   }
 
   // 3d. Engine training context — GENERATOR ONLY, evidence-gated (see
@@ -983,7 +915,7 @@ export async function buildWriterPayload(
   let engine_training: EngineTrainingPayload | null = null;
   if (includeEngineTraining) {
     try {
-      engine_training = await fetchEngineTraining(supa, userId, profile);
+      engine_training = engineTrainingFromRows(profile, sections.engine.data);
     } catch (err) {
       console.warn(`[build-writer-payload] engine training fetch failed for ${userId}:`, err);
     }
@@ -993,7 +925,7 @@ export async function buildWriterPayload(
   // synthesized by the signature layer. Soft-fails to null.
   let signature_profile: SignatureProfilePayload | null = null;
   try {
-    signature_profile = await fetchSignatureProfile(supa, userId);
+    signature_profile = signatureProfileFromRows(sections.signature.data);
   } catch (err) {
     console.warn(`[build-writer-payload] signature profile fetch failed for ${userId}:`, err);
   }
@@ -1040,36 +972,32 @@ export async function buildWriterPayload(
   const { equipment, injuries_structured: mergedInjuriesStructured } =
     computeMergedAvoidance(profile);
 
-  // 7. Athlete Model (coaching-state Step 1) — compute the deterministic
-  // fact-sheet, persist an immutable version (append-only-on-change), and
-  // attach it for the LLM stages. Persistence is BEST-EFFORT: a failure must
-  // never block generation, so we fall back to an unpersisted version-0 model
-  // (same soft contract as previous_cycle / evaluations). Both the eval and
-  // the generator build this payload, so both consume the same fact-sheet.
+  // 7. Athlete Model (coaching-state Step 1) — the deterministic fact-sheet.
+  // Both the eval and the generator build this payload, so both consume the
+  // same fact-sheet.
   const profileStatic = profileStaticFromRow(profile);
-  // Step 4: observed training evidence (best-effort; empty summary when there
-  // are no logs → the Model stays intake-based, no-penalty). Window is relative
-  // to NOW (current training picture).
-  const todayISO = new Date().toISOString().slice(0, 10);
-  const trainingSummary = await buildTrainingSummary(supa, userId, todayISO, archiveCutoff);
-  // Athlete-logged outside training (best-effort; null when none) — becomes
+  // Step 4: observed training evidence (empty summary when there are no logs,
+  // or they could not be read → the Model stays intake-based, no-penalty).
+  // Window is relative to the day the record was read.
+  const todayISO = record.readAt.slice(0, 10);
+  let trainingSummary: ReturnType<typeof trainingSummaryFromRows>;
+  try {
+    trainingSummary = trainingSummaryFromRows(sections.logged_sets.data.rows, todayISO);
+  } catch (err) {
+    console.warn(`[training-summary] fetch failed for ${userId} (empty summary, no-penalty):`, err);
+    trainingSummary = trainingSummaryFromRows([], todayISO);
+  }
+  // Athlete-logged outside training (null when none, or not read) — becomes
   // the Model's outside_training facts section for CoachState's load/recovery
   // judgment. Never a capability source.
-  const outsideTraining = await fetchOutsideTraining(supa, userId)
-    .then(buildOutsideTrainingFacts)
-    .catch((err) => {
-      console.warn(`[build-writer-payload] outside training fetch failed for ${userId}:`, err);
-      return null;
-    });
-  // Persist a versioned snapshot (best-effort) — powers the "what changed in
-  // training" diff. Skip empty summaries (no logs) so non-loggers don't get rows.
-  // A read-only call (a dry run) saves no snapshot.
-  if (trainingSummary.sessions_logged > 0 && !options.readOnly) {
-    try {
-      await persistTrainingSummary(supa, userId, trainingSummary);
-    } catch (err) {
-      console.warn(`[build-writer-payload] training summary persist failed for ${userId}:`, err);
+  let outsideTraining: ReturnType<typeof buildOutsideTrainingFacts> = null;
+  try {
+    if (sections.outside_training.status !== "failed") {
+      const rows = sections.outside_training.data;
+      outsideTraining = buildOutsideTrainingFacts(outsideTrainingFromRows(rows.activities, rows.benchmarks));
     }
+  } catch (err) {
+    console.warn(`[build-writer-payload] outside training fetch failed for ${userId}:`, err);
   }
   const modelContent = buildAthleteModel(profileStatic, competition, {
     asOf: asString(profile.updated_at),
@@ -1078,29 +1006,16 @@ export async function buildWriterPayload(
     coachingIntake: profile.coaching_intake ?? null,
     outsideTraining,
   });
-  let athlete_model: AthleteModel = {
+  const athlete_model: AthleteModel = {
     ...modelContent,
     version: 0,
     profile_version: 0,
     created_at: new Date().toISOString(),
   };
-  try {
-    if (!options.readOnly) {
-      const persisted = await persistAthleteModel(supa, userId, modelContent, profileStatic);
-      athlete_model = persisted.model;
-    }
-  } catch (err) {
-    console.warn(
-      `[build-writer-payload] athlete model persistence failed for ${userId} (using unpersisted v0):`,
-      err,
-    );
-  }
 
-  // "Tell your coach" notes active for Programming — best-effort, never blocks.
-  const coachNoteTexts: string[] = await loadCoachNotes(supa, userId)
-    .then((ns) => activeNotes(ns, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber }).map((n) => n.text))
-    .catch(() => []);
-  return {
+  // "Tell your coach" notes active for Programming.
+  const coachNoteTexts: string[] = activeNotes(sections.saved_requests.data, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber }).map((n) => n.text);
+  const payload: WriterPayload = {
     basics: {
       age: asNumber(profile.age),
       height: asNumber(profile.height),
@@ -1138,82 +1053,80 @@ export async function buildWriterPayload(
     training_evaluation,
     rag,
   };
+  return { payload, modelContent, profileStatic, trainingSummary };
+}
+
+/** The bundle for one member: read their record, work the bundle out from it,
+ *  and save the two things a build keeps (the fact sheet's version and the
+ *  training summary). A read-only call saves neither. */
+export async function buildWriterPayload(
+  supa: SupabaseClient,
+  userId: string,
+  options: BuildWriterPayloadOptions = {},
+): Promise<WriterPayload> {
+  const record = options.record ??
+    await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
+  const { payload, modelContent, profileStatic, trainingSummary } = writerPayloadFromRecord(record, options);
+
+  // Persist a versioned snapshot (best-effort) — powers the "what changed in
+  // training" diff. Skip empty summaries (no logs) so non-loggers don't get rows.
+  // A read-only call (a dry run) saves no snapshot.
+  if (trainingSummary.sessions_logged > 0 && !options.readOnly) {
+    try {
+      await persistTrainingSummary(supa, userId, trainingSummary);
+    } catch (err) {
+      console.warn(`[build-writer-payload] training summary persist failed for ${userId}:`, err);
+    }
+  }
+  // Persist an immutable version of the fact-sheet (append-only-on-change).
+  // BEST-EFFORT: a failure must never block generation, so we fall back to the
+  // unpersisted version-0 model.
+  let athlete_model: AthleteModel = payload.athlete_model;
+  try {
+    if (!options.readOnly) {
+      const persisted = await persistAthleteModel(supa, userId, modelContent, profileStatic);
+      athlete_model = persisted.model;
+    }
+  } catch (err) {
+    console.warn(
+      `[build-writer-payload] athlete model persistence failed for ${userId} (using unpersisted v0):`,
+      err,
+    );
+  }
+  return { ...payload, athlete_model };
 }
 
 // ============================================================
 // Engine training context (2026-10 Engine-awareness contract)
 // ============================================================
 
-// Legacy version strings → current program ids (mirrors engineService.ts).
-const ENGINE_VERSION_ALIASES: Record<string, string> = {
-  "5-day": "main_5day",
-  "3-day": "main_3day",
-};
-
 /** Build EngineTrainingPayload, or null per the evidence ladder:
  *  no entitlement → null; no track → null; fewer than 2 completed sessions
  *  in the trailing 28 days, or the latest older than 21 days → null (the
  *  silent-weeks decay). Only completed sessions ever shade programming —
  *  never the subscription or the track choice alone. */
-async function fetchEngineTraining(
-  supa: SupabaseClient,
-  userId: string,
+function engineTrainingFromRows(
   profile: AthleteProfileRow,
-): Promise<EngineTrainingPayload | null> {
-  const rawTrack = asString(profile.engine_program_version);
-  if (!rawTrack) return null;
-  const track = ENGINE_VERSION_ALIASES[rawTrack] ?? rawTrack;
-
-  const entitled = await checkEntitlement(supa, userId, "engine");
-  if (!entitled) return null;
-
-  // Completed sessions, trailing 28 days — ALL tracks. Completed Engine
-  // work is real training load regardless of which track served it.
-  const since = new Date(Date.now() - 28 * 86_400_000).toISOString().slice(0, 10);
-  const { data: sessRows } = await supa
-    .from("engine_workout_sessions")
-    .select("date, day_type, program_day_number")
-    .eq("user_id", userId)
-    .eq("completed", true)
-    .gte("date", since)
-    .order("date", { ascending: false });
-  type SessRow = { date: string; day_type: string | null; program_day_number: number | null };
-  const sessions = (sessRows ?? []) as SessRow[];
-
-  if (sessions.length < 2) return null;
-  const latestMs = new Date(`${sessions[0].date}T00:00:00Z`).getTime();
-  if (!Number.isFinite(latestMs) || Date.now() - latestMs > 21 * 86_400_000) return null;
+  rows: EngineRows,
+): EngineTrainingPayload | null {
+  const { track, sequenced } = engineSettingsOf(profile as unknown as Record<string, unknown>);
+  if (!track) return null;
+  if (!rows.entitled) return null;
+  const sessions = rows.sessions;
+  if (!rows.recent) return null;
 
   // Session minutes come from the catalog (program_day_number is a catalog
   // content reference into the main_5day-keyed 720-day table), with the
   // day type's default duration as fallback. AI self-sequencer override
   // days may miss both — computeTimeInZone skips (and counts) those
   // rather than guessing.
-  const sessionDayNums = [
-    ...new Set(
-      sessions
-        .map((s) => s.program_day_number)
-        .filter((n): n is number => typeof n === "number"),
-    ),
-  ];
-  type CatalogRow = { day_number: number; day_type: string | null; total_duration_minutes: number | null };
+  type CatalogRow = EngineCatalogRow;
   const catalogByDay = new Map<number, CatalogRow>();
-  if (sessionDayNums.length > 0) {
-    const { data: cat } = await supa
-      .from("engine_workouts")
-      .select("day_number, day_type, total_duration_minutes")
-      .eq("program_type", "main_5day")
-      .in("day_number", sessionDayNums);
-    for (const w of (cat ?? []) as CatalogRow[]) catalogByDay.set(w.day_number, w);
-  }
-  const { data: dtRows } = await supa
-    .from("engine_day_types")
-    .select("id, max_duration_minutes");
+  for (const w of rows.catalog) catalogByDay.set(w.day_number, w);
   const defaultMinutes = new Map<string, number | null>(
-    ((dtRows ?? []) as Array<{ id: string; max_duration_minutes: number | null }>)
-      .map((d) => [d.id, d.max_duration_minutes]),
+    rows.dayTypes.map((d) => [d.id, d.max_duration_minutes]),
   );
-  const minutesFor = (dayType: string | null, cat: CatalogRow | undefined): number | null => {
+  const minutesFor = (dayType: string | null, cat: { total_duration_minutes: number | null } | undefined): number | null => {
     if (typeof cat?.total_duration_minutes === "number") return cat.total_duration_minutes;
     const fallback = dayType != null ? defaultMinutes.get(dayType) : null;
     return typeof fallback === "number" ? fallback : null;
@@ -1229,69 +1142,27 @@ async function fetchEngineTraining(
 
   // Upcoming: the FIXED catalog from the athlete's current sequence
   // position, as many days as the observed cadence projects over 4 weeks.
-  // Sequence-identity: engine_current_day is a program sequence position;
-  // the mapping resolves it to catalog content.
-  const projected = Math.min(24, Math.max(1, Math.round(cadencePerWeek * 4)));
-  const startPos =
-    typeof profile.engine_current_day === "number" && profile.engine_current_day >= 1
-      ? profile.engine_current_day
-      : 1;
+  const projected = engineDaysAhead(sessions.length);
   // SEQUENCED athlete (2026-11-12): the fixed-catalog projection is wrong past
   // the current AI block — those catalog days will never be trained. The only
   // Engine days actually known are the generated block ahead of the pointer;
   // report exactly those and flag it, so the skeleton plans around the block
   // and assumes the observed cadence and mix continue beyond it.
-  const sequenced = profile.engine_ai_sequencing === true;
-  let mapping: Array<{ program_sequence_order: number; engine_workout_day_number: number }> = [];
+  const mapping = rows.mapping;
   let generatedDays: Array<{ day_type: string; minutes: number | null; zones: string[] }> | null = null;
   if (sequenced) {
-    const { data: ovs } = await supa
-      .from("engine_user_day_overrides")
-      .select("sequence_position, engine_workout_id")
-      .eq("user_id", userId)
-      .eq("program_version", track)
-      .is("archived_at", null) // days retired by an Engine reset are history, not the block ahead (2026-11-21)
-      .gte("sequence_position", startPos)
-      .order("sequence_position");
-    const ids = (ovs ?? []).map((o) => o.engine_workout_id as string).filter(Boolean);
-    if (ids.length > 0) {
-      const { data: gen } = await supa
-        .from("engine_workouts")
-        .select("id, day_type, total_duration_minutes")
-        .in("id", ids);
-      const byId = new Map((gen ?? []).map((g) => [g.id as string, g as CatalogRow & { id: string }]));
-      generatedDays = (ovs ?? [])
-        .map((o) => byId.get(o.engine_workout_id as string))
-        .filter((g): g is CatalogRow & { id: string } => g != null && g.day_type != null)
-        .map((g) => ({
-          day_type: g.day_type as string,
-          minutes: minutesFor(g.day_type, g),
-          zones: zonesTouched(g.day_type as string) as string[],
-        }));
-    } else {
-      generatedDays = [];
-    }
-  } else {
-    const { data: mapRows } = await supa
-      .from("engine_program_mapping")
-      .select("program_sequence_order, engine_workout_day_number")
-      .eq("engine_program_id", track)
-      .gte("program_sequence_order", startPos)
-      .order("program_sequence_order")
-      .limit(projected);
-    mapping = (mapRows ?? []) as Array<{ program_sequence_order: number; engine_workout_day_number: number }>;
+    const ovs = rows.overrides ?? [];
+    const byId = new Map(rows.generated.map((g) => [g.id as string, g]));
+    generatedDays = ovs
+      .map((o) => byId.get(o.engine_workout_id as string))
+      .filter((g): g is EngineCatalogRow & { id: string } => g != null && g.day_type != null)
+      .map((g) => ({
+        day_type: g.day_type as string,
+        minutes: minutesFor(g.day_type, g),
+        zones: zonesTouched(g.day_type as string) as string[],
+      }));
   }
 
-  const upcomingDayNums = [...new Set(mapping.map((m) => m.engine_workout_day_number))]
-    .filter((n) => !catalogByDay.has(n));
-  if (upcomingDayNums.length > 0) {
-    const { data: cat } = await supa
-      .from("engine_workouts")
-      .select("day_number, day_type, total_duration_minutes")
-      .eq("program_type", "main_5day")
-      .in("day_number", upcomingDayNums);
-    for (const w of (cat ?? []) as CatalogRow[]) catalogByDay.set(w.day_number, w);
-  }
   const upcomingDays = generatedDays ?? mapping
     .map((m) => catalogByDay.get(m.engine_workout_day_number))
     .filter((w): w is CatalogRow => w != null && w.day_type != null)

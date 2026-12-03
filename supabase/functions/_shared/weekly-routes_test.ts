@@ -57,7 +57,7 @@ Deno.test("a failed re-plan is carried to the save, which then keeps the old bui
 
 Deno.test("after a save only the notes the job read are marked used — on every route", () => {
   assertEquals(GEN.includes("markUserNotesConsumed"), false);
-  assert(stage("stagePayloadBuilding", "stageCoachState").includes("noteIdsForTexts(ns, payload.training_context.coach_notes, new Date(), { programId: rs.continuation.programId ?? null, month: monthNumber })"));
+  assert(stage("stagePayloadBuilding", "stageCoachState").includes("noteIdsForTexts(record.sections.saved_requests.data, payload.training_context.coach_notes, new Date(), { programId: rs.continuation.programId ?? null, month: monthNumber })"));
   assert(/markNotesConsumed\(\s*supa,\s*noteIdsToConsume\(rs\.coachNoteIds, rs\.replan \?\? \{ failed: false, notesNeededIt: false \}\),\s*"programming",\s*\)/.test(SAVING));
   assertEquals((GEN.match(/markNotesConsumed\(/g) ?? []).length, 1);
 });
@@ -73,20 +73,24 @@ Deno.test("a first build records its new program on the job before the month is 
 });
 
 Deno.test("a week job neither hides nor reveals the month's evaluation; a month build still does both", () => {
+  // The build no longer writes the month's training evaluation itself
+  // (2026-12-03): a month build asks the evaluation function for it, hidden,
+  // and a week job does not ask.
   const coach = stage("stageCoachState", "stageSkeleton");
-  const guard = coach.indexOf("if (review && !rs.weeklyFill) {");
-  assert(guard > 0, "the evaluation rewrite must be skipped for week jobs");
-  for (const write of ['from("training_evaluations").delete()', 'from("training_evaluations").insert(']) {
-    assertEquals((coach.match(new RegExp(write.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) ?? []).length, 1);
-    assert(coach.indexOf(write) > guard, `${write} must be inside the month-build-only branch`);
-  }
-  assert(coach.slice(guard).includes("visible: false")); // a month build still writes it hidden…
+  assert(!coach.includes("training_evaluations"), "the build must not write the evaluation itself");
+  const guard = coach.indexOf("if (!rs.weeklyFill) {");
+  assert(guard > 0, "the ask must be skipped for week jobs");
+  const ask = coach.indexOf("await askForMonthReview(job.user_id, rs.continuation.monthNumber, rs.continuation.programId ?? null, { visible: false, onlyIfMissing: false });");
+  assert(ask > guard, "a month build asks for the review, hidden");
   const reveal = SAVING.indexOf("if (!rs.weeklyFill) {\n    try {\n      await Promise.allSettled([");
   assert(reveal > 0, "the reveal must be skipped for week jobs");
   assertEquals((SAVING.match(/update\(\{ visible: true \}\)/g) ?? []).length, 3); // …and reveals all three on save
   assert(SAVING.indexOf("update({ visible: true })") > reveal);
   // No other stage of the generator touches an evaluation's visibility.
-  assertEquals((GEN.match(/visible: (true|false)/g) ?? []).length, 4);
+  // After the reveal, a month build asks once more: only fills a gap, visible.
+  const again = SAVING.indexOf("await askForMonthReview(userId, monthNumber, programId, { visible: true, onlyIfMissing: true });");
+  assert(again > reveal, "the second ask comes after the reveal, inside the month-build-only branch");
+  assertEquals((GEN.match(/visible: (true|false)/g) ?? []).length, 5);
 });
 
 Deno.test("the week fill's one retry lives in callWeekFill and nowhere else", () => {
