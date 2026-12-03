@@ -17,6 +17,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { pullOutsideTraining } from "./member-record.ts";
 
 export interface ActivityRow {
   date: string;
@@ -56,29 +57,9 @@ export interface OutsideTraining {
 
 const RECENT_LIMIT = 10;
 
-/** Fetch the full outside-training picture for one athlete. Returns null when
- *  the athlete has never logged anything (all consumers no-op on null). */
-export async function fetchOutsideTraining(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<OutsideTraining | null> {
-  const [{ data: acts }, { data: bms }] = await Promise.all([
-    supa
-      .from("athlete_activities")
-      .select("date, raw_text, workout_type, activity_type, duration_minutes, distance, distance_unit, calories, score, rpe, avg_hr, peak_hr, parsed, is_benchmark")
-      .eq("user_id", userId)
-      .order("date", { ascending: false })
-      .limit(1000),
-    supa
-      .from("athlete_benchmarks")
-      .select("name, value, unit, date, is_current")
-      .eq("user_id", userId)
-      .order("date", { ascending: false })
-      .limit(100),
-  ]);
-
-  const rows = (acts ?? []) as ActivityRow[];
-  const benchmarks = (bms ?? []) as BenchmarkRow[];
+/** Pure: the outside-training picture from the rows as read (newest first).
+ *  Null when the athlete has never logged anything (all consumers no-op on null). */
+export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: BenchmarkRow[]): OutsideTraining | null {
   if (rows.length === 0 && benchmarks.length === 0) return null;
 
   const byType: Record<string, number> = {};
@@ -102,6 +83,21 @@ export async function fetchOutsideTraining(
     recent: rows.slice(0, RECENT_LIMIT),
     benchmarks,
   };
+}
+
+/** Fetch the full outside-training picture for one athlete. The rows are read
+ *  by member-record.ts; a read that fails reads as nothing logged. */
+export async function fetchOutsideTraining(
+  supa: SupabaseClient,
+  userId: string,
+): Promise<OutsideTraining | null> {
+  let rows: Awaited<ReturnType<typeof pullOutsideTraining>>;
+  try {
+    rows = await pullOutsideTraining(supa, userId);
+  } catch {
+    rows = { activities: [], benchmarks: [] };
+  }
+  return outsideTrainingFromRows(rows.activities, rows.benchmarks);
 }
 
 function fmtActivity(r: ActivityRow): string {

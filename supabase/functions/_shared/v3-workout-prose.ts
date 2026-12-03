@@ -9,6 +9,7 @@
 // consistent across surfaces.
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { pullDayBlocks } from "./member-record.ts";
 
 const BLOCK_DISPLAY: Record<string, string> = {
   "warm-up": "Warm-up",
@@ -23,7 +24,7 @@ const BLOCK_DISPLAY: Record<string, string> = {
   other: "Other",
 };
 
-interface MovementRow {
+export interface MovementRow {
   block_id: string;
   movement: string;
   sets: number | null;
@@ -165,37 +166,38 @@ export async function reassembleV3WorkoutText(
   return days.get(workoutId) ?? null;
 }
 
-/** The same, for many days in two queries. Days with no v3 blocks are absent. */
-export async function reassembleV3Days(
-  supa: SupabaseClient,
-  workoutIds: string[],
-): Promise<Map<string, string>> {
+/** Pure: each day's text from its saved blocks and their movements (both in
+ *  sort order). Days with no v3 blocks are absent. */
+export function v3DaysFromRows(blocks: BlockRow[], movements: MovementRow[]): Map<string, string> {
   const out = new Map<string, string>();
-  if (workoutIds.length === 0) return out;
-  const { data: blocks } = await supa
-    .from("program_blocks_v2")
-    .select(BLOCK_COLUMNS)
-    .in("program_workout_id", workoutIds)
-    .order("sort_order");
-  if (!blocks || blocks.length === 0) return out;
-  const blockIds = (blocks as unknown as BlockRow[]).map((b) => b.id);
-  const { data: movements } = await supa
-    .from("program_movements_v2")
-    .select(MOVEMENT_COLUMNS)
-    .in("block_id", blockIds)
-    .order("sort_order");
+  if (blocks.length === 0) return out;
   const movsByBlock = new Map<string, MovementRow[]>();
-  for (const m of (movements || []) as unknown as MovementRow[]) {
+  for (const m of movements) {
     const arr = movsByBlock.get(m.block_id) ?? [];
     arr.push(m);
     movsByBlock.set(m.block_id, arr);
   }
   const sectionsByDay = new Map<string, string[]>();
-  for (const b of blocks as unknown as BlockRow[]) {
+  for (const b of blocks) {
     const arr = sectionsByDay.get(b.program_workout_id!) ?? [];
     arr.push(formatBlock(b, movsByBlock.get(b.id) ?? []));
     sectionsByDay.set(b.program_workout_id!, arr);
   }
   for (const [id, sections] of sectionsByDay) out.set(id, sections.join("\n\n"));
   return out;
+}
+
+/** The same, for many days. The rows are read by member-record.ts; a read
+ *  that fails reads as no days. */
+export async function reassembleV3Days(
+  supa: SupabaseClient,
+  workoutIds: string[],
+): Promise<Map<string, string>> {
+  if (workoutIds.length === 0) return new Map();
+  try {
+    const rows = await pullDayBlocks(supa, workoutIds, BLOCK_COLUMNS, MOVEMENT_COLUMNS);
+    return v3DaysFromRows(rows.blocks as BlockRow[], rows.movements as MovementRow[]);
+  } catch {
+    return new Map();
+  }
 }

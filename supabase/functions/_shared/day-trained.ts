@@ -15,6 +15,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { pullTrainedRows } from "./member-record.ts";
 
 /** The log statuses that can make a day trained. */
 export const TRAINED_LOG_STATUSES = ["in_progress", "completed"] as const;
@@ -45,25 +46,18 @@ export function trainedDayLogs(logs: DayLog[], logIdsWithBlocks: Iterable<string
   return out;
 }
 
-/** The trained days among `workoutIds` for one athlete (see the rule above). */
+/** The trained days among `workoutIds` for one athlete (see the rule above).
+ *  The rows are read by member-record.ts; a read that fails reads as none. */
 export async function loadTrainedDayLogs(
   supa: SupabaseClient,
   userId: string,
   workoutIds: string[],
 ): Promise<Map<string, DayLog>> {
   if (workoutIds.length === 0) return new Map();
-  const { data: logs } = await supa
-    .from("workout_logs")
-    .select("id, source_id, workout_date, status")
-    .eq("user_id", userId)
-    .eq("source_type", "program")
-    .in("status", [...TRAINED_LOG_STATUSES])
-    .in("source_id", workoutIds);
-  const rows = (logs ?? []) as DayLog[];
-  if (rows.length === 0) return new Map();
-  const { data: blocks } = await supa
-    .from("workout_log_blocks")
-    .select("log_id")
-    .in("log_id", rows.map((l) => l.id));
-  return trainedDayLogs(rows, ((blocks ?? []) as Array<{ log_id: string }>).map((b) => b.log_id));
+  try {
+    const rows = await pullTrainedRows(supa, userId, workoutIds);
+    return trainedDayLogs(rows.logs, rows.logIdsWithBlocks);
+  } catch {
+    return new Map();
+  }
 }

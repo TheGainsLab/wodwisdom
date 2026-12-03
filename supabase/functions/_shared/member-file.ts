@@ -34,16 +34,17 @@
  * it saves nothing.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { loadEditView, positionLine, type ProgramPosition } from "./block-edit.ts";
-import { activeNotes, type CoachNote, loadCoachNotes, type NoteReaderPosition } from "./coach-notes.ts";
-import { loadTrainedDayLogs } from "./day-trained.ts";
-import { buildActivityChatContext, fetchOutsideTraining } from "./athlete-activities.ts";
-import { describeComposedPiece } from "./metcon-composer.ts";
+import { editViewFromRows, positionLine, type ProgramPosition } from "./block-edit.ts";
+import { activeNotes, type CoachNote, type NoteReaderPosition } from "./coach-notes.ts";
+import { trainedDayLogs } from "./day-trained.ts";
+import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
+import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
-import { buildProfileOnFileBlock, PROFILE_ON_FILE_COLUMNS, type OnFileProfile } from "./profile-on-file.ts";
-import { fetchAndFormatRecentHistory } from "./training-history.ts";
-import { fetchAndFormatProgramContext } from "./training-program.ts";
-import { loadMonthStore } from "./weekly-fill.ts";
+import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
+import { buildProfileOnFileBlock, type OnFileProfile } from "./profile-on-file.ts";
+import { recentHistoryFromRows } from "./training-history.ts";
+import { programContextFromRows } from "./training-program.ts";
+import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow } from "./v3-workout-prose.ts";
 
 /** This month and last: what "numbers and notes in full" is read over. */
 export const MEMBER_FILE_LOG_DAYS = 62;
@@ -135,91 +136,120 @@ export function assembleMemberFile(sections: MemberFileSection[]): string {
     .join("\n\n");
 }
 
-/** Run a section's loader; a section that cannot be read is said to be unread,
+/** What a section that could not be read says in the file: said to be unread,
  *  never silently missing. */
+function unread(what: string): string {
+  return `(${what} could not be read just now)`;
+}
+
+/** Run a loader for something that is not the member's data (the library). */
 async function read(what: string, load: () => Promise<string>): Promise<string> {
   try {
     return (await load()) ?? "";
   } catch (e) {
     console.warn(`[member-file] ${what} could not be read:`, e instanceof Error ? e.message : String(e));
-    return `(${what} could not be read just now)`;
+    return unread(what);
   }
 }
 
-/** The metcon blocks of one month as they were written, one line each. */
-async function writtenMetcons(supa: SupabaseClient, programId: string, month: number): Promise<string> {
-  const { data: days } = await supa.from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", programId);
-  const inMonth = ((days ?? []) as Array<{ id: string; week_num: number; day_num: number; month_number: number | null; status: string | null }>)
-    .filter((d) => (d.month_number ?? 1) === month && d.status !== "outline");
+type DayRow = { id: string; week_num: number; day_num: number; month_number?: number | null; status?: string | null };
+
+/** Pure: the metcon blocks of one month as they were written, one line each. */
+export function writtenMetconsFromRows(days: DayRow[], month: number, blocks: BlockRow[], movements: MovementRow[]): string {
+  const inMonth = days.filter((d) => (d.month_number ?? 1) === month && d.status !== "outline");
   if (inMonth.length === 0) return "";
-  const { data: blocks } = await supa
-    .from("program_blocks_v2")
-    .select("program_workout_id, block_scheme, program_movements_v2(movement, sort_order)")
-    .eq("block_type", "metcon")
-    .in("program_workout_id", inMonth.map((d) => d.id));
   const dayOf = new Map(inMonth.map((d) => [d.id, d]));
-  type Row = { program_workout_id: string; block_scheme: string | null; program_movements_v2: Array<{ movement: string; sort_order: number }> | null };
-  return ((blocks ?? []) as Row[])
+  const movesOf = new Map<string, MovementRow[]>();
+  for (const m of movements) movesOf.set(m.block_id, [...(movesOf.get(m.block_id) ?? []), m]);
+  return blocks
+    .filter((b) => b.block_type === "metcon" && b.program_workout_id != null && dayOf.has(b.program_workout_id))
     .sort((a, b) => {
-      const x = dayOf.get(a.program_workout_id)!, y = dayOf.get(b.program_workout_id)!;
+      const x = dayOf.get(a.program_workout_id!)!, y = dayOf.get(b.program_workout_id!)!;
       return x.week_num - y.week_num || x.day_num - y.day_num;
     })
     .map((b) => {
-      const d = dayOf.get(b.program_workout_id)!;
-      const moves = [...(b.program_movements_v2 ?? [])].sort((x, y) => x.sort_order - y.sort_order).map((m) => m.movement).join(", ");
+      const d = dayOf.get(b.program_workout_id!)!;
+      const moves = [...(movesOf.get(b.id) ?? [])].sort((x, y) => x.sort_order - y.sort_order).map((m) => m.movement).join(", ");
       return `- Week ${d.week_num} Day ${d.day_num}: ${b.block_scheme ? `${b.block_scheme} — ` : ""}${moves}`;
     })
     .join("\n");
 }
 
-export async function buildMemberFile(supa: SupabaseClient, userId: string, opts: MemberFileOptions = {}): Promise<MemberFile> {
-  const columns = [...PROFILE_ON_FILE_COLUMNS, "lifts", "skills", "conditioning", "gender", "age", "engine_current_day"].join(", ");
-  const [{ data: profileRow }, view] = await Promise.all([
-    supa.from("athlete_profiles").select(columns).eq("user_id", userId).maybeSingle(),
-    loadEditView(supa, userId).catch(() => ({ days: [], position: null })),
-  ]);
-  const profile = (profileRow ?? null) as NumbersRow | null;
-  const position = view.position;
+/** One section of the file from one or more sections of the record: the
+ *  unread line when any of them failed, else what `write` makes of them. */
+function from(what: string, parts: Array<Section<unknown>>, write: () => string): string {
+  const failed = parts.find((p) => p.status === "failed");
+  if (failed) {
+    console.warn(`[member-file] ${what} could not be read:`, failed.error ?? "read failed");
+    return unread(what);
+  }
+  try {
+    return write() ?? "";
+  } catch (e) {
+    console.warn(`[member-file] ${what} could not be read:`, e instanceof Error ? e.message : String(e));
+    return unread(what);
+  }
+}
 
-  const [saved, trained, program, lastMetcons, logged, outside, library] = await Promise.all([
-    read("their saved requests", async () =>
-      savedRequestsSection(await loadCoachNotes(supa, userId), position ? { programId: position.programId, month: position.month } : null)),
-    read("which days are trained", async () => {
-      if (!position) return "";
-      const { data } = await supa.from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", position.programId);
-      const days = ((data ?? []) as Array<{ id: string; week_num: number; day_num: number; month_number: number | null; status: string | null }>)
-        .filter((r) => (r.month_number ?? 1) === position.month && r.status !== "outline");
-      const done = await loadTrainedDayLogs(supa, userId, days.map((d) => d.id));
-      const list = days.filter((d) => done.has(d.id)).sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num)
-        .map((d) => `Week ${d.week_num} Day ${d.day_num}`);
-      return `Days of this month already trained: ${list.length ? list.join(", ") : "none"}`;
-    }),
-    read("their program", () => fetchAndFormatProgramContext(supa, userId)),
-    read("last month's metcons", async () => {
-      if (!position || position.month <= 1) return "";
-      const last = await loadMonthStore(supa, position.programId, position.month - 1);
-      const composed = (last?.composed_metcons ?? []).map(describeComposedPiece);
-      if (composed.length) return composed.map((l) => `- ${l}`).join("\n");
-      // A month built before composed pieces were stored: read the metcons as written.
-      return await writtenMetcons(supa, position.programId, position.month - 1);
-    }),
-    read("what they logged", () =>
-      fetchAndFormatRecentHistory(supa, userId, { days: MEMBER_FILE_LOG_DAYS, maxLines: MEMBER_FILE_LOG_LINES, hideArchivedPrograms: true, fullNotes: true })),
-    read("their outside training", async () => buildActivityChatContext(await fetchOutsideTraining(supa, userId))),
-    opts.library
-      ? read("the metcon samples and articles", async () => {
-        const [examples, articles] = await Promise.all([loadExampleBlock(supa), loadArticleBlock(supa, COMPOSER_ARTICLES)]);
-        return [examples, articles].filter(Boolean).join("\n\n");
-      })
-      : Promise.resolve(""),
-  ]);
+/**
+ * Pure: the member's file from the member's record (member-record.ts). The
+ * record is the only thing read here: nothing in this function touches the
+ * database. `library` is the metcon samples and articles, already read ("" to
+ * leave them out).
+ */
+export function memberFileFromRecord(record: MemberRecord, library = ""): MemberFile {
+  const r = record.sections;
+  const profile = (r.profile.data ?? null) as NumbersRow | null;
+  const { program, days } = r.program.data;
+
+  // Where they are: from the program's days and the logs that make them trained.
+  const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks);
+  const position = r.program.status === "failed" || r.trained.status === "failed"
+    ? null
+    : editViewFromRows(program?.id ?? null, days, trainedLogs).position;
+
+  const saved = from("their saved requests", [r.saved_requests], () =>
+    savedRequestsSection(r.saved_requests.data, position ? { programId: position.programId, month: position.month } : null));
+
+  const trained = from("which days are trained", [r.program, r.trained], () => {
+    if (!position) return "";
+    const inMonth = days.filter((d) => (d.month_number ?? 1) === position.month && d.status !== "outline");
+    const list = inMonth.filter((d) => trainedLogs.has(d.id)).sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num)
+      .map((d) => `Week ${d.week_num} Day ${d.day_num}`);
+    return `Days of this month already trained: ${list.length ? list.join(", ") : "none"}`;
+  });
+
+  const month = currentMonthOf(days);
+  const planOf = (m: number) => r.month_plans.data.find((p) => p.month_number === m) ?? null;
+  const programText = from("their program", [r.program, r.month_plans, r.day_blocks], () =>
+    programContextFromRows({
+      program,
+      days,
+      skeleton: planOf(month)?.skeleton ?? null,
+      blocks: r.day_blocks.data.blocks as BlockRow[],
+      movements: r.day_blocks.data.movements as MovementRow[],
+    }));
+
+  const lastMetcons = from("last month's metcons", [r.program, r.month_plans, r.day_blocks], () => {
+    if (!position || position.month <= 1) return "";
+    const composed = ((planOf(position.month - 1)?.composed_metcons ?? []) as ComposedMetcon[]).map(describeComposedPiece);
+    if (composed.length) return composed.map((l) => `- ${l}`).join("\n");
+    // A month built before composed pieces were stored: read the metcons as written.
+    return writtenMetconsFromRows(days, position.month - 1, r.day_blocks.data.blocks as BlockRow[], r.day_blocks.data.movements as MovementRow[]);
+  });
+
+  const logged = from("what they logged", [r.recent_training], () =>
+    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_FILE_LOG_DAYS, maxLines: MEMBER_FILE_LOG_LINES, hideArchivedPrograms: true, fullNotes: true }));
+
+  const outside = from("their outside training", [r.outside_training], () =>
+    buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
 
   const sections: MemberFileSection[] = [
     { key: "numbers", title: "THEIR NUMBERS (as they entered them)", text: numbersSection(profile) },
     { key: "profile", title: "THEIR PROFILE", text: buildProfileOnFileBlock(profile) },
     { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
     { key: "position", title: "WHERE THEY ARE", text: [position ? positionLine(position) : "", trained].filter(Boolean).join("\n") },
-    { key: "program", title: "THEIR PROGRAM (the latest month written)", text: program },
+    { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
     { key: "logged", title: "WHAT THEY LOGGED (this month and last)", text: logged },
     { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside },
@@ -227,4 +257,23 @@ export async function buildMemberFile(supa: SupabaseClient, userId: string, opts
     { key: "library", title: "METCON SAMPLES AND ARTICLES", text: library },
   ].filter((s) => s.text.trim() !== "");
   return { sections, text: assembleMemberFile(sections), position };
+}
+
+/** The member's record, read with what the file needs to turn it into text. */
+export function loadRecordForFile(supa: SupabaseClient, userId: string): Promise<MemberRecord> {
+  return loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
+}
+
+/** Read the member's record and write their file from it. */
+export async function buildMemberFile(supa: SupabaseClient, userId: string, opts: MemberFileOptions = {}): Promise<MemberFile> {
+  const [record, library] = await Promise.all([
+    loadRecordForFile(supa, userId),
+    opts.library
+      ? read("the metcon samples and articles", async () => {
+        const [examples, articles] = await Promise.all([loadExampleBlock(supa), loadArticleBlock(supa, COMPOSER_ARTICLES)]);
+        return [examples, articles].filter(Boolean).join("\n\n");
+      })
+      : Promise.resolve(""),
+  ]);
+  return memberFileFromRecord(record, library);
 }

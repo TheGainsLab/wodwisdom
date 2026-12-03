@@ -58,9 +58,13 @@ Deno.test("a block is shown with what the plan said it is for, the purpose line 
 Deno.test("every query that builds workout text loads every column the text is built from", () => {
   for (const col of ["cal_scheme", "max_effort", "distance_scheme", "target_pct_1rm", "rep_scheme", "scaling_note"]) assert(MOVEMENT_COLUMNS.includes(col), col);
   for (const col of ["stimulus_note", "block_intent", "block_scheme", "time_cap_seconds"]) assert(BLOCK_COLUMNS.includes(col), col);
+  // The rows are read in ONE place (member-record.ts pullDayBlocks), with the
+  // column lists passed to it: this file reads nothing itself.
   const src = read("./v3-workout-prose.ts");
-  assertEquals((src.match(/\.select\(/g) ?? []).length, 2);
-  assert(src.includes(".select(BLOCK_COLUMNS)") && src.includes(".select(MOVEMENT_COLUMNS)"));
+  assertEquals((src.match(/\.select\(/g) ?? []).length, 0);
+  assert(src.includes("pullDayBlocks(supa, workoutIds, BLOCK_COLUMNS, MOVEMENT_COLUMNS)"));
+  const record = read("./member-record.ts");
+  assert(record.includes(".select(blockColumns)") && record.includes(".select(movementColumns)"));
 });
 
 Deno.test("many days are read in two queries and returned by day", async () => {

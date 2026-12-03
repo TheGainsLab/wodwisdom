@@ -42,6 +42,7 @@ import { normalizeGender } from "./metcon-workcalc.ts";
 import { isArchived } from "./program-archive.ts";
 import { storedCountsToward } from "./counts-toward.ts";
 import { loadTrainedDayLogs } from "./day-trained.ts";
+import { pullProgram } from "./member-record.ts";
 
 // ---------------------------------------------------------------------------
 // Day blocks — what the coach may reference
@@ -78,7 +79,7 @@ export function keptAs(scope: EditScope): "next_week" | "this_month" | "until_re
   return scope === "next_week" ? "next_week" : scope === "this_month" ? "this_month" : scope === "forever" ? "until_removed" : null;
 }
 
-interface OpenDayRow { id: string; week_num: number; day_num: number; status?: string | null; month_number?: number | null }
+export interface OpenDayRow { id: string; week_num: number; day_num: number; status?: string | null; month_number?: number | null }
 
 /** Pure: the days of the current month that are written and not trained.
  *  The current month is the newest one with any row, the same month the
@@ -141,28 +142,16 @@ export function positionLine(p: ProgramPosition): string {
  *  chat. Which of them a change covers is daysInScope's to say; what changes
  *  on each is the day writer's (day-writer.ts). Nothing here looks at a
  *  movement. */
-export async function loadEditView(
-  supa: SupabaseClient,
-  userId: string,
+/** Pure: the same, from the program's days and the logs that make them
+ *  trained, as member-record.ts reads them. */
+export function editViewFromRows(
+  programId: string | null,
+  all: OpenDayRow[],
+  trained: Map<string, unknown>,
   openWorkoutId?: string | null,
-): Promise<{ days: ChangeDay[]; position: ProgramPosition | null }> {
-  const { data: program } = await supa
-    .from("programs")
-    .select("id")
-    .eq("user_id", userId)
-    .is("archived_at", null)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (!program) return { days: [], position: null };
-  const { data: rows } = await supa
-    .from("program_workouts")
-    .select("id, week_num, day_num, status, month_number")
-    .eq("program_id", program.id);
-  const all = (rows ?? []) as OpenDayRow[];
-  const written = all.filter((r) => r.status !== "outline");
-  const trained = await loadTrainedDayLogs(supa, userId, written.map((r) => r.id));
-  const position = programPosition(program.id as string, all, trained.keys());
+): { days: ChangeDay[]; position: ProgramPosition | null } {
+  if (!programId) return { days: [], position: null };
+  const position = programPosition(programId, all, trained.keys());
   const open = openDays(all, trained.keys());
   const openDay = openWorkoutId ? all.find((r) => r.id === openWorkoutId) : undefined;
   if (openDay && !open.some((d) => d.id === openDay.id)) open.push(openDay);
@@ -170,6 +159,26 @@ export async function loadEditView(
     .sort((x, y) => x.week_num - y.week_num || x.day_num - y.day_num)
     .map((d) => ({ id: d.id, week_num: d.week_num, day_num: d.day_num, ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}) }));
   return { days, position };
+}
+
+/** The rows are read by member-record.ts; a program that cannot be read
+ *  reads as no program. */
+export async function loadEditView(
+  supa: SupabaseClient,
+  userId: string,
+  openWorkoutId?: string | null,
+): Promise<{ days: ChangeDay[]; position: ProgramPosition | null }> {
+  let rows: Awaited<ReturnType<typeof pullProgram>>;
+  try {
+    rows = await pullProgram(supa, userId);
+  } catch {
+    return { days: [], position: null };
+  }
+  if (!rows.program) return { days: [], position: null };
+  const all = rows.days as OpenDayRow[];
+  const written = all.filter((r) => r.status !== "outline");
+  const trained = await loadTrainedDayLogs(supa, userId, written.map((r) => r.id));
+  return editViewFromRows(rows.program.id, all, trained, openWorkoutId);
 }
 
 /** Pure: the days a change of this length covers, from where the athlete is.

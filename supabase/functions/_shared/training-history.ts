@@ -9,7 +9,8 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { archivedProgramDayIds, withoutArchivedDays } from "./program-archive.ts";
+import { withoutArchivedDays } from "./program-archive.ts";
+import { pullRecentTraining, type RecentTrainingRows } from "./member-record.ts";
 
 export interface WorkoutLogRow {
   id: string;
@@ -454,57 +455,40 @@ function formatEngineSession(session: EngineSessionRow): string {
   return `${dateLabel} — Engine ${dayType}: ${modality} ${parts.join(", ")}`;
 }
 
+/** What fetchAndFormatRecentHistory is asked for. */
+export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean }
+
 /**
- * Fetches last N days of workout logs, blocks, and entries for a user.
- * Includes Engine conditioning sessions alongside regular workout logs.
- * Formats them for AI context with per-block detail.
+ * Pure: the member's recent training as the coach reads it, from the rows
+ * member-record.ts read (pullRecentTraining). Includes Engine conditioning
+ * sessions alongside regular workout logs, with per-block detail.
+ *
+ * hideArchivedPrograms (2026-11-21): drop sessions of an ARCHIVED program.
+ * Set by the AI Coach only — the training log, workout review and nutrition
+ * analysis keep reading every session. Engine sessions are never affected.
+ * fullNotes (2026-12-01): the athlete's note on a block is given whole, not
+ * cut at 200 characters, and the heading states the days asked for. Set by
+ * the member file; every other caller keeps the cut and the exact text it
+ * always had, including a heading that says "last 14 days" whatever days it
+ * asked for (nutrition-analysis asks for 7, generate-program for its own
+ * number). That heading is wrong for them and is left for its own change.
  */
-export async function fetchAndFormatRecentHistory(
-  supa: SupabaseClient,
-  userId: string,
-  // hideArchivedPrograms (2026-11-21): drop sessions of an ARCHIVED program.
-  // Set by the AI Coach only — the training log, workout review and nutrition
-  // analysis keep reading every session. Engine sessions are never affected.
-  // fullNotes (2026-12-01): the athlete's note on a block is given whole, not
-  // cut at 200 characters, and the heading states the days asked for. Set by
-  // the member file; every other caller keeps the cut and the exact text it
-  // always had, including a heading that says "last 14 days" whatever days it
-  // asked for (nutrition-analysis asks for 7, generate-program for its own
-  // number). That heading is wrong for them and is left for its own change.
-  options?: { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean }
-): Promise<string> {
+export function recentHistoryFromRows(rows: RecentTrainingRows, options?: RecentHistoryOptions): string {
   const days = options?.days ?? 14;
-  const { data: profileRow } = await supa
-    .from("profiles")
-    .select("timezone")
-    .eq("id", userId)
-    .maybeSingle();
-  const userTz: string = profileRow?.timezone || "UTC";
+  const userTz = rows.timezone;
   const anchor = localDateAnchor(userTz);
-  const cutoffStr = new Date(Date.now() - days * 86400000)
-    .toLocaleDateString('en-CA', { timeZone: userTz });
+  // The rows may have been read over a longer window than this reader asks for.
+  const cutoffStr = new Date(Date.now() - days * 86400000).toLocaleDateString("en-CA", { timeZone: userTz });
+  const inWindow = days < rows.days;
 
-  // Fetch regular workout logs and Engine sessions in parallel
-  const [{ data: allLogs }, { data: engineSessions }] = await Promise.all([
-    supa
-      .from("workout_logs")
-      .select("id, workout_date, workout_text, workout_type, source_id")
-      .eq("user_id", userId)
-      .gte("workout_date", cutoffStr)
-      .order("workout_date", { ascending: false }),
-    supa
-      .from("engine_workout_sessions")
-      .select("id, date, day_type, modality, units, target_pace, actual_pace, total_output, performance_ratio, average_heart_rate, peak_heart_rate, perceived_exertion, workout_data")
-      .eq("user_id", userId)
-      .eq("completed", true)
-      .gte("date", cutoffStr)
-      .order("date", { ascending: false }),
-  ]);
-
-  let logs = allLogs as Array<WorkoutLogRow & { source_id?: string | null }> | null;
+  let logs: Array<WorkoutLogRow & { source_id?: string | null }> | null =
+    inWindow ? rows.logs.filter((l) => l.workout_date >= cutoffStr) : rows.logs;
+  const engineSessions = inWindow ? rows.engineSessions.filter((e) => e.date >= cutoffStr) : rows.engineSessions;
   if (options?.hideArchivedPrograms && logs && logs.length > 0) {
-    logs = withoutArchivedDays(logs, await archivedProgramDayIds(supa, logs.map((l) => l.source_id)));
+    logs = withoutArchivedDays(logs, new Set(rows.archivedDayIds));
   }
+  const blocks = rows.blocks;
+  const entries = rows.entries;
 
   const hasLogs = logs && (logs as WorkoutLogRow[]).length > 0;
   const hasEngine = engineSessions && (engineSessions as EngineSessionRow[]).length > 0;
@@ -525,19 +509,6 @@ export async function fetchAndFormatRecentHistory(
   let workoutLines: { date: string; line: string }[] = [];
   if (hasLogs) {
     const logRows = logs as WorkoutLogRow[];
-    const logIds = logRows.map((l) => l.id);
-
-    const [{ data: blocks }, { data: entries }] = await Promise.all([
-      supa
-        .from("workout_log_blocks")
-        .select("id, log_id, block_type, block_label, block_text, score, rx, rpe, capped, capped_reps, notes, sort_order")
-        .in("log_id", logIds),
-      supa
-        .from("workout_log_entries")
-        .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason")
-        .in("log_id", logIds),
-    ]);
-
     const blocksByLog = new Map<string, WorkoutLogBlockRow[]>();
     for (const b of (blocks || []) as WorkoutLogBlockRow[]) {
       const list = blocksByLog.get(b.log_id) || [];
@@ -601,4 +572,24 @@ export async function fetchAndFormatRecentHistory(
     `sessions are marked [TODAY]/[YESTERDAY] relative to it):\n` +
     allLines.join("\n")
   );
+}
+
+
+/**
+ * Fetches last N days of workout logs, blocks, and entries for a user and
+ * formats them for AI context. The rows are read by member-record.ts; a read
+ * that fails reads as nothing logged.
+ */
+export async function fetchAndFormatRecentHistory(
+  supa: SupabaseClient,
+  userId: string,
+  options?: RecentHistoryOptions,
+): Promise<string> {
+  let rows: RecentTrainingRows;
+  try {
+    rows = await pullRecentTraining(supa, userId, options?.days ?? 14);
+  } catch {
+    return "";
+  }
+  return recentHistoryFromRows(rows, options);
 }
