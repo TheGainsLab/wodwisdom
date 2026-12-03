@@ -388,3 +388,9 @@ Deno.test("a new month uses the last evaluation again when the intake is unchang
   }
   assertEquals(calls, 5);
 });
+
+Deno.test("the month in review is told to quote hit rates as given and make no sweeping claim that is not literally true", () => {
+  const p = ev.MONTH_REVIEW_SYSTEM_PROMPT;
+  assert(p.includes("HIT RATES AND SWEEPING CLAIMS MUST BE LITERALLY TRUE"));
+  assert(p.includes("A hit rate is quoted as given") && p.includes("any lift below 100% is an exception too"));
+});
