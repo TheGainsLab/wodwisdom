@@ -294,9 +294,9 @@ Deno.test("nothing makes, saves or reads a coach state any more", () => {
     }
   }
   // Both evaluation functions write the five parts straight from the bundle.
-  for (const f of ["../profile-analysis/index.ts", "../profile-analysis-v2/index.ts"]) {
-    assert(read(f).includes("const evaluation = await generateEvaluation(payload);"), f);
-  }
+  assert(read("../profile-analysis-v2/index.ts").includes("const evaluation = await generateEvaluation(payload);"));
+  assert(read("../profile-analysis/index.ts").includes("await evaluationForRun(supa, userId, { monthNumber, evalId })"));
+  assert(read("../profile-analysis/index.ts").includes("intake_mark: mark"));
   // The month in review is asked for by service calls only.
   const pa = read("../profile-analysis/index.ts");
   assert(pa.indexOf("if (body?.month_review === true) {") > 0);
@@ -333,4 +333,58 @@ Deno.test("what a reply was sent back for is reported to the caller", async () =
   } finally {
     claude.restore();
   }
+});
+
+Deno.test("the intake mark changes with the intake and not with what the evaluation is never given", async () => {
+  const base = { ...PAYLOAD, lifts: { back_squat: 300 }, training_context: { days_per_week: 4, goal_text: null, coach_notes: [] }, athlete_model: { version: 3, created_at: "2026-11-01", capabilities: { back_squat: 300 } }, vocabulary: ["a"], rag: "" };
+  const mark = await ev.intakeMark(base);
+  assertEquals(mark.length, 64);
+  // Same member, a month of training later: logs, last cycle, requests, a new fact-sheet version, a longer movement list.
+  const later = {
+    ...base,
+    training_context: { coach_notes: ["more squats"], goal_text: null, days_per_week: 4 },
+    athlete_model: { capabilities: { back_squat: 300 }, version: 9, created_at: "2026-12-01", outside_training: { total_count: 4 }, training_fingerprint: { sessions_logged: 20 } },
+    previous_cycle: { program_name: "x" }, engine_training: { sessions: 3 }, vocabulary: ["a", "b"], training_evaluation: "t", profile_evaluation: "p",
+    performance_grid: { competition: null, training: { scored: 5 } },
+  };
+  assertEquals(await ev.intakeMark(later), mark);
+  // The intake itself changing: a lift, a goal, an injury, competition history.
+  assert(await ev.intakeMark({ ...base, lifts: { back_squat: 305 } }) !== mark);
+  assert(await ev.intakeMark({ ...base, training_context: { ...base.training_context, goal_text: "a 10k" } }) !== mark);
+  assert(await ev.intakeMark({ ...base, training_context: { ...base.training_context, injuries_constraints_text: "knee" } }) !== mark);
+  assert(await ev.intakeMark({ ...base, competition: { competition_summary: { seasons: 1 } } }) !== mark);
+});
+
+Deno.test("a new month uses the last evaluation again when the intake is unchanged, and writes fresh when it changed", async () => {
+  const { evaluationForRun } = await import("./evaluation-run.ts");
+  const payload = { ...PAYLOAD, lifts: { back_squat: 300 } };
+  const mark = await ev.intakeMark(payload);
+  const OLD = { ...FIVE, headline_takeaway: "Last month's evaluation." };
+  let calls = 0;
+  const deps = (last: Any, lifts = payload.lifts): Any => ({
+    buildPayload: () => Promise.resolve({ ...payload, lifts }),
+    generate: () => { calls++; return Promise.resolve(FIVE); },
+    last: () => (last instanceof Error ? Promise.reject(last) : Promise.resolve(last)),
+  });
+  const saved = { structured: OLD, analysis: "OLD TEXT", mark };
+
+  // Unchanged: reused, no AI call, and the mark is carried forward.
+  let run = await evaluationForRun({} as Any, "u", { monthNumber: 2, evalId: "e" }, deps(saved));
+  assertEquals([run.reused, run.evaluation, run.analysis, run.mark, calls], [true, OLD, "OLD TEXT", mark, 0]);
+
+  // Changed intake: fresh.
+  run = await evaluationForRun({} as Any, "u", { monthNumber: 2, evalId: "e" }, deps(saved, { back_squat: 320 }));
+  assertEquals([run.reused, run.evaluation, calls], [false, FIVE, 1]);
+  assert(run.mark !== mark && run.analysis.includes(FIVE.headline_takeaway));
+
+  // A first evaluation is always fresh, even if an identical one is on file.
+  run = await evaluationForRun({} as Any, "u", { monthNumber: 1, evalId: "e" }, deps(saved));
+  assertEquals([run.reused, calls], [false, 2]);
+
+  // No earlier evaluation, one saved before marks existed, or one that cannot be read: fresh.
+  for (const last of [null, { ...saved, mark: null }, new Error("read failed")]) {
+    run = await evaluationForRun({} as Any, "u", { monthNumber: 3, evalId: "e" }, deps(last));
+    assertEquals(run.reused, false);
+  }
+  assertEquals(calls, 5);
 });

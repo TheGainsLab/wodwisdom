@@ -26,8 +26,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { buildConditioningState } from "../_shared/conditioning-state.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { getTierStatus } from "../_shared/tier-status.ts";
-import { buildWriterPayload } from "../_shared/build-writer-payload.ts";
-import { evaluationAsText, generateEvaluation } from "../_shared/evaluation.ts";
+import { evaluationForRun } from "../_shared/evaluation-run.ts";
 import { writeMonthReview } from "../_shared/month-review.ts";
 import { ALERT_EMAIL, buildEvalCompletedAlert, sendViaResend } from "../_shared/checkout-emails.ts";
 
@@ -140,15 +139,20 @@ async function runAnalysis(
     // which is made from the member record (2026-12-03). It used to be
     // rendered from a stored coach state; there is none now, and nothing is
     // reused: each run reads the member as they are.
-    const payload = await buildWriterPayload(supa, userId);
-    const evaluation = await generateEvaluation(payload);
-    const analysis = evaluationAsText(evaluation);
+    //
+    // A new month writes fresh only when the member's intake changed since
+    // their last evaluation; otherwise that one is used again, with no AI
+    // call (evaluation-run.ts). The row is saved either way.
+    const { evaluation, analysis, mark, reused } = await evaluationForRun(supa, userId, { monthNumber, evalId });
+    if (reused) console.log(`[profile-analysis] Job ${evalId}: intake unchanged, last evaluation used again`);
+    const { data: started } = await supa.from("profile_evaluations").select("profile_snapshot").eq("id", evalId).maybeSingle();
 
     await supa
       .from("profile_evaluations")
       .update({
         analysis,
         structured_evaluation: evaluation,
+        profile_snapshot: { ...((started?.profile_snapshot as Record<string, unknown> | null) ?? {}), intake_mark: mark },
         evaluation_version: "v2",
         status: "complete",
         ready_at: new Date().toISOString(),

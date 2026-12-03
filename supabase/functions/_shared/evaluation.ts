@@ -302,6 +302,29 @@ export function intakeForEvaluation(payload: WriterPayload): WriterPayload {
     training_evaluation: null,
   };
 }
+/** Keys sorted all the way down, so the same intake always reads the same. */
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(o).sort().map((k) => [k, sorted(o[k])]));
+  }
+  return value;
+}
+
+/** A mark of what an evaluation would be written from: the intake the AI is
+ *  given plus its instructions. Two runs with the same mark would be asked
+ *  the same question, so a new month reuses the last evaluation instead of
+ *  asking again (founder, 2026-12-03). Left out: the movement list and the
+ *  fact-sheet's own version stamps, which change without the member changing. */
+export async function intakeMark(whole: WriterPayload): Promise<string> {
+  const { vocabulary: _v, vocabulary_by_block: _vb, rag: _r, ...intake } = intakeForEvaluation(whole);
+  // deno-lint-ignore no-explicit-any
+  const { created_at: _c, version: _ver, profile_version: _pv, ...athlete_model } = intake.athlete_model as any;
+  const text = JSON.stringify(sorted({ ...intake, athlete_model })) + "\n" + evaluationSystemPrompt(intakeForEvaluation(whole));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 export function evaluationSystemPrompt(payload: WriterPayload): string {
   return EVALUATION_SYSTEM_PROMPT +
     (payload.signature_profile ? SIGNATURE_PROFILE_EVALUATION_ADDENDUM : "") +

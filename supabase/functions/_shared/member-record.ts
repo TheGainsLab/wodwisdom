@@ -435,6 +435,32 @@ export interface EvaluationRows {
   shown: SavedEvaluation | null;
 }
 
+/** The member's latest finished evaluation other than `exceptId`, with the
+ *  mark of the intake it was written from (null on evaluations written before
+ *  the mark existed). Read when a new month asks for an evaluation: an
+ *  unchanged intake reuses this one (evaluation-run.ts). */
+export async function pullLastEvaluationWithMark(
+  supa: SupabaseClient,
+  userId: string,
+  since: string | null,
+  exceptId: string | null,
+): Promise<{ structured: unknown; analysis: string; mark: string | null } | null> {
+  let query = supa
+    .from("profile_evaluations")
+    .select("id, structured_evaluation, analysis, profile_snapshot")
+    .eq("user_id", userId)
+    .eq("status", "complete")
+    .not("analysis", "is", null);
+  if (since) query = query.gt("created_at", since);
+  if (exceptId) query = query.neq("id", exceptId);
+  const row = must(await query.order("created_at", { ascending: false }).limit(1).maybeSingle(), "profile_evaluations (last)") as
+    | { structured_evaluation?: unknown; analysis?: unknown; profile_snapshot?: { intake_mark?: unknown } | null }
+    | null;
+  if (!row || typeof row.analysis !== "string" || !row.structured_evaluation || typeof row.structured_evaluation !== "object") return null;
+  const mark = row.profile_snapshot?.intake_mark;
+  return { structured: row.structured_evaluation, analysis: row.analysis, mark: typeof mark === "string" ? mark : null };
+}
+
 /** The latest evaluation the member has been shown (since the archive when
  *  there is one). An evaluation written for a month still being built is not
  *  visible yet and is not this one. */
