@@ -158,7 +158,7 @@ Deno.test("the member's file and the loaders it was built from read the database
   for (const write of [".insert(", ".update(", ".upsert(", ".delete("]) assert(!record.includes(write), write);
   // Its two database functions only read: today's question count (the
   // account) and the summary of the last cycle.
-  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("get_daily_usage"', '.rpc("user_previous_cycle_summary"']);
+  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("user_previous_cycle_summary"', '.rpc("get_daily_usage"']);
 });
 
 Deno.test("the bundle is worked out from the record alone: it reads nothing and saves nothing", async () => {
