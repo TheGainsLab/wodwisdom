@@ -805,6 +805,9 @@ Deno.serve(async (req) => {
     // function does not have its tokens checked by the gateway, so the key is
     // compared whole; nothing is read out of an unverified token).
     const dryRun = !!SUPABASE_SERVICE_KEY && token === SUPABASE_SERVICE_KEY && typeof body?.dry_run_user_id === "string" && body.dry_run_user_id !== "";
+    // A dry run can stop once the coach has named the days: the day writer
+    // (one AI call per day named) is not run, and no second reply is asked for.
+    const stopAtDays = dryRun && body?.dry_run_stop_at_days === true;
     let user: { id: string } | null = null;
     let authErr: unknown = null;
     if (dryRun) {
@@ -1844,6 +1847,7 @@ Deno.serve(async (req) => {
 
             // Answer every tool call; at most ONE becomes a proposal card.
             const toolResults: Array<Record<string, unknown>> = [];
+            let stoppedAtDays = false;
             for (const tu of toolUses) {
               const answer = (content: string, isError = false) =>
                 toolResults.push({
@@ -2007,6 +2011,20 @@ Deno.serve(async (req) => {
               }
               const days = named.days;
               const dayName = (d: ChangeDay) => `Week ${d.week_num} Day ${d.day_num}`;
+              if (stopAtDays) {
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({
+                  type: "dry_run_change",
+                  writer_skipped: true,
+                  days_named: input.days ?? null,
+                  keep: keepOf(input.keep),
+                  title,
+                  request: change,
+                  request_to_keep: request || null,
+                  days_read: days.map(dayName),
+                })}\n\n`));
+                stoppedAtDays = true;
+                continue;
+              }
               const whereOf = (d: ChangeDay, blockType: string) => `${dayName(d)} ${blockType}`;
               interface ChangedBlock { day: ChangeDay; block_id: string; original: BlockPrescription; block: BlockPrescription; purpose: string; what: string }
               const changedBlocks: ChangedBlock[] = [];
@@ -2239,6 +2257,7 @@ Deno.serve(async (req) => {
               );
             }
 
+            if (stoppedAtDays) break;
             // Continue the turn: assistant leg (text + tool_use) + tool results.
             messages.push({
               role: "assistant",

@@ -162,7 +162,7 @@ Deno.serve(async (req) => {
 
   // ── The whole chat, as a member would use it, saving nothing (2026-11-30) ──
   //   POST { "user_id": "...", "step": "chat", "question": "...",
-  //          "history": [{role, content}...]?, "workout_id": "..."?, "preview": true? }
+  //          "history": [{role, content}...]?, "workout_id": "..."?, "preview": true?, "writer": true? }
   //     → { reply, changes, cards, receipt, seconds }
   // Founder: "testing needs to mirror what users do and test everything."
   // The block step above tests the block writer alone; the faults it missed
@@ -188,6 +188,9 @@ Deno.serve(async (req) => {
           question,
           history: Array.isArray(body.history) ? body.history : [{ role: "user", content: question }],
           ...(typeof body.workout_id === "string" && body.workout_id ? { workout_id: body.workout_id } : {}),
+          // Unless "writer": true is sent, the run stops once the coach has
+          // named the days: the day writer (one AI call per day) is skipped.
+          dry_run_stop_at_days: body.writer !== true,
         }),
         signal: AbortSignal.timeout(140_000),
       });
