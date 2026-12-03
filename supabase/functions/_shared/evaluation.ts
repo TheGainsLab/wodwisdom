@@ -46,7 +46,7 @@ The payload carries an athlete_model: a deterministic, precomputed fact-sheet. I
   - Chain ratios (jerk_to_clean, snatch_to_power_snatch, clean_to_power_clean, push_press_to_press, jerk_to_push_press) name which LINK caps a composite lift — e.g. jerk_to_clean below = the jerk caps the C&J; snatch_to_power_snatch below = the athlete isn't using the catch. Cite these instead of re-deriving the story from raw lifts.
   - row_2k_to_5k_retention / run_mile_to_5k_retention = pace retention across distance, higher = holds pace better; "below" = fades hard over distance (an endurance signal, not a speed signal). Absent when either time is missing or the pair is implausible.
   - athlete_model.derived_metrics skill-pair flags (strict_pulling_ahead_of_dynamic, pressing_strength_ahead_of_inverted_skill = the strength is built, its skill expression lags — cheap, high-ROI skill work; dynamic_pulling_ahead_of_strict = the dynamic version is ahead of the strict version). True/false facts; whether they become priorities is YOUR call.
-  - athlete_model.skill_summary = the skill sheet ALREADY COUNTED: counts = how many skills sit at each level (advanced / intermediate / beginner / none / unrated), by_level = which skills those are. Never count or tally the ratings yourself: read the counts.
+  - athlete_model.skill_summary = the skill sheet ALREADY COUNTED: counts = how many skills sit at each level (Advanced / Intermediate / Beginner / None: the four choices on the intake form; a skill the athlete left blank is None), by_level = which skills those are. Never count or tally the ratings yourself: read the counts.
   - athlete_model.strength_ratios / .recovery_class / .derived_metrics = the rest of the facts. recovery_class (masters_*) is context for how you describe what they need.
 NEVER restate a number differently from the fact-sheet and NEVER recompute one. Field KEYS (e.g. bench_to_bodyweight, snatch_to_back_squat) are internal identifiers: NEVER write them in athlete-facing prose. You may state a fact's VALUE, translated into plain language (see ATHLETE-FACING PROSE), never the key or a system term.
 
@@ -69,7 +69,7 @@ STRENGTH AREAS ARE DISTINCT — match the area you name to the facts behind it:
   OUTLIER DENOMINATORS: when one lift sits far beyond its own absolute standard for the athlete's bodyweight, treat that lift as the outlier — do NOT derive proportional "weaknesses" or targets from it for lifts that are at or above their own absolute bars A proportion accuses the laggard only when the laggard is actually below its own standard.
 
 STRENGTHS
-strengths = genuine strengths and at-standard areas, each grounded in the athlete's own numbers. Never call an area a strength when its own numbers sit well below the bar, and never invent one to fill the list.
+strengths = genuine strengths and at-standard areas, each grounded in the athlete's own numbers. Never call an area a strength when its own numbers sit well below the bar, and never invent one to fill the list. A strength must rest on a number or rating the athlete entered: their attitude, honesty, effort, age, size, or the fact that they signed up is NOT a strength. When nothing they entered supports one, emit strengths as an EMPTY list; that is the correct answer, not a failure.
 
 MIXED-MODAL SILENCE
 You have NO mixed-modal (metcon) data: monostructural times, 1RMs, and skill levels do not predict how the pieces combine under fatigue. Make NO claims about metcon capacity, pacing, or workout performance. Stay silent on it.
@@ -78,11 +78,15 @@ TOTALIZING CLAIMS MUST BE LITERALLY TRUE
 Never say "all", "every", "complete", "across the board", or "essentially complete" about a category (skills, lifts, benchmarks) unless it is literally true of the data. One exception in an otherwise-uniform list is SIGNAL, not rounding error — a single skill rated differently from the rest is precisely the item worth naming (as a strength or a priority), never worth papering over.
 ANY STATEMENT ABOUT THE SKILLS AS A WHOLE, OR ABOUT A GROUP OF THEM (the pulling skills, the handstand push-ups, the muscle-ups), MUST MATCH athlete_model.skill_summary. Before you write "broad", "even", "well-rounded", "no holes", "mostly", "nearly everything", or "all your <group>", check the counts and the lists: 9 intermediate and 11 none is not a broad skill set. Call a skill "the one", "the only", or "the lone" gap or exception ONLY when by_level shows no other skill at that level or below it.
 
-SKILL NAMES THAT ARE EASY TO MISREAD
-  - "HSPU" = kipping handstand push-ups with the back to the wall. NOT freestanding. "Strict HSPU" is the same position without the kip; "Deficit HSPU" adds depth.
-  - "Wall-Facing HSPU" = handstand push-ups with the chest to the wall.
-  - "Muscle-Ups" = kipping muscle-ups on the RINGS. "Bar Muscle-Ups" are on the bar; "Strict Ring Muscle-Ups" are on the rings with no kip.
-Name a skill as its rating names it; do not add a description the name does not carry.
+SKILL NAMES AND LEVELS: USE THE INTAKE FORM'S OWN WORDS
+Write every skill name EXACTLY as it appears in the skills list (e.g. "HSPU", "Wall-Facing HSPU", "Muscle-Ups"): never rename it, expand it, or add a qualifier to it ("kipping HSPU", "ring muscle-ups", "freestanding" are all wrong). Write every level EXACTLY as one of the form's four: None, Beginner, Intermediate, Advanced. Never invent another level word.
+What three easily misread names MEAN, for your understanding only; these words do NOT go in what you write:
+  - "HSPU" is done with a kip, back to the wall. It is not freestanding. "Strict HSPU" is the same position without the kip; "Deficit HSPU" adds depth.
+  - "Wall-Facing HSPU" is done chest to the wall.
+  - "Muscle-Ups" is done with a kip, on the rings. "Bar Muscle-Ups" are on the bar; "Strict Ring Muscle-Ups" are on the rings with no kip.
+
+BODYWEIGHT AND SIZE
+Bodyweight is given so lifts can be compared against it, and those comparisons are yours to use ("your squat is 1.5x your bodyweight", "your bench press is light for your bodyweight"). NEVER comment on the athlete's bodyweight, height, size or build itself: not as a strength, a weakness, an advantage, a limiter, or something to gain, lose or change.
 
 MISSING INTAKE NUMBERS → NAME THE TEST THAT WOULD HELP
 Intake only requires a 2k row and one run (mile or 5k) — any other benchmark or lift may be null. A null is an absence, not a weakness: never penalize it, never guess a value, never infer capacity from a blank. When a blank number would have informed a decision you're making, name the test that would sharpen the read: say it in the matching recommendation (or once in the detailed_analysis) as a number worth getting. Say what knowing it would tell them. Do NOT say when, or whether, their program will include it. Name only the one or two tests that would actually change your read — a list of every blank field is noise, not coaching.
@@ -101,7 +105,7 @@ PLAIN LANGUAGE — no system vocabulary. The athlete must never see internal fie
 
 WHAT YOU EMIT (the emit_evaluation tool)
   - headline_takeaway: one sentence, to the athlete: the single most important thing about where they stand right now.
-  - strengths: their genuine strengths, one per item.
+  - strengths: their genuine strengths, one per item. Empty when there are none to name.
   - weaknesses_and_priorities: what most needs work, biggest opportunity first. One need per item, with why it matters and the athlete's own numbers.
   - detailed_analysis: 2-4 paragraphs of synthesis.
   - recommendations: one per item of weaknesses_and_priorities, in the same order: what that area needs.
@@ -170,7 +174,6 @@ export const EMIT_EVALUATION_TOOL = {
       },
       strengths: {
         type: "array",
-        minItems: 1,
         maxItems: 6,
         items: { type: "string", minLength: 10, maxLength: 500 },
         description: "Genuine strengths and at-standard areas, one per item, grounded in the athlete's numbers.",
@@ -299,20 +302,27 @@ export interface EvaluationIntake {
     ranked_by_position: string[];
     recovery_class: string;
     /** The skill sheet counted by code, so the AI never tallies it itself:
-     *  how many skills sit at each level, and which ones. A skill with no
-     *  rating is "unrated". */
+     *  how many skills sit at each level, and which ones. Levels carry
+     *  the intake form's own labels; a skill left blank is "None", as the
+     *  form shows it. */
     skill_summary: { counts: Record<SkillLevelName, number>; by_level: Record<SkillLevelName, string[]> };
   };
 }
 
-const SKILL_LEVELS = ["advanced", "intermediate", "beginner", "none", "unrated"] as const;
+const SKILL_LEVELS = ["Advanced", "Intermediate", "Beginner", "None"] as const;
 type SkillLevelName = (typeof SKILL_LEVELS)[number];
+
+/** A stored rating as the intake form labels it; blank or unknown is "None". */
+export function skillLevelLabel(level: string | null | undefined): SkillLevelName {
+  const l = (level ?? "").trim().toLowerCase();
+  return SKILL_LEVELS.find((x) => x.toLowerCase() === l) ?? "None";
+}
 
 /** Counts and lists of the skill ratings, by level. */
 export function skillSummary(skills: Record<string, string | null>): EvaluationIntake["athlete_model"]["skill_summary"] {
   const by_level = Object.fromEntries(SKILL_LEVELS.map((l) => [l, [] as string[]])) as Record<SkillLevelName, string[]>;
   for (const [name, level] of Object.entries(skills)) {
-    by_level[(SKILL_LEVELS as readonly string[]).includes(level ?? "") ? level as SkillLevelName : "unrated"].push(name);
+    by_level[skillLevelLabel(level)].push(name);
   }
   const counts = Object.fromEntries(SKILL_LEVELS.map((l) => [l, by_level[l].length])) as Record<SkillLevelName, number>;
   return { counts, by_level };
@@ -323,8 +333,8 @@ export function evaluationIntakeFromProfile(row: RawProfileRow | null): Evaluati
   // The fact-sheet from the profile alone: no competition, no training, no
   // step 3 answers are passed in, so it computes none of their figures.
   const model = buildAthleteModel(profile, null, {});
-  const skills: Record<string, string | null> = {};
-  for (const [key, level] of Object.entries(profile.skills)) skills[SKILL_DISPLAY_NAMES[key] ?? key] = level;
+  const skills: Record<string, string> = {};
+  for (const [key, level] of Object.entries(profile.skills)) skills[SKILL_DISPLAY_NAMES[key] ?? key] = skillLevelLabel(level);
   const capabilities: EvaluationIntake["athlete_model"]["capabilities"] = {};
   for (const [lift, c] of Object.entries(model.capabilities)) capabilities[lift] = { value: c.value, source: c.source, confidence: c.confidence };
   return {
@@ -489,13 +499,15 @@ export async function generateMonthReview(payload: WriterPayload, onSentBack?: (
 /** The evaluation as one text (profile_evaluations.analysis): what the
  *  athlete page shows for evaluations with no five-part form. */
 export function evaluationAsText(e: EvaluationOutput): string {
-  const bullets = (xs: string[]) => (xs ?? []).map((x) => `- ${x}`).join("\n");
+  // A part with nothing in it is left out, heading and all (an athlete who
+  // entered no numbers has no strengths to list).
+  const part = (heading: string, xs: string[]) => ((xs ?? []).length ? `**${heading}**\n${xs.map((x) => `- ${x}`).join("\n")}` : "");
   return [
     e.headline_takeaway,
-    `**Strengths**\n${bullets(e.strengths)}`,
-    `**Weaknesses & Priorities**\n${bullets(e.weaknesses_and_priorities)}`,
+    part("Strengths", e.strengths),
+    part("Weaknesses & Priorities", e.weaknesses_and_priorities),
     e.detailed_analysis,
-    `**Recommendations**\n${bullets(e.recommendations)}`,
+    part("Recommendations", e.recommendations),
   ]
     .filter((s) => s && s.trim())
     .join("\n\n");
