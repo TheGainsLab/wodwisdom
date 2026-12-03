@@ -75,7 +75,57 @@ Deno.test("the evaluation is asked for as five parts, with no coach state decisi
 Deno.test("the add-ons ride only with what the member's bundle carries", () => {
   assertEquals(ev.evaluationSystemPrompt(PAYLOAD), ev.EVALUATION_SYSTEM_PROMPT);
   const all = ev.evaluationSystemPrompt({ ...PAYLOAD, signature_profile: {}, engine_training: {}, training_context: { days_per_week: 2 } });
-  assert(all.includes("SIGNATURE PROFILE") && all.includes("ENGINE TRAINING CONTEXT") && all.includes("TWO-DAY SCHEDULE"));
+  assert(all.includes("SIGNATURE PROFILE") && all.includes("TWO-DAY SCHEDULE"));
+  // Engine sessions are training logs: the evaluation is never told about them.
+  assert(!all.includes("ENGINE TRAINING CONTEXT"));
+});
+
+Deno.test("the evaluation is given the intake only: no requests, no logs, no last cycle, no earlier evaluations", async () => {
+  const whole = {
+    ...PAYLOAD,
+    lifts: { back_squat: 300 },
+    training_context: { days_per_week: 5, goal_text: "a 60 minute 10k", coach_notes: ["more squats please"], injuries_constraints_text: "left knee" },
+    athlete_model: { capabilities: { back_squat: 300 }, self_report: { freeform_notes: "likes variance" }, outside_training: { total_count: 9 }, training_fingerprint: { sessions_logged: 8 } },
+    competition: { competition_summary: { seasons: 3 } },
+    performance_grid: { competition: { grid: [], skill_cost: [], scored: 4 }, training: { grid: [], skill_cost: [], scored: 2 } },
+    engine_training: { sessions: 6 },
+    previous_cycle: { program_name: "LAST CYCLE" },
+    profile_evaluation: "EARLIER EVALUATION",
+    training_evaluation: "EARLIER MONTH REVIEW",
+  };
+  const intake = ev.intakeForEvaluation(whole);
+  // Kept: the profile, the goal when there is one, injuries, intake answers, competition.
+  assertEquals(intake.lifts, { back_squat: 300 });
+  assertEquals(intake.training_context, { days_per_week: 5, goal_text: "a 60 minute 10k", injuries_constraints_text: "left knee" });
+  assertEquals(intake.athlete_model.self_report, { freeform_notes: "likes variance" });
+  assertEquals(intake.competition, { competition_summary: { seasons: 3 } });
+  assertEquals(intake.performance_grid, { competition: { grid: [], skill_cost: [], scored: 4 }, training: null });
+  // Gone.
+  assertEquals(intake.athlete_model.outside_training, null);
+  assert(!("training_fingerprint" in intake.athlete_model));
+  assertEquals([intake.engine_training, intake.previous_cycle, intake.profile_evaluation, intake.training_evaluation], [null, null, null, null]);
+  assertEquals(ev.intakeForEvaluation({ ...whole, performance_grid: { competition: null, training: { scored: 2 } } }).performance_grid, null);
+  // And that is what the AI is actually sent; the whole bundle is not changed.
+  const claude = stubClaude([FIVE], "emit_evaluation");
+  try {
+    await ev.generateEvaluation(whole);
+    const sent = claude.sent[0].messages[0].content;
+    for (const gone of ["more squats please", "LAST CYCLE", "EARLIER EVALUATION", "EARLIER MONTH REVIEW", "sessions_logged", "total_count"]) assert(!sent.includes(gone), gone);
+    assert(sent.includes("a 60 minute 10k") && sent.includes("left knee"));
+    assert(!claude.sent[0].system.includes("ENGINE TRAINING CONTEXT"));
+  } finally {
+    claude.restore();
+  }
+  assertEquals(whole.training_context.coach_notes, ["more squats please"]);
+});
+
+Deno.test("the evaluation's instructions: the goal is optional, and nothing is said about setting one later", () => {
+  const p = ev.EVALUATION_SYSTEM_PROMPT;
+  assert(p.includes("THE GOAL IS OPTIONAL"));
+  assert(p.includes("never tell the athlete they will set one later"));
+  for (const gone of ["opportunity to set their goal", "NORTH STAR", "coach_notes", "outside_training", "how it serves the stated goal"]) assert(!p.includes(gone), gone);
+  // The month in review still reads the training.
+  assert(ev.MONTH_REVIEW_SYSTEM_PROMPT.includes("outside_training"));
 });
 
 Deno.test("an internal field name or a promise about the program is counted; plain coaching is not", () => {
