@@ -57,26 +57,24 @@ export interface ChangeDay {
   open_now?: boolean;
 }
 
-/** How long a change lasts (founder, 2026-11-29): members think of a change
- *  as today, this week, this month or forever, and may also say "next week".
- *  Weeks and months are the PROGRAM's: "this week" is the training week their
- *  next session is in, whatever the calendar says. The coach judges it from
- *  the athlete's words. */
-export const EDIT_SCOPES = ["today", "this_week", "next_week", "this_month", "forever"] as const;
-export type EditScope = typeof EDIT_SCOPES[number];
+/** How long a request is kept for the weeks NOT WRITTEN YET (founder,
+ *  2026-12-03). The written days a change reaches are named by the coach, day
+ *  by day; this says only what happens to the weeks still to be written:
+ *    none        — nothing is kept
+ *    next_week   — the next week that is written, once
+ *    this_month  — every week of this program month still to be written
+ *    forever     — until the member removes it */
+export const KEEP_FOR = ["none", "next_week", "this_month", "forever"] as const;
+export type KeepFor = typeof KEEP_FOR[number];
 
-/** Pure: the scope a tool call named. "from_now_on" was the word for forever
- *  for one day (2026-11-28); anything unknown is the narrowest, today. */
-export function scopeOf(raw: unknown): EditScope {
-  if (raw === "from_now_on") return "forever";
-  return (EDIT_SCOPES as readonly string[]).includes(raw as string) ? raw as EditScope : "today";
+/** Pure: the keep-length a tool call named; anything unknown keeps nothing. */
+export function keepOf(raw: unknown): KeepFor {
+  return (KEEP_FOR as readonly string[]).includes(raw as string) ? raw as KeepFor : "none";
 }
 
-/** Pure: how long the athlete's request is kept for the weeks not written
- *  yet, as a coach_notes horizon. Today and this week keep nothing: they are
- *  only the written days. */
-export function keptAs(scope: EditScope): "next_week" | "this_month" | "until_removed" | null {
-  return scope === "next_week" ? "next_week" : scope === "this_month" ? "this_month" : scope === "forever" ? "until_removed" : null;
+/** Pure: a keep-length as a coach_notes horizon. */
+export function keptAs(keep: KeepFor): "next_week" | "this_month" | "until_removed" | null {
+  return keep === "next_week" ? "next_week" : keep === "this_month" ? "this_month" : keep === "forever" ? "until_removed" : null;
 }
 
 export interface OpenDayRow { id: string; week_num: number; day_num: number; status?: string | null; month_number?: number | null }
@@ -93,72 +91,108 @@ export function openDays(rows: OpenDayRow[], trainedIds: Iterable<string>): Open
     .sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num);
 }
 
-/** Where the athlete is in their program, in the program's own weeks. */
+/** The program and month a reader is at, and which of its weeks are written.
+ *  These are facts. It does NOT say which day the member is "on": the app
+ *  keeps no such thing (a member may train any written day, in any order),
+ *  and every guess at it was wrong for someone (founder, 2026-12-03). */
 export interface ProgramPosition {
   programId: string;
   month: number;
-  /** The training week: the week their next session is in. */
-  trainingWeek: number | null;
-  /** Their next session's day within that week; null when the week is not written yet. */
-  nextDay: number | null;
   writtenWeeks: number[];
   unwrittenWeeks: number[];
 }
 
-/** Pure: where the athlete is. Their next session is the first written day
- *  they have not trained AFTER the last day they did train, so a day skipped
- *  in an earlier week does not hold them in that week. The training week is
- *  that session's week; if nothing written is left after it, the first week
- *  still to be written; if there is none, the last week. */
-export function programPosition(programId: string, rows: OpenDayRow[], trainedIds: Iterable<string>): ProgramPosition | null {
+/** Pure: the program's current month and its written and unwritten weeks. */
+export function programPosition(programId: string, rows: OpenDayRow[]): ProgramPosition | null {
   if (rows.length === 0) return null;
   const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
   const inMonth = rows.filter((r) => (r.month_number ?? 1) === month);
   const weeks = (rs: OpenDayRow[]) => [...new Set(rs.map((r) => r.week_num))].sort((a, b) => a - b);
   const writtenWeeks = weeks(inMonth.filter((r) => r.status !== "outline"));
   const unwrittenWeeks = weeks(inMonth.filter((r) => r.status === "outline")).filter((w) => !writtenWeeks.includes(w));
-  const trained = new Set(trainedIds);
-  const written = inMonth.filter((r) => r.status !== "outline").sort((x, y) => x.week_num - y.week_num || x.day_num - y.day_num);
-  const lastDone = written.reduce((at, r, k) => (trained.has(r.id) ? k : at), -1);
-  const next = written.slice(lastDone + 1).find((r) => !trained.has(r.id));
-  const trainingWeek = next?.week_num ?? unwrittenWeeks[0] ?? writtenWeeks[writtenWeeks.length - 1] ?? null;
-  return { programId, month, trainingWeek, nextDay: next?.day_num ?? null, writtenWeeks, unwrittenWeeks };
+  return { programId, month, writtenWeeks, unwrittenWeeks };
 }
 
-/** Pure: the position as the coach reads it. */
-export function positionLine(p: ProgramPosition): string {
-  const list = (ws: number[]) => (ws.length ? ws.join(", ") : "none");
-  const next = p.trainingWeek == null
-    ? "They have no week to train yet."
-    : p.nextDay != null
-      ? `Their training week is Week ${p.trainingWeek} (next session: Week ${p.trainingWeek} Day ${p.nextDay}).`
-      : `Their training week is Week ${p.trainingWeek}, which is not written yet.`;
-  return `WHERE THEY ARE IN THE PROGRAM: Month ${p.month}. ${next} "This week" means that training week and "next week" means Week ${p.trainingWeek != null ? p.trainingWeek + 1 : "?"}, whatever the calendar says. ` +
-    `Weeks written: ${list(p.writtenWeeks)}. Weeks of this month not written yet: ${list(p.unwrittenWeeks)}.`;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Pure: a log's date (YYYY-MM-DD) as "Mon Nov 23"; "" when there is none. */
+function logDate(date: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date ?? "");
+  if (!m) return "";
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return `${WEEKDAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 
-/** Where the athlete is, and the days a change can reach: the written days
- *  of the current month they have not trained, plus the day open in the day
- *  chat. Which of them a change covers is daysInScope's to say; what changes
- *  on each is the day writer's (day-writer.ts). Nothing here looks at a
- *  movement. */
+/**
+ * Pure: THE FACTS about where a member is in their program (founder,
+ * 2026-12-03): every written day of the current month, and whether it is
+ * trained (and on what date, from the member's own log); then the weeks not
+ * written yet. A day is trained once it has a log with at least one saved
+ * block (day-trained.ts). Nothing here says which day they are "on".
+ *
+ * ONE writer of this text: the coach's chat, the member's file and the dry
+ * run all read it from here. "" when there is no program.
+ */
+export function programDaysFacts(
+  rows: OpenDayRow[],
+  trained: Map<string, { workout_date?: string | null }>,
+  openWorkoutId?: string | null,
+): string {
+  if (rows.length === 0) return "";
+  const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
+  const inMonth = rows.filter((r) => (r.month_number ?? 1) === month);
+  const written = inMonth.filter((r) => r.status !== "outline").sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num);
+  const writtenWeeks = [...new Set(written.map((r) => r.week_num))];
+  const unwritten = [...new Set(inMonth.filter((r) => r.status === "outline").map((r) => r.week_num))]
+    .filter((w) => !writtenWeeks.includes(w)).sort((a, b) => a - b);
+  const lines: string[] = [`THEIR PROGRAM DAYS, MONTH ${month}`];
+  for (const week of writtenWeeks) {
+    const parts: string[] = [];
+    let run: number[] = [];
+    const flush = () => {
+      if (run.length === 1) parts.push(`Day ${run[0]} not trained`);
+      else if (run.length > 1) parts.push(`Days ${run.join(", ")} not trained`);
+      run = [];
+    };
+    for (const d of written.filter((r) => r.week_num === week)) {
+      const log = trained.get(d.id);
+      const open = openWorkoutId && d.id === openWorkoutId;
+      // The open day is said on its own, never inside a run of days.
+      if (!log && !open) { run.push(d.day_num); continue; }
+      flush();
+      const when = log ? logDate(log.workout_date) : "";
+      parts.push(`Day ${d.day_num} ${log ? `trained${when ? ` ${when}` : ""}` : "not trained"}${open ? " (the day open on their screen now)" : ""}`);
+    }
+    flush();
+    lines.push(`Week ${week}: ${parts.join(" · ")}`);
+  }
+  if (unwritten.length) lines.push(`Week${unwritten.length === 1 ? "" : "s"} ${unwritten.join(", ")}: not written yet`);
+  return lines.join("\n");
+}
+
+/** The program and month, the facts about its days, and the days a change
+ *  can reach: the written days of the current month they have not trained,
+ *  plus the day open in the day chat. Which of them a change covers is the
+ *  coach's to name (namedDays checks them); what changes on each is the day
+ *  writer's (day-writer.ts). Nothing here looks at a movement. */
 /** Pure: the same, from the program's days and the logs that make them
  *  trained, as member-record.ts reads them. */
 export function editViewFromRows(
   programId: string | null,
   all: OpenDayRow[],
-  trained: Map<string, unknown>,
+  trained: Map<string, { workout_date?: string | null }>,
   openWorkoutId?: string | null,
-): { days: ChangeDay[]; position: ProgramPosition | null } {
-  if (!programId) return { days: [], position: null };
-  const position = programPosition(programId, all, trained.keys());
+): { days: ChangeDay[]; position: ProgramPosition | null; facts: string } {
+  if (!programId) return { days: [], position: null, facts: "" };
+  const position = programPosition(programId, all);
   const open = openDays(all, trained.keys());
   const openDay = openWorkoutId ? all.find((r) => r.id === openWorkoutId) : undefined;
   if (openDay && !open.some((d) => d.id === openDay.id)) open.push(openDay);
   const days = open
     .sort((x, y) => x.week_num - y.week_num || x.day_num - y.day_num)
     .map((d) => ({ id: d.id, week_num: d.week_num, day_num: d.day_num, ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}) }));
-  return { days, position };
+  return { days, position, facts: programDaysFacts(all, trained, openWorkoutId) };
 }
 
 /** The rows are read by member-record.ts; a program that cannot be read
@@ -167,37 +201,41 @@ export async function loadEditView(
   supa: SupabaseClient,
   userId: string,
   openWorkoutId?: string | null,
-): Promise<{ days: ChangeDay[]; position: ProgramPosition | null }> {
+): Promise<{ days: ChangeDay[]; position: ProgramPosition | null; facts: string }> {
   let rows: Awaited<ReturnType<typeof pullProgram>>;
   try {
     rows = await pullProgram(supa, userId);
   } catch {
-    return { days: [], position: null };
+    return { days: [], position: null, facts: "" };
   }
-  if (!rows.program) return { days: [], position: null };
+  if (!rows.program) return { days: [], position: null, facts: "" };
   const all = rows.days as OpenDayRow[];
   const written = all.filter((r) => r.status !== "outline");
   const trained = await loadTrainedDayLogs(supa, userId, written.map((r) => r.id));
   return editViewFromRows(rows.program.id, all, trained, openWorkoutId);
 }
 
-/** Pure: the days a change of this length covers, from where the athlete is.
- *    today      — the day open in the day chat; in the Chat tab, their next session
- *    this_week  — the days left in their training week
- *    next_week  — the days of the training week after, when it is written
- *    this_month, forever — every written day they have not trained
- *  Weeks not written yet are not here: the request is kept for those. */
-export function daysInScope(days: ChangeDay[], position: ProgramPosition | null, scope: EditScope): ChangeDay[] {
-  const week = position?.trainingWeek ?? null;
-  if (scope === "today") {
-    const open = days.find((d) => d.open_now);
-    if (open) return [open];
-    const next = days.find((d) => week != null && d.week_num === week && d.day_num === position?.nextDay);
-    return next ? [next] : [];
+/**
+ * Pure: the days the coach named, checked against the days a change can
+ * reach. `raw` is "all" (every written day not trained) or a list of
+ * { week, day }. A named day that is not among them (not written, already
+ * trained, or not in this month) comes back in `refused`, as "Week w Day d";
+ * the caller changes nothing when any day is refused. The coach names days;
+ * the server never works one out (founder, 2026-12-03).
+ */
+export function namedDays(reachable: ChangeDay[], raw: unknown): { days: ChangeDay[]; refused: string[] } {
+  if (raw === "all") return { days: [...reachable], refused: [] };
+  const days: ChangeDay[] = [];
+  const refused: string[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const week = Number((item as { week?: unknown } | null)?.week);
+    const day = Number((item as { day?: unknown } | null)?.day);
+    if (!Number.isInteger(week) || !Number.isInteger(day)) continue;
+    const found = reachable.find((d) => d.week_num === week && d.day_num === day);
+    if (!found) { if (!refused.includes(`Week ${week} Day ${day}`)) refused.push(`Week ${week} Day ${day}`); continue; }
+    if (!days.some((d) => d.id === found.id)) days.push(found);
   }
-  if (scope === "this_week") return days.filter((d) => week != null && d.week_num === week);
-  if (scope === "next_week") return days.filter((d) => week != null && d.week_num === week + 1);
-  return days;
+  return { days: days.sort((x, y) => x.week_num - y.week_num || x.day_num - y.day_num), refused };
 }
 
 /** Pure: the days as one line, for the coach. */
@@ -398,7 +436,7 @@ export function buildChangeBlocksTool() {
   return {
     name: CHANGE_BLOCKS_TOOL,
     description:
-      "Change the athlete's program. It is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants and for how long. You say WHAT they want changed and FOR HOW LONG. You do not pick days or blocks and you do not write a block: the program's own writer is given every written day in that period, whole, changes what the request touches on each, leaves the rest, and tells you what it changed. request_to_keep carries the athlete's request into weeks that are not written yet.",
+      "Change the athlete's program. It is SAVED AT ONCE: there is no approval step, and the athlete gets an Undo. Use it once you know what the athlete wants and which days they mean. You say WHAT they want changed and ON WHICH DAYS. You do not pick blocks and you do not write a block: the program's own writer is given each day you name, whole, changes what the request touches on it, leaves the rest, and tells you what it changed. keep and request_to_keep carry the athlete's request into weeks that are not written yet.",
     input_schema: {
       type: "object",
       properties: {
@@ -406,21 +444,35 @@ export function buildChangeBlocksTool() {
           type: "string",
           description: "A few plain words: what changed.",
         },
-        scope: {
-          type: "string",
-          enum: [...EDIT_SCOPES],
-          description: "How long the athlete means, in the PROGRAM's weeks and months: 'today' (this one day), 'this_week' (the rest of their training week), 'next_week' (the training week after), 'this_month' (the rest of this program month), 'forever' (this month and every month after).",
+        days: {
+          description: "The written days to change, from THEIR PROGRAM DAYS: either the word \"all\" (every written day that is not trained) or a list of the exact days, each { week, day }. Only a day marked not trained can be named, plus the day open on their screen. Leave it out when no written day is involved (a request only about weeks not written yet).",
+          anyOf: [
+            { type: "string", enum: ["all"] },
+            {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { week: { type: "integer" }, day: { type: "integer" } },
+                required: ["week", "day"],
+              },
+            },
+          ],
         },
         request: {
           type: "string",
-          description: "What the athlete wants changed, in one or two plain sentences, as you would tell another coach. Name the replacement when it matters to you; otherwise say what it has to do and leave the choice to the writer. Say nothing about days or blocks: the writer reads each day and finds what the request touches.",
+          description: "What the athlete wants changed, in one or two plain sentences, as you would tell another coach. Name the replacement when it matters to you; otherwise say what it has to do and leave the choice to the writer. Say nothing about blocks: the writer reads each day and finds what the request touches.",
+        },
+        keep: {
+          type: "string",
+          enum: [...KEEP_FOR],
+          description: "What happens in the weeks NOT WRITTEN YET: 'none' (nothing: only the named days change), 'next_week' (the next week that is written, once), 'this_month' (every week of this program month still to be written), 'forever' (every week written from now on, until they remove it).",
         },
         request_to_keep: {
           type: "string",
-          description: "With scope next_week, this_month or forever: what the athlete asked for, as they said it, in one short sentence. It is saved and the weeks not written yet are written from it, for exactly that long. Record what they asked and NOTHING else: no replacements, no suggestions, no reasons of your own.",
+          description: "With keep next_week, this_month or forever: what the athlete asked for, as they said it, in one short sentence. It is saved and the weeks not written yet are written from it, for exactly that long. Record what they asked and NOTHING else: no replacements, no suggestions, no reasons of your own.",
         },
       },
-      required: ["title", "scope", "request"],
+      required: ["title", "keep"],
     },
   };
 }

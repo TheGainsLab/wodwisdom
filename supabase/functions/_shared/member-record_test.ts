@@ -128,11 +128,14 @@ Deno.test("the file is written from the record alone: writing it reads nothing",
   const before = asked.length;
   const file = memberFileFromRecord(record);
   assertEquals(asked.length, before);
-  for (const title of ["THEIR NUMBERS", "THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHERE THEY ARE", "THEIR PROGRAM", "WHAT THEY LOGGED", "TRAINING OUTSIDE THE PROGRAM"]) {
+  for (const title of ["THEIR NUMBERS", "THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHICH DAYS THEY HAVE TRAINED", "THEIR PROGRAM", "WHAT THEY LOGGED", "TRAINING OUTSIDE THE PROGRAM"]) {
     assert(file.text.includes(`=== ${title}`), title);
   }
   assert(file.text.includes('"more pulling"'));
-  assert(file.text.includes("Days of this month already trained: Week 1 Day 1"));
+  // Facts only: which days are trained, and none they are said to be "on".
+  assert(file.text.includes("THEIR PROGRAM DAYS, MONTH 1"));
+  assert(/Week 1: Day 1 trained/.test(file.text));
+  for (const guess of ["Their training week", "next session", "WHERE THEY ARE"]) assert(!file.text.includes(guess), guess);
   assert(file.text.includes('athlete note: "felt heavy"'));
 });
 

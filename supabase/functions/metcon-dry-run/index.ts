@@ -87,7 +87,7 @@ import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { loadMonthStore } from "../_shared/weekly-fill.ts";
 
-import { loadDaysBlocks, loadEditView, positionLine, sameWork } from "../_shared/block-edit.ts";
+import { loadDaysBlocks, loadEditView, sameWork } from "../_shared/block-edit.ts";
 import { blockFormProblems, formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
@@ -162,7 +162,7 @@ Deno.serve(async (req) => {
 
   // ── The whole chat, as a member would use it, saving nothing (2026-11-30) ──
   //   POST { "user_id": "...", "step": "chat", "question": "...",
-  //          "history": [{role, content}...]?, "workout_id": "..."? }
+  //          "history": [{role, content}...]?, "workout_id": "..."?, "preview": true? }
   //     → { reply, changes, cards, receipt, seconds }
   // Founder: "testing needs to mirror what users do and test everything."
   // The block step above tests the block writer alone; the faults it missed
@@ -177,7 +177,10 @@ Deno.serve(async (req) => {
     if (!question.trim()) return json({ error: 'chat needs "question"' }, 400);
     const started = Date.now();
     try {
-      const resp = await fetch(`${SUPABASE_URL}/functions/v1/chat`, {
+      // "preview": true runs the chat deployed as chat-preview (the code
+      // being tested) and leaves the live chat alone.
+      const chatFunction = body.preview === true ? "chat-preview" : "chat";
+      const resp = await fetch(`${SUPABASE_URL}/functions/v1/${chatFunction}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, apikey: SUPABASE_SERVICE_KEY },
         body: JSON.stringify({
@@ -194,6 +197,7 @@ Deno.serve(async (req) => {
       return json({
         seconds: Math.round((Date.now() - started) / 1000),
         question,
+        ran: chatFunction,
         reply: events.reply,
         receipt: events.byType("change_applied"),
         changes: events.byType("dry_run_change"),
@@ -364,7 +368,8 @@ Deno.serve(async (req) => {
 
       if (!situation.trim()) return json({ error: `${step} needs "situation"` }, 400);
       const [program, view] = await Promise.all([fetchAndFormatProgramContext(supa, userId), loadEditView(supa, userId)]);
-      const position = view.position ? positionLine(view.position) : "";
+      // Which days are trained and which are not: facts, as the coach is given them.
+      const position = view.facts;
       // What the coach can see and the program text does not say: the member's
       // saved requests, and which days of this month are already trained.
       let savedRequests = "", trained = "";
@@ -382,18 +387,8 @@ Deno.serve(async (req) => {
       }
 
       if (step === "member") {
-        // The day chat opens on the member's next session.
-        let workoutId: string | null = null;
-        const p = view.position;
-        if (p && p.trainingWeek != null && p.nextDay != null) {
-          // Week and day numbers repeat every month: the day is this month's.
-          const { data: days } = await supa
-            .from("program_workouts").select("id, month_number")
-            .eq("program_id", p.programId).eq("week_num", p.trainingWeek).eq("day_num", p.nextDay)
-            .neq("status", "outline");
-          const day = ((days ?? []) as Array<{ id: string; month_number: number | null }>).find((d) => (d.month_number ?? 1) === p.month);
-          workoutId = day?.id ?? null;
-        }
+        // The day chat opens on the first written day they have not trained.
+        const workoutId: string | null = view.days[0]?.id ?? null;
         const out = await askJson({ models: [MEMBER_MODEL], system: MEMBER_SYSTEM, user: buildMemberMessage({ situation, profile, savedRequests, trained, program, position, transcript }), maxTokens: 800 });
         return json({
           message: typeof out.json?.message === "string" ? out.json.message : "",

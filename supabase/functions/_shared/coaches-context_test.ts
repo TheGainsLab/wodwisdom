@@ -184,27 +184,32 @@ Deno.test("stale lines are gone: a coaching plan's lift priorities, rearranging 
 
 Deno.test("the coach can change blocks in the Chat tab and the day chat, never the Engine day chat", () => {
   const chat = read("../chat/index.ts");
-  assert(chat.includes('if ((userTier === "ai_programming" || userTier === "all_access") && !engineCoachingMode) {'));
+  // Every chat of a Programming member is given the facts about their days; the tool is not mounted in the Engine day chat.
+  assert(chat.includes('if (userTier === "ai_programming" || userTier === "all_access") {'));
+  assert(chat.includes("engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id),"));
+  assert(chat.includes("if (view.position && ctx) {"));
   assert(chat.includes("loadEditView(supa, user.id, openWorkoutId)"));
-  assert(chat.includes("DAYS A CHANGE CAN REACH"));
+  assert(chat.includes("WHAT A CHANGE CAN REACH"));
   // The block list rides outside the day context, so the Chat tab keeps its own base prompt.
   const shared = chat.slice(chat.indexOf("const systemShared ="), chat.indexOf("COACH_SCOPE;"));
   assert(shared.indexOf("workoutContext +") > 0 && shared.indexOf("editBlocksContext +") > shared.indexOf("workoutContext +"));
-  assert(!/workoutContext \+= [^\n]*DAYS A CHANGE CAN REACH/.test(chat));
+  assert(!/workoutContext \+= [^\n]*WHAT A CHANGE CAN REACH/.test(chat));
 });
 
 Deno.test("the coach is told to decide and make the change itself: no approval, no asking the athlete to pick a replacement", () => {
   const chat = read("../chat/index.ts");
   for (const must of [
-    "YOU decide the fix and how long it lasts, and MAKE the change with change_blocks. It is saved at once.",
-    "They do not approve it, pick the replacement, name a day or a block, or tap anything",
+    "YOU decide the fix and which days it is for, and MAKE the change with change_blocks. It is saved at once.",
+    "They do not approve it, pick the replacement, name a block, or tap anything",
     "You are their coach: come up with the answer.",
-    "members think of a change as TODAY, THIS WEEK, THIS MONTH or FOREVER, and may say NEXT WEEK",
-    "These are the PROGRAM's weeks and months, not the calendar's",
-    "A date they give ('until Sunday', 'back on the 10th') is turned into weeks using TODAY'S DATE",
-    "Name the week ('the rest of Week 2') so they can see which week you took them to mean.",
+    // The coach names the days (founder, 2026-12-03); the server turns no period word into days.
+    "WHICH DAYS: you name the exact written days the change is for, in days, from THEIR PROGRAM DAYS",
+    "In a day chat the day open on their screen settles it: 'today' is that day and 'this week' is the untrained days of that day's week.",
+    "ask ONCE, offering the real choices by name",
+    "A date they give ('until Sunday', 'tomorrow') is turned into days using TODAY'S DATE and the dates in THEIR PROGRAM DAYS",
+    "Name the days ('Week 2 Days 2 to 5') so they can see which days you took them to mean.",
     "Do not ask them to choose or approve what replaces something: that is your decision.",
-    "You do NOT pick days or blocks and you do NOT write sets, reps or loads.",
+    "You do NOT pick blocks and you do NOT write sets, reps or loads.",
     "warm-up, skills, strength, accessory, metcon, cardio and cool-down alike",
     // Adding work inside a block is a change it can make; only a new block or day, or deleting one, is not.
     "A change can alter anything inside a block that exists, including adding work to it. The one thing it cannot do is create a new block or a new day, or delete one.",
@@ -217,6 +222,9 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
     "tell the athlete to open that day and ask you there",
     "tell the athlete to open the day and ask there",
     "TODAY'S BLOCKS",
+    "members think of a change as TODAY, THIS WEEK, THIS MONTH or FOREVER",
+    "this week is their training week",
+    "You do NOT pick days or blocks",
     "propose_block_edit",
     "judge INCLUSIVELY",
     "the athlete unticks what they do not want",
@@ -227,31 +235,42 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
 
 Deno.test("weeks not written yet: the athlete's own request is kept for as long as they meant, with nothing the coach adds", () => {
   const chat = read("../chat/index.ts");
-  assert(chat.includes("with next_week, this_month or forever, also give request_to_keep"));
+  assert(chat.includes("With any of the three, also give request_to_keep"));
+  assert(chat.includes("'next_week' when they mean the week after and it is NOT written yet (if it is written, name its days and keep 'none')."));
   assert(chat.includes("Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own."));
-  assert(chat.includes("call change_blocks with request_to_keep and no edits"));
+  assert(chat.includes("call change_blocks with keep and request_to_keep and no days"));
   assert(chat.includes("Do not use propose_coach_note for a change to their training."));
   // Saved by the server in the same step, for exactly that long.
-  assert(chat.includes("const horizon = keptAs(scope);"));
+  assert(chat.includes("const horizon = keptAs(keepOf(input.keep));"));
   assert(chat.includes('program_id: horizon === "this_month" ? (editPosition?.programId ?? null) : null,'));
   assert(chat.includes('...(horizon === "this_month" ? { month_number: editPosition?.month ?? null } : {}),'));
   assert(chat.includes(': horizon === "this_month" ? new Date(Date.now() + 35 * 864e5).toISOString() : null,'));
-  // "Next week" when next week is already written keeps nothing: the request would land on the week after.
-  assert(chat.includes('const keepIt = !!request && !(horizon === "next_week" && nextWeekIsWritten);'));
+  // What is kept does not depend on a guess at their week: the coach names a written week's days itself.
+  assert(chat.includes("const keepIt = !!request;"));
+  assert(!chat.includes("nextWeekIsWritten"));
   // The coach reads this-month notes for the month the athlete is in.
   assert(chat.includes('buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null)'));
 });
 
-Deno.test("the coach always knows today's date and where the athlete is in the program", () => {
+Deno.test("the coach always knows today's date and which days are trained; it is never told which day they are 'on'", () => {
   const chat = read("../chat/index.ts");
   assert(chat.includes("TODAY'S DATE (the athlete's local date): ${localDateAnchor((profile?.timezone as string | null) || \"UTC\").todayLine}."));
-  assert(chat.includes("${positionLine(view.position)}"));
+  // The facts (block-edit.ts programDaysFacts), and the rule that goes with them.
+  assert(chat.includes("programDaysContext = `\\n\\n${view.facts}\\n`"));
+  assert(chat.includes("NEVER state a 'current day' or 'next session' as a fact."));
+  const athlete = chat.slice(chat.indexOf("const systemAthlete ="), chat.indexOf("COACH_SCOPE;"));
+  assert(athlete.includes("programDaysContext +"));
+  // Both guesses are gone: the "AI PROGRAM ... Current" block and the training-week line.
+  for (const gone of ["AI PROGRAM:", "aiProgramContext", "Progress: ${completedDays}", "Current: Week", "positionLine", "WHERE THEY ARE IN THE PROGRAM", "trainingWeek", "DAYS A CHANGE CAN REACH"]) {
+    assert(!chat.includes(gone), `chat still has "${gone}"`);
+  }
   // With every written day trained there is still a tool: a request can be kept for the weeks to come.
-  assert(chat.includes("if (view.position) {"));
-  assert(chat.includes("DAYS A CHANGE CAN REACH: none."));
-  // The coach is told which days a change can reach; it is given no list of blocks to pick from.
-  assert(chat.includes("DAYS A CHANGE CAN REACH (written, and not trained yet"));
+  assert(chat.includes("a week not written yet has nothing to change (a request can be kept for it: change_blocks with keep and request_to_keep)"));
   assert(!chat.includes("BLOCKS YOU CAN CHANGE"));
+  // The member's file carries the same facts, from the same writer.
+  const file = read("./member-file.ts");
+  assert(file.includes('const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");'));
+  assert(!file.includes("positionLine"));
 });
 
 Deno.test("a change is saved at once, the answer to the coach says exactly what was saved, and the screen gets a receipt", () => {
@@ -262,7 +281,7 @@ Deno.test("a change is saved at once, the answer to the coach says exactly what 
   assert(from > 0 && to > from);
   assert(handler.includes("await applyBlockProposal(supa, c.block_id,"));
   assert(handler.includes('.update({ outcome: "accepted"'));
-  assert(handler.includes('type: "change_applied", title, scope, items, note_id: noteId, kept: noteId ? horizon : null'));
+  assert(handler.includes('type: "change_applied", title, scope: null, days: days.map((d) => ({ week: d.week_num, day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null'));
   // The coach is answered with what the writer says it changed, block by block, and told to report from that alone.
   assert(handler.includes("` CHANGED — ${saved.map((c) =>"));
   assert(handler.includes("from THIS report and nothing else"));
@@ -273,7 +292,7 @@ Deno.test("a change is saved at once, the answer to the coach says exactly what 
   // Days the writer read and left alone are named to the coach, with the writer's reason.
   assert(handler.includes("NOTHING the request touches on:"));
   // Every way it can fail tells the coach nothing changed.
-  for (const fail of ["could not be recorded, so NOTHING was changed", "could not be saved, so NOTHING was changed", "NOTHING was changed: say in request what the athlete wants changed.", "NOTHING was changed: there is no written, untrained day in that period", "and found nothing the request touches", "NOTHING was changed or saved"]) {
+  for (const fail of ["could not be recorded, so NOTHING was changed", "could not be saved, so NOTHING was changed", "NOTHING was changed: say in request what the athlete wants changed.", "NOTHING was changed: no day was named.", "and found nothing the request touches", "NOTHING was changed or saved"]) {
     assert(handler.includes(fail), fail);
   }
   // No approval event is sent any more.
@@ -338,12 +357,16 @@ Deno.test("a blocked message is recorded, and the coach itself is told what it i
 
 // ── One writer (founder, 2026-11-30: "we can't have multiple writers doing different things") ──
 
-Deno.test("the coach decides what and for how long; the server picks the days; the program's writer reads each day whole", () => {
+Deno.test("the coach decides what and names the days; the server checks them; the program's writer reads each day whole", () => {
   const chat = read("../chat/index.ts");
   const from = chat.indexOf("if (tu.name !== CHANGE_BLOCKS_TOOL || tu.parse_failed) {");
   const handler = chat.slice(from, chat.indexOf("// Continue the turn: assistant leg", from));
-  // The days come from where they are in the program.
-  assert(handler.includes("const days = change ? daysInScope(editDays, editPosition, scope) : [];"));
+  // The days are the ones the coach named, checked; a day that cannot be reached changes nothing.
+  assert(handler.includes("const named = change ? namedDays(editDays, input.days) : { days: [] as ChangeDay[], refused: [] as string[] };"));
+  assert(handler.includes("if (named.refused.length > 0) {"));
+  assert(handler.includes("cannot be changed (not written yet, already trained, or not in this month)"));
+  assert(handler.includes("const days = named.days;"));
+  assert(!handler.includes("daysInScope") && !handler.includes("scopeOf("));
   // Each day is written whole, side by side, by the one day writer.
   assert(handler.includes("loadDaysBlocks(supa, days.map((d) => d.id)),"));
   assert(handler.includes("let out = await writeDayChange(dayInput);"));
@@ -358,6 +381,6 @@ Deno.test("the coach decides what and for how long; the server picks the days; t
   for (const gone of ["editsOf(", "changeListProblems(", "block_id as string", "changesMade", "One change per message"]) assert(!handler.includes(gone), gone);
   // The stream is kept open while the writer works.
   assert(handler.includes('controller.enqueue(encoder.encode(": writing\\n\\n"))'));
-  assert(chat.includes("YOU DECIDE WHAT AND FOR HOW LONG; THE PROGRAM'S WRITER DOES THE REST"));
+  assert(chat.includes("YOU DECIDE WHAT AND ON WHICH DAYS; THE PROGRAM'S WRITER DOES THE REST"));
   assert(!chat.includes("Each entry in edits REPLACES that block entirely"));
 });
