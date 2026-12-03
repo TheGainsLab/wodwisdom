@@ -1,4 +1,5 @@
 import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { pullEntitled } from "./member-record.ts";
 
 // The gym-channel grant allowlist (ALLOWED_GRANT_FEATURES / ENGINE_DRIP_FEATURES)
 // was retired in the Decision 12a Phase C sweep with the seat-grant machinery:
@@ -8,30 +9,13 @@ import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
  * Check if a user has access to a specific feature.
  * Returns true if the user has an active entitlement OR is an admin.
  */
-export async function checkEntitlement(
+export function checkEntitlement(
   supa: SupabaseClient,
   userId: string,
   feature: string
 ): Promise<boolean> {
-  // Check admin role first (admins bypass all entitlement checks)
-  const { data: profile } = await supa
-    .from("profiles")
-    .select("role")
-    .eq("id", userId)
-    .single();
-
-  if (profile?.role === "admin") return true;
-
-  // Check for active entitlement
-  const { data } = await supa
-    .from("user_entitlements")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("feature", feature)
-    .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
-    .limit(1);
-
-  return (data?.length ?? 0) > 0;
+  // The read lives in the member record, the one reader of a member's data.
+  return pullEntitled(supa, userId, feature);
 }
 
 /**

@@ -111,7 +111,7 @@ Deno.test("a this-month note is read only while writing a week of the same progr
 
 Deno.test("the generator says which program and month it is writing when it reads the notes", () => {
   const payload = Deno.readTextFileSync(new URL("./build-writer-payload.ts", import.meta.url));
-  assert(payload.includes('activeNotes(ns, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber })'));
+  assert(payload.includes('activeNotes(sections.saved_requests.data, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber })'));
   const gen = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
   assert(gen.includes("programId: rs.continuation.programId ?? null,"));
 });

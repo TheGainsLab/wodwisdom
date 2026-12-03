@@ -22,8 +22,14 @@
  * format functions other callers still use (training-history.ts,
  * training-program.ts, block-edit.ts, athlete-activities.ts, coach-notes.ts,
  * day-trained.ts, v3-workout-prose.ts) call these pulls and no longer read
- * for themselves. The sections only the bundle reads (competition, Engine,
- * evaluations, the movement list) are added next.
+ * for themselves. The bundle (build-writer-payload.ts) is made from the
+ * record too, with the same content as before.
+ *
+ * Still to do: the windows. The same logs are read here four ways (62 days
+ * for the file, 56 days for the training summary, the latest 200 for the
+ * performance grid, 28 days of Engine for the Engine block) because each
+ * reader was built with its own. They are kept as they were so nothing a
+ * reader is shown changes in this step.
  *
  * Nothing here imports from a file that imports this one, except as a type.
  */
@@ -32,6 +38,7 @@ import type { ActivityRow, BenchmarkRow } from "./athlete-activities.ts";
 import type { CoachNote } from "./coach-notes.ts";
 import type { DayLog } from "./day-trained.ts";
 import type { EngineSessionRow, WorkoutLogBlockRow, WorkoutLogEntryRow, WorkoutLogRow } from "./training-history.ts";
+import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
 
 // ── What a section is ────────────────────────────────────────────────────────
 
@@ -326,6 +333,311 @@ export async function pullOutsideTraining(supa: SupabaseClient, userId: string):
   };
 }
 
+// ── The pulls the bundle was built from ──────────────────────────────────────
+
+/** The member's official competition history, from the competition service
+ *  (not our database). Null when they have not linked it, or the service did
+ *  not answer. */
+export const COMPETITION_INCLUDE = ["all_results", "competency", "signature", "power_profile"];
+export function pullLinkedCompetition(competitionAthleteId: unknown): Promise<Tier4Bundle | null> {
+  if (!competitionAthleteId) return Promise.resolve(null);
+  return fetchTier4Bundle(competitionAthleteId as Parameters<typeof fetchTier4Bundle>[0], { include: COMPETITION_INCLUDE });
+}
+
+/** Competition workouts the member logged by hand, newest first (latest 50). */
+export async function pullLoggedCompetition(supa: SupabaseClient, userId: string): Promise<Array<Record<string, unknown>>> {
+  const res = await supa
+    .from("competition_workout_results")
+    .select(
+      "workout_name, movements, time_domain, classification, score_type, score_value, finished, worldwide_percentile, cohort_percentile, avg_power_watts, avg_w_per_kg, performed_at",
+    )
+    .eq("user_id", userId)
+    .order("performed_at", { ascending: false })
+    .limit(50);
+  return (must(res, "competition_workout_results") ?? []) as Array<Record<string, unknown>>;
+}
+
+export interface ScoredMetconRows {
+  blocks: Array<{ id: string; log_id: string; block_label: string | null; time_domain: string | null; percentile: number | string }>;
+  entries: Array<{ log_id: string; block_id: string | null; block_label: string | null; movement: string | null }>;
+}
+
+/** The member's scored metcons (up to 200 logs, since the archive when there
+ *  is one) and the movements logged in them. */
+export async function pullScoredMetcons(supa: SupabaseClient, userId: string, loggedAfter: string | null): Promise<ScoredMetconRows> {
+  let logQuery = supa.from("workout_logs").select("id").eq("user_id", userId);
+  if (loggedAfter) logQuery = logQuery.gt("created_at", loggedAfter);
+  const { data: logRows } = await logQuery.limit(200);
+  const logIds = ((logRows ?? []) as Array<{ id: string }>).map((l) => l.id);
+  if (logIds.length === 0) return { blocks: [], entries: [] };
+  const [{ data: blocks }, { data: entries }] = await Promise.all([
+    supa.from("workout_log_blocks")
+      .select("id, log_id, block_label, time_domain, percentile")
+      .in("log_id", logIds).eq("block_type", "metcon").not("percentile", "is", null),
+    supa.from("workout_log_entries")
+      .select("log_id, block_id, block_label, movement")
+      .in("log_id", logIds),
+  ]);
+  return { blocks: (blocks ?? []) as ScoredMetconRows["blocks"], entries: (entries ?? []) as ScoredMetconRows["entries"] };
+}
+
+/** Every set the member logged since `sinceDate` (and since the archive when
+ *  there is one), as the training summary reads them. */
+export async function pullLoggedSets(
+  supa: SupabaseClient,
+  userId: string,
+  sinceDate: string,
+  loggedAfter: string | null,
+): Promise<Array<Record<string, unknown>>> {
+  let query = supa
+    .from("workout_log_entries")
+    .select("movement, reps, weight, weight_unit, rpe, sets, workout_log_blocks(rpe), workout_logs!inner(user_id, workout_date)")
+    .eq("workout_logs.user_id", userId)
+    .gte("workout_logs.workout_date", sinceDate);
+  if (loggedAfter) query = query.gt("workout_logs.created_at", loggedAfter);
+  return (must(await query, "workout_log_entries (sets)") ?? []) as Array<Record<string, unknown>>;
+}
+
+/** The names on the movement list, A to Z. */
+export async function pullMovementNames(supa: SupabaseClient): Promise<Array<{ display_name: unknown }>> {
+  const res = await supa
+    .from("movements")
+    .select("display_name")
+    .order("display_name", { ascending: true });
+  return (must(res, "movements") ?? []) as Array<{ display_name: unknown }>;
+}
+
+/** The movement list with the blocks each movement is marked for. */
+export async function pullMovementBlocks(supa: SupabaseClient): Promise<Array<{ display_name?: unknown; blocks?: unknown }>> {
+  const res = await supa.from("movements").select("display_name, blocks");
+  return (must(res, "movements (blocks)") ?? []) as Array<{ display_name?: unknown; blocks?: unknown }>;
+}
+
+/** The summary of the member's last program cycle, or null when they have
+ *  none. Worked out by the database (user_previous_cycle_summary). */
+export async function pullLastCycle(supa: SupabaseClient, userId: string): Promise<unknown | null> {
+  const res = await supa.rpc("user_previous_cycle_summary", {
+    target_user_id: userId,
+  });
+  return must(res, "user_previous_cycle_summary") ?? null;
+}
+
+export interface EvaluationRows {
+  /** The latest complete profile evaluation's text. */
+  profile: string | null;
+  /** The latest training evaluation's text. */
+  training: string | null;
+}
+
+/** The member's latest evaluations (since the archive when there is one). */
+export async function pullEvaluations(supa: SupabaseClient, userId: string, since: string | null): Promise<EvaluationRows> {
+  let peQuery = supa
+    .from("profile_evaluations")
+    .select("analysis")
+    .eq("user_id", userId)
+    .eq("status", "complete")
+    .not("analysis", "is", null);
+  if (since) peQuery = peQuery.gt("created_at", since);
+  let teQuery = supa
+    .from("training_evaluations")
+    .select("analysis")
+    .eq("user_id", userId)
+    .not("analysis", "is", null);
+  if (since) teQuery = teQuery.gt("created_at", since);
+  const [pe, te] = await Promise.all([
+    peQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    teQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const text = (row: unknown) => {
+    const a = (row as { analysis?: unknown } | null)?.analysis;
+    return a ? (a as string) : null;
+  };
+  return { profile: text(must(pe, "profile_evaluations")), training: text(must(te, "training_evaluations")) };
+}
+
+export interface SignatureRows {
+  header: Record<string, unknown> | null;
+  vectors: Array<Record<string, unknown>>;
+}
+
+/** The member's fitted capability profile, as stored. */
+export async function pullSignature(supa: SupabaseClient, userId: string): Promise<SignatureRows> {
+  const [h, v] = await Promise.all([
+    supa.from("athlete_signature_profiles")
+      .select("level_mean, level_sd, cohort, limiter, n_evidence, fitted_at")
+      .eq("user_id", userId).maybeSingle(),
+    supa.from("athlete_capability_vectors")
+      .select("axis, mean_pct, sd_pct, prior_sd_pct")
+      .eq("user_id", userId),
+  ]);
+  return {
+    header: (must(h, "athlete_signature_profiles") ?? null) as Record<string, unknown> | null,
+    vectors: (must(v, "athlete_capability_vectors") ?? []) as Array<Record<string, unknown>>,
+  };
+}
+
+/** Does the member have this feature? Admins have every feature. */
+export async function pullEntitled(supa: SupabaseClient, userId: string, feature: string): Promise<boolean> {
+  // Check admin role first (admins bypass all entitlement checks)
+  const { data: profile } = await supa
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .single();
+
+  if (profile?.role === "admin") return true;
+
+  // Check for active entitlement
+  const { data } = await supa
+    .from("user_entitlements")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("feature", feature)
+    .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
+    .limit(1);
+
+  return (data?.length ?? 0) > 0;
+}
+
+// Legacy version strings → current program ids (mirrors engineService.ts).
+const ENGINE_VERSION_ALIASES: Record<string, string> = {
+  "5-day": "main_5day",
+  "3-day": "main_3day",
+};
+
+/** The member's Engine settings, read off their profile row. */
+export function engineSettingsOf(profile: ProfileRow | null): { track: string | null; startPos: number; sequenced: boolean } {
+  const raw = typeof profile?.engine_program_version === "string" && profile.engine_program_version.trim() !== ""
+    ? profile.engine_program_version.trim()
+    : null;
+  const day = profile?.engine_current_day;
+  return {
+    track: raw ? (ENGINE_VERSION_ALIASES[raw] ?? raw) : null,
+    startPos: typeof day === "number" && day >= 1 ? day : 1,
+    sequenced: profile?.engine_ai_sequencing === true,
+  };
+}
+
+/** How many Engine days the member's pace over the last 28 days comes to
+ *  over the next four weeks. */
+export function engineDaysAhead(sessionsIn28Days: number): number {
+  return Math.min(24, Math.max(1, Math.round((sessionsIn28Days / 4) * 4)));
+}
+
+export interface EngineCatalogRow { day_number: number; day_type: string | null; total_duration_minutes: number | null }
+export interface EngineRows {
+  /** Has an Engine track and the Engine feature. */
+  entitled: boolean;
+  /** Completed sessions in the last 28 days, newest first. */
+  sessions: Array<{ date: string; day_type: string | null; program_day_number: number | null }>;
+  /** At least 2 sessions in 28 days and the latest within 21 days. Nothing
+   *  below is read otherwise. */
+  recent: boolean;
+  /** Catalog days the sessions and the days ahead point at. */
+  catalog: EngineCatalogRow[];
+  dayTypes: Array<{ id: string; max_duration_minutes: number | null }>;
+  /** A sequenced member's generated days ahead, in order (null when the
+   *  member is not sequenced). */
+  overrides: Array<{ sequence_position: number; engine_workout_id: string }> | null;
+  generated: Array<EngineCatalogRow & { id: string }>;
+  /** Everyone else: the fixed sequence ahead. */
+  mapping: Array<{ program_sequence_order: number; engine_workout_day_number: number }>;
+}
+
+const NO_ENGINE: EngineRows = { entitled: false, sessions: [], recent: false, catalog: [], dayTypes: [], overrides: null, generated: [], mapping: [] };
+
+/** The member's Engine training: what they completed in the last 28 days
+ *  and the days ahead of them. */
+export async function pullEngine(supa: SupabaseClient, userId: string, profile: ProfileRow | null): Promise<EngineRows> {
+  const { track, startPos, sequenced } = engineSettingsOf(profile);
+  if (!track) return { ...NO_ENGINE };
+
+  const entitled = await pullEntitled(supa, userId, "engine");
+  if (!entitled) return { ...NO_ENGINE };
+
+  // Completed sessions, trailing 28 days — ALL tracks. Completed Engine
+  // work is real training load regardless of which track served it.
+  const since = new Date(Date.now() - 28 * 86_400_000).toISOString().slice(0, 10);
+  const { data: sessRows } = await supa
+    .from("engine_workout_sessions")
+    .select("date, day_type, program_day_number")
+    .eq("user_id", userId)
+    .eq("completed", true)
+    .gte("date", since)
+    .order("date", { ascending: false });
+  const sessions = (sessRows ?? []) as EngineRows["sessions"];
+
+  if (sessions.length < 2) return { ...NO_ENGINE, entitled, sessions };
+  const latestMs = new Date(`${sessions[0].date}T00:00:00Z`).getTime();
+  if (!Number.isFinite(latestMs) || Date.now() - latestMs > 21 * 86_400_000) return { ...NO_ENGINE, entitled, sessions };
+
+  const sessionDayNums = [
+    ...new Set(
+      sessions
+        .map((s) => s.program_day_number)
+        .filter((n): n is number => typeof n === "number"),
+    ),
+  ];
+  const catalog: EngineCatalogRow[] = [];
+  if (sessionDayNums.length > 0) {
+    const { data: cat } = await supa
+      .from("engine_workouts")
+      .select("day_number, day_type, total_duration_minutes")
+      .eq("program_type", "main_5day")
+      .in("day_number", sessionDayNums);
+    catalog.push(...((cat ?? []) as EngineCatalogRow[]));
+  }
+  const { data: dtRows } = await supa
+    .from("engine_day_types")
+    .select("id, max_duration_minutes");
+  const dayTypes = (dtRows ?? []) as EngineRows["dayTypes"];
+
+  let overrides: EngineRows["overrides"] = null;
+  let generated: EngineRows["generated"] = [];
+  let mapping: EngineRows["mapping"] = [];
+  if (sequenced) {
+    const { data: ovs } = await supa
+      .from("engine_user_day_overrides")
+      .select("sequence_position, engine_workout_id")
+      .eq("user_id", userId)
+      .eq("program_version", track)
+      .is("archived_at", null) // days retired by an Engine reset are history, not the block ahead (2026-11-21)
+      .gte("sequence_position", startPos)
+      .order("sequence_position");
+    overrides = (ovs ?? []) as NonNullable<EngineRows["overrides"]>;
+    const ids = overrides.map((o) => o.engine_workout_id as string).filter(Boolean);
+    if (ids.length > 0) {
+      const { data: gen } = await supa
+        .from("engine_workouts")
+        .select("id, day_type, total_duration_minutes")
+        .in("id", ids);
+      generated = (gen ?? []) as EngineRows["generated"];
+    }
+  } else {
+    const { data: mapRows } = await supa
+      .from("engine_program_mapping")
+      .select("program_sequence_order, engine_workout_day_number")
+      .eq("engine_program_id", track)
+      .gte("program_sequence_order", startPos)
+      .order("program_sequence_order")
+      .limit(engineDaysAhead(sessions.length));
+    mapping = (mapRows ?? []) as EngineRows["mapping"];
+  }
+
+  const have = new Set(catalog.map((c) => c.day_number));
+  const upcomingDayNums = [...new Set(mapping.map((m) => m.engine_workout_day_number))]
+    .filter((n) => !have.has(n));
+  if (upcomingDayNums.length > 0) {
+    const { data: cat } = await supa
+      .from("engine_workouts")
+      .select("day_number, day_type, total_duration_minutes")
+      .eq("program_type", "main_5day")
+      .in("day_number", upcomingDayNums);
+    catalog.push(...((cat ?? []) as EngineCatalogRow[]));
+  }
+  return { entitled, sessions, recent: true, catalog, dayTypes, overrides, generated, mapping };
+}
+
 // ── The record ───────────────────────────────────────────────────────────────
 
 /** How far back the logs are read: this month and last. Shorter windows are
@@ -362,8 +674,36 @@ export interface MemberRecord {
     recent_training: Section<RecentTrainingRows>;
     /** Training outside the program, and observed benchmarks. */
     outside_training: Section<OutsideTrainingRows>;
+    /** Official competition history (null when not linked). */
+    competition_linked: Section<Tier4Bundle | null>;
+    /** Competition workouts the member logged by hand. */
+    competition_logged: Section<Array<Record<string, unknown>>>;
+    /** Their scored metcons and the movements in them. */
+    scored_metcons: Section<ScoredMetconRows>;
+    /** Every set logged in the last 8 weeks, from `since`. */
+    logged_sets: Section<{ since: string; rows: Array<Record<string, unknown>> }>;
+    /** The names on the movement list. */
+    movement_list: Section<Array<{ display_name: unknown }>>;
+    /** The summary of their last program cycle. */
+    last_cycle: Section<unknown | null>;
+    /** Their latest evaluations. */
+    evaluations: Section<EvaluationRows>;
+    /** Their Engine training and the days ahead. */
+    engine: Section<EngineRows>;
+    /** Their fitted capability profile. */
+    signature: Section<SignatureRows>;
   };
 }
+
+/** When the member's programs were last archived, or null: never. What was
+ *  logged or evaluated before it is not read. */
+export function archivedAtOf(profile: ProfileRow | null): string | null {
+  const value = profile?.programs_archived_at;
+  return typeof value === "string" && value.trim() !== "" && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+/** How far back the training summary reads logged sets (8 weeks). */
+export const LOGGED_SETS_DAYS = 56;
 
 /** The current month of a program: the newest month any of its days is in. */
 export function currentMonthOf(days: ProgramDayRow[]): number {
@@ -377,8 +717,17 @@ export async function loadMemberRecord(
   userId: string,
   settings: MemberRecordSettings,
 ): Promise<MemberRecord> {
-  const [profile, saved_requests, program, recent_training, outside_training] = await Promise.all([
-    section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId)),
+  // The profile row first: it says whether there is an archive date, a
+  // competition link and an Engine track, which the reads below depend on.
+  const profile = await section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
+  const archivedAt = archivedAtOf(profile.data);
+  const readAt = new Date().toISOString();
+  const setsSince = new Date(Date.parse(readAt.slice(0, 10)) - LOGGED_SETS_DAYS * 86400_000).toISOString().slice(0, 10);
+
+  const [
+    saved_requests, program, recent_training, outside_training,
+    competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, last_cycle, evaluations, engine, signature,
+  ] = await Promise.all([
     section<CoachNote[]>([], (v) => v.length === 0, () => pullCoachNotes(supa, userId)),
     section<ProgramRows>({ program: null, days: [] }, (v) => v.program == null, () => pullProgram(supa, userId)),
     section<RecentTrainingRows>(
@@ -391,6 +740,19 @@ export async function loadMemberRecord(
       (v) => v.activities.length === 0 && v.benchmarks.length === 0,
       () => pullOutsideTraining(supa, userId),
     ),
+    section<Tier4Bundle | null>(null, (v) => v == null, () => pullLinkedCompetition(profile.data?.competition_athlete_id)),
+    section<Array<Record<string, unknown>>>([], (v) => v.length === 0, () => pullLoggedCompetition(supa, userId)),
+    section<ScoredMetconRows>({ blocks: [], entries: [] }, (v) => v.blocks.length === 0, () => pullScoredMetcons(supa, userId, archivedAt)),
+    section<{ since: string; rows: Array<Record<string, unknown>> }>(
+      { since: setsSince, rows: [] },
+      (v) => v.rows.length === 0,
+      async () => ({ since: setsSince, rows: await pullLoggedSets(supa, userId, setsSince, archivedAt) }),
+    ),
+    section<Array<{ display_name: unknown }>>([], (v) => v.length === 0, () => pullMovementNames(supa)),
+    section<unknown | null>(null, (v) => v == null, () => pullLastCycle(supa, userId)),
+    section<EvaluationRows>({ profile: null, training: null }, (v) => v.profile == null && v.training == null, () => pullEvaluations(supa, userId, archivedAt)),
+    section<EngineRows>({ ...NO_ENGINE }, (v) => v.sessions.length === 0, () => pullEngine(supa, userId, profile.data)),
+    section<SignatureRows>({ header: null, vectors: [] }, (v) => v.header == null && v.vectors.length === 0, () => pullSignature(supa, userId)),
   ]);
 
   // The rest hangs off the program: which days are trained, the stored plans,
@@ -419,8 +781,11 @@ export async function loadMemberRecord(
 
   return {
     userId,
-    readAt: new Date().toISOString(),
-    sections: { profile, saved_requests, program, trained, month_plans, day_blocks, recent_training, outside_training },
+    readAt,
+    sections: {
+      profile, saved_requests, program, trained, month_plans, day_blocks, recent_training, outside_training,
+      competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, last_cycle, evaluations, engine, signature,
+    },
   };
 }
 

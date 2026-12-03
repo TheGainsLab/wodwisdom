@@ -1,5 +1,7 @@
 import { assert, assertEquals } from "jsr:@std/assert";
-import { failedSections, loadMemberRecord, MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
+import { failedSections, loadMemberRecord, LOGGED_SETS_DAYS, MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
+import { TRAINING_WINDOW_DAYS } from "./training-summary.ts";
+import { writerPayloadFromRecord } from "./build-writer-payload.ts";
 import { memberFileFromRecord } from "./member-file.ts";
 import { PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
@@ -35,6 +37,11 @@ function db(tables: Record<string, unknown[] | "fail">) {
       });
       return q;
     },
+    // The one thing the database works out for the record: the last cycle's summary.
+    rpc(name: string) {
+      asked.push(`rpc:${name}`);
+      return Promise.resolve({ data: null, error: null });
+    },
   };
   return { supa, asked };
 }
@@ -64,7 +71,13 @@ Deno.test("every section of the record is read and says it was loaded", async ()
   const { supa } = db(full);
   const record = await loadMemberRecord(supa, "u", settings);
   assertEquals(failedSections(record), []);
-  for (const [name, s] of Object.entries(record.sections)) assertEquals(s.status, "loaded", name);
+  for (const name of ["profile", "saved_requests", "program", "trained", "month_plans", "day_blocks", "recent_training", "outside_training"] as const) {
+    assertEquals(record.sections[name].status, "loaded", name);
+  }
+  // No competition link, no Engine track, no evaluation yet: read, and empty.
+  for (const name of ["competition_linked", "competition_logged", "engine", "evaluations", "last_cycle", "signature"] as const) {
+    assertEquals(record.sections[name].status, "empty", name);
+  }
   assertEquals(record.sections.program.data.days.length, 2);
   assertEquals(record.sections.trained.data.logIdsWithBlocks, ["l1"]);
 });
@@ -133,11 +146,49 @@ Deno.test("the record's profile read covers every column the profile block reads
 Deno.test("the member's file and the loaders it was built from read the database only through the record", () => {
   // The record is the one reader. These files turn its rows into text and
   // hold no query of their own on a member's tables.
-  const noQuery = ["member-file.ts", "training-history.ts", "training-program.ts", "day-trained.ts", "v3-workout-prose.ts"];
+  const noQuery = ["member-file.ts", "training-history.ts", "training-program.ts", "day-trained.ts", "v3-workout-prose.ts", "build-writer-payload.ts", "training-summary.ts"];
   for (const f of noQuery) {
     assertEquals((read(`./${f}`).match(/\.from\("/g) ?? []).length, 0, f);
   }
   // The record saves nothing.
   const record = read("./member-record.ts");
-  for (const write of [".insert(", ".update(", ".upsert(", ".delete(", ".rpc("]) assert(!record.includes(write), write);
+  for (const write of [".insert(", ".update(", ".upsert(", ".delete("]) assert(!record.includes(write), write);
+  // Its one database function only reads (the summary of the last cycle).
+  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("user_previous_cycle_summary"']);
+});
+
+Deno.test("the bundle is worked out from the record alone: it reads nothing and saves nothing", async () => {
+  const { supa, asked } = db({
+    ...full,
+    movements: [{ display_name: "Back Squat" }, { display_name: "Burpee" }],
+    profile_evaluations: [{ analysis: "PROFILE" }],
+    training_evaluations: [{ analysis: "TRAINING" }],
+  });
+  const record = await loadMemberRecord(supa, "u", settings);
+  const before = asked.length;
+  const { payload } = writerPayloadFromRecord(record, { includeEvaluations: true, monthNumber: 2 });
+  assertEquals(asked.length, before);
+  assertEquals(payload.lifts.back_squat, 300);
+  assertEquals(payload.vocabulary, ["Back Squat", "Burpee"]);
+  assertEquals(payload.training_context.coach_notes, ["more pulling"]);
+  assertEquals(payload.profile_evaluation, "PROFILE");
+  assertEquals(payload.training_evaluation, "TRAINING");
+  assertEquals(payload.athlete_model.version, 0);
+  // The evaluator's own bundle never carries an evaluation, though the record holds one.
+  assertEquals(writerPayloadFromRecord(record, { monthNumber: 2 }).payload.profile_evaluation, null);
+});
+
+Deno.test("a bundle cannot be made when the profile could not be read or does not exist", async () => {
+  const failed = await loadMemberRecord(db({ ...full, athlete_profiles: "fail" }).supa, "u", settings);
+  let message = "";
+  try { writerPayloadFromRecord(failed); } catch (e) { message = (e as Error).message; }
+  assert(message.includes("connection lost"), message);
+  const none = await loadMemberRecord(db({}).supa, "u", settings);
+  message = "";
+  try { writerPayloadFromRecord(none); } catch (e) { message = (e as Error).message; }
+  assert(message.includes("not found"), message);
+});
+
+Deno.test("the record reads logged sets over the training summary's window", () => {
+  assertEquals(LOGGED_SETS_DAYS, TRAINING_WINDOW_DAYS);
 });
