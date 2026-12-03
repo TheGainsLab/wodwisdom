@@ -168,6 +168,14 @@ export function programDaysFacts(
     lines.push(`Week ${week}: ${parts.join(" · ")}`);
   }
   if (unwritten.length) lines.push(`Week${unwritten.length === 1 ? "" : "s"} ${unwritten.join(", ")}: not written yet`);
+  // Counted here so the coach never does the arithmetic.
+  const trainedCount = written.filter((r) => trained.has(r.id)).length;
+  lines.push(`Trained: ${trainedCount} of ${written.length} written days.`);
+  const openDay = openWorkoutId ? written.find((r) => r.id === openWorkoutId) : undefined;
+  if (openDay) {
+    const left = written.filter((r) => r.week_num === openDay.week_num && (!trained.has(r.id) || r.id === openDay.id)).map((r) => r.day_num);
+    lines.push(`This chat is open on Week ${openDay.week_num} Day ${openDay.day_num}. 'This week' here means Week ${openDay.week_num}: Day${left.length === 1 ? "" : "s"} ${left.join(", ")}.`);
+  }
   return lines.join("\n");
 }
 

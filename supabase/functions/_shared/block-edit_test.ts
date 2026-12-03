@@ -155,11 +155,15 @@ Deno.test("their program days: facts only (trained with its date, or not trained
     "Week 1: Day 1 trained Mon Nov 23 · Day 2 trained Tue Nov 24 · Day 3 not trained · Day 4 trained Fri Nov 27 · Day 5 not trained",
     "Week 2: Day 1 trained Tue Dec 1 · Days 2, 3, 4, 5 not trained",
     "Weeks 3, 4: not written yet",
+    "Trained: 4 of 10 written days.",
   ].join("\n"));
   // The day open in a day chat is said on its own, trained or not.
   const open = programDaysFacts(rows, trained, "h");
   assert(open.includes("Week 2: Day 1 trained Tue Dec 1 · Day 2 not trained · Day 3 not trained (the day open on their screen now) · Days 4, 5 not trained"));
   assert(programDaysFacts(rows, trained, "a").includes("Day 1 trained Mon Nov 23 (the day open on their screen now)"));
+  // In a day chat the code says what 'this week' is; in the Chat tab it does not.
+  assert(open.endsWith("This chat is open on Week 2 Day 3. 'This week' here means Week 2: Days 2, 3, 4, 5."));
+  assert(!programDaysFacts(rows, trained).includes("This chat"));
   // A log with no date is still trained; nothing trained at all; no program.
   assert(programDaysFacts(rows, new Map([["a", {}]])).includes("Week 1: Day 1 trained · Days 2, 3, 4, 5 not trained"));
   assert(programDaysFacts(rows, new Map()).includes("Week 1: Days 1, 2, 3, 4, 5 not trained"));
