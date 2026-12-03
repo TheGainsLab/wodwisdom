@@ -12,7 +12,7 @@
  */
 
 import { assert, assertEquals } from "jsr:@std/assert";
-import { COACH_STATE_SYSTEM_PROMPT, ENGINE_COACH_STATE_ADDENDUM } from "./coach-state-prompt.ts";
+import { ENGINE_EVALUATION_ADDENDUM, EVALUATION_SYSTEM_PROMPT, MONTH_REVIEW_SYSTEM_PROMPT } from "./evaluation.ts";
 import { buildCoachStateDocumentBlock, EMIT_COACH_STATE_TOOL, renderEvaluationForCoach } from "./coach-state.ts";
 import { V3_SKELETON_SYSTEM_PROMPT } from "./v3-skeleton-prompt.ts";
 import { buildEmitSkeletonTool } from "./v3-output-schema.ts";
@@ -50,8 +50,9 @@ const read = (rel: string) => Deno.readTextFileSync(new URL(rel, import.meta.url
 
 Deno.test("the coach state writes no conditioning paragraph and has no rule pushing metcons longer", () => {
   for (const gone of ["METCON GUIDANCE", "metcon_guidance", "longer time domains", "sustained pace IS aerobic", "loading_deemphasis", "fatigue_skill_exclusions"]) {
-    assert(!COACH_STATE_SYSTEM_PROMPT.includes(gone), `coach state prompt still says "${gone}"`);
-    assert(!ENGINE_COACH_STATE_ADDENDUM.includes(gone), `Engine add-on still says "${gone}"`);
+    assert(!EVALUATION_SYSTEM_PROMPT.includes(gone), `evaluation prompt still says "${gone}"`);
+    assert(!MONTH_REVIEW_SYSTEM_PROMPT.includes(gone), `month review prompt still says "${gone}"`);
+    assert(!ENGINE_EVALUATION_ADDENDUM.includes(gone), `Engine add-on still says "${gone}"`);
   }
   const schema = EMIT_COACH_STATE_TOOL.input_schema as Any;
   for (const field of ["metcon_guidance", "loading_deemphasis", "fatigue_skill_exclusions"]) {

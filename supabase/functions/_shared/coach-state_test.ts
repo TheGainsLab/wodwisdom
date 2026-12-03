@@ -167,11 +167,11 @@ Deno.test("buildEmitCoachStateTool sets the evidence enum without mutating the b
 });
 
 Deno.test("the evaluation describes where the athlete stands and what they need, and never speaks about the future program (2026-11-28)", async () => {
-  const { COACH_STATE_SYSTEM_PROMPT: p } = await import("./coach-state-prompt.ts");
+  const { EVALUATION_SYSTEM_PROMPT: p } = await import("./evaluation.ts");
   assert(p.includes("DESCRIBE, NEVER PROMISE"));
   assert(p.includes("Naming training needs and priorities is right"));
   assert(p.includes("NEVER say what their program will do or contain"));
-  assert(p.includes("recommended_action states what this area NEEDS, as a need"));
+  assert(p.includes("Each recommendation states what an area NEEDS, as a need"));
   assert(p.includes("Do NOT say when, or whether, their program will include it."));
   for (const gone of [
     "fold the test into the plan",
@@ -181,8 +181,4 @@ Deno.test("the evaluation describes where the athlete stands and what they need,
     "the plan re-aims around them",
     "recommended_action is the strategy-level move",
   ]) assert(!p.includes(gone), `the evaluation prompt still says "${gone}"`);
-  // Existing evaluations are not rewritten: the builder version is unchanged, so a
-  // stored evaluation is reused until the athlete's own inputs change.
-  const { COACH_STATE_BUILDER_VERSION } = await import("./coach-state.ts");
-  assertEquals(COACH_STATE_BUILDER_VERSION, "v1.20");
 });

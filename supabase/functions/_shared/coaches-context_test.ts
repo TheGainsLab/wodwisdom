@@ -120,7 +120,8 @@ Deno.test("every chat searches the same library sections and reads the evaluatio
   assert(!chat.includes('engineCoachingMode\n        ? ["engine", "journal"]'));
   assert(chat.includes('const filterCategories = questionType === "methodology"'));
   assert(chat.includes('if (scopedChat && questionType === "meta") questionType = "personal_programming";'));
-  assert(chat.includes("coachLetterContext = renderEvaluationForCoach(csRow.coach_state as CoachState);"));
+  assert(chat.includes("coachLetterContext = renderSavedEvaluationForCoach(await pullShownEvaluation(supa, user.id, archiveCutoff));"));
+  assert(!chat.includes("coach_states"), "chat still reads the stored coach state");
   for (const gone of ["renderCoachStateForChat", '"adjustment-rules"', '"no-program"', "No profile on file.", "Honor the coaching plan"]) {
     assert(!chat.includes(gone), `chat still has ${gone}`);
   }
@@ -134,8 +135,9 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   assert(wr.includes("buildProfileOnFileBlock(athleteRes.data as OnFileProfile | null)"));
   assert(wr.includes('buildCoachNotesBlock(supa, user.id, "coach")'));
   assert(wr.includes("hideArchivedPrograms: true"));
-  assert(wr.includes("isSinceArchive(data.created_at as string | null, archiveCutoff)"));
-  assert(wr.includes("renderEvaluationForCoach(data.coach_state as CoachState)"));
+  assert(wr.includes(".then((archiveCutoff) => pullShownEvaluation(supa, user.id, archiveCutoff))"));
+  assert(wr.includes("(saved) => renderSavedEvaluationForCoach(saved)"));
+  assert(!wr.includes("coach_states"), "the briefing still reads the stored coach state");
   for (const gone of ["renderCoachStateForChat", "plan-grounding", "THE ATHLETE'S CURRENT COACHING PLAN", "serves a ranked priority, say so"]) {
     assert(!wr.includes(gone), `the briefing still has ${gone}`);
   }

@@ -41,6 +41,7 @@ import type { CoachNote } from "./coach-notes.ts";
 import type { DayLog } from "./day-trained.ts";
 import type { EngineSessionRow, WorkoutLogBlockRow, WorkoutLogEntryRow, WorkoutLogRow } from "./training-history.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
+import type { SavedEvaluation } from "./evaluation.ts";
 
 // ── What a section is ────────────────────────────────────────────────────────
 
@@ -429,6 +430,32 @@ export interface EvaluationRows {
   profile: string | null;
   /** The latest training evaluation's text. */
   training: string | null;
+  /** The latest evaluation the member has been SHOWN (complete and visible):
+   *  its five parts, its one text and when it was written. Null: none. */
+  shown: SavedEvaluation | null;
+}
+
+/** The latest evaluation the member has been shown (since the archive when
+ *  there is one). An evaluation written for a month still being built is not
+ *  visible yet and is not this one. */
+export async function pullShownEvaluation(supa: SupabaseClient, userId: string, since: string | null): Promise<SavedEvaluation | null> {
+  let query = supa
+    .from("profile_evaluations")
+    .select("structured_evaluation, analysis, created_at")
+    .eq("user_id", userId)
+    .eq("status", "complete")
+    .eq("visible", true)
+    .not("analysis", "is", null);
+  if (since) query = query.gt("created_at", since);
+  const row = must(await query.order("created_at", { ascending: false }).limit(1).maybeSingle(), "profile_evaluations (shown)") as
+    | { structured_evaluation?: unknown; analysis?: unknown; created_at?: unknown }
+    | null;
+  if (!row) return null;
+  return {
+    structured: row.structured_evaluation && typeof row.structured_evaluation === "object" ? row.structured_evaluation as SavedEvaluation["structured"] : null,
+    analysis: typeof row.analysis === "string" ? row.analysis : null,
+    created_at: typeof row.created_at === "string" ? row.created_at : null,
+  };
 }
 
 /** The member's latest evaluations (since the archive when there is one). */
@@ -446,15 +473,16 @@ export async function pullEvaluations(supa: SupabaseClient, userId: string, sinc
     .eq("user_id", userId)
     .not("analysis", "is", null);
   if (since) teQuery = teQuery.gt("created_at", since);
-  const [pe, te] = await Promise.all([
+  const [pe, te, shown] = await Promise.all([
     peQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
     teQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    pullShownEvaluation(supa, userId, since),
   ]);
   const text = (row: unknown) => {
     const a = (row as { analysis?: unknown } | null)?.analysis;
     return a ? (a as string) : null;
   };
-  return { profile: text(must(pe, "profile_evaluations")), training: text(must(te, "training_evaluations")) };
+  return { profile: text(must(pe, "profile_evaluations")), training: text(must(te, "training_evaluations")), shown };
 }
 
 export interface SignatureRows {
@@ -752,7 +780,7 @@ export async function loadMemberRecord(
     ),
     section<Array<{ display_name: unknown }>>([], (v) => v.length === 0, () => pullMovementNames(supa)),
     section<unknown | null>(null, (v) => v == null, () => pullLastCycle(supa, userId)),
-    section<EvaluationRows>({ profile: null, training: null }, (v) => v.profile == null && v.training == null, () => pullEvaluations(supa, userId, archivedAt)),
+    section<EvaluationRows>({ profile: null, training: null, shown: null }, (v) => v.profile == null && v.training == null && v.shown == null, () => pullEvaluations(supa, userId, archivedAt)),
     section<EngineRows>({ ...NO_ENGINE }, (v) => v.sessions.length === 0, () => pullEngine(supa, userId, profile.data)),
     section<SignatureRows>({ header: null, vectors: [] }, (v) => v.header == null && v.vectors.length === 0, () => pullSignature(supa, userId)),
   ]);

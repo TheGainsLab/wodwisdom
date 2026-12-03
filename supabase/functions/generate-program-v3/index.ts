@@ -26,7 +26,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { buildWriterPayload, daysPerWeekLogLine, fetchMovementsByBlock, type WriterPayload } from "../_shared/build-writer-payload.ts";
-import { generateAndPersistCoachState } from "../_shared/generate-coach-state.ts";
+import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import { deriveMetconSlots, describeComposedPiece } from "../_shared/metcon-composer.ts";
 import { planCounts, plannerDocument, plannerInputFor } from "../_shared/planner-inputs.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
@@ -117,6 +117,32 @@ function withMonthPlan(record: MemberRecord | undefined, month: number, skeleton
       month_plans: { ...plans, data: plans.data.map((p) => (p.month_number === month ? { ...p, skeleton } : p)) },
     },
   };
+}
+
+/** Ask the evaluation function to write the month in review. Answered at
+ *  once (the writing happens there, in the background). Never throws and
+ *  never fails the build: a review that cannot be asked for is logged. */
+async function askForMonthReview(
+  userId: string,
+  monthNumber: number,
+  programId: string | null,
+  o: { visible: boolean; onlyIfMissing: boolean },
+): Promise<void> {
+  try {
+    const resp = await fetchWithTimeout(`${SUPABASE_URL}/functions/v1/profile-analysis`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`,
+        "x-webhook-user-id": userId,
+      },
+      body: JSON.stringify({ month_review: true, month_number: monthNumber, program_id: programId, visible: o.visible, only_if_missing: o.onlyIfMissing }),
+    }, 15_000);
+    if (!resp.ok) console.warn(`[generate-program-v3] month in review not started (HTTP ${resp.status}); the build goes on`);
+    else console.log(`[generate-program-v3] month in review asked for (month ${monthNumber}, ${o.onlyIfMissing ? "only if missing" : "at the start of the build"})`);
+  } catch (e) {
+    console.warn("[generate-program-v3] month in review not started (the build goes on):", e instanceof Error ? e.message : String(e));
+  }
 }
 
 /** How many times the first stage reads the record before it gives up. */
@@ -221,12 +247,10 @@ async function stagePayloadBuilding(
 }
 
 /**
- * coach_state stage (Step 3) — the judgment layer in the pipeline. Reuse-if-
- * current by (athlete_model_version, coach_state_builder_version); generate +
- * persist on a miss. Then project the FIXED CoachState into the TrainingDesign
- * contract the skeleton + week-fill consume. Re-entry is safe (reuse-if-current
- * returns the cached snapshot), so the 2-attempt retry only guards transient
- * LLM errors before this writer stage gives up.
+ * coach_state stage. The name is kept because jobs and the dispatcher know
+ * the stage by it; no coach state is made (2026-12-03). It asks for the
+ * month in review, adds the movement list by block to the bundle, and makes
+ * the planner's typed input. No AI call: re-entry is safe.
  */
 async function stageCoachState(
   supa: SupabaseClient,
@@ -235,66 +259,16 @@ async function stageCoachState(
 ): Promise<StageOutcome> {
   const payload = rs.payload!;
 
-  // The evaluation is a document the member reads. It is not an input to the
-  // program (founder, 2026-12-01): the planner reads the member's file and
-  // decides the month itself. A MONTH build still runs it here, because its
-  // month_in_review is that month's training evaluation. A WEEK job has no
-  // use for it and does not run it.
-  let coachState: Awaited<ReturnType<typeof generateAndPersistCoachState>>["coach_state"] | null = null;
+  // No coach state is made here any more (2026-12-03). The evaluation and the
+  // month in review are documents the member reads, not inputs to the
+  // program, and the evaluation function writes both.
+  //
+  // A MONTH build asks for the review of the cycle just finished, here, and
+  // goes on without waiting: it is saved hidden and revealed with the month
+  // when the build saves. If it has not arrived by then, the saving stage
+  // asks once more. A WEEK job has no use for it and does not ask.
   if (!rs.weeklyFill) {
-    let result: Awaited<ReturnType<typeof generateAndPersistCoachState>> | undefined;
-    let lastErr: unknown;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        result = await generateAndPersistCoachState(supa, job.user_id, payload);
-        break;
-      } catch (e) {
-        lastErr = e;
-        console.warn(`[generate-program-v3] coach_state attempt ${attempt}/2 failed:`, e);
-      }
-    }
-    if (!result) throw lastErr ?? new Error("coach_state generation failed");
-    coachState = result.coach_state;
-    console.log(
-      `[generate-program-v3] coach_state v${result.version} (reused=${result.reused}, refs AM v${payload.athlete_model.version})`,
-    );
-  }
-
-  // v1.7: the CoachState's month_in_review IS the training evaluation — one
-  // judgment, rendered for both audiences (replaces the separate Sonnet
-  // training-analysis call generate-next-month used to make). Written invisible;
-  // the completion stage's existing flip makes it visible with the rest of the
-  // month's evaluations. Delete-then-insert keeps retries idempotent. Best-effort:
-  // a failed insert must never fail generation.
-  const monthNumber = rs.continuation.monthNumber;
-  // A WEEK JOB leaves the month's evaluation alone (2026-11-23). It used to
-  // delete it and re-insert it hidden here, to be revealed only by a
-  // successful save: a week job that failed in between left the athlete
-  // without their evaluation until a later week succeeded. Only a month build
-  // writes (and, in saving, reveals) evaluations.
-  const review = typeof coachState?.month_in_review === "string" ? coachState.month_in_review.trim() : "";
-  if (review && !rs.weeklyFill) {
-    try {
-      // Keyed by user + month NUMBER: a returner's new Month 1 must not wipe
-      // the review their archived program's Month 1 left behind. Only rows
-      // written since the archive belong to this program (2026-11-21).
-      const archiveCutoff = await loadArchiveCutoff(supa, job.user_id);
-      let staleReview = supa.from("training_evaluations").delete()
-        .eq("user_id", job.user_id).eq("month_number", monthNumber);
-      if (archiveCutoff) staleReview = staleReview.gt("created_at", archiveCutoff);
-      await staleReview;
-      const { error: reviewErr } = await supa.from("training_evaluations").insert({
-        user_id: job.user_id,
-        analysis: review,
-        month_number: monthNumber,
-        visible: false,
-        ...(rs.continuation.programId ? { program_id: rs.continuation.programId } : {}),
-      });
-      if (reviewErr) console.error("[generate-program-v3] month_in_review save failed:", reviewErr);
-      else console.log(`[generate-program-v3] month_in_review saved as training evaluation (month ${monthNumber})`);
-    } catch (e) {
-      console.error("[generate-program-v3] month_in_review save failed:", e);
-    }
+    await askForMonthReview(job.user_id, rs.continuation.monthNumber, rs.continuation.programId ?? null, { visible: false, onlyIfMissing: false });
   }
 
   // The movement list by training block, for the planner, composer, writer
@@ -987,6 +961,9 @@ async function stageSaving(
     } catch (visErr) {
       console.warn("[generate-program-v3] eval visibility flip failed (non-fatal):", visErr);
     }
+    // The month in review, once more: writes it (visible) only if the ask at
+    // the start of the build left none, and reveals one that arrived late.
+    await askForMonthReview(userId, monthNumber, programId, { visible: true, onlyIfMissing: true });
   }
 
   // Every metcon that ships with no estimate, and why (2026-11-26). The reason
