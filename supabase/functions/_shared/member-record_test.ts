@@ -156,8 +156,9 @@ Deno.test("the member's file and the loaders it was built from read the database
   // The record saves nothing.
   const record = read("./member-record.ts");
   for (const write of [".insert(", ".update(", ".upsert(", ".delete("]) assert(!record.includes(write), write);
-  // Its one database function only reads (the summary of the last cycle).
-  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("user_previous_cycle_summary"']);
+  // Its two database functions only read: today's question count (the
+  // account) and the summary of the last cycle.
+  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("get_daily_usage"', '.rpc("user_previous_cycle_summary"']);
 });
 
 Deno.test("the bundle is worked out from the record alone: it reads nothing and saves nothing", async () => {
@@ -252,6 +253,17 @@ Deno.test("the sections read only when named: not read by default, read when ask
   // Not named, so not read.
   assertEquals(rec.sections.workout_reviews, undefined);
   assert(!some.asked.includes("workout_reviews") && !some.asked.includes("signature_evidence"));
+
+  // The account: who they are, what they pay for, how they pay, and usage.
+  const acct = db({ ...full, profiles: [{ full_name: "A Member", role: "user", timezone: "UTC" }], user_entitlements: [{ feature: "programming", expires_at: null }], paid_periods: [{ cadence: "monthly" }] });
+  const withAccount = await loadMemberRecord(acct.supa, "u", settings, ["account"]);
+  assertEquals(withAccount.sections.account?.status, "loaded");
+  assertEquals(withAccount.sections.account?.data.person?.full_name, "A Member");
+  assertEquals(withAccount.sections.account?.data.entitlements.length, 1);
+  assertEquals(withAccount.sections.account?.data.paidPeriods.length, 1);
+  assert(acct.asked.includes("rpc:get_daily_usage"));
+  assert(!plain.asked.includes("paid_periods") && !plain.asked.includes("rpc:get_daily_usage"));
+  assert((MEMBER_PROFILE_COLUMNS as readonly string[]).includes("eval_credits_remaining"));
 
   // The Engine's other settings and the calorie override come with the profile row.
   for (const col of ["engine_curve", "engine_reset_at", "engine_restarts", "engine_months_unlocked", "engine_targets_v2", "tdee_override"]) {

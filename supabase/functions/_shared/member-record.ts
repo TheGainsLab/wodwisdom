@@ -88,7 +88,7 @@ export const MEMBER_PROFILE_COLUMNS = [
   // The rest of the Engine's settings and the calorie override (2026-12-03),
   // so no reader has to read the profile row for itself to get them.
   "engine_curve", "engine_reset_at", "engine_restarts", "engine_months_unlocked", "engine_targets_v2",
-  "tdee_override",
+  "tdee_override", "eval_credits_remaining",
 ] as const;
 
 export type ProfileRow = Record<string, unknown>;
@@ -771,8 +771,39 @@ export async function pullSignatureEvidence(supa: SupabaseClient, userId: string
   return { evidence, gates };
 }
 
+/** Their account: who they are, what they pay for, how they pay, and how
+ *  much of the coach they have used. Entitlements and paid periods are every
+ *  row, expired and refunded included: the reader decides what counts.
+ *  (Evaluation credits left are on the profile section.) */
+export interface AccountRows {
+  person: Record<string, unknown> | null;
+  entitlements: Rows;
+  paidPeriods: Rows;
+  /** Questions asked today, in their own timezone (the database counts it). */
+  questionsToday: number;
+  /** Questions asked, ever. */
+  questionsTotal: number;
+}
+export async function pullAccount(supa: SupabaseClient, userId: string): Promise<AccountRows> {
+  const [person, entitlements, paidPeriods, today, total] = await Promise.all([
+    supa.from("profiles").select("full_name, email, role, timezone, stripe_customer_id, email_opt_out").eq("id", userId).maybeSingle(),
+    rowsOf(supa, "user_entitlements", userId, { order: "feature", limit: 200 }),
+    rowsOf(supa, "paid_periods", userId, { order: "period_start", limit: 120 }),
+    supa.rpc("get_daily_usage", { check_user_id: userId }),
+    supa.from("chat_messages").select("id", { count: "exact", head: true }).eq("user_id", userId),
+  ]);
+  if (total.error) throw new Error(`chat_messages count: ${total.error.message ?? "read failed"}`);
+  return {
+    person: must(person, "profiles") as Record<string, unknown> | null,
+    entitlements,
+    paidPeriods,
+    questionsToday: Number(must(today, "get_daily_usage") ?? 0) || 0,
+    questionsTotal: (total as { count?: number | null }).count ?? 0,
+  };
+}
+
 /** The sections read only when named. */
-export const ASKED_SECTIONS = ["engine_detail", "nutrition", "workout_reviews", "chat_history", "coach_changes", "signature_evidence"] as const;
+export const ASKED_SECTIONS = ["account", "engine_detail", "nutrition", "workout_reviews", "chat_history", "coach_changes", "signature_evidence"] as const;
 export type AskedSection = typeof ASKED_SECTIONS[number];
 
 // ── The record ───────────────────────────────────────────────────────────────
@@ -830,6 +861,8 @@ export interface MemberRecord {
     /** Their fitted capability profile. */
     signature: Section<SignatureRows>;
     // Present only when the reader named them (loadMemberRecord's `also`).
+    /** Who they are, what they pay for, how they pay, and coach usage. */
+    account?: Section<AccountRows>;
     /** Engine time trials, pacing history, machine preferences, assessments. */
     engine_detail?: Section<EngineDetailRows>;
     /** The food log (this month and last) and nutrition evaluations. */
@@ -909,6 +942,10 @@ export async function loadMemberRecord(
 
   const rows = (load: () => Promise<Rows>) => section<Rows>([], (v) => v.length === 0, load);
   const askedLoads: { [K in AskedSection]: () => Promise<unknown> } = {
+    account: () => section<AccountRows>(
+      { person: null, entitlements: [], paidPeriods: [], questionsToday: 0, questionsTotal: 0 },
+      (v) => v.person == null && v.entitlements.length === 0 && v.paidPeriods.length === 0,
+      () => pullAccount(supa, userId)),
     engine_detail: () => section<EngineDetailRows>(
       { timeTrials: [], pacing: [], preferences: [], assessments: [] },
       (v) => v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.assessments.length === 0,
