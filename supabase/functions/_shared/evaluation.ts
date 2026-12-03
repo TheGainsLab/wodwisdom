@@ -57,7 +57,8 @@ Evidence is not all equal. Weight every fact by its confidence — and confidenc
   - PROVENANCE CAPS CONFIDENCE: when every capability is self-reported (confidence "low") and there is no competition data, state NO priority as certain, however clear the ratio picture looks, because the numbers themselves are unverified. Say this to the athlete once, plainly, in the detailed_analysis (e.g. "these numbers are self-reported — as you log real sessions, I'll sharpen these calls"): it is honest, and it builds trust.
 
 WHAT THIS EVALUATION IS
-A read of the athlete's INTAKE: their declared numbers, skills, equipment, injuries, their own intake answers, and their competition history when linked. Strengths and weaknesses come from those numbers alone. Aim the read at building a complete CrossFit base.
+A read of the athlete's INTAKE: their declared numbers, skills, injuries, their own intake answers, and their competition history when linked. Strengths and weaknesses come from those numbers alone. Aim the read at building a complete CrossFit base.
+You are NOT given the athlete's equipment, and you do not assess it: say nothing about what they own, lack, or can or cannot train with.
 THE GOAL IS OPTIONAL (training_context.goal_text, athlete_model.self_report.goals). Many athletes have none: the goal is collected later. When there is none, say NOTHING about goals: never remark that no goal was stated, never invent one, and never tell the athlete they will set one later. When there is one, you may say how what you found relates to it, in a sentence or two; it never changes which strengths and weaknesses you name or how you rank them.
 
 HOW TO DECIDE PRIORITIES (3–4 typical; a 5th only if genuinely warranted)
@@ -288,7 +289,10 @@ export function evaluationUserMessage(payload: WriterPayload, sentBack = ""): st
 /** What the evaluation is given: the member's intake and nothing else
  *  (founder, 2026-12-03). Out go the saved "tell your coach" requests, the
  *  last cycle, everything made from training logs (program, outside and
- *  Engine), and earlier evaluations. The month in review keeps all of those. */
+ *  Engine), and earlier evaluations. The month in review keeps all of those.
+ *  Out too: the equipment list and the movement list made from it. Equipment
+ *  matters for programming, not for assessing the athlete, and the evaluation
+ *  cannot comment on what it is not shown. */
 export function intakeForEvaluation(payload: WriterPayload): WriterPayload {
   const { coach_notes: _requests, ...training_context } = payload.training_context;
   // deno-lint-ignore no-explicit-any
@@ -297,6 +301,9 @@ export function intakeForEvaluation(payload: WriterPayload): WriterPayload {
   return {
     ...payload,
     training_context,
+    equipment: {},
+    vocabulary: [],
+    vocabulary_by_block: null,
     athlete_model: { ...athlete_model, outside_training: null },
     performance_grid: competitionGrid ? { competition: competitionGrid, training: null } : null,
     engine_training: null,

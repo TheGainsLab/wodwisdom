@@ -84,6 +84,9 @@ Deno.test("the evaluation is given the intake only: no requests, no logs, no las
   const whole = {
     ...PAYLOAD,
     lifts: { back_squat: 300 },
+    equipment: { ghd: false, sled: true },
+    vocabulary: ["SLED PUSH"],
+    vocabulary_by_block: { strength: ["SLED DRAG"] },
     training_context: { days_per_week: 5, goal_text: "a 60 minute 10k", coach_notes: ["more squats please"], injuries_constraints_text: "left knee" },
     athlete_model: { capabilities: { back_squat: 300 }, self_report: { freeform_notes: "likes variance" }, outside_training: { total_count: 9 }, training_fingerprint: { sessions_logged: 8 } },
     competition: { competition_summary: { seasons: 3 } },
@@ -101,6 +104,7 @@ Deno.test("the evaluation is given the intake only: no requests, no logs, no las
   assertEquals(intake.competition, { competition_summary: { seasons: 3 } });
   assertEquals(intake.performance_grid, { competition: { grid: [], skill_cost: [], scored: 4 }, training: null });
   // Gone.
+  assertEquals([intake.equipment, intake.vocabulary, intake.vocabulary_by_block], [{}, [], null]);
   assertEquals(intake.athlete_model.outside_training, null);
   assert(!("training_fingerprint" in intake.athlete_model));
   assertEquals([intake.engine_training, intake.previous_cycle, intake.profile_evaluation, intake.training_evaluation], [null, null, null, null]);
@@ -110,7 +114,7 @@ Deno.test("the evaluation is given the intake only: no requests, no logs, no las
   try {
     await ev.generateEvaluation(whole);
     const sent = claude.sent[0].messages[0].content;
-    for (const gone of ["more squats please", "LAST CYCLE", "EARLIER EVALUATION", "EARLIER MONTH REVIEW", "sessions_logged", "total_count"]) assert(!sent.includes(gone), gone);
+    for (const gone of ["more squats please", "LAST CYCLE", "EARLIER EVALUATION", "EARLIER MONTH REVIEW", "sessions_logged", "total_count", "ghd", "SLED PUSH", "SLED DRAG"]) assert(!sent.includes(gone), gone);
     assert(sent.includes("a 60 minute 10k") && sent.includes("left knee"));
     assert(!claude.sent[0].system.includes("ENGINE TRAINING CONTEXT"));
   } finally {
@@ -122,6 +126,7 @@ Deno.test("the evaluation is given the intake only: no requests, no logs, no las
 Deno.test("the evaluation's instructions: the goal is optional, and nothing is said about setting one later", () => {
   const p = ev.EVALUATION_SYSTEM_PROMPT;
   assert(p.includes("THE GOAL IS OPTIONAL"));
+  assert(p.includes("You are NOT given the athlete's equipment"));
   assert(p.includes("never tell the athlete they will set one later"));
   for (const gone of ["opportunity to set their goal", "NORTH STAR", "coach_notes", "outside_training", "how it serves the stated goal"]) assert(!p.includes(gone), gone);
   // The month in review still reads the training.
@@ -349,6 +354,7 @@ Deno.test("the intake mark changes with the intake and not with what the evaluat
   };
   assertEquals(await ev.intakeMark(later), mark);
   // The intake itself changing: a lift, a goal, an injury, competition history.
+  assertEquals(await ev.intakeMark({ ...base, equipment: { sled: true } }), mark);
   assert(await ev.intakeMark({ ...base, lifts: { back_squat: 305 } }) !== mark);
   assert(await ev.intakeMark({ ...base, training_context: { ...base.training_context, goal_text: "a 10k" } }) !== mark);
   assert(await ev.intakeMark({ ...base, training_context: { ...base.training_context, injuries_constraints_text: "knee" } }) !== mark);
