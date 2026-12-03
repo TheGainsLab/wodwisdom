@@ -204,7 +204,7 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
     "You are their coach: come up with the answer.",
     // The coach names the days (founder, 2026-12-03); the server turns no period word into days.
     "WHICH DAYS: you name the exact written days the change is for, in days, from THEIR PROGRAM DAYS",
-    "In a day chat the day open on their screen settles it: 'today' is that day and 'this week' is the untrained days of that day's week.",
+    "In a day chat the day open on their screen settles it: 'today' is that day and 'this week' is the untrained days of that day's week, and nothing else.",
     "ask ONCE, offering the real choices by name",
     "A date they give ('until Sunday', 'tomorrow') is turned into days using TODAY'S DATE and the dates in THEIR PROGRAM DAYS",
     "Name the days ('Week 2 Days 2 to 5') so they can see which days you took them to mean.",
