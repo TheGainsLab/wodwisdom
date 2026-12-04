@@ -414,8 +414,8 @@ export async function buildEngineCoachingContext(
   if (selectedModality) {
     const modLabel = selectedModality.replace(/_/g, " ");
     parts.push(
-      `\nSELECTED EQUIPMENT FOR TODAY: ${modLabel}${selectedUnits ? ` (measured in ${selectedUnits})` : ""}. ` +
-        `Tailor pacing and warm-up advice to THIS equipment — do not hedge across modalities.`,
+      `\nMACHINE CHOSEN FOR TODAY'S ENGINE SESSION: ${modLabel}${selectedUnits ? ` (measured in ${selectedUnits})` : ""}. ` +
+        `Tailor pacing and warm-up advice to THIS machine — do not hedge across machines.`,
     );
   }
 
@@ -648,12 +648,12 @@ export async function buildEngineAthleteCard(
       .map(([m, n]) => `${m.replace(/_/g, " ")} (${n} session${n === 1 ? "" : "s"})`)
       .join(", ");
     parts.push(
-      `Equipment (last 90 days): ${dist}.${usualModality ? ` Most recent selection: ${usualModality}.` : ""} ` +
-        `For equipment-specific answers, use the machine the athlete names; if they don't name one, prefer the most recent selection and say which machine you're assuming.`,
+      `Engine machines they have trained on (last 90 days; these are the machines chosen for Engine sessions, NOT the list of equipment they own, which is the Equipment checklist in MEMBER PROFILE): ${dist}.${usualModality ? ` Most recent selection: ${usualModality}.` : ""} ` +
+        `For machine-specific answers, use the machine the athlete names; if they don't name one, prefer the most recent selection and say which machine you're assuming.`,
     );
   } else if (usualModality) {
     parts.push(
-      `Usual equipment: ${usualModality}${pref?.primary_unit ? ` (measured in ${pref.primary_unit})` : ""}. Anchor equipment-specific answers to THIS machine unless the athlete names a different one.`,
+      `Usual Engine machine: ${usualModality}${pref?.primary_unit ? ` (measured in ${pref.primary_unit})` : ""}. Anchor machine-specific answers to THIS machine unless the athlete names a different one.`,
     );
   }
   if (timeTrials && timeTrials.length > 0) {

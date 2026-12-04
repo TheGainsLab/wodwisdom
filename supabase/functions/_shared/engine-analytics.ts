@@ -324,7 +324,7 @@ export function formatEngineAnalytics(a: EngineAnalyticsSummary): string {
     "\n\nENGINE ANALYTICS (the same numbers the athlete sees on their Analytics page; every figure is the athlete vs themselves)",
     `Overview: ${o.workouts} workouts, ${o.time_trials} time trials; avg performance ratio ${f2(o.avg_performance)}; avg RPE ${f1(o.avg_rpe)} (n${o.rpe_count}).`,
     `Sessions by day type: ${o.by_day_type.map((x) => `${label(x.day_type)} ${x.count}`).join(", ") || "—"}.`,
-    `Sessions by equipment: ${o.by_modality.map((x) => `${label(x.modality)} ${x.count}`).join(", ") || "—"}.`,
+    `Sessions by machine: ${o.by_modality.map((x) => `${label(x.modality)} ${x.count}`).join(", ") || "—"}.`,
   ];
   for (const m of a.modalities) {
     parts.push(`\n${label(m.modality)}:`);

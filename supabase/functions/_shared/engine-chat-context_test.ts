@@ -133,3 +133,17 @@ Deno.test("an Engine day in words: repeats are folded, a single pace is not writ
   assertEquals(describeEngineDay(day({ block_1_params: { rounds: 1, workDuration: 1260, paceRange: [0.7, 0.7], workProgression: "continuous" } })), "21:00 Work @ 70%; 21:00 of work");
   assertEquals(describeEngineDay(day({})), "");
 });
+
+// ── "Equipment" means one thing: the profile's checklist (2026-12-04) ──────
+// The Engine blocks called the machines picked for Engine sessions
+// "Equipment". A member with a jump rope ticked was told they had none: the
+// coach read "Equipment (last 90 days): echo bike, c2 ski erg" as what they own.
+Deno.test("the Engine blocks call Engine machines 'machines', never the member's equipment", () => {
+  const ctx = Deno.readTextFileSync(new URL("./engine-chat-context.ts", import.meta.url));
+  const analytics = Deno.readTextFileSync(new URL("./engine-analytics.ts", import.meta.url));
+  for (const gone of ["Equipment (last 90 days)", "SELECTED EQUIPMENT FOR TODAY", "Usual equipment:", "equipment-specific"]) {
+    if (ctx.includes(gone)) throw new Error(`engine-chat-context.ts still says "${gone}"`);
+  }
+  if (analytics.includes("Sessions by equipment")) throw new Error("engine-analytics.ts still says Sessions by equipment");
+  if (!ctx.includes("NOT the list of equipment they own, which is the Equipment checklist in MEMBER PROFILE")) throw new Error("the machines line does not point at the checklist");
+});
