@@ -46,6 +46,7 @@ import {
 } from "../_shared/profile-update.ts";
 import { reassembleV3WorkoutText } from "../_shared/v3-workout-prose.ts";
 import { buildMemberProfileBlock } from "../_shared/profile-on-file.ts";
+import { omitSections } from "../_shared/prompt-omit.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "../_shared/fetch-tier4-bundle.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -1139,6 +1140,13 @@ Deno.serve(async (req) => {
           COACH_NOTE_PROMPT +
           COACH_SCOPE;
 
+    // A dry run may leave named sections out of what the coach is given, to
+    // find which one a false statement comes from (2026-12-04). Dry runs only.
+    const omitted = dryRun && Array.isArray(body?.dry_run_omit)
+      ? omitSections(systemAthlete, (body.dry_run_omit as unknown[]).filter((h): h is string => typeof h === "string"))
+      : null;
+    const systemAthleteSent = omitted ? omitted.text : systemAthlete;
+
     // Request body shared by every leg of the turn; `messages` grows when the
     // coach proposes an edit (tool_use → tool_result → continuation leg).
     // A cache breakpoint covers the whole prefix before it (tools included),
@@ -1153,7 +1161,7 @@ Deno.serve(async (req) => {
       tools: [...(editTool ? [editTool] : []), profileTool, noteTool],
       system: [
         { type: "text", text: systemShared, cache_control: { type: "ephemeral" } },
-        { type: "text", text: systemAthlete, cache_control: { type: "ephemeral" } },
+        { type: "text", text: systemAthleteSent, cache_control: { type: "ephemeral" } },
         // RAG passages vary per question — never inside the cached prefix.
         ...(context ? [{ type: "text", text: context }] : []),
       ],
@@ -1171,7 +1179,8 @@ Deno.serve(async (req) => {
     if (dryRun && body?.dry_run_prompt_only === true) {
       return new Response(JSON.stringify({
         prompt_only: true,
-        system: [systemShared, systemAthlete, ...(context ? [context] : [])],
+        system: [systemShared, systemAthleteSent, ...(context ? [context] : [])],
+        ...(omitted ? { omitted: omitted.omitted, omit_not_found: omitted.missing } : {}),
         tools: [...(editTool ? [editTool] : []), profileTool, noteTool],
         messages,
       }), { headers: { ...cors, "Content-Type": "application/json" } });
