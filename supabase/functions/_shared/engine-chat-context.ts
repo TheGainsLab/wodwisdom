@@ -227,6 +227,11 @@ export async function programFactsBlock(supa: SupabaseClient, reads: EngineMembe
       ? `- On this program (${name}): ${p.sessions} completed session${p.sessions === 1 ? "" : "s"}, ${span}.`
       : `- Earlier, on another program (${name}): ${p.sessions} completed session${p.sessions === 1 ? "" : "s"}, ${span}. When they switched they picked up this program at the matching week: the earlier months were credited, not redone. So they have not trained every day before their current one on THIS program, and a day number always means this program unless said otherwise.`);
   }
+  if (!facts.programs.some((p) => p.program === programVersion)) {
+    lines.push(`- On this program (${info.get(programVersion)?.name ?? programVersion}): no completed sessions yet.`);
+  }
+  const allSessions = facts.programs.reduce((sum, p) => sum + p.sessions, 0);
+  if (facts.programs.length > 1) lines.push(`- Across every program: ${allSessions} completed sessions.`);
   if (facts.resetAt) lines.push(`- Their Engine was reset on ${day(facts.resetAt)} (their access had ended): they began again from Day 1 with a new time trial, and their targets and conditioning curve use only what they have logged since. Sessions before it are still in the history.`);
   if (facts.restartAt) lines.push(`- They restarted this program on ${day(facts.restartAt)}.`);
   lines.push(
