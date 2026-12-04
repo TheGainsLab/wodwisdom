@@ -748,12 +748,22 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string): Pr
   };
 }
 
+/** The profile section alone: the member's one profile row, read once.
+ *  Never throws: a read that fails is marked failed and holds null. */
+export function loadMemberProfile(supa: SupabaseClient, userId: string): Promise<Section<ProfileRow | null>> {
+  return section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
+}
+
 /** The two sections an Engine reader needs and nothing else: the profile row
  *  and the Engine in full. The same pulls as the whole record, so a reader
  *  that needs only these does not pay for the rest. Never throws. */
-export async function loadMemberEngine(supa: SupabaseClient, userId: string): Promise<{ profile: Section<ProfileRow | null>; engine_detail: Section<EngineDetailRows> }> {
+export async function loadMemberEngine(
+  supa: SupabaseClient, userId: string,
+  /** The profile section when the caller has read it already: it is not read again. */
+  profileRead?: Section<ProfileRow | null>,
+): Promise<{ profile: Section<ProfileRow | null>; engine_detail: Section<EngineDetailRows> }> {
   const [profile, engine_detail] = await Promise.all([
-    section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId)),
+    profileRead ? Promise.resolve(profileRead) : loadMemberProfile(supa, userId),
     section<EngineDetailRows>({ ...NO_ENGINE_DETAIL }, engineDetailIsEmpty, () => pullEngineDetail(supa, userId)),
   ]);
   return { profile, engine_detail };

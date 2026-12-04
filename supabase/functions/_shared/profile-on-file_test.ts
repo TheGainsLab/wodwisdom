@@ -28,6 +28,7 @@ const FULL = {
     freeform_notes: null,
   },
 };
+import { MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
 
 Deno.test("the block carries every setting the coach could not see: session length, height, equipment, avoid list, signup answers", () => {
   const b = buildProfileOnFileBlock(FULL);
@@ -105,10 +106,12 @@ Deno.test("compact: a full profile stays a short block with no raw JSON objects"
 
 Deno.test("every chat builds the block: chat selects its columns and puts it in the athlete context", () => {
   const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
-  // The chat's one profile read names every column the block reads.
-  const select = chat.match(/\.from\("athlete_profiles"\)\s*(?:\/\/.*\n\s*)*\.select\("([^"]+)"\)\s*\.eq\("user_id", user\.id\)/)?.[1] ?? "";
-  const selected = select.split(",").map((c) => c.trim());
-  for (const col of PROFILE_ON_FILE_COLUMNS) assert(selected.includes(col), `chat does not select ${col}`);
+  // The chat's one profile read is the member record's profile section, and
+  // that names every column the block reads.
+  assert(chat.includes("const profileSection = await loadMemberProfile(supa, user.id);"));
+  assert(!chat.includes('.from("athlete_profiles")'), "the chat reads the profile row itself");
+  const selected: readonly string[] = MEMBER_PROFILE_COLUMNS;
+  for (const col of PROFILE_ON_FILE_COLUMNS) assert(selected.includes(col), `the member record does not read ${col}`);
   assertEquals(new Set(selected).size, selected.length); // no column named twice
   assert(chat.includes("profileOnFile = buildProfileOnFileBlock(athleteProfile);"));
   // One string for general, program-day and Engine-day chat: the block is in it, unconditionally.

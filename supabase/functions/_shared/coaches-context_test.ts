@@ -186,7 +186,7 @@ Deno.test("the coach can change blocks in the Chat tab and the day chat, never t
   const chat = read("../chat/index.ts");
   // Every chat of a Programming member is given the facts about their days; the tool is not mounted in the Engine day chat.
   assert(chat.includes('if (userTier === "ai_programming" || userTier === "all_access") {'));
-  assert(chat.includes("engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id),"));
+  assert(chat.includes("engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data),"));
   assert(chat.includes("if (view.position && ctx) {"));
   assert(chat.includes("loadEditView(supa, user.id, openWorkoutId)"));
   assert(chat.includes("WHAT A CHANGE CAN REACH"));

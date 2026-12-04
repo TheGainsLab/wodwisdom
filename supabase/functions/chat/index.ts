@@ -4,7 +4,7 @@ import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loa
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { loadMemberEngine, pullShownEvaluation } from "../_shared/member-record.ts";
+import { loadMemberEngine, loadMemberProfile, type ProfileRow, pullShownEvaluation, type Section } from "../_shared/member-record.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
@@ -288,8 +288,8 @@ const ENGINE_CHIP_KEYS: Record<string, string> = {
 /** What the two Engine blocks read about the member, from the member record
  *  (the profile row and the Engine section). A dry run never starts the
  *  background assessment rewrite: it saves nothing. */
-async function engineReadsFromRecord(supa: SupabaseClient, userId: string, programVersion: string, dryRun: boolean): Promise<EngineMemberReads> {
-  const record = await loadMemberEngine(supa, userId);
+async function engineReadsFromRecord(supa: SupabaseClient, userId: string, programVersion: string, dryRun: boolean, profile: Section<ProfileRow | null>): Promise<EngineMemberReads> {
+  const record = await loadMemberEngine(supa, userId, profile);
   for (const [name, sec] of Object.entries(record)) {
     if (sec.status === "failed") throw new Error(`member record: ${name} could not be read (${sec.error ?? "no reason given"})`);
   }
@@ -419,17 +419,15 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Fetch athlete profile for prompt personalization (including Engine state)
-    const { data: athleteProfile } = await supa
-      .from("athlete_profiles")
-      // From session_length_minutes on (2026-11-23): what the PROFILE ON FILE
-      // block shows the coach. Session length, height, equipment, the avoid
-      // list and the signup answers were not selected, so it could not see them.
-      // A literal list (the client types the row from it). profile-on-file_test
-      // fails if a column the block reads is missing here.
-      .select("lifts, skills, conditioning, bodyweight, units, gender, age, engine_program_version, engine_current_day, engine_months_unlocked, engine_goal, engine_ai_sequencing, competition_athlete_id, days_per_week, goal, injuries_constraints, session_length_minutes, height, equipment, injuries_structured, injuries_constraints_hash, injuries_avoidance_confirmed, coaching_intake, coaching_intake_raw")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    // The member's profile: ONE read per message, the member record's profile
+    // section (2026-12-04). Until then this function read the row with its own
+    // column list, the change-a-day code read it again with another, and the
+    // Engine blocks a third time. A read that fails is logged and the chat
+    // goes on as it did before with no profile row.
+    const profileSection = await loadMemberProfile(supa, user.id);
+    if (profileSection.status === "failed") console.error("[chat] profile could not be read:", profileSection.error);
+    // deno-lint-ignore no-explicit-any
+    const athleteProfile = profileSection.data as any;
 
     let dailyCount = 0;
     let totalCount = 0;
@@ -726,7 +724,7 @@ Deno.serve(async (req) => {
         const openWorkoutId = contextType === "workout" ? contextId : null;
         const [view, ctx] = await Promise.all([
           loadEditView(supa, user.id, openWorkoutId),
-          engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id),
+          engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data),
         ]);
         editPosition = view.position;
         if (view.facts) {
@@ -766,7 +764,7 @@ Deno.serve(async (req) => {
       try {
         engineContext = await buildEngineCoachingContext(
           supa,
-          await engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun),
+          await engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, profileSection),
           athleteProfile.engine_program_version,
           engineSeq,
           typeof engine_modality === "string" ? engine_modality : null,
@@ -928,7 +926,7 @@ Deno.serve(async (req) => {
           })
         : Promise.resolve(null),
       shouldBuildEngineCard
-        ? engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun).then((reads) => buildEngineAthleteCard(
+        ? engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, profileSection).then((reads) => buildEngineAthleteCard(
             supa,
             reads,
             athleteProfile.engine_program_version,

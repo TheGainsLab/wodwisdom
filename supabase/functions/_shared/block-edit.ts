@@ -397,14 +397,12 @@ export interface BlockEditContext {
 export async function buildBlockEditContext(
   supa: SupabaseClient,
   userId: string,
+  /** The member's profile row, already read (the member record's profile
+   *  section). It is not read here: one read of the profile per message
+   *  (2026-12-04; this function used to make its own, with its own columns). */
+  profile: Record<string, unknown> | null,
 ): Promise<BlockEditContext> {
-  const [{ data: profile }, recentLoad] = await Promise.all([
-    supa.from("athlete_profiles")
-      .select("lifts, equipment, units, gender, injuries_constraints, injuries_structured, injuries_constraints_hash, injuries_avoidance_confirmed")
-      .eq("user_id", userId)
-      .maybeSingle(),
-    fetchOutsideTraining(supa, userId).then(buildRecentLoadLine).catch(() => null),
-  ]);
+  const recentLoad = await fetchOutsideTraining(supa, userId).then(buildRecentLoadLine).catch(() => null);
   const prof = (profile ?? {}) as EditProfileRow;
   const units = (prof.units === "kg" ? "kg" : "lbs") as "lbs" | "kg";
   const avoidance = computeMergedAvoidance(prof);
