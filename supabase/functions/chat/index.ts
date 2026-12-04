@@ -4,7 +4,7 @@ import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loa
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { loadMemberEngine, loadMemberProfile, type ProfileRow, pullShownEvaluation, type Section } from "../_shared/member-record.ts";
+import { loadMemberEngine, loadMemberProfile, type ProfileRow, pullProgram, pullShownEvaluation, type Section } from "../_shared/member-record.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
@@ -32,7 +32,7 @@ import { fetchAndFormatRecentHistory, localDateAnchor } from "../_shared/trainin
 import { buildEngineAthleteCard, buildEngineCoachingContext, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
 import { buildActivityChatContext, fetchOutsideTraining } from "../_shared/athlete-activities.ts";
 import { fetchAndFormatProgramContext } from "../_shared/training-program.ts";
-import { isArchived, loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { archiveCutoff, isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import {
@@ -374,6 +374,19 @@ Deno.serve(async (req) => {
     // deno-lint-ignore no-explicit-any
     const athleteProfile = profileSection.data as any;
 
+    // One read per message of each of these (2026-12-04). The program was
+    // read twice (its text, and which days a change can reach), the saved
+    // requests twice (those in force, and those that recur) and outside
+    // training twice (the activity list, and the last-week line). Each is now
+    // started the first time something needs it and shared after that.
+    const once = <T>(start: () => Promise<T>) => {
+      let started: Promise<T> | null = null;
+      return () => (started ??= start());
+    };
+    const programRead = once(() => pullProgram(supa, user.id));
+    const notesRead = once(() => loadCoachNotes(supa, user.id));
+    const outsideRead = once(() => fetchOutsideTraining(supa, user.id));
+
     let dailyCount = 0;
     let totalCount = 0;
 
@@ -668,8 +681,8 @@ Deno.serve(async (req) => {
       try {
         const openWorkoutId = contextType === "workout" ? contextId : null;
         const [view, ctx] = await Promise.all([
-          loadEditView(supa, user.id, openWorkoutId),
-          engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data),
+          loadEditView(supa, user.id, openWorkoutId, programRead()),
+          engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data, outsideRead()),
         ]);
         editPosition = view.position;
         if (view.facts) {
@@ -736,12 +749,13 @@ Deno.serve(async (req) => {
         // athlete's programs were archived is the judgment behind the program
         // they left — the coach does not speak from it. A fresh evaluation
         // writes a new one. No cut-off (never archived) keeps today's read.
-        const archiveCutoff = await loadArchiveCutoff(supa, user.id);
+        // The date is on the profile row already read for this message.
+        const archivedOn = archiveCutoff(profileSection.data?.programs_archived_at);
         // The evaluation text the athlete reads, labelled as an assessment
         // (founder, 2026-11-28): the latest evaluation they have been shown,
         // read through the member record (2026-12-03; it used to be rendered
         // from the stored coach state).
-        coachLetterContext = renderSavedEvaluationForCoach(await pullShownEvaluation(supa, user.id, archiveCutoff));
+        coachLetterContext = renderSavedEvaluationForCoach(await pullShownEvaluation(supa, user.id, archivedOn));
       } catch (err) {
         console.error("[chat] coach letter context failed (continuing without):", err);
       }
@@ -864,7 +878,7 @@ Deno.serve(async (req) => {
       // hideArchivedPrograms: sessions of an archived program stay out of the
       // coach's view (2026-11-21). Engine sessions are untouched.
       shouldFetchHistory ? fetchAndFormatRecentHistory(supa, user.id, { hideArchivedPrograms: true }) : Promise.resolve(""),
-      shouldFetchProgram ? fetchAndFormatProgramContext(supa, user.id) : Promise.resolve(""),
+      shouldFetchProgram ? fetchAndFormatProgramContext(supa, user.id, programRead()) : Promise.resolve(""),
       (competitorId && !isMeta)
         ? fetchTier4Bundle(competitorId, { include: ["competency", "signature", "power_profile"] }).catch((e) => {
             console.error("[chat] competition bundle fetch failed:", e);
@@ -886,7 +900,7 @@ Deno.serve(async (req) => {
           })
         : Promise.resolve(""),
       shouldFetchActivities
-        ? fetchOutsideTraining(supa, user.id)
+        ? outsideRead()
             .then(buildActivityChatContext)
             .catch((e) => {
               console.error("[chat] activity context failed:", e);
@@ -1044,8 +1058,8 @@ Deno.serve(async (req) => {
     // front door — it drafts a note card; the athlete saves it.
     const noteTool = buildProposeCoachNoteTool();
     const [coachNotesBlock, recurring] = await Promise.all([
-      buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null).then((b) => b.text).catch(() => ""),
-      loadCoachNotes(supa, user.id).then((ns) => recurringNotes(ns)).catch(() => []),
+      buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null, notesRead()).then((b) => b.text).catch(() => ""),
+      notesRead().then((ns) => recurringNotes(ns)).catch(() => []),
     ]);
     const coachNotesContext = (coachNotesBlock ? "\n\n" + coachNotesBlock : "") +
       (recurring.length > 0

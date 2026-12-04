@@ -120,7 +120,7 @@ Deno.test("every chat searches the same library sections and reads the evaluatio
   assert(!chat.includes('engineCoachingMode\n        ? ["engine", "journal"]'));
   assert(chat.includes('const filterCategories = questionType === "methodology"'));
   assert(chat.includes('if (scopedChat && questionType === "meta") questionType = "personal_programming";'));
-  assert(chat.includes("coachLetterContext = renderSavedEvaluationForCoach(await pullShownEvaluation(supa, user.id, archiveCutoff));"));
+  assert(chat.includes("coachLetterContext = renderSavedEvaluationForCoach(await pullShownEvaluation(supa, user.id, archivedOn));"));
   assert(!chat.includes("coach_states"), "chat still reads the stored coach state");
   for (const gone of ["renderCoachStateForChat", '"adjustment-rules"', '"no-program"', "No profile on file.", "Honor the coaching plan"]) {
     assert(!chat.includes(gone), `chat still has ${gone}`);
@@ -190,7 +190,7 @@ Deno.test("the coach can change blocks in the Chat tab and the day chat, never t
   const chat = read("../chat/index.ts");
   // Every chat of a Programming member is given the facts about their days; the tool is not mounted in the Engine day chat.
   assert(chat.includes('if (userTier === "ai_programming" || userTier === "all_access") {'));
-  assert(chat.includes("engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data),"));
+  assert(chat.includes("engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data, outsideRead()),"));
   assert(chat.includes("if (view.position && ctx) {"));
   assert(chat.includes("loadEditView(supa, user.id, openWorkoutId)"));
   assert(chat.includes("WHAT A CHANGE CAN REACH"));
@@ -253,7 +253,7 @@ Deno.test("weeks not written yet: the athlete's own request is kept for as long 
   assert(chat.includes("const keepIt = !!request;"));
   assert(!chat.includes("nextWeekIsWritten"));
   // The coach reads this-month notes for the month the athlete is in.
-  assert(chat.includes('buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null)'));
+  assert(chat.includes('buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null, notesRead())'));
 });
 
 Deno.test("the coach always knows today's date and which days are trained; it is never told which day they are 'on'", () => {
@@ -387,4 +387,21 @@ Deno.test("the coach decides what and names the days; the server checks them; th
   assert(handler.includes('controller.enqueue(encoder.encode(": writing\\n\\n"))'));
   assert(chat.includes("YOU DECIDE WHAT AND ON WHICH DAYS; THE PROGRAM'S WRITER DOES THE REST"));
   assert(!chat.includes("Each entry in edits REPLACES that block entirely"));
+});
+
+// ── One read per message (2026-12-04) ──────────────────────────────────────
+
+Deno.test("the chat reads the program, the saved requests and outside training once per message, and the archive date from the profile it holds", () => {
+  const chat = read("../chat/index.ts");
+  // Each is started in exactly one place and shared.
+  assertEquals(chat.split("pullProgram(supa, user.id)").length - 1, 1);
+  assertEquals(chat.split("loadCoachNotes(supa, user.id)").length - 1, 1);
+  assertEquals(chat.split("fetchOutsideTraining(supa, user.id)").length - 1, 1);
+  assert(chat.includes("loadEditView(supa, user.id, openWorkoutId, programRead())"));
+  assert(chat.includes("fetchAndFormatProgramContext(supa, user.id, programRead())"));
+  assert(chat.includes("notesRead().then((ns) => recurringNotes(ns))"));
+  assert(chat.includes("? outsideRead()"));
+  // The profile row is not read a second time for the archive date.
+  assert(!chat.includes("loadArchiveCutoff"));
+  assert(chat.includes("archiveCutoff(profileSection.data?.programs_archived_at)"));
 });

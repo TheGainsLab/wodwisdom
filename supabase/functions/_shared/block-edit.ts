@@ -35,7 +35,7 @@ import {
   type AvoidanceConfirmed,
   type InjuryConstraints,
 } from "./build-writer-payload.ts";
-import { buildRecentLoadLine, fetchOutsideTraining } from "./athlete-activities.ts";
+import { buildRecentLoadLine, fetchOutsideTraining, type OutsideTraining } from "./athlete-activities.ts";
 import { computeBlockBenchmark } from "./compute-block-benchmark.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
 import { normalizeGender } from "./metcon-workcalc.ts";
@@ -209,10 +209,13 @@ export async function loadEditView(
   supa: SupabaseClient,
   userId: string,
   openWorkoutId?: string | null,
+  /** The program, when the caller has already started reading it: one read
+   *  of the program per message (2026-12-04). Not given: read here. */
+  programRead?: Promise<Awaited<ReturnType<typeof pullProgram>>>,
 ): Promise<{ days: ChangeDay[]; position: ProgramPosition | null; facts: string }> {
   let rows: Awaited<ReturnType<typeof pullProgram>>;
   try {
-    rows = await pullProgram(supa, userId);
+    rows = await (programRead ?? pullProgram(supa, userId));
   } catch {
     return { days: [], position: null, facts: "" };
   }
@@ -404,8 +407,11 @@ export async function buildBlockEditContext(
    *  section). It is not read here: one read of the profile per message
    *  (2026-12-04; this function used to make its own, with its own columns). */
   profile: Record<string, unknown> | null,
+  /** Their outside training, when the caller has already started reading it
+   *  (one read per message). Not given: read here. */
+  outsideRead?: Promise<OutsideTraining | null>,
 ): Promise<BlockEditContext> {
-  const recentLoad = await fetchOutsideTraining(supa, userId).then(buildRecentLoadLine).catch(() => null);
+  const recentLoad = await (outsideRead ?? fetchOutsideTraining(supa, userId)).then(buildRecentLoadLine).catch(() => null);
   const prof = (profile ?? {}) as EditProfileRow;
   const units = (prof.units === "kg" ? "kg" : "lbs") as "lbs" | "kg";
   const avoidance = computeMergedAvoidance(prof);

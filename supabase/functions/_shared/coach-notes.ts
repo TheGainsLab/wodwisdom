@@ -123,9 +123,12 @@ export async function buildCoachNotesBlock(
   userId: string,
   audience: NoteAudience,
   at?: NoteReaderPosition | null,
+  /** The member's notes, when the caller has already started reading them
+   *  (one read per message, 2026-12-04). Not given: read here. */
+  notesRead?: Promise<CoachNote[]>,
 ): Promise<{ text: string; ids: string[] }> {
   try {
-    const active = activeNotes(await loadCoachNotes(supa, userId), audience, new Date(), at);
+    const active = activeNotes(await (notesRead ?? loadCoachNotes(supa, userId)), audience, new Date(), at);
     return { text: formatCoachNotes(active, audience), ids: active.map((n) => n.id) };
   } catch (e) {
     console.warn(`[coach-notes] load failed for ${userId}:`, e instanceof Error ? e.message : String(e));
