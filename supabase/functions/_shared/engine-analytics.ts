@@ -369,18 +369,33 @@ export function sessionHistory(sessions: AnalyticsSession[]): HistoryGroup[] {
   return out;
 }
 
+/** The sessions older than the ones listed, as one summary: how many, over
+ *  which dates, their average and best pace. "" when there are none. */
+function earlierSummary(older: HistoryGroup["sessions"]): string {
+  if (older.length === 0) return "";
+  const dates = older.map((s) => s.date).sort();
+  const paces = older.map((s) => s.pace).filter((p): p is number => p != null && p > 0);
+  const span = dates[0] === dates[dates.length - 1] ? dates[0] : `${dates[0]} to ${dates[dates.length - 1]}`;
+  const pace = paces.length > 0 ? `: avg ${f1(mean(paces))}/min, best ${f1(Math.max(...paces))}/min` : "";
+  return `; and ${older.length} earlier (${span})${pace}`;
+}
+
+/** How many sessions of one day type on one machine the coach is shown one
+ *  by one (the newest); older ones are summarised (founder, 2026-12-04). */
+export const HISTORY_SESSIONS_PER_GROUP = 12;
+
 /** The history as text for the coach. `perGroup` caps how many sessions of a
- *  group are listed (the newest); the count of the rest is stated. */
+ *  group are listed (the newest); the rest are summarised. */
 export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity): string {
   if (groups.length === 0) return "";
   const lines = [
     "\n\nENGINE SESSION HISTORY (My History on their Analytics page: each day type on each machine, session by session, newest first. " +
     "Each entry: date, total output, pace per minute, ratio to that day's target where there was one, RPE where logged. " +
+    "Where a line ends 'and N earlier', those older sessions are summarised by their average and best pace: compare the listed sessions against it to say whether they are improving. " +
     "Use it to answer how a day type is going: compare like with like, the same day type on the same machine.)",
   ];
   for (const g of groups) {
     const shown = g.sessions.slice(0, perGroup);
-    const rest = g.sessions.length - shown.length;
     const entries = shown.map((s) => {
       const bits = [s.date];
       if (s.output != null) bits.push(`${f1(s.output)} ${s.units ?? ""}`.trim());
@@ -389,7 +404,7 @@ export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity
       if (s.rpe != null) bits.push(`RPE ${s.rpe}`);
       return bits.join(" ");
     });
-    lines.push(`- ${label(g.modality)} / ${label(g.day_type)} (${g.sessions.length}): ${entries.join("; ")}${rest > 0 ? `; and ${rest} earlier` : ""}`);
+    lines.push(`- ${label(g.modality)} / ${label(g.day_type)} (${g.sessions.length}): ${entries.join("; ")}${earlierSummary(g.sessions.slice(perGroup))}`);
   }
   return lines.join("\n");
 }

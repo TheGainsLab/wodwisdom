@@ -23,7 +23,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics } from "./engine-analytics.ts";
+import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics, formatSessionHistory, HISTORY_SESSIONS_PER_GROUP, sessionHistory } from "./engine-analytics.ts";
 import { computeAthleteContinuum, loadCurves, type PdCurves, type StoredCurve } from "./engine-continuum-io.ts";
 import { resetCutoff, sinceReset } from "./engine-reset.ts";
 import { CURVE_GUIDE_FOR_COACH, ECHO_BIKE_CAL_CURVE_V1, type EngineCurve, formatCurveForPrompt, type PdCurvePoint, type ReplayResult, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
@@ -533,7 +533,7 @@ export async function buildConditioningState(
  *  `timeTrials` oldest first, `sessions` (every completed one) newest first. */
 function signalsAndAnalytics(
   metrics: PerfMetricRow[], timeTrials: TimeTrialRow[], allSessions: AnalyticsSession[],
-  opts: { recentDays: number; daysPerWeek: number | null; underAssessment?: boolean },
+  opts: { recentDays: number; daysPerWeek: number | null; underAssessment?: boolean; history?: boolean },
 ): string {
   const cutoff = new Date(Date.now() - opts.recentDays * 86400000).toISOString().slice(0, 10);
   const signals = formatConditioningState({
@@ -548,7 +548,10 @@ function signalsAndAnalytics(
   const analytics = formatEngineAnalytics(
     computeEngineAnalytics(allSessions, (timeTrials as unknown as AnalyticsTrial[])),
   );
-  return signals + analytics;
+  // The chat coach also gets the page's My History, session by session, so
+  // "how am I doing on anaerobic days?" can be answered in the chat (2026-12-04).
+  const history = opts.history && analytics ? formatSessionHistory(sessionHistory(allSessions), HISTORY_SESSIONS_PER_GROUP) : "";
+  return signals + analytics + history;
 }
 
 export interface ConditioningRows {
@@ -567,7 +570,7 @@ export interface ConditioningRows {
  */
 export function conditioningStateFromRows(rows: ConditioningRows, opts?: { recentDays?: number; daysPerWeek?: number | null; underAssessment?: boolean }): string {
   const head = signalsAndAnalytics(rows.metrics, rows.timeTrials, rows.sessions, {
-    recentDays: opts?.recentDays ?? 90, daysPerWeek: opts?.daysPerWeek ?? null, underAssessment: opts?.underAssessment,
+    recentDays: opts?.recentDays ?? 90, daysPerWeek: opts?.daysPerWeek ?? null, underAssessment: opts?.underAssessment, history: true,
   });
   const continuum = storedContinuumFromRows(
     rows.profile,
