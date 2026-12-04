@@ -7,19 +7,17 @@
  *
  * Both were in chat/index.ts and read the member's tables themselves. They
  * are here so the text is written in ONE place and the member's information
- * arrives through `EngineMemberReads`:
- *
- *   recordReads — from the member record (member-record.ts loadMemberEngine)
- *   tableReads  — the reads the chat made before, kept only so the two can be
- *                 compared for a real member with no AI call (metcon-dry-run,
- *                 step "engine_compare"). Removed once the comparison holds.
+ * arrives through `EngineMemberReads`, answered from the member record
+ * (member-record.ts loadMemberEngine) by `recordReads`. Compared against the
+ * chat's own earlier reads for 38 members on 2026-12-04: the same lines in
+ * every case, tied items in a fixed order now.
  *
  * The Engine catalog (programs, mapping, days, day types, reference curves)
  * is the same for every member and is still read here directly.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { conditioningStateFromRows, type ConditioningRows } from "./conditioning-state.ts";
-import { basisFromRows, conditioningForCoach, refreshAssessmentInBackground, storedAssessmentFromRows } from "./engine-assessment.ts";
+import { basisFromRows, refreshAssessmentInBackground, storedAssessmentFromRows } from "./engine-assessment.ts";
 import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
 import { screenTargetsBlock } from "./engine-screen-targets.ts";
 import type { EngineDetailRows, ProfileRow } from "./member-record.ts";
@@ -47,45 +45,8 @@ export interface EngineMemberReads {
   conditioning(): Promise<string>;
 }
 
-/** The reads the chat made before the member record (see the file header).
- *  `refresh: false` never starts the background assessment write. */
-export function tableReads(supa: SupabaseClient, userId: string, programVersion: string, opts: { refresh?: boolean } = {}): EngineMemberReads {
-  return {
-    async scopedOverride(seq) {
-      const { data } = await supa.from("engine_user_day_overrides").select("engine_workout_id, reason")
-        .eq("user_id", userId).eq("program_version", programVersion).eq("sequence_position", seq).is("archived_at", null).maybeSingle();
-      return (data ?? null) as { engine_workout_id: string | null; reason: string | null } | null;
-    },
-    async overridesAt(positions) {
-      const { data } = await supa.from("engine_user_day_overrides").select("sequence_position, engine_workout_id")
-        .eq("user_id", userId).eq("program_version", programVersion).is("archived_at", null).in("sequence_position", positions);
-      return (data ?? []) as Array<{ sequence_position: number; engine_workout_id: string | null }>;
-    },
-    async recentSessions() {
-      const { data } = await supa.from("engine_workout_sessions")
-        .select("date, day_type, program_day_number, performance_ratio, perceived_exertion, average_heart_rate")
-        .eq("user_id", userId).eq("program_version", programVersion).eq("completed", true).order("date", { ascending: false }).limit(14);
-      return (data ?? []) as RecentSession[];
-    },
-    async currentTrials() {
-      const { data } = await supa.from("engine_time_trials").select("modality, total_output, calculated_rpm, units, date").eq("user_id", userId).eq("is_current", true);
-      return (data ?? []) as CurrentTrial[];
-    },
-    async lastSelected() {
-      const { data } = await supa.from("engine_user_modality_preferences").select("primary_unit, secondary_unit").eq("user_id", userId).eq("modality", "last_selected").maybeSingle();
-      return (data ?? null) as { primary_unit: string | null; secondary_unit: string | null } | null;
-    },
-    async modalities90() {
-      const { data } = await supa.from("engine_workout_sessions").select("modality").eq("user_id", userId).eq("completed", true)
-        .gte("created_at", new Date(Date.now() - 90 * 864e5).toISOString()).limit(200);
-      return (data ?? []) as Array<{ modality: string | null }>;
-    },
-    conditioning: () => conditioningForCoach(supa, userId, { refresh: opts.refresh }),
-  };
-}
-
 /**
- * The same reads, answered from the member record: the profile row and the
+ * The reads, answered from the member record: the profile row and the
  * Engine section. No member table is read here. `curves` are the catalog's
  * reference curves; `onAssessmentDue` is called when the stored assessment is
  * missing or out of date (the chat starts the background rewrite with it).

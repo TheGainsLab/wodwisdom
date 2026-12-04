@@ -407,11 +407,10 @@ export function refreshAssessmentInBackground(supa: SupabaseClient, userId: stri
  * written in the background for next time. Throws only what
  * buildConditioningState throws (its callers already catch).
  */
-export async function conditioningForCoach(supa: SupabaseClient, userId: string, opts: { refresh?: boolean } = {}): Promise<string> {
+export async function conditioningForCoach(supa: SupabaseClient, userId: string): Promise<string> {
   const { text, due } = await storedAssessmentForCoach(supa, userId);
   const signals = await buildConditioningState(supa, userId, { underAssessment: !!text });
-  // refresh:false (a comparison run) reads only: nothing is written.
-  if (due && signals && opts.refresh !== false) refreshAssessmentInBackground(supa, userId);
+  if (due && signals) refreshAssessmentInBackground(supa, userId);
   if (!signals) return "";
   return text ? `\n\n${text}${signals}` : signals;
 }
