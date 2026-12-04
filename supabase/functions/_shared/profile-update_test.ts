@@ -34,15 +34,10 @@ Deno.test("days per week: only 2 to 6 can be proposed", () => {
   assertEquals(validateProfileProposal({ days_per_week: 4 }), []);
   assert(validateProfileProposal({ days_per_week: 1 }).length === 1);
   assert(validateProfileProposal({ days_per_week: 7 }).length === 1);
-  const tool = buildProposeProfileUpdateTool(SNAPSHOT);
+  const tool = buildProposeProfileUpdateTool();
   assertEquals([tool.input_schema.properties.days_per_week.minimum, tool.input_schema.properties.days_per_week.maximum], [2, 6]);
 });
 
-Deno.test("the coach is shown the athlete's FULL injury note, not the first 200 characters", () => {
-  const note = "Left knee: no running. ".repeat(12) + "ALSO right shoulder: no overhead pressing.";
-  assert(note.length > 200);
-  assert(buildProposeProfileUpdateTool({ ...SNAPSHOT, injuries_constraints: note }).description.includes("ALSO right shoulder: no overhead pressing."));
-});
 
 Deno.test("a goal addition goes onto the goal AS IT IS NOW, and to the Engine's copy too", async () => {
   // The athlete edited their goal after the card was drawn from SNAPSHOT.
@@ -84,7 +79,7 @@ Deno.test("the coach's instructions no longer say 'next generated month' or send
 Deno.test("session length: only the slider's values (30 to 120 by 15) can be proposed", () => {
   for (const ok of [30, 45, 60, 75, 90, 105, 120]) assertEquals(validateProfileProposal({ session_length_minutes: ok }), []);
   for (const bad of [0, 15, 29, 40, 50, 121, 135, 45.5]) assert(validateProfileProposal({ session_length_minutes: bad }).length === 1, String(bad));
-  const tool = buildProposeProfileUpdateTool(SNAPSHOT);
+  const tool = buildProposeProfileUpdateTool();
   assertEquals(tool.input_schema.properties.session_length_minutes.enum, [30, 45, 60, 75, 90, 105, 120]);
 });
 
@@ -103,8 +98,6 @@ Deno.test("a session length that slipped past validation is refused at apply, no
 });
 
 Deno.test("the coach is told the session length on file (60 when none is saved) and to propose the field, never goal text", () => {
-  assert(buildProposeProfileUpdateTool({ ...SNAPSHOT, session_length_minutes: 45 }).description.includes("session_length_minutes=45;"));
-  assert(buildProposeProfileUpdateTool(SNAPSHOT).description.includes("session_length_minutes=unset (60 is used);"));
   assert(PROFILE_UPDATE_PROMPT.includes("NEVER write a session length into goal_append"));
   assert(PROFILE_UPDATE_PROMPT.includes("days per week, goal or session length RE-PLANS"));
 });
@@ -118,7 +111,7 @@ Deno.test("equipment: only checklist keys, and never the same key in both lists"
   // deno-lint-ignore no-explicit-any
   assert(validateProfileProposal({ equipment_have: "rower" as any }).some((p) => p.includes("must be a list")));
   assert(validateProfileProposal({ equipment_have: [] }).length === 1); // an empty list is no change
-  const tool = buildProposeProfileUpdateTool(SNAPSHOT);
+  const tool = buildProposeProfileUpdateTool();
   assertEquals(tool.input_schema.properties.equipment_have.items.enum, [...ALL_EQUIPMENT_KEYS]);
   assertEquals(tool.input_schema.properties.equipment_dont_have.items.enum, [...ALL_EQUIPMENT_KEYS]);
   assert(tool.input_schema.properties.equipment_have.description.includes("rope = Climbing Rope"));
@@ -148,9 +141,6 @@ Deno.test("equipment is applied to the record AS IT IS NOW and reported as chang
 });
 
 Deno.test("the coach sees what is unticked, by the profile's own labels, and is not sent to the profile page for equipment", () => {
-  const d = buildProposeProfileUpdateTool({ ...SNAPSHOT, equipment: { rope: false, barbell: true } }).description;
-  assert(d.includes('UNTICKED (everything else on the checklist counts as owned)=["Climbing Rope"]'));
-  assert(buildProposeProfileUpdateTool(SNAPSHOT).description.includes("counts as owned)=[]"));
   assert(PROFILE_UPDATE_PROMPT.includes("never send the athlete to the profile page or a human for it"));
 });
 
@@ -164,13 +154,6 @@ Deno.test("the coach's own instructions in chat no longer route equipment to the
 
 // ── The whole goal (2026-11-23) ────────────────────────────────────────────
 
-Deno.test("the coach is shown the WHOLE goal: text past character 400 (where additions land) is there", () => {
-  const goal = "Compete at regionals. ".repeat(30) + "Nov 2026 update: strict HSPU first.";
-  assert(goal.length > 600);
-  const d = buildProposeProfileUpdateTool({ ...SNAPSHOT, goal }).description;
-  assert(d.includes("Nov 2026 update: strict HSPU first."));
-  assert(d.includes(goal.slice(0, 60)));
-});
 
 // ── The member's numbers (2026-12-01) ──
 
@@ -204,14 +187,13 @@ Deno.test("a new max is written to the lift, beside the lifts already there, and
 });
 
 Deno.test("the coach is offered the profile's own lifts, skills and benchmarks, shown what is stored, and told a number never goes in the goal", () => {
-  const tool = buildProposeProfileUpdateTool({ days_per_week: 4, goal: null, injuries_constraints: null, units: "kg", bodyweight: 80, lifts: { back_squat: 120 }, skills: { hspu: "beginner" }, conditioning: { "2k_row": "7:30" } });
+  const tool = buildProposeProfileUpdateTool();
   const props = (tool.input_schema as Any).properties;
   assertEquals(Object.keys(props.lifts.properties).length, 14);
   assertEquals(Object.keys(props.skills.properties).length, 20);
   assertEquals(Object.keys(props.conditioning.properties).length, 7);
   assertEquals(props.skills.properties.hspu.enum, ["none", "beginner", "intermediate", "advanced"]);
   assertEquals(props.lifts.additionalProperties, false);
-  for (const shown of ['units=kg', 'bodyweight=80', 'lifts={"back_squat":120}', 'skills={"hspu":"beginner"}', 'conditioning={"2k_row":"7:30"}']) assert(tool.description.includes(shown), shown);
   assert(PROFILE_UPDATE_PROMPT.includes("NEVER write a number or a rating into goal_append, and never send the athlete to the profile page for it."));
   assert(PROFILE_UPDATE_PROMPT.includes("weeks already written keep their loads"));
   // What they say against what is on file (founder, 2026-12-01).
@@ -232,4 +214,13 @@ Deno.test("every field the card can carry is copied from the coach's proposal on
   const fields = [...iface.matchAll(/^  ([a-z_]+)\?:/gm)].map((m) => m[1]);
   assertEquals(fields.length, 10);
   for (const f of fields) assert(built.includes(`${f}:`), `the card is not given ${f}`);
+});
+
+// ── The card no longer carries its own copy of the profile (2026-12-04) ────
+
+Deno.test("the card's tool points at MEMBER PROFILE and repeats none of the member's values", () => {
+  const d = buildProposeProfileUpdateTool().description;
+  assert(d.includes("What their profile holds now is in MEMBER PROFILE, whole"));
+  for (const gone of ["Their profile now", "UNTICKED", "days_per_week=", "lifts=", "skills="]) assert(!d.includes(gone), gone);
+  assert(PROFILE_UPDATE_PROMPT.includes("full current note is the Injury note line in MEMBER PROFILE"));
 });

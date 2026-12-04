@@ -1031,7 +1031,7 @@ Deno.serve(async (req) => {
       bodyweight: (athleteProfile?.bodyweight as number | null) ?? null,
       units: (athleteProfile?.units as string | null) ?? null,
     };
-    const profileTool = buildProposeProfileUpdateTool(profileCurrent);
+    const profileTool = buildProposeProfileUpdateTool();
     // "Tell your coach" notes (founder, 2026-11-12): the Coach is the second
     // front door — it drafts a note card; the athlete saves it.
     const noteTool = buildProposeCoachNoteTool();

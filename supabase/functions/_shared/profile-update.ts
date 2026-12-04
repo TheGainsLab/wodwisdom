@@ -71,12 +71,6 @@ export function cleanEquipmentKeys(list: unknown): string[] {
   return Array.from(new Set(list.filter((k): k is string => typeof k === "string").map((k) => k.trim()).filter(Boolean)));
 }
 
-/** What the athlete has UNTICKED, by label (an empty record = nothing unticked). */
-function untickedLabels(equipment: Record<string, unknown> | null | undefined): string[] {
-  const full = hydrateEquipment(equipment);
-  return ALL_EQUIPMENT_KEYS.filter((k) => full[k] === false).map(equipmentLabel);
-}
-
 export const PROFILE_UPDATE_PROMPT =
   "\n\nPROFILE UPDATE PROPOSALS (propose_profile_update): When the athlete states a DURABLE change to their " +
   "circumstances or goals — training days per week, how long they can train per session, equipment they have or " +
@@ -112,7 +106,7 @@ export const PROFILE_UPDATE_PROMPT =
   "for a rebuild — none is needed. The card itself states the exact effect once applied; do not contradict it.\n" +
   "- days_per_week is AI Programming's setting (2 to 6). The Engine's days per week come from the Engine program " +
   "(Switch Program) — never propose days_per_week to change an Engine week; say where to change it instead.\n" +
-  "- injuries_replace REPLACES the whole note. You are shown the athlete's full current note below: carry over " +
+  "- injuries_replace REPLACES the whole note. The athlete's full current note is the Injury note line in MEMBER PROFILE: carry over " +
   "everything in it that still applies, word for word, and change only what they told you changed.\n" +
   "- Never claim the profile changed unless the card was applied.";
 
@@ -120,25 +114,17 @@ export const PROFILE_UPDATE_PROMPT =
 const EQUIPMENT_KEY_GUIDE = "Keys: " +
   ALL_EQUIPMENT_KEYS.map((k) => `${k} = ${EQUIPMENT_LABELS[k]}`).join("; ") + ".";
 
-export function buildProposeProfileUpdateTool(current: ProfileCurrent) {
+/** The card's tool. It no longer repeats the member's current values: they
+ *  are in the MEMBER PROFILE block, said once (2026-12-04; this description
+ *  used to carry a second copy of the profile, with equipment written as
+ *  "unticked, everything else counts as owned"). */
+export function buildProposeProfileUpdateTool() {
   return {
     name: "propose_profile_update",
     description:
       "Propose a durable update to the athlete's profile (a 1-rep max, a skill rating, a conditioning benchmark, bodyweight, training days per week, minutes per session, goal text " +
       "to append, injuries/constraints, equipment they have or don't have). Renders as an Apply / Not now card — nothing changes unless the athlete taps Apply. " +
-      `Their profile now: days_per_week=${current.days_per_week ?? "unset"}; ` +
-      // Session length: an empty value is built as 60, so say 60 (2026-11-23).
-      `session_length_minutes=${current.session_length_minutes ?? `unset (${DEFAULT_SESSION_LENGTH} is used)`}; ` +
-      // The WHOLE goal (2026-11-23): this showed the first 400 characters, and
-      // additions are appended at the end, so the newest text was cut first.
-      `goal (whole)=${JSON.stringify(goalForPrompt(current.goal))}; ` +
-      `equipment they have UNTICKED (everything else on the checklist counts as owned)=${JSON.stringify(untickedLabels(current.equipment))}; ` +
-      // The FULL note: the card replaces it whole, so a truncated view meant
-      // everything past the cut was silently dropped on Apply (2026-11-23).
-      `injuries (their FULL current note)=${JSON.stringify(current.injuries_constraints ?? "")}; ` +
-      `units=${current.units === "kg" ? "kg" : "lbs"}; bodyweight=${current.bodyweight ?? "unset"}; ` +
-      `lifts=${JSON.stringify(current.lifts ?? {})}; skills=${JSON.stringify(current.skills ?? {})}; ` +
-      `conditioning=${JSON.stringify(current.conditioning ?? {})}.`,
+      "What their profile holds now is in MEMBER PROFILE, whole: read every current value there (the goal, the injury note, the equipment checklist, their numbers) before you propose a change to it.",
     input_schema: {
       type: "object",
       properties: {
