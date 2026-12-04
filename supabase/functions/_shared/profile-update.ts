@@ -19,7 +19,7 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { ALL_CONDITIONING_KEYS, ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS, hydrateEquipment } from "./tier-status.ts";
-import { EQUIPMENT_LABELS, equipmentLabel } from "./equipment-labels.ts";
+import { EQUIPMENT_LABELS } from "./equipment-labels.ts";
 import { goalForPrompt } from "./goal-text.ts";
 
 /** The profile slider's values: 30 to 120 minutes in steps of 15. */
