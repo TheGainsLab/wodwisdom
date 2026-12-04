@@ -1158,6 +1158,17 @@ Deno.serve(async (req) => {
       "x-api-key": ANTHROPIC_API_KEY!,
       "anthropic-version": "2023-06-01",
     };
+    // A dry run may ask for exactly what the coach would be given, and stop:
+    // the coach is not called (2026-12-04; to find where a wrong answer comes
+    // from, the text has to be readable). Dry runs only: the service key.
+    if (dryRun && body?.dry_run_prompt_only === true) {
+      return new Response(JSON.stringify({
+        prompt_only: true,
+        system: [systemShared, systemAthlete, ...(context ? [context] : [])],
+        tools: [...(editTool ? [editTool] : []), profileTool, noteTool],
+        messages,
+      }), { headers: { ...cors, "Content-Type": "application/json" } });
+    }
     const claudeResp = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: ANTHROPIC_HEADERS,

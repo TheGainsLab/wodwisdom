@@ -201,11 +201,22 @@ Deno.serve(async (req) => {
           // Unless "writer": true is sent, the run stops once the coach has
           // named the days: the day writer (one AI call per day) is skipped.
           dry_run_stop_at_days: body.writer !== true,
+          // "prompt_only": true returns what the coach would be given and
+          // stops there: the coach is not called.
+          ...(body.prompt_only === true ? { dry_run_prompt_only: true } : {}),
         }),
         signal: AbortSignal.timeout(140_000),
       });
       const text = await resp.text();
       if (!resp.ok) return json({ error: `chat answered ${resp.status}`, body: text.slice(0, 500) }, 502);
+      if (body.prompt_only === true) {
+        let given: Record<string, unknown> | null = null;
+        try { given = JSON.parse(text); } catch { /* an older chat answers with a stream */ }
+        if (!given || given.prompt_only !== true) {
+          return json({ error: `${chatFunction} does not return its prompt yet; deploy it and try again`, ran: chatFunction }, 409);
+        }
+        return json({ question, ran: chatFunction, system: given.system, tools: given.tools, messages: given.messages, saved: "nothing", coach_called: false });
+      }
       const events = readChatEvents(text);
       return json({
         seconds: Math.round((Date.now() - started) / 1000),
