@@ -533,7 +533,7 @@ export async function buildConditioningState(
  *  `timeTrials` oldest first, `sessions` (every completed one) newest first. */
 function signalsAndAnalytics(
   metrics: PerfMetricRow[], timeTrials: TimeTrialRow[], allSessions: AnalyticsSession[],
-  opts: { recentDays: number; daysPerWeek: number | null; underAssessment?: boolean; history?: boolean },
+  opts: { recentDays: number; daysPerWeek: number | null; underAssessment?: boolean; history?: boolean; currentProgram?: string | null },
 ): string {
   const cutoff = new Date(Date.now() - opts.recentDays * 86400000).toISOString().slice(0, 10);
   const signals = formatConditioningState({
@@ -550,7 +550,7 @@ function signalsAndAnalytics(
   );
   // The chat coach also gets the page's My History, session by session, so
   // "how am I doing on anaerobic days?" can be answered in the chat (2026-12-04).
-  const history = opts.history && analytics ? formatSessionHistory(sessionHistory(allSessions), HISTORY_SESSIONS_PER_GROUP) : "";
+  const history = opts.history && analytics ? formatSessionHistory(sessionHistory(allSessions), HISTORY_SESSIONS_PER_GROUP, { currentProgram: opts.currentProgram }) : "";
   return signals + analytics + history;
 }
 
@@ -571,6 +571,7 @@ export interface ConditioningRows {
 export function conditioningStateFromRows(rows: ConditioningRows, opts?: { recentDays?: number; daysPerWeek?: number | null; underAssessment?: boolean }): string {
   const head = signalsAndAnalytics(rows.metrics, rows.timeTrials, rows.sessions, {
     recentDays: opts?.recentDays ?? 90, daysPerWeek: opts?.daysPerWeek ?? null, underAssessment: opts?.underAssessment, history: true,
+    currentProgram: (rows.profile as { engine_program_version?: string | null } | null)?.engine_program_version ?? null,
   });
   const continuum = storedContinuumFromRows(
     rows.profile,

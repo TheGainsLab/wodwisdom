@@ -19,6 +19,10 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { conditioningStateFromRows, type ConditioningRows } from "./conditioning-state.ts";
 import { basisFromRows, refreshAssessmentInBackground, storedAssessmentFromRows } from "./engine-assessment.ts";
 import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
+import type { CatalogEngineDay } from "./engine-block-resolve.ts";
+import { describeEngineDay } from "./engine-day-text.ts";
+import { resetCutoff } from "./engine-reset.ts";
+import { restartAtFor } from "./engine-restart.ts";
 import { screenTargetsBlock } from "./engine-screen-targets.ts";
 import type { EngineDetailRows, ProfileRow } from "./member-record.ts";
 import { formatDate, localDateAnchor, relativeDayMarker } from "./training-history.ts";
@@ -27,12 +31,26 @@ type Row = Record<string, unknown>;
 type RecentSession = { date: string; day_type: string | null; sequence_position: number | null; program_day_number: number | null; performance_ratio: number | null; perceived_exertion: number | null; average_heart_rate: number | null };
 type CurrentTrial = { modality: string; total_output: number | null; calculated_rpm: number | null; units: string | null; date: string | null };
 
+export interface EngineProgramFacts {
+  monthsUnlocked: number | null;
+  /** When their Engine was reset (access had ended), or null. */
+  resetAt: string | null;
+  /** When they restarted THIS program, or null. */
+  restartAt: string | null;
+  /** true = targets come from their conditioning curve; false = the day page's own formula. */
+  targetsFromCurve: boolean;
+  /** Completed sessions per program, the current one included. */
+  programs: Array<{ program: string; sessions: number; first: string; last: string }>;
+}
+
 /** Everything the two blocks read about ONE member on ONE Engine program. */
 export interface EngineMemberReads {
   /** The sequencer's rewrite of this position that is in force, or null. */
   scopedOverride(seq: number): Promise<{ engine_workout_id: string | null; reason: string | null } | null>;
   /** The rewrites in force at these positions. */
-  overridesAt(positions: number[]): Promise<Array<{ sequence_position: number; engine_workout_id: string | null }>>;
+  overridesAt(positions: number[]): Promise<Array<{ sequence_position: number; engine_workout_id: string | null; reason: string | null }>>;
+  /** What their Engine has been so far: access, resets, and the programs they have trained on. */
+  programFacts(): Promise<EngineProgramFacts>;
   /** The last 14 completed sessions on this program, newest first. */
   recentSessions(): Promise<RecentSession[]>;
   /** The time trial that is the current baseline, per machine. */
@@ -68,7 +86,26 @@ export function recordReads(
     overridesAt(positions) {
       const want = new Set(positions);
       return Promise.resolve(overrides.filter((o) => want.has(o.sequence_position as number))
-        .map((o) => pick<{ sequence_position: number; engine_workout_id: string | null }>(o, ["sequence_position", "engine_workout_id"])));
+        .map((o) => pick<{ sequence_position: number; engine_workout_id: string | null; reason: string | null }>(o, ["sequence_position", "engine_workout_id", "reason"])));
+    },
+    programFacts() {
+      const p = (profile ?? {}) as Row;
+      const by = new Map<string, { program: string; sessions: number; first: string; last: string }>();
+      for (const sess of engine.sessions as Row[]) {
+        const program = typeof sess.program_version === "string" ? sess.program_version : null;
+        const date = typeof sess.date === "string" ? sess.date : null;
+        if (!program || !date) continue;
+        const g = by.get(program);
+        if (!g) by.set(program, { program, sessions: 1, first: date, last: date });
+        else { g.sessions++; if (date < g.first) g.first = date; if (date > g.last) g.last = date; }
+      }
+      return Promise.resolve({
+        monthsUnlocked: typeof p.engine_months_unlocked === "number" ? p.engine_months_unlocked : null,
+        resetAt: resetCutoff(p.engine_reset_at),
+        restartAt: restartAtFor(p.engine_restarts, programVersion),
+        targetsFromCurve: p.engine_targets_v2 === true,
+        programs: [...by.values()].sort((a, b) => a.first.localeCompare(b.first)),
+      });
     },
     recentSessions() {
       return Promise.resolve((engine.sessions as Row[]).filter((s) => s.program_version === programVersion).slice(0, 14)
@@ -112,6 +149,96 @@ export function recordReads(
 export async function recordReadsForChat(supa: SupabaseClient, userId: string, profile: ProfileRow | null, engine: EngineDetailRows, programVersion: string, opts: { refresh?: boolean } = {}): Promise<EngineMemberReads> {
   const curves = await loadCurves(supa).catch(() => ({} as PdCurves));
   return recordReads(profile, engine, programVersion, curves, () => { if (opts.refresh !== false) refreshAssessmentInBackground(supa, userId); });
+}
+
+/** How many days ahead the coach is shown, with what each session is. */
+export const ENGINE_DAYS_AHEAD = 10;
+const DAY_COLS = "id, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
+
+/**
+ * The days from `fromSeq` on, as the member will see them: the sequencer's
+ * rewrite where there is one in force, else the catalog day. Each line says
+ * what the session is, and why it was rewritten when it was. "" when the
+ * program has no days from there.
+ */
+export async function upcomingDaysBlock(supa: SupabaseClient, reads: EngineMemberReads, programVersion: string, fromSeq: number, heading: string): Promise<string> {
+  const { data: mapping } = await supa.from("engine_program_mapping")
+    .select("program_sequence_order, engine_workout_day_number, month, week_number")
+    .eq("engine_program_id", programVersion).gte("program_sequence_order", fromSeq)
+    .order("program_sequence_order", { ascending: true }).limit(ENGINE_DAYS_AHEAD);
+  const days = (mapping ?? []) as Array<{ program_sequence_order: number; engine_workout_day_number: number; month: number; week_number: number | null }>;
+  if (days.length === 0) return "";
+  const [{ data: catalog }, overrides] = await Promise.all([
+    supa.from("engine_workouts").select(DAY_COLS).eq("program_type", "main_5day").in("day_number", [...new Set(days.map((d) => d.engine_workout_day_number))]),
+    reads.overridesAt(days.map((d) => d.program_sequence_order)),
+  ]);
+  const ovIds = overrides.map((o) => o.engine_workout_id).filter((v): v is string => !!v);
+  const { data: rewritten } = ovIds.length > 0
+    ? await supa.from("engine_workouts").select(DAY_COLS).in("id", ovIds)
+    : { data: [] as unknown[] };
+  type Day = CatalogEngineDay & { id: string };
+  const byDayNumber = new Map(((catalog ?? []) as unknown as Day[]).map((w) => [w.day_number, w]));
+  const byId = new Map(((rewritten ?? []) as unknown as Day[]).map((w) => [w.id, w]));
+  const overrideAt = new Map(overrides.map((o) => [o.sequence_position, o]));
+  const effective = days.map((d) => {
+    const o = overrideAt.get(d.program_sequence_order);
+    const own = o?.engine_workout_id ? byId.get(o.engine_workout_id) : undefined;
+    return { d, day: own ?? byDayNumber.get(d.engine_workout_day_number), sequenced: !!own, reason: own && typeof o?.reason === "string" && o.reason.trim() !== "" ? o.reason.trim() : null };
+  });
+  const typeIds = [...new Set(effective.map((e) => e.day?.day_type).filter((v): v is string => !!v))];
+  const { data: types } = typeIds.length > 0
+    ? await supa.from("engine_day_types").select("id, name").in("id", typeIds)
+    : { data: [] as Array<{ id: string; name: string }> };
+  const nameOf = new Map(((types ?? []) as Array<{ id: string; name: string }>).map((t) => [t.id, t.name]));
+  const lines = effective.map(({ d, day, sequenced, reason }) => {
+    const type = day ? (nameOf.get(day.day_type) ?? day.day_type.replace(/_/g, " ")) : "unknown";
+    const what = day ? describeEngineDay(day) : "";
+    const why = sequenced ? ` [personalized for them by the AI sequencer${reason ? `: "${reason}"` : ""}]` : "";
+    return `- Day ${d.program_sequence_order} (Month ${d.month}, Week ${d.week_number ?? "?"}): ${type}${what ? ` — ${what}` : ""}${why}`;
+  });
+  return `\n${heading}\n${lines.join("\n")}`;
+}
+
+/**
+ * Where they are in the program, what they have unlocked, the programs they
+ * trained on before, any reset, and how a target pace is worked out.
+ */
+export async function programFactsBlock(supa: SupabaseClient, reads: EngineMemberReads, programVersion: string, currentDay: number | null): Promise<string> {
+  const facts = await reads.programFacts();
+  const programIds = [...new Set([programVersion, ...facts.programs.map((p) => p.program)])];
+  const [{ data: programs }, { data: lastUnlocked }] = await Promise.all([
+    supa.from("engine_programs").select("id, name, total_days").in("id", programIds),
+    facts.monthsUnlocked != null
+      ? supa.from("engine_program_mapping").select("program_sequence_order").eq("engine_program_id", programVersion)
+        .lte("month", facts.monthsUnlocked).order("program_sequence_order", { ascending: false }).limit(1)
+      : Promise.resolve({ data: null }),
+  ]);
+  const info = new Map(((programs ?? []) as Array<{ id: string; name: string; total_days: number | null }>).map((p) => [p.id, p]));
+  const total = info.get(programVersion)?.total_days ?? null;
+  const lines: string[] = ["\nTHEIR ENGINE SO FAR:"];
+  if (currentDay != null) lines.push(`- Progress: their next session is Day ${currentDay}${total ? ` of ${total}` : ""}, so ${currentDay - 1} day${currentDay - 1 === 1 ? "" : "s"} of this program are behind them.`);
+  const through = (lastUnlocked as Array<{ program_sequence_order: number }> | null)?.[0]?.program_sequence_order ?? null;
+  if (facts.monthsUnlocked != null) lines.push(`- Months unlocked so far: ${facts.monthsUnlocked}${through != null ? ` (through Day ${through})` : ""}.`);
+  const day = (iso: string) => iso.slice(0, 10);
+  for (const p of facts.programs) {
+    const name = info.get(p.program)?.name ?? p.program;
+    const span = p.first === p.last ? p.first : `${p.first} to ${p.last}`;
+    lines.push(p.program === programVersion
+      ? `- On this program (${name}): ${p.sessions} completed session${p.sessions === 1 ? "" : "s"}, ${span}.`
+      : `- Earlier, on another program (${name}): ${p.sessions} completed session${p.sessions === 1 ? "" : "s"}, ${span}. Day numbers start again on each program, so a day number always means this program unless said otherwise.`);
+  }
+  if (facts.resetAt) lines.push(`- Their Engine was reset on ${day(facts.resetAt)} (their access had ended): they began again from Day 1 with a new time trial, and their targets and conditioning curve use only what they have logged since. Sessions before it are still in the history.`);
+  if (facts.restartAt) lines.push(`- They restarted this program on ${day(facts.restartAt)}.`);
+  lines.push(
+    "\nHOW A TARGET PACE IS WORKED OUT (explain this when they ask where a target comes from or say it feels wrong; the exact number is worked out on the day's screen, so explain the method and never contradict the screen):",
+    facts.targetsFromCurve
+      ? "- Target = their current time-trial pace on that machine and unit, scaled to the length of the effort (what a balanced athlete holds for a bout that long), then to the share of effort the day asks for, then by their own conditioning curve at that effort (above the curve there, the target is raised; below it, eased). It is never set below about 97% of what they have recently delivered on that day type and machine."
+      : "- Target = their current time-trial pace on that machine and unit × the day's intensity (the middle of the pace range shown for the work, so 85–105% means 95%) × their rolling ratio for that day type on that machine (the average of their last five actual ÷ target, listed under ENGINE CONDITIONING SIGNALS). Beating targets on a day type raises the next target for it; falling short eases it. On a day the AI sequencer personalized, the rolling ratio is not applied.",
+    "- Max-effort work (anaerobic efforts, bursts, time trials) has no target: it is all-out.",
+    "- A machine or unit with no current time trial has no personal target. A time trial on it fixes that.",
+    "- A new time trial changes every target on that machine from the next session.",
+  );
+  return lines.join("\n");
 }
 
 /**
@@ -185,7 +312,7 @@ export async function buildEngineCoachingContext(
     { data: workout },
     { data: programInfo },
     { data: recentSessions },
-    { data: upcomingMappings },
+    { data: upcomingBlock },
     { data: timeTrials },
   ] = await Promise.all([
     // The 720-day catalog is program_type='main_5day' (every variant maps into it —
@@ -211,13 +338,8 @@ export async function buildEngineCoachingContext(
       .eq("id", programVersion)
       .maybeSingle(),
     reads.recentSessions().then((data) => ({ data })),
-    supa
-      .from("engine_program_mapping")
-      .select("program_sequence_order, engine_workout_day_number, month")
-      .eq("engine_program_id", programVersion)
-      .gt("program_sequence_order", scopedSeq)
-      .order("program_sequence_order", { ascending: true })
-      .limit(3),
+    upcomingDaysBlock(supa, reads, programVersion, scopedSeq + 1, `UPCOMING DAYS (the ${ENGINE_DAYS_AHEAD} after the one open, as their day pages will show them):`)
+      .then((data) => ({ data }), (err) => { console.error("[chat] upcoming Engine days failed:", err); return { data: "" }; }),
     reads.currentTrials().then((data) => ({ data })),
   ]);
 
@@ -231,59 +353,6 @@ export async function buildEngineCoachingContext(
         .eq("id", workout.day_type)
         .maybeSingle()
     : { data: null };
-
-  // Resolve day-type names for upcoming days. Effective type per position =
-  // override ?? catalog — the same rule the day page renders by, so the coach
-  // previews the days the athlete will actually see.
-  let upcomingBlock = "";
-  if (upcomingMappings && upcomingMappings.length > 0) {
-    const upcomingDayNumbers = upcomingMappings.map((m) => m.engine_workout_day_number);
-    const upcomingPositions = upcomingMappings.map((m) => m.program_sequence_order);
-    const [{ data: upcomingWorkouts }, { data: upcomingOvs }] = await Promise.all([
-      supa
-        .from("engine_workouts")
-        .select("day_number, day_type")
-        .eq("program_type", "main_5day")
-        .in("day_number", upcomingDayNumbers),
-      reads.overridesAt(upcomingPositions).then((data) => ({ data })),
-    ]);
-
-    // Override rows' day types (their content lives in engine_workouts by id).
-    const ovIds = (upcomingOvs || []).map((o) => o.engine_workout_id as string).filter(Boolean);
-    const { data: ovWorkouts } = ovIds.length > 0
-      ? await supa.from("engine_workouts").select("id, day_type").in("id", ovIds)
-      : { data: [] as { id: string; day_type: string }[] };
-    const ovTypeById = new Map((ovWorkouts || []).map((w) => [w.id, w.day_type]));
-    const ovTypeByPos = new Map<number, string>();
-    for (const o of upcomingOvs || []) {
-      const t = ovTypeById.get(o.engine_workout_id as string);
-      if (t) ovTypeByPos.set(o.sequence_position as number, t);
-    }
-
-    const dayTypeIds = Array.from(
-      new Set([
-        ...(upcomingWorkouts || []).map((w: { day_type: string }) => w.day_type),
-        ...ovTypeByPos.values(),
-      ].filter(Boolean)),
-    );
-    const { data: dayTypeRows } = dayTypeIds.length > 0
-      ? await supa.from("engine_day_types").select("id, name").in("id", dayTypeIds)
-      : { data: [] as { id: string; name: string }[] };
-
-    const nameById = new Map((dayTypeRows || []).map((d) => [d.id, d.name]));
-    const typeByDayNum = new Map(
-      (upcomingWorkouts || []).map((w: { day_number: number; day_type: string }) => [w.day_number, w.day_type]),
-    );
-
-    const lines = upcomingMappings.map((m) => {
-      const effType = ovTypeByPos.get(m.program_sequence_order) ??
-        typeByDayNum.get(m.engine_workout_day_number) ?? "";
-      const typeName = (nameById.get(effType) as string | undefined) ?? "unknown";
-      const sequenced = ovTypeByPos.has(m.program_sequence_order) ? " (AI-sequenced)" : "";
-      return `- Day ${m.program_sequence_order} (Month ${m.month}): ${typeName}${sequenced}`;
-    });
-    upcomingBlock = "\nUPCOMING DAYS:\n" + lines.join("\n");
-  }
 
   // Assemble
   const parts: string[] = ["\n\nENGINE PROGRAM CONTEXT:"];
@@ -333,6 +402,8 @@ export async function buildEngineCoachingContext(
   if (blockParams.length > 0) {
     parts.push(`\nSESSION STRUCTURE — TODAY'S ACTUAL SESSION (${blockParams.length} block${blockParams.length > 1 ? "s" : ""}${workout.base_intensity_percent != null ? `, base intensity ${workout.base_intensity_percent}%` : ""}${workout.set_rest_seconds != null ? `, ${workout.set_rest_seconds}s between blocks` : ""}):`);
     blockParams.forEach((bp, i) => parts.push(`Block ${i + 1}: ${JSON.stringify(bp)}`));
+    const inWords = describeEngineDay(workout as unknown as CatalogEngineDay);
+    if (inWords) parts.push(`In words: ${inWords}`);
   }
 
   if (selectedModality) {
@@ -398,6 +469,12 @@ export async function buildEngineCoachingContext(
   parts.push(
     "\nYou are coaching this athlete through today's Engine session. Ground advice in today's day type and coaching intent, the recent training patterns, and the time trial baselines when relevant.",
   );
+
+  try {
+    parts.push(await programFactsBlock(supa, reads, programVersion, athleteCurrentDay));
+  } catch (err) {
+    console.error("[chat] Engine program facts failed:", err);
+  }
 
   // Aggregated conditioning state (energy-system mastery roll-up). No-ops to ""
   // when the athlete has no Engine performance metrics yet.
@@ -544,6 +621,14 @@ export async function buildEngineAthleteCard(
       );
     }
   }
+  if (currentDay) {
+    try {
+      const ahead = await upcomingDaysBlock(supa, reads, programVersion, currentDay, `THEIR NEXT ${ENGINE_DAYS_AHEAD} DAYS (the first is their next session; as their day pages will show them):`);
+      if (ahead) parts.push(ahead, "");
+    } catch (err) {
+      console.error("[chat] upcoming Engine days (athlete card) failed:", err);
+    }
+  }
   // Equipment: usage distribution when they train on several machines, a
   // single anchor when they don't. Either way, a named machine in the
   // question always wins.
@@ -575,6 +660,11 @@ export async function buildEngineAthleteCard(
       if (tt.date) bits.push(`(set ${tt.date})`);
       parts.push(`- ${bits.join(" — ")}`);
     }
+  }
+  try {
+    parts.push(await programFactsBlock(supa, reads, programVersion, currentDay));
+  } catch (err) {
+    console.error("[chat] Engine program facts (athlete card) failed:", err);
   }
   try {
     const conditioning = await reads.conditioning();
