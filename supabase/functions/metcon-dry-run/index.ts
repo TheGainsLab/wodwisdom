@@ -155,7 +155,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "month_review"];
+  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "month_review", "review"];
   if (!userId || !STEPS.includes(step)) {
     return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
@@ -172,6 +172,30 @@ Deno.serve(async (req) => {
   // instructions, the same block writer, and no save of any kind.
   // "history" is the conversation so far, the new question last, as the app
   // sends it; "workout_id" makes it the coach on that program day.
+  // ── What the workout briefing's AI is told about a member (2026-12-04) ──
+  //   POST { user_id, step: "review" }
+  //     → { member_text, parts, chat_profile_block }
+  // Reads only: no AI is called and nothing is saved.
+  if (step === "review") {
+    try {
+      const resp = await fetch(`${SUPABASE_URL}/functions/v1/workout-review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, apikey: SUPABASE_SERVICE_KEY },
+        body: JSON.stringify({ dry_run_user_id: userId }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const text = await resp.text();
+      let given: Record<string, unknown> | null = null;
+      try { given = JSON.parse(text); } catch { /* not JSON */ }
+      if (!resp.ok || !given || given.dry_run !== true) {
+        return json({ error: `workout-review answered ${resp.status} without a dry run; deploy it and try again`, body: text.slice(0, 300) }, resp.ok ? 409 : 502);
+      }
+      return json(given);
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
+
   if (step === "chat") {
     const question = typeof body.question === "string" ? body.question : "";
     if (!question.trim()) return json({ error: 'chat needs "question"' }, 400);

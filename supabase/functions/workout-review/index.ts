@@ -6,7 +6,7 @@ import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
 import { loadMemberProfile, pullShownEvaluation } from "../_shared/member-record.ts";
-import { buildProfileOnFileBlock, type OnFileProfile } from "../_shared/profile-on-file.ts";
+import { buildMemberProfileBlock, buildProfileOnFileBlock, type MemberProfileRow, type OnFileProfile } from "../_shared/profile-on-file.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
 import { archiveCutoff } from "../_shared/program-archive.ts";
 
@@ -698,10 +698,25 @@ Deno.serve(async (req) => {
 
     const supa = createClient(SUPABASE_URL!, SUPABASE_SERVICE_KEY!);
     const token = authHeader.replace("Bearer ", "");
-    const {
-      data: { user },
-      error: authErr,
-    } = await supa.auth.getUser(token);
+    // deno-lint-ignore no-explicit-any
+    const body: any = await req.json().catch(() => null);
+    // A DRY RUN (2026-12-04): returns what the briefing's AI would be told
+    // about a real member and stops there. No AI is called, nothing is saved
+    // and no usage is counted. Only for a caller holding this project's
+    // service key itself (the key is compared whole; nothing is read out of
+    // an unverified token), as in the chat.
+    const dryRun = !!SUPABASE_SERVICE_KEY && token === SUPABASE_SERVICE_KEY && typeof body?.dry_run_user_id === "string" && body.dry_run_user_id !== "";
+    let user: { id: string } | null = null;
+    let authErr: unknown = null;
+    if (dryRun) {
+      const { data, error } = await supa.auth.admin.getUserById(body.dry_run_user_id);
+      user = data?.user ? { id: data.user.id } : null;
+      authErr = error;
+    } else {
+      const res = await supa.auth.getUser(token);
+      user = res.data.user ? { id: res.data.user.id } : null;
+      authErr = res.error;
+    }
 
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
@@ -710,7 +725,8 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { workout_text, source_id } = await req.json();
+    const workout_text = dryRun && typeof body?.workout_text !== "string" ? "(dry run: no workout sent)" : body?.workout_text;
+    const source_id = body?.source_id;
     if (!workout_text || typeof workout_text !== "string") {
       return new Response(JSON.stringify({ error: "Missing workout_text" }), {
         status: 400,
@@ -729,7 +745,9 @@ Deno.serve(async (req) => {
     // -----------------------------------------------------------------------
     // Cache check: return existing review before any heavy data fetching
     // -----------------------------------------------------------------------
-    if (source_id) {
+    if (dryRun) {
+      // A dry run never answers from a saved review.
+    } else if (source_id) {
       // Content-address the cache: match source_id AND the exact workout text.
       // v3 days are editable, and the client sends the live reassembled text
       // (v3BlocksToProse of current blocks). An edited day produces different
@@ -828,6 +846,21 @@ Deno.serve(async (req) => {
     })();
     const profileStr = [formatAthleteProfile(athleteProfile), onFile, coachNotesText].filter((t) => (t ?? "").trim() !== "").join("\n\n");
     const recentStr = recentTraining || "No recent workouts logged.";
+
+    if (dryRun) {
+      return new Response(JSON.stringify({
+        dry_run: true,
+        // The member's side of what every block's AI call is given, in the
+        // order it is sent. The workout itself and the library passages
+        // follow it in a real run.
+        member_text: `ATHLETE PROFILE:\n${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}`,
+        parts: { profile: profileStr, evaluation: coachPlanContext, recent_training: recentStr, conditioning: conditioningState },
+        // What the chat is given for the same profile row, to read beside it.
+        chat_profile_block: buildMemberProfileBlock(athleteRow as MemberProfileRow | null),
+        ai_called: false,
+        saved: "nothing",
+      }), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });
+    }
 
     const isAdmin = profileRes.data?.role === "admin";
     const isFreeTier = !isAdmin && (!entitlementRes.data || entitlementRes.data.length === 0);

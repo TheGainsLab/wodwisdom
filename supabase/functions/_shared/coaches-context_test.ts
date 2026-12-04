@@ -417,3 +417,14 @@ Deno.test("the chat no longer asks the database for an access answer it never us
   // the chat ignored its result. Access is decided from entitlements.
   assert(!read("../chat/index.ts").includes("check_user_access"));
 });
+
+Deno.test("the briefing's dry run stops before any limit, any save and any AI call, and needs the service key itself", () => {
+  const wr = read("../workout-review/index.ts");
+  assert(wr.includes('const dryRun = !!SUPABASE_SERVICE_KEY && token === SUPABASE_SERVICE_KEY && typeof body?.dry_run_user_id === "string" && body.dry_run_user_id !== "";'));
+  const stop = wr.indexOf("if (dryRun) {\n      return new Response(JSON.stringify({\n        dry_run: true,");
+  assert(stop > 0, "the dry run does not return on its own");
+  for (const later of ['const isAdmin = profileRes.data?.role === "admin";', '.insert(insertPayload)', "EdgeRuntime.waitUntil("]) {
+    assert(wr.indexOf(later) > stop, `the dry run returns after: ${later}`);
+  }
+  assert(wr.includes("if (dryRun) {\n      // A dry run never answers from a saved review."));
+});
