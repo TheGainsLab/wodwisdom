@@ -150,7 +150,11 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
 Deno.test("the avoid list: the coach warns once and makes the change the athlete asks for; it is no longer told to refuse", () => {
   const chat = read("../chat/index.ts");
   // One rule (2026-12-01) for the profile, the member's own saved requests and their equipment.
-  assert(chat.includes("when the member asks for something that their profile or one of their own saved requests says to avoid, or that needs equipment their profile says they don't have, say once, in one sentence, what is on file, then make the change they asked for."));
+  // Two separate checks since 2026-12-04, each tied to its own source.
+  assert(chat.includes("There are two separate checks. Make each on its own, and never give one as the reason for the other."));
+  assert(chat.includes("EQUIPMENT: find what the request needs in the Equipment checklist in MEMBER PROFILE. Only an item marked NO is missing."));
+  assert(chat.includes("THINGS TO AVOID: their injury note, or one of their own saved requests, speaks against it."));
+  assert(chat.includes("If either check finds something, say once, in one sentence, what is on file, then make the change they asked for."));
   assert(chat.includes("Do not refuse, do not ask them to justify it, and do not repeat it."));
   assert(chat.includes("Never put such a thing into a block on your own."));
   // The two rules it replaced are gone, not left beside it.

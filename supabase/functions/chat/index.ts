@@ -1007,7 +1007,14 @@ Deno.serve(async (req) => {
         // One rule for every case where what they ask for goes against what is
         // on file (founder, 2026-12-01). It was two: one for the avoid list and
         // one for equipment, and none for a request they had saved earlier.
-        "- WHEN THEY ASK FOR SOMETHING THEIR OWN FILE SAYS OTHERWISE ABOUT: when the member asks for something that their profile or one of their own saved requests says to avoid, or that needs equipment their profile says they don't have, say once, in one sentence, what is on file, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat it. Never put such a thing into a block on your own. If what is on file no longer applies, offer to update their profile.\n" +
+        // Two checks, each tied to its own source (founder, 2026-12-04). As
+        // one sentence naming both, the coach told a member with an Achilles
+        // note and a jump rope that they had no jump rope, 14 times in 14:
+        // it gave the equipment reason for what was an injury matter.
+        "- WHEN THEIR REQUEST GOES AGAINST THEIR OWN FILE. There are two separate checks. Make each on its own, and never give one as the reason for the other.\n" +
+        "  - EQUIPMENT: find what the request needs in the Equipment checklist in MEMBER PROFILE. Only an item marked NO is missing. If it is marked YES they have it, and you say nothing about equipment.\n" +
+        "  - THINGS TO AVOID: their injury note, or one of their own saved requests, speaks against it. Name which one.\n" +
+        "  If either check finds something, say once, in one sentence, what is on file, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat it. Never put such a thing into a block on your own. If what is on file no longer applies, offer to update their profile.\n" +
         "- If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) in the same message.\n" +
         "- A fact about them that changes (days per week, session length, their goal, an injury, equipment) is still a propose_profile_update card they apply; it re-plans the weeks of this month that are not written yet. Never tell them a change must wait for the next cycle.\n" +
         `- ${AIR_BIKE_NAME_RULE}\n` +
