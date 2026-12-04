@@ -216,7 +216,7 @@ export async function programFactsBlock(supa: SupabaseClient, reads: EngineMembe
   const info = new Map(((programs ?? []) as Array<{ id: string; name: string; total_days: number | null }>).map((p) => [p.id, p]));
   const total = info.get(programVersion)?.total_days ?? null;
   const lines: string[] = ["\nTHEIR ENGINE SO FAR:"];
-  if (currentDay != null) lines.push(`- Progress: their next session is Day ${currentDay}${total ? ` of ${total}` : ""}, so ${currentDay - 1} day${currentDay - 1 === 1 ? "" : "s"} of this program are behind them.`);
+  if (currentDay != null) lines.push(`- Progress: their next session is Day ${currentDay}${total ? ` of ${total}` : ""} of this program.`);
   const through = (lastUnlocked as Array<{ program_sequence_order: number }> | null)?.[0]?.program_sequence_order ?? null;
   if (facts.monthsUnlocked != null) lines.push(`- Months unlocked so far: ${facts.monthsUnlocked}${through != null ? ` (through Day ${through})` : ""}.`);
   const day = (iso: string) => iso.slice(0, 10);
@@ -225,7 +225,7 @@ export async function programFactsBlock(supa: SupabaseClient, reads: EngineMembe
     const span = p.first === p.last ? p.first : `${p.first} to ${p.last}`;
     lines.push(p.program === programVersion
       ? `- On this program (${name}): ${p.sessions} completed session${p.sessions === 1 ? "" : "s"}, ${span}.`
-      : `- Earlier, on another program (${name}): ${p.sessions} completed session${p.sessions === 1 ? "" : "s"}, ${span}. Day numbers start again on each program, so a day number always means this program unless said otherwise.`);
+      : `- Earlier, on another program (${name}): ${p.sessions} completed session${p.sessions === 1 ? "" : "s"}, ${span}. When they switched they picked up this program at the matching week: the earlier months were credited, not redone. So they have not trained every day before their current one on THIS program, and a day number always means this program unless said otherwise.`);
   }
   if (facts.resetAt) lines.push(`- Their Engine was reset on ${day(facts.resetAt)} (their access had ended): they began again from Day 1 with a new time trial, and their targets and conditioning curve use only what they have logged since. Sessions before it are still in the history.`);
   if (facts.restartAt) lines.push(`- They restarted this program on ${day(facts.restartAt)}.`);
