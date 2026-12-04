@@ -45,7 +45,7 @@ import {
   type ProfileProposal,
 } from "../_shared/profile-update.ts";
 import { reassembleV3WorkoutText } from "../_shared/v3-workout-prose.ts";
-import { buildProfileOnFileBlock } from "../_shared/profile-on-file.ts";
+import { buildMemberProfileBlock } from "../_shared/profile-on-file.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "../_shared/fetch-tier4-bundle.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -96,62 +96,6 @@ function buildCompetitionContext(bundle: Tier4Bundle): string {
     "prescriptions. Never invent results beyond what is provided here.\n" +
     JSON.stringify(compact)
   );
-}
-
-function buildAthleteContext(
-  lifts: Record<string, number> | null | undefined,
-  skills: Record<string, string> | null | undefined,
-  conditioning: Record<string, string | number> | null | undefined,
-  bodyweight: number | null | undefined,
-  units: string | null | undefined,
-  gender: string | null | undefined,
-  age: number | null | undefined,
-): string {
-  const hasLifts = lifts && Object.keys(lifts).length > 0;
-  const hasSkills = skills && Object.keys(skills).length > 0;
-  const hasConditioning = conditioning && Object.keys(conditioning).length > 0 && Object.values(conditioning).some((v) => v !== "" && v != null);
-  const hasBodyweight = bodyweight != null && bodyweight > 0;
-  const hasAge = age != null && age > 0;
-  if (!hasLifts && !hasSkills && !hasConditioning && !hasBodyweight && !gender && !hasAge) return "";
-
-  const parts: string[] = ["\n\nATHLETE PROFILE:"];
-  const u = units === "kg" ? "kg" : "lbs";
-
-  if (hasAge) parts.push(`Age: ${age}`);
-  if (gender) parts.push(`Gender: ${gender}`);
-
-  if (hasBodyweight) {
-    parts.push(`Bodyweight: ${bodyweight} ${u}`);
-  }
-
-  if (hasLifts) {
-    const liftLine = Object.entries(lifts)
-      .filter(([, v]) => v > 0)
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v} ${u}`)
-      .join(", ");
-    if (liftLine) parts.push("1RM Lifts — " + liftLine);
-  }
-
-  if (hasSkills) {
-    const skillLine = Object.entries(skills)
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
-      .join(", ");
-    if (skillLine) parts.push("Skills — " + skillLine);
-  }
-
-  if (hasConditioning) {
-    const condLine = Object.entries(conditioning)
-      .filter(([, v]) => v !== "" && v != null)
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
-      .join(", ");
-    if (condLine) parts.push("Conditioning — " + condLine);
-  }
-
-  parts.push(
-    "Personalize advice when relevant: suggest appropriate weights, scaling options, and progressions based on their current abilities."
-  );
-
-  return parts.join("\n");
 }
 
 /**
@@ -741,7 +685,8 @@ Deno.serve(async (req) => {
           editTool = buildChangeBlocksTool();
           editBlocksContext =
             `\n\nWHAT A CHANGE CAN REACH: the days marked not trained in THEIR PROGRAM DAYS${openWorkoutId ? ", and the day open on their screen now" : ""}. No others: a day they have trained is finished, and a week not written yet has nothing to change (a request can be kept for it: change_blocks with keep and request_to_keep).` +
-            `\n\nATHLETE EDIT CONTEXT (constraints for any change):\n${JSON.stringify(ctx.promptContext)}`;
+            "\n\nCONSTRAINTS FOR ANY CHANGE: MEMBER PROFILE holds them, once — the units, their 1RM lifts, the equipment they don't have, the movements not to program, and the injury note." +
+            (ctx.recentOutsideTraining ? `\nRECENT OUTSIDE TRAINING: ${ctx.recentOutsideTraining}` : "");
         }
       } catch (err) {
         console.error("[chat] block-edit context failed (edits disabled this turn):", err);
@@ -1141,22 +1086,17 @@ Deno.serve(async (req) => {
           PRODUCT_KNOWLEDGE +
           engineProgramCatalog;
 
-    let profileOnFile = "";
+    // The member's profile, once, in the intake's own order (2026-12-04).
+    // In EVERY chat, meta included: when a personal question is misrouted
+    // as meta, the answer still knows who the member is.
+    let memberProfileBlock = "";
     try {
-      profileOnFile = buildProfileOnFileBlock(athleteProfile);
+      memberProfileBlock = buildMemberProfileBlock(athleteProfile);
     } catch (err) {
-      console.error("[chat] profile-on-file block failed:", err);
+      console.error("[chat] member profile block failed:", err);
     }
     const systemAthlete =
-          // Athlete profile — ALWAYS injected, meta included. It's ~200
-          // tokens of insurance: when the router misroutes a real personal
-          // question as meta, the answer still knows who the athlete is.
-          // True meta questions just ignore it.
-          buildAthleteContext(athleteProfile?.lifts, athleteProfile?.skills, athleteProfile?.conditioning, athleteProfile?.bodyweight, athleteProfile?.units, athleteProfile?.gender, athleteProfile?.age) +
-          // The rest of the saved profile (2026-11-23): days, session length,
-          // goal, injury note, avoid list, equipment, signup answers. In EVERY
-          // chat — general, program day and Engine day all build this string.
-          profileOnFile +
+          memberProfileBlock +
           // Engine program context — the full day-scoped dossier when the
           // request scopes to a day, else the user-level athlete card for
           // Engine-tier users (exactly one of these is ever non-empty).

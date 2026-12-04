@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/profile-on-file_test.ts --no-check --allow-env --allow-read
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { buildProfileOnFileBlock, flattenIntake, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
+import { buildMemberProfileBlock, buildProfileOnFileBlock, flattenIntake, MEMBER_PROFILE_BLOCK_COLUMNS, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
 
 const FULL = {
   days_per_week: 4,
@@ -113,11 +113,67 @@ Deno.test("every chat builds the block: chat selects its columns and puts it in 
   const selected: readonly string[] = MEMBER_PROFILE_COLUMNS;
   for (const col of PROFILE_ON_FILE_COLUMNS) assert(selected.includes(col), `the member record does not read ${col}`);
   assertEquals(new Set(selected).size, selected.length); // no column named twice
-  assert(chat.includes("profileOnFile = buildProfileOnFileBlock(athleteProfile);"));
+  for (const col of MEMBER_PROFILE_BLOCK_COLUMNS) assert(selected.includes(col), `the member record does not read ${col}`);
+  assert(chat.includes("memberProfileBlock = buildMemberProfileBlock(athleteProfile);"));
   // One string for general, program-day and Engine-day chat: the block is in it, unconditionally.
-  const athlete = chat.slice(chat.indexOf("const systemAthlete ="), chat.indexOf("COACH_NOTE_PROMPT;"));
-  assert(/athleteProfile\?\.age\) \+\n(\s*\/\/.*\n)*\s*profileOnFile \+/.test(athlete));
+  assert(/const systemAthlete =\n\s*memberProfileBlock \+/.test(chat));
   for (const col of ["session_length_minutes", "height", "equipment", "injuries_structured", "injuries_avoidance_confirmed", "coaching_intake", "coaching_intake_raw"]) {
     assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
   }
+});
+
+// ── The single member-profile block (2026-12-04) ───────────────────────────
+
+const MEMBER = {
+  ...FULL, age: 35, gender: "male",
+  lifts: { deadlift: 335, back_squat: 0 },
+  skills: { toes_to_bar: "intermediate", muscle_ups: "none", l_sit: "none" },
+  conditioning: { row_2k: "7:30", mile_run: "" },
+};
+
+Deno.test("the member profile block is laid out as the intake is: Tier 1, Tier 2, Tier 3, in that order", () => {
+  const b = buildMemberProfileBlock(MEMBER);
+  assert(b.startsWith("\n\nMEMBER PROFILE"));
+  const t1 = b.indexOf("TIER 1 — BASICS"), t2 = b.indexOf("TIER 2 — YOUR NUMBERS"), t3 = b.indexOf("TIER 3 — GOALS & SCHEDULE");
+  assert(t1 > 0 && t2 > t1 && t3 > t2);
+  const tier1 = b.slice(t1, t2), tier2 = b.slice(t2, t3), tier3 = b.slice(t3);
+  assert(tier1.includes("- Age: 35 · Gender: male"));
+  assert(/- Height: \d+ (in|cm) · Bodyweight: \d+ (lbs|kg) · Units: (lbs|kg)/.test(tier1));
+  assert(/- 1RM lifts: deadlift 335 (lbs|kg)\n/.test(tier2), "a lift of 0 is not a lift");
+  assert(tier2.includes("- Skills they have: toes to bar: intermediate"));
+  assert(tier2.includes('- Skills marked "none" (2): muscle ups, l sit'));
+  assert(tier2.includes("- Conditioning benchmarks: row 2k: 7:30"));
+  assert(!tier2.includes("mile run"));
+  for (const label of ["Days per week (AI Programming):", "Session length:", "Goal (whole, their words):", "Injury note (whole, their words):", "Equipment they have:", "Equipment they don't have (unticked):", "Movements not to program", "Free-text answers (their words):", "Noted from those answers:"]) {
+    assert(tier3.includes(label), label);
+  }
+});
+
+Deno.test("the member profile block says each fact once", () => {
+  const b = buildMemberProfileBlock(MEMBER);
+  for (const label of ["Bodyweight:", "Units:", "1RM lifts:", "Injury note", "Equipment they have:", "Goal (whole"]) {
+    assertEquals(b.split(label).length - 1, 1, label);
+  }
+});
+
+Deno.test("the member profile block: an empty profile says what is not set, and no row is no block", () => {
+  assertEquals(buildMemberProfileBlock(null), "");
+  const b = buildMemberProfileBlock({ units: null, equipment: {}, skills: { muscle_ups: "none" } });
+  assert(b.includes("- Age: not set · Gender: not set"));
+  assert(b.includes("- 1RM lifts: none saved"));
+  assert(b.includes('- Skills marked "none" (all 1): muscle ups'));
+  assert(b.includes("- Conditioning benchmarks: none saved"));
+  assert(b.includes("Equipment: checklist not reviewed yet"));
+  assert(b.includes("- Movements not to program (they need equipment the member doesn't have): none"));
+  assert(b.includes("- Free-text answers: none saved"));
+});
+
+Deno.test("the chat carries one profile block: the two older ones and the JSON edit context are gone", () => {
+  const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
+  for (const gone of ["buildAthleteContext", "buildProfileOnFileBlock", "ATHLETE EDIT CONTEXT", "promptContext"]) {
+    assert(!chat.includes(gone), gone);
+  }
+  assert(chat.includes("RECENT OUTSIDE TRAINING: ${ctx.recentOutsideTraining}"));
+  const edit = Deno.readTextFileSync(new URL("./block-edit.ts", import.meta.url));
+  assert(!edit.includes("promptContext"));
 });

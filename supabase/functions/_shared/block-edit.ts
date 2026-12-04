@@ -390,8 +390,11 @@ export interface BlockEditContext {
   gender: string | null;
   doNotProgram: string[];
   injuryNotes: string;
-  /** Compact object rendered into the coach's prompt. */
-  promptContext: Record<string, unknown>;
+  /** The last week of training logged outside the program, as one line; null
+   *  when there is none. The rest of what a change must respect (lifts,
+   *  equipment, the avoid list, the injury note) is in the member profile
+   *  block, said once (2026-12-04; it used to be repeated here as JSON). */
+  recentOutsideTraining: string | null;
 }
 
 export async function buildBlockEditContext(
@@ -408,22 +411,12 @@ export async function buildBlockEditContext(
   const avoidance = computeMergedAvoidance(prof);
   const doNotProgram = avoidance.injuries_structured.do_not_program;
   const injuryNotes = (prof.injuries_constraints ?? "").trim();
-  const equipmentUnavailable = prof.equipment
-    ? Object.entries(prof.equipment).filter(([, v]) => v === false).map(([k]) => k.replace(/_/g, " "))
-    : [];
   return {
     units,
     gender: prof.gender ?? null,
     doNotProgram,
     injuryNotes,
-    promptContext: {
-      units,
-      lifts: prof.lifts ?? {},
-      equipment_not_available: equipmentUnavailable,
-      ...(doNotProgram.length > 0 ? { do_not_program: doNotProgram } : {}),
-      ...(injuryNotes ? { injury_notes: injuryNotes } : {}),
-      ...(recentLoad ? { recent_outside_training: recentLoad } : {}),
-    },
+    recentOutsideTraining: recentLoad,
   };
 }
 
