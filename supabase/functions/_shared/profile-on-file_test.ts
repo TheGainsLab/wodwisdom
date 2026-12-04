@@ -186,3 +186,16 @@ Deno.test("the equipment checklist gives every item its own line and its own ans
   assert(b.includes("    Jump Rope: YES\n"), "an item the member never unticked is one they have");
   assertEquals(b.split(": YES").length - 1 + b.split(": NO").length - 1, 20);
 });
+
+Deno.test("the briefing gets the same profile lines as the chat; only the heading's chat-only sentences are left out", () => {
+  const row = { age: 35, gender: "male", units: "lbs", height: 72, bodyweight: 154, lifts: { deadlift: 335 }, skills: { double_unders: "none", pistols: "beginner" }, equipment: { jump_rope: true, rower: false }, injuries_constraints: "Achilles tendinitis" };
+  // deno-lint-ignore no-explicit-any
+  const chat = buildMemberProfileBlock(row as any);
+  // deno-lint-ignore no-explicit-any
+  const briefing = buildMemberProfileBlock(row as any, "briefing");
+  const body = (t: string) => t.slice(t.indexOf("TIER 1"));
+  assertEquals(body(briefing), body(chat));
+  assert(chat.includes("in this chat"));
+  assert(!briefing.includes("in this chat") && !briefing.includes("what do you have on file"));
+  assert(briefing.includes("MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it):"));
+});

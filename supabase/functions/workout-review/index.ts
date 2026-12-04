@@ -6,7 +6,7 @@ import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
 import { loadMemberProfile, pullShownEvaluation } from "../_shared/member-record.ts";
-import { buildMemberProfileBlock, buildProfileOnFileBlock, type MemberProfileRow, type OnFileProfile } from "../_shared/profile-on-file.ts";
+import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
 import { archiveCutoff } from "../_shared/program-archive.ts";
 
@@ -27,39 +27,6 @@ interface AthleteProfileData {
   age?: number | null;
   height?: number | null;
   gender?: string | null;
-}
-
-function formatAthleteProfile(profile: AthleteProfileData | null): string {
-  if (!profile) return "No profile data. Give general advice and suggest they add lifts/skills on their Profile for personalized scaling.";
-  const parts: string[] = [];
-  const u = profile.units === "kg" ? "kg" : "lbs";
-  if (profile.age != null && profile.age > 0) parts.push(`Age: ${profile.age}`);
-  if (profile.height != null && profile.height > 0) parts.push(`Height: ${profile.height} ${profile.units === "kg" ? "cm" : "in"}`);
-  if (profile.bodyweight && profile.bodyweight > 0) parts.push(`Bodyweight: ${profile.bodyweight} ${u}`);
-  if (profile.gender) parts.push(`Gender: ${profile.gender}`);
-  if (profile.lifts && Object.keys(profile.lifts).length > 0) {
-    const liftStr = Object.entries(profile.lifts)
-      .filter(([, v]) => v > 0)
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v} ${u}`)
-      .join(", ");
-    if (liftStr) parts.push("1RM Lifts — " + liftStr);
-  }
-  if (profile.skills && Object.keys(profile.skills).length > 0) {
-    const skillStr = Object.entries(profile.skills)
-      .filter(([, v]) => v && v !== "none")
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
-      .join(", ");
-    if (skillStr) parts.push("Skills — " + skillStr);
-  }
-  if (profile.conditioning && Object.keys(profile.conditioning).length > 0) {
-    const condStr = Object.entries(profile.conditioning)
-      .filter(([, v]) => v !== "" && v != null)
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
-      .join(", ");
-    if (condStr) parts.push("Conditioning — " + condStr);
-  }
-  if (parts.length === 0) return "No profile data. Give general advice and suggest they add lifts/skills on their Profile for personalized scaling.";
-  return parts.join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -436,7 +403,7 @@ async function runReview(
     ): string => {
       // coachPlanContext (the athlete's evaluation, labelled as an assessment)
       // rides in every call.
-      let content = `ATHLETE PROFILE:\n${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}\n\nWORKOUT:\n${workoutSection}`;
+      let content = `${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}\n\nWORKOUT:\n${workoutSection}`;
       if (structured) {
         content += `\n\nSTRUCTURED PRESCRIPTION (canonical typed prescription — treat these fields as authoritative over any numbers parsed from the prose above):\n${JSON.stringify(structured, null, 2)}`;
       }
@@ -836,15 +803,19 @@ Deno.serve(async (req) => {
     ]);
 
     const athleteProfile = athleteRow as AthleteProfileData | null;
-    // Lifts, skills and conditioning as before, then the rest of the profile
-    // on file and the notes, in the same wording the chats are given.
-    const onFile = (() => {
-      try { return buildProfileOnFileBlock(athleteRow as OnFileProfile | null); } catch (e) {
-        console.error("[workout-review] profile-on-file block failed:", e);
+    // The one MEMBER PROFILE block the chats are given (2026-12-04), so the
+    // briefing and the chat describe the same member in the same words:
+    // every skill including those marked "none", the equipment checklist
+    // item by item, and the whole list of movements not to program. Then
+    // the member's saved requests.
+    const NO_PROFILE = "ATHLETE PROFILE:\nNo profile data. Give general advice and suggest they add lifts/skills on their Profile for personalized scaling.";
+    const memberProfileBlock = (() => {
+      try { return buildMemberProfileBlock(athleteRow as MemberProfileRow | null, "briefing").trim(); } catch (e) {
+        console.error("[workout-review] member profile block failed:", e);
         return "";
       }
     })();
-    const profileStr = [formatAthleteProfile(athleteProfile), onFile, coachNotesText].filter((t) => (t ?? "").trim() !== "").join("\n\n");
+    const profileStr = [memberProfileBlock || NO_PROFILE, coachNotesText].filter((t) => (t ?? "").trim() !== "").join("\n\n");
     const recentStr = recentTraining || "No recent workouts logged.";
 
     if (dryRun) {
@@ -853,10 +824,8 @@ Deno.serve(async (req) => {
         // The member's side of what every block's AI call is given, in the
         // order it is sent. The workout itself and the library passages
         // follow it in a real run.
-        member_text: `ATHLETE PROFILE:\n${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}`,
+        member_text: `${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}`,
         parts: { profile: profileStr, evaluation: coachPlanContext, recent_training: recentStr, conditioning: conditioningState },
-        // What the chat is given for the same profile row, to read beside it.
-        chat_profile_block: buildMemberProfileBlock(athleteRow as MemberProfileRow | null),
         ai_called: false,
         saved: "nothing",
       }), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });

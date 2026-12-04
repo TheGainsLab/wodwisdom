@@ -182,8 +182,12 @@ export interface MemberProfileRow extends OnFileProfile {
  * rules. Here each fact is said once. Everything in it is an intake answer
  * or worked out from one (the movements that need equipment they don't
  * have). "" when there is no profile row.
+ *
+ * `audience` "briefing" is the workout briefing, which is written once and
+ * has no conversation: its heading leaves out the two chat-only sentences.
+ * Every line under the heading is the same for both.
  */
-export function buildMemberProfileBlock(profile: MemberProfileRow | null | undefined): string {
+export function buildMemberProfileBlock(profile: MemberProfileRow | null | undefined, audience: "chat" | "briefing" = "chat"): string {
   if (!profile) return "";
   const p = profile;
   const u = p.units === "kg" ? "kg" : "lbs";
@@ -268,8 +272,11 @@ export function buildMemberProfileBlock(profile: MemberProfileRow | null | undef
   }
 
   const tier = (title: string, lines: string[]) => `${title}\n${lines.map((l) => `- ${l}`).join("\n")}`;
-  return "\n\nMEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it — " +
-    "answer \"what do you have on file\" from this; what they tell you in this chat is newer than any line here):\n" +
+  const heading = audience === "briefing"
+    ? "MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it):\n"
+    : "MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it — " +
+      "answer \"what do you have on file\" from this; what they tell you in this chat is newer than any line here):\n";
+  return "\n\n" + heading +
     tier("TIER 1 — BASICS", t1) + "\n" +
     tier("TIER 2 — YOUR NUMBERS", t2) + "\n" +
     tier("TIER 3 — GOALS & SCHEDULE", t3) + "\n" +

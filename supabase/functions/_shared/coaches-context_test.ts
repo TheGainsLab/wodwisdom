@@ -137,7 +137,9 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   assert(wr.includes("loadMemberProfile(supa, user.id)"));
   assert(!wr.includes('from("athlete_profiles")'), "the briefing reads the profile table for itself");
   assert(!wr.includes("loadArchiveCutoff"), "the briefing reads the archive date a second time");
-  assert(wr.includes("buildProfileOnFileBlock(athleteRow as OnFileProfile | null)"));
+  // One profile block, the chat's (2026-12-04): the briefing no longer builds its own.
+  assert(wr.includes('buildMemberProfileBlock(athleteRow as MemberProfileRow | null, "briefing")'));
+  for (const gone of ["formatAthleteProfile", "buildProfileOnFileBlock"]) assert(!wr.includes(gone), `the briefing still has ${gone}`);
   assert(wr.includes('buildCoachNotesBlock(supa, user.id, "coach")'));
   assert(wr.includes("hideArchivedPrograms: true"));
   assert(wr.includes(".then((row) => pullShownEvaluation(supa, user.id, archiveCutoff(row?.programs_archived_at)))"));
