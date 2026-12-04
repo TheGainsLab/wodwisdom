@@ -72,13 +72,13 @@ Deno.test("the two Engine blocks read no member table themselves", async () => {
 Deno.test("session history: one line per day type per machine, newest first, older sessions summarised", async () => {
   const { formatSessionHistory, sessionHistory } = await import("./engine-analytics.ts");
   const s = (date: string, pace: number, day_type = "anaerobic", modality = "echo_bike") =>
-    ({ date, day_type, modality, units: "cal", actual_pace: pace, total_output: pace * 4, performance_ratio: 1.1, perceived_exertion: 7 });
+    ({ date, day_type, modality, units: "cal", actual_pace: pace, total_output: pace * 4, performance_ratio: 1.1, perceived_exertion: 7, workout_data: date === "2026-11-20" ? { total_intervals: 4, intervals_completed: 4, total_work_time: 960, total_rest_time: 720 } : date === "2026-11-01" ? { total_intervals: 6, intervals_completed: 5, total_work_time: 125 } : null });
   const sessions = [s("2026-11-01", 20), s("2026-11-20", 24), s("2026-10-01", 18), s("2026-09-01", 16), s("2026-11-10", 30, "endurance", "c2_row_erg"), s("2026-11-11", 99, "time_trial")];
   const groups = sessionHistory(sessions);
   assertEquals(groups.map((g) => `${g.modality}/${g.day_type}/${g.sessions.length}`), ["c2_row_erg/endurance/1", "echo_bike/anaerobic/4"], "time trials are not in it");
   assertEquals(groups[1].sessions.map((x) => x.date), ["2026-11-20", "2026-11-01", "2026-10-01", "2026-09-01"]);
   const text = formatSessionHistory(groups, 2);
-  assert(text.includes("- echo bike / anaerobic (4): 2026-11-20 96.0 cal 24.0/min ratio 1.10 RPE 7; 2026-11-01 80.0 cal 20.0/min ratio 1.10 RPE 7; and 2 earlier (2026-09-01 to 2026-10-01): avg 17.0/min, best 18.0/min"), text);
+  assert(text.includes("- echo bike / anaerobic (4): 2026-11-20 96.0 cal 24.0/min ratio 1.10 RPE 7, 4 intervals, 16:00 work / 12:00 rest; 2026-11-01 80.0 cal 20.0/min ratio 1.10 RPE 7, 5 of 6 intervals, 2:05 work; and 2 earlier (2026-09-01 to 2026-10-01): avg 17.0/min, best 18.0/min"), text);
   assert(text.includes("- c2 row erg / endurance (1): 2026-11-10 120.0 cal 30.0/min ratio 1.10 RPE 7\n"), "a group with nothing older has no summary");
   assertEquals(formatSessionHistory([]), "");
 });

@@ -342,7 +342,23 @@ export interface HistoryGroup {
   modality: string;
   day_type: string;
   /** Every session of this day type on this machine, newest first. */
-  sessions: Array<{ date: string; output: number | null; units: string | null; pace: number | null; ratio: number | null; rpe: number | null }>;
+  sessions: Array<{ date: string; output: number | null; units: string | null; pace: number | null; ratio: number | null; rpe: number | null; structure: string | null }>;
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+
+/** What the session was, as the day page saved it: how many intervals (and
+ *  how many were done, when not all), total work time and total rest time.
+ *  Totals only: intervals can be uneven, so no per-interval length is given.
+ *  null when nothing was saved. */
+export function sessionStructure(s: AnalyticsSession): string | null {
+  const wd = s.workout_data ?? null;
+  const n = (k: string) => (typeof wd?.[k] === "number" && (wd[k] as number) > 0 ? (wd[k] as number) : null);
+  const total = n("total_intervals"), done = n("intervals_completed"), work = workSeconds(s), rest = n("total_rest_time");
+  const bits: string[] = [];
+  if (total != null) bits.push(done != null && done !== total ? `${done} of ${total} intervals` : `${total} interval${total === 1 ? "" : "s"}`);
+  if (work != null) bits.push(`${clock(work)} work${rest != null ? ` / ${clock(rest)} rest` : ""}`);
+  return bits.length > 0 ? bits.join(", ") : null;
 }
 
 /** Sessions grouped as the page's My History view shows them: one machine,
@@ -362,6 +378,7 @@ export function sessionHistory(sessions: AnalyticsSession[]): HistoryGroup[] {
       pace: calculatePace(s),
       ratio: s.performance_ratio != null && s.performance_ratio > 0 ? s.performance_ratio : null,
       rpe: s.perceived_exertion != null && s.perceived_exertion > 0 ? s.perceived_exertion : null,
+      structure: sessionStructure(s),
     });
   }
   const out = [...groups.values()].sort((a, b) => a.modality.localeCompare(b.modality) || a.day_type.localeCompare(b.day_type));
@@ -390,7 +407,8 @@ export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity
   if (groups.length === 0) return "";
   const lines = [
     "\n\nENGINE SESSION HISTORY (My History on their Analytics page: each day type on each machine, session by session, newest first. " +
-    "Each entry: date, total output, pace per minute, ratio to that day's target where there was one, RPE where logged. " +
+    "Each entry: date, total output, pace per minute, ratio to that day's target where there was one, RPE where logged, then what the session was: number of intervals, total work time and total rest time. " +
+    "Those are totals: say '4 x 4:00' only when the totals divide evenly, and work out a work-to-rest ratio from these two totals, never from memory of the day type. " +
     "Where a line ends 'and N earlier', those older sessions are summarised by their average and best pace: compare the listed sessions against it to say whether they are improving. " +
     "Use it to answer how a day type is going: compare like with like, the same day type on the same machine.)",
   ];
@@ -402,7 +420,7 @@ export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity
       if (s.pace != null) bits.push(`${f1(s.pace)}/min`);
       if (s.ratio != null) bits.push(`ratio ${f2(s.ratio)}`);
       if (s.rpe != null) bits.push(`RPE ${s.rpe}`);
-      return bits.join(" ");
+      return bits.join(" ") + (s.structure ? `, ${s.structure}` : "");
     });
     lines.push(`- ${label(g.modality)} / ${label(g.day_type)} (${g.sessions.length}): ${entries.join("; ")}${earlierSummary(g.sessions.slice(perGroup))}`);
   }
