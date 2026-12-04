@@ -241,10 +241,13 @@ export function buildMemberProfileBlock(profile: MemberProfileRow | null | undef
   if (!reviewed) {
     t3.push("Equipment: checklist not reviewed yet — treated as having everything on it.");
   } else {
-    const have = ALL_EQUIPMENT_KEYS.filter((k) => merged.equipment[k] !== false).map(equipmentLabel);
-    const unticked = ALL_EQUIPMENT_KEYS.filter((k) => merged.equipment[k] === false).map(equipmentLabel);
-    t3.push(`Equipment they have: ${have.length > 0 ? have.join(", ") : "none ticked"}`);
-    t3.push(`Equipment they don't have (unticked): ${unticked.length > 0 ? unticked.join(", ") : "none"}`);
+    // The checklist as it is stored: one item per line with its own answer
+    // (founder, 2026-12-04). As two comma lists, the coach told a member who
+    // has a jump rope that they had none, 8 times in 8.
+    t3.push(
+      "Equipment checklist, every item on it (YES = they have it, NO = they don't):\n" +
+      ALL_EQUIPMENT_KEYS.map((k) => `    ${equipmentLabel(k)}: ${merged.equipment[k] !== false ? "YES" : "NO"}`).join("\n"),
+    );
   }
   // Whole list, not a shortened one: this is the only place it is said, and
   // a change to a day has to respect every movement on it.

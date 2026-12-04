@@ -144,14 +144,14 @@ Deno.test("the member profile block is laid out as the intake is: Tier 1, Tier 2
   assert(tier2.includes('- Skills marked "none" (2): muscle ups, l sit'));
   assert(tier2.includes("- Conditioning benchmarks: row 2k: 7:30"));
   assert(!tier2.includes("mile run"));
-  for (const label of ["Days per week (AI Programming):", "Session length:", "Goal (whole, their words):", "Injury note (whole, their words):", "Equipment they have:", "Equipment they don't have (unticked):", "Movements not to program", "Free-text answers (their words):", "Noted from those answers:"]) {
+  for (const label of ["Days per week (AI Programming):", "Session length:", "Goal (whole, their words):", "Injury note (whole, their words):", "Equipment checklist, every item on it", "Movements not to program", "Free-text answers (their words):", "Noted from those answers:"]) {
     assert(tier3.includes(label), label);
   }
 });
 
 Deno.test("the member profile block says each fact once", () => {
   const b = buildMemberProfileBlock(MEMBER);
-  for (const label of ["Bodyweight:", "Units:", "1RM lifts:", "Injury note", "Equipment they have:", "Goal (whole"]) {
+  for (const label of ["Bodyweight:", "Units:", "1RM lifts:", "Injury note", "Equipment checklist", "Goal (whole", "Barbell & Plates:", "Rower:"]) {
     assertEquals(b.split(label).length - 1, 1, label);
   }
 });
@@ -176,4 +176,13 @@ Deno.test("the chat carries one profile block: the two older ones and the JSON e
   assert(chat.includes("RECENT OUTSIDE TRAINING: ${ctx.recentOutsideTraining}"));
   const edit = Deno.readTextFileSync(new URL("./block-edit.ts", import.meta.url));
   assert(!edit.includes("promptContext"));
+});
+
+Deno.test("the equipment checklist gives every item its own line and its own answer", () => {
+  const b = buildMemberProfileBlock(MEMBER);
+  assert(b.includes("    Rower: NO\n"));
+  assert(b.includes("    Climbing Rope: NO\n"));
+  assert(b.includes("    Barbell & Plates: YES\n"));
+  assert(b.includes("    Jump Rope: YES\n"), "an item the member never unticked is one they have");
+  assertEquals(b.split(": YES").length - 1 + b.split(": NO").length - 1, 20);
 });
