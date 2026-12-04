@@ -335,3 +335,61 @@ export function formatEngineAnalytics(a: EngineAnalyticsSummary): string {
   }
   return parts.join("\n");
 }
+
+// ─── Session history (the page's "My History") ──────────────────────────────
+
+export interface HistoryGroup {
+  modality: string;
+  day_type: string;
+  /** Every session of this day type on this machine, newest first. */
+  sessions: Array<{ date: string; output: number | null; units: string | null; pace: number | null; ratio: number | null; rpe: number | null }>;
+}
+
+/** Sessions grouped as the page's My History view shows them: one machine,
+ *  one day type, newest first. Time trials are not in it (they have their
+ *  own history). Groups are in machine, then day type, order. */
+export function sessionHistory(sessions: AnalyticsSession[]): HistoryGroup[] {
+  const groups = new Map<string, HistoryGroup>();
+  for (const s of regular(sessions)) {
+    if (!s.modality || !s.day_type) continue;
+    const key = `${s.modality}|${s.day_type}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = { modality: s.modality, day_type: s.day_type, sessions: [] });
+    g.sessions.push({
+      date: s.date,
+      output: s.total_output ?? null,
+      units: s.units ?? null,
+      pace: calculatePace(s),
+      ratio: s.performance_ratio != null && s.performance_ratio > 0 ? s.performance_ratio : null,
+      rpe: s.perceived_exertion != null && s.perceived_exertion > 0 ? s.perceived_exertion : null,
+    });
+  }
+  const out = [...groups.values()].sort((a, b) => a.modality.localeCompare(b.modality) || a.day_type.localeCompare(b.day_type));
+  for (const g of out) g.sessions.sort((a, b) => b.date.localeCompare(a.date));
+  return out;
+}
+
+/** The history as text for the coach. `perGroup` caps how many sessions of a
+ *  group are listed (the newest); the count of the rest is stated. */
+export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity): string {
+  if (groups.length === 0) return "";
+  const lines = [
+    "\n\nENGINE SESSION HISTORY (My History on their Analytics page: each day type on each machine, session by session, newest first. " +
+    "Each entry: date, total output, pace per minute, ratio to that day's target where there was one, RPE where logged. " +
+    "Use it to answer how a day type is going: compare like with like, the same day type on the same machine.)",
+  ];
+  for (const g of groups) {
+    const shown = g.sessions.slice(0, perGroup);
+    const rest = g.sessions.length - shown.length;
+    const entries = shown.map((s) => {
+      const bits = [s.date];
+      if (s.output != null) bits.push(`${f1(s.output)} ${s.units ?? ""}`.trim());
+      if (s.pace != null) bits.push(`${f1(s.pace)}/min`);
+      if (s.ratio != null) bits.push(`ratio ${f2(s.ratio)}`);
+      if (s.rpe != null) bits.push(`RPE ${s.rpe}`);
+      return bits.join(" ");
+    });
+    lines.push(`- ${label(g.modality)} / ${label(g.day_type)} (${g.sessions.length}): ${entries.join("; ")}${rest > 0 ? `; and ${rest} earlier` : ""}`);
+  }
+  return lines.join("\n");
+}
