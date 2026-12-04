@@ -313,7 +313,17 @@ export async function buildEngineCoachingContext(
     );
   }
   if (dayTypeRow?.name) parts.push(`Day type: ${dayTypeRow.name}`);
-  if (dayTypeRow?.coaching_intent) parts.push("", dayTypeRow.coaching_intent);
+  // The day type's description is general: its "Structure" line gives
+  // examples ("e.g., 4x4 minutes, equal work-to-rest"), and the coach took
+  // them for today's session (2026-12-04: called a 10 x 90s day "the same
+  // long-interval format" as a 4 x 4:00 one, twice in two runs).
+  if (dayTypeRow?.coaching_intent) {
+    parts.push(
+      "",
+      "ABOUT THIS DAY TYPE IN GENERAL (what it trains and why. Its \"Structure\" line describes the day type across the whole program, with examples; it is NOT today's session. Today's intervals, durations and rest are in SESSION STRUCTURE below, and only there):",
+      dayTypeRow.coaching_intent,
+    );
+  }
 
   // Session structure from the catalog block params, so "how should I pace
   // this?" is grounded in what the session actually looks like.
@@ -321,7 +331,7 @@ export async function buildEngineCoachingContext(
     .slice(0, workout.block_count ?? 4)
     .filter((bp): bp is Record<string, unknown> => bp != null);
   if (blockParams.length > 0) {
-    parts.push(`\nSESSION STRUCTURE (${blockParams.length} block${blockParams.length > 1 ? "s" : ""}${workout.base_intensity_percent != null ? `, base intensity ${workout.base_intensity_percent}%` : ""}${workout.set_rest_seconds != null ? `, ${workout.set_rest_seconds}s between blocks` : ""}):`);
+    parts.push(`\nSESSION STRUCTURE — TODAY'S ACTUAL SESSION (${blockParams.length} block${blockParams.length > 1 ? "s" : ""}${workout.base_intensity_percent != null ? `, base intensity ${workout.base_intensity_percent}%` : ""}${workout.set_rest_seconds != null ? `, ${workout.set_rest_seconds}s between blocks` : ""}):`);
     blockParams.forEach((bp, i) => parts.push(`Block ${i + 1}: ${JSON.stringify(bp)}`));
   }
 
