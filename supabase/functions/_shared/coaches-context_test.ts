@@ -405,3 +405,9 @@ Deno.test("the chat reads the program, the saved requests and outside training o
   assert(!chat.includes("loadArchiveCutoff"));
   assert(chat.includes("archiveCutoff(profileSection.data?.programs_archived_at)"));
 });
+
+Deno.test("the chat no longer asks the database for an access answer it never used", () => {
+  // check_user_access only reads (an older subscription_status / gym check);
+  // the chat ignored its result. Access is decided from entitlements.
+  assert(!read("../chat/index.ts").includes("check_user_access"));
+});

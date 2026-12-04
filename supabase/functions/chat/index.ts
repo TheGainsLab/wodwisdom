@@ -283,10 +283,6 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { data: hasAccess } = await supa.rpc("check_user_access", {
-      check_user_id: user.id,
-    });
-
     // Determine subscription tier via entitlements
     const [{ data: profile }, { data: entitlements }] = await Promise.all([
       supa.from("profiles").select("role, timezone").eq("id", user.id).single(),
