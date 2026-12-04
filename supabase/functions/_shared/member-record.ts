@@ -724,7 +724,7 @@ async function rowsOf(
 export interface EngineDetailRows { sessions: Rows; timeTrials: Rows; pacing: Rows; preferences: Rows; assessments: Rows; dayOverrides: Rows }
 /** What is read of a completed Engine session. */
 export const ENGINE_SESSION_COLUMNS =
-  "id, date, created_at, program_version, program_day_number, day_type, modality, units, actual_pace, target_pace, total_output, " +
+  "id, date, created_at, program_version, sequence_position, program_day_number, day_type, modality, units, actual_pace, target_pace, total_output, " +
   "performance_ratio, perceived_exertion, average_heart_rate, peak_heart_rate, workout_data, " +
   "continuum_effort_s, continuum_sustain, continuum_evidence";
 export async function pullEngineDetail(supa: SupabaseClient, userId: string): Promise<EngineDetailRows> {

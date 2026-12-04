@@ -4,7 +4,7 @@ import type { EngineDetailRows } from "./member-record.ts";
 
 const day = (n: number) => new Date(Date.now() - n * 86400_000).toISOString();
 const session = (n: number, program: string, modality = "echo_bike") => ({
-  id: `s${n}`, date: day(n).slice(0, 10), created_at: day(n), program_version: program, program_day_number: 100 - n,
+  id: `s${n}`, date: day(n).slice(0, 10), created_at: day(n), program_version: program, sequence_position: 50 - n, program_day_number: 100 - n,
   day_type: "endurance", modality, units: "cal", performance_ratio: 1, perceived_exertion: 6, average_heart_rate: 150,
   workout_data: { big: true },
 });
@@ -34,7 +34,10 @@ Deno.test("the record's Engine reads: the last 14 sessions of THIS program, with
   const recent = await reads.recentSessions();
   assertEquals(recent.length, 14);
   assertEquals(recent[0].program_day_number, 99);
-  assertEquals(Object.keys(recent[0]).sort(), ["average_heart_rate", "date", "day_type", "perceived_exertion", "performance_ratio", "program_day_number"]);
+  assertEquals(Object.keys(recent[0]).sort(), ["average_heart_rate", "date", "day_type", "perceived_exertion", "performance_ratio", "program_day_number", "sequence_position"]);
+  assertEquals(recent[0].sequence_position, 49, "the member's own day number is carried");
+  const src = await Deno.readTextFile(new URL("./engine-chat-context.ts", import.meta.url));
+  assert(src.includes("const dayNumber = s.sequence_position ?? s.program_day_number;"), "the coach is shown the member's day number, not the catalog's");
 });
 
 Deno.test("the record's Engine reads: rewritten days are those of this program only", async () => {

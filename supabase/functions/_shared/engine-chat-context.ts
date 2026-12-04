@@ -24,7 +24,7 @@ import type { EngineDetailRows, ProfileRow } from "./member-record.ts";
 import { formatDate, localDateAnchor, relativeDayMarker } from "./training-history.ts";
 
 type Row = Record<string, unknown>;
-type RecentSession = { date: string; day_type: string | null; program_day_number: number | null; performance_ratio: number | null; perceived_exertion: number | null; average_heart_rate: number | null };
+type RecentSession = { date: string; day_type: string | null; sequence_position: number | null; program_day_number: number | null; performance_ratio: number | null; perceived_exertion: number | null; average_heart_rate: number | null };
 type CurrentTrial = { modality: string; total_output: number | null; calculated_rpm: number | null; units: string | null; date: string | null };
 
 /** Everything the two blocks read about ONE member on ONE Engine program. */
@@ -72,7 +72,7 @@ export function recordReads(
     },
     recentSessions() {
       return Promise.resolve((engine.sessions as Row[]).filter((s) => s.program_version === programVersion).slice(0, 14)
-        .map((s) => pick<RecentSession>(s, ["date", "day_type", "program_day_number", "performance_ratio", "perceived_exertion", "average_heart_rate"])));
+        .map((s) => pick<RecentSession>(s, ["date", "day_type", "sequence_position", "program_day_number", "performance_ratio", "perceived_exertion", "average_heart_rate"])));
     },
     currentTrials() {
       return Promise.resolve((engine.timeTrials as Row[]).filter((t) => t.is_current === true)
@@ -365,7 +365,12 @@ export async function buildEngineCoachingContext(
     for (const s of recentSessions) {
       const bits: string[] = [`${formatDate(s.date)} (${s.date})${relativeDayMarker(s.date, anchor)}`];
       if (s.day_type) bits.push((s.day_type as string).replace(/_/g, " "));
-      if (s.program_day_number != null) bits.push(`Day ${s.program_day_number}`);
+      // The member's own day number (their position in THEIR program), as the
+      // app shows it. program_day_number is the catalog's day: the same
+      // number only on the 5-day program. Until 2026-12-04 the catalog number
+      // was shown, so a 3-day member on Day 18 was told about "Day 24".
+      const dayNumber = s.sequence_position ?? s.program_day_number;
+      if (dayNumber != null) bits.push(`Day ${dayNumber}`);
       if (s.performance_ratio != null) bits.push(`pace ratio ${Number(s.performance_ratio).toFixed(2)}`);
       if (s.perceived_exertion != null) bits.push(`RPE ${s.perceived_exertion}`);
       if (s.average_heart_rate != null) bits.push(`HR ${s.average_heart_rate}`);
