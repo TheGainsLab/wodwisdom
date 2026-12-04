@@ -352,7 +352,7 @@ Deno.test("the evaluation a coach is shown is the latest one the member has been
 
 Deno.test("the dry run writes an evaluation and a month in review with the real calls and saves nothing", () => {
   const dry = read("../metcon-dry-run/index.ts");
-  assert(dry.includes('"member_file", "evaluation", "month_review"];'));
+  assert(dry.includes('"member_file", "evaluation", "month_review", "engine_compare"];'));
   const step = dry.slice(dry.indexOf('if (step === "evaluation" || step === "month_review") {'), dry.indexOf("// ── One day, changed by the program's day writer"));
   assert(step.includes("const payload = await buildWriterPayload(supa, userId, { readOnly: true });"));
   assert(step.includes("const intake = await loadEvaluationIntake(supa, userId);"));

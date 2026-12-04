@@ -65,7 +65,8 @@ import {
   proseProblems,
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
-import { pullEvaluations } from "../_shared/member-record.ts";
+import { loadMemberEngine, pullEvaluations } from "../_shared/member-record.ts";
+import { buildEngineAthleteCard, buildEngineCoachingContext, type EngineMemberReads, recordReadsForChat, tableReads } from "../_shared/engine-chat-context.ts";
 import { loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
@@ -155,7 +156,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "month_review"];
+  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "month_review", "engine_compare"];
   if (!userId || !STEPS.includes(step)) {
     return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
@@ -188,6 +189,16 @@ Deno.serve(async (req) => {
           question,
           history: Array.isArray(body.history) ? body.history : [{ role: "user", content: question }],
           ...(typeof body.workout_id === "string" && body.workout_id ? { workout_id: body.workout_id } : {}),
+          // An Engine day chat: "engine_day" is the day's position in the
+          // member's program (what the day page sends), with the machine and
+          // unit chosen there and, optionally, the page's target rows.
+          ...(typeof body.engine_day === "number" && body.engine_day > 0 ? {
+            engine_sequence_position: body.engine_day,
+            ...(typeof body.engine_modality === "string" ? { engine_modality: body.engine_modality } : {}),
+            ...(typeof body.engine_units === "string" ? { engine_units: body.engine_units } : {}),
+            ...(typeof body.engine_target_pace === "number" ? { engine_target_pace: body.engine_target_pace } : {}),
+            ...(Array.isArray(body.engine_screen_targets) ? { engine_screen_targets: body.engine_screen_targets } : {}),
+          } : {}),
           // Unless "writer": true is sent, the run stops once the coach has
           // named the days: the day writer (one AI call per day) is skipped.
           dry_run_stop_at_days: body.writer !== true,
@@ -213,6 +224,65 @@ Deno.serve(async (req) => {
     }
   }
   const supa = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+
+  // ── The Engine blocks, old reads against the member record. NO AI call. ──
+  //   POST { "user_id": "...", "step": "engine_compare", "engine_day": 12?, "text": true? }
+  //     → { card: { identical, ... }, day: { identical, ... } }
+  // Builds the coach's two Engine blocks twice for a real member: once from
+  // the reads the chat made itself, once from the member record. They must be
+  // the same text. Reads only: no AI call, no save, and the background
+  // assessment rewrite is never started. "engine_day" is the day the day
+  // chat is open on (default: the member's current day); "text": true also
+  // returns both texts.
+  if (step === "engine_compare") {
+    const started = Date.now();
+    try {
+      const record = await loadMemberEngine(supa, userId);
+      const failed = Object.entries(record).filter(([, sec]) => sec.status === "failed").map(([name, sec]) => `${name}: ${sec.error}`);
+      if (failed.length > 0) return json({ error: "the member record could not be read", failed }, 500);
+      const p = (record.profile.data ?? {}) as { engine_program_version?: string | null; engine_current_day?: number | null; engine_goal?: string | null };
+      if (!p.engine_program_version) return json({ not_applicable: "this member has no Engine program" });
+      const program = p.engine_program_version;
+      const currentDay = typeof p.engine_current_day === "number" ? p.engine_current_day : null;
+      const day = typeof body.engine_day === "number" && body.engine_day > 0 ? body.engine_day : currentDay;
+      const goal = typeof p.engine_goal === "string" && p.engine_goal.trim() !== "" ? p.engine_goal.trim() : null;
+      const { data: person } = await supa.from("profiles").select("timezone").eq("id", userId).maybeSingle();
+      const tz = ((person as { timezone?: string | null } | null)?.timezone) || "UTC";
+      const last = (record.engine_detail.data.preferences as Array<Record<string, unknown>>).find((r) => r.modality === "last_selected");
+      const modality = typeof body.engine_modality === "string" ? body.engine_modality : typeof last?.secondary_unit === "string" ? last.secondary_unit : null;
+      const units = typeof body.engine_units === "string" ? body.engine_units : typeof last?.primary_unit === "string" ? last.primary_unit : null;
+      const oldReads = tableReads(supa, userId, program, { refresh: false });
+      const newReads = await recordReadsForChat(supa, userId, record.profile.data, record.engine_detail.data, program, { refresh: false });
+      const dayText = (reads: EngineMemberReads) => day == null ? Promise.resolve("") : buildEngineCoachingContext(supa, reads, program, day, modality, units, null, tz, currentDay, []);
+      const [oldCard, newCard, oldDay, newDay] = await Promise.all([
+        buildEngineAthleteCard(supa, oldReads, program, currentDay, goal),
+        buildEngineAthleteCard(supa, newReads, program, currentDay, goal),
+        dayText(oldReads),
+        dayText(newReads),
+      ]);
+      const report = (a: string, b: string) => {
+        const A = a.split("\n"), B = b.split("\n");
+        const differing: Array<{ line: number; old: string | null; record: string | null }> = [];
+        for (let i = 0; i < Math.max(A.length, B.length) && differing.length < 12; i++) {
+          if (A[i] !== B[i]) differing.push({ line: i + 1, old: A[i] ?? null, record: B[i] ?? null });
+        }
+        return {
+          identical: a === b, old_chars: a.length, record_chars: b.length, old_lines: A.length, record_lines: B.length, differing,
+          ...(body.text === true ? { old_text: a, record_text: b } : {}),
+        };
+      };
+      return json({
+        seconds: Math.round((Date.now() - started) / 1000),
+        program, current_day: currentDay, day_opened: day, machine: modality, units,
+        sessions_in_record: record.engine_detail.data.sessions.length,
+        card: report(oldCard, newCard),
+        day: report(oldDay, newDay),
+        ai_calls: 0, saved: "nothing",
+      });
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e), seconds: Math.round((Date.now() - started) / 1000) }, 500);
+    }
+  }
 
   // ── The member file, as every AI is to read it (stage 1a, 2026-12-01) ──
   //   POST { user_id, step: "member_file", library?: true }

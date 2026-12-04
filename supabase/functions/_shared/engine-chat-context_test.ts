@@ -1,0 +1,70 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { recordReads } from "./engine-chat-context.ts";
+import type { EngineDetailRows } from "./member-record.ts";
+
+const day = (n: number) => new Date(Date.now() - n * 86400_000).toISOString();
+const session = (n: number, program: string, modality = "echo_bike") => ({
+  id: `s${n}`, date: day(n).slice(0, 10), created_at: day(n), program_version: program, program_day_number: 100 - n,
+  day_type: "endurance", modality, units: "cal", performance_ratio: 1, perceived_exertion: 6, average_heart_rate: 150,
+  workout_data: { big: true },
+});
+
+function engine(over: Partial<EngineDetailRows> = {}): EngineDetailRows {
+  return {
+    // newest first, as the record holds them
+    sessions: [...Array.from({ length: 20 }, (_, i) => session(i + 1, "main")), session(30, "other", "c2_row"), session(120, "main", "ski")],
+    timeTrials: [
+      { modality: "echo_bike", units: "cal", total_output: 150, calculated_rpm: 15, date: "2026-11-20", is_current: true, created_at: "2026-11-20T10:00:00+00:00" },
+      { modality: "echo_bike", units: "cal", total_output: 140, calculated_rpm: 14, date: "2026-09-01", is_current: false, created_at: "2026-09-01T10:00:00+00:00" },
+    ],
+    pacing: [],
+    preferences: [{ modality: "last_selected", primary_unit: "cal", secondary_unit: "echo_bike" }, { modality: "echo_bike", primary_unit: "cal", secondary_unit: null }],
+    assessments: [],
+    dayOverrides: [
+      { program_version: "main", sequence_position: 12, engine_workout_id: "w12", reason: "eased after a hard week" },
+      { program_version: "other", sequence_position: 12, engine_workout_id: "x12", reason: null },
+      { program_version: "main", sequence_position: 14, engine_workout_id: "w14", reason: null },
+    ],
+    ...over,
+  };
+}
+
+Deno.test("the record's Engine reads: the last 14 sessions of THIS program, with only the columns the block uses", async () => {
+  const reads = recordReads({ engine_program_version: "main" }, engine(), "main", {});
+  const recent = await reads.recentSessions();
+  assertEquals(recent.length, 14);
+  assertEquals(recent[0].program_day_number, 99);
+  assertEquals(Object.keys(recent[0]).sort(), ["average_heart_rate", "date", "day_type", "perceived_exertion", "performance_ratio", "program_day_number"]);
+});
+
+Deno.test("the record's Engine reads: rewritten days are those of this program only", async () => {
+  const reads = recordReads({ engine_program_version: "main" }, engine(), "main", {});
+  assertEquals(await reads.scopedOverride(12), { engine_workout_id: "w12", reason: "eased after a hard week" });
+  assertEquals(await reads.scopedOverride(13), null);
+  assertEquals(await reads.overridesAt([12, 13, 14]), [{ sequence_position: 12, engine_workout_id: "w12" }, { sequence_position: 14, engine_workout_id: "w14" }]);
+});
+
+Deno.test("the record's Engine reads: current baselines, the last chosen machine, and machines of the last 90 days", async () => {
+  const reads = recordReads({ engine_program_version: "main" }, engine(), "main", {});
+  assertEquals(await reads.currentTrials(), [{ modality: "echo_bike", total_output: 150, calculated_rpm: 15, units: "cal", date: "2026-11-20" }]);
+  assertEquals(await reads.lastSelected(), { primary_unit: "cal", secondary_unit: "echo_bike" });
+  const machines = (await reads.modalities90()).map((m) => m.modality);
+  assertEquals(machines.length, 21, "every program counts; the session from 120 days ago does not");
+  assert(machines.includes("c2_row") && !machines.includes("ski"));
+});
+
+Deno.test("the record's Engine reads: a member with nothing gives no conditioning text and asks for no rewrite", async () => {
+  let asked = 0;
+  const reads = recordReads({ engine_program_version: "main" }, engine({ sessions: [], timeTrials: [], preferences: [], dayOverrides: [] }), "main", {}, () => { asked++; });
+  assertEquals(await reads.conditioning(), "");
+  assertEquals(asked, 0);
+});
+
+Deno.test("the two Engine blocks read no member table themselves", async () => {
+  const src = await Deno.readTextFile(new URL("./engine-chat-context.ts", import.meta.url));
+  const builders = src.slice(src.indexOf("export async function buildEngineCoachingContext("));
+  for (const table of ["engine_workout_sessions", "engine_time_trials", "engine_user_day_overrides", "engine_user_modality_preferences", "engine_assessments", "athlete_profiles", "engine_user_performance_metrics"]) {
+    assert(!builders.includes(`"${table}"`), `${table} is read inside a block builder`);
+  }
+  assert(!builders.includes("userId"), "the builders are not given the member's id: they cannot read the member");
+});
