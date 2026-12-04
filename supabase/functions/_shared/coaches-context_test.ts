@@ -15,6 +15,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { formatBlock, MOVEMENT_COLUMNS, BLOCK_COLUMNS, planLine, reassembleV3Days } from "./v3-workout-prose.ts";
 import { formatV3ProgramMonth, outlineWeeksText } from "./training-program.ts";
 import { PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
+import { MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -131,11 +132,15 @@ Deno.test("every chat searches the same library sections and reads the evaluatio
 
 Deno.test("the block briefing reads what the chats read, and nothing from an archived program", () => {
   const wr = read("../workout-review/index.ts");
-  assert(wr.includes("...PROFILE_ON_FILE_COLUMNS"));
-  assert(wr.includes("buildProfileOnFileBlock(athleteRes.data as OnFileProfile | null)"));
+  // The profile comes from the member record, read once (2026-12-04), not
+  // from a read of its own; the archive date comes off that same row.
+  assert(wr.includes("loadMemberProfile(supa, user.id)"));
+  assert(!wr.includes('from("athlete_profiles")'), "the briefing reads the profile table for itself");
+  assert(!wr.includes("loadArchiveCutoff"), "the briefing reads the archive date a second time");
+  assert(wr.includes("buildProfileOnFileBlock(athleteRow as OnFileProfile | null)"));
   assert(wr.includes('buildCoachNotesBlock(supa, user.id, "coach")'));
   assert(wr.includes("hideArchivedPrograms: true"));
-  assert(wr.includes(".then((archiveCutoff) => pullShownEvaluation(supa, user.id, archiveCutoff))"));
+  assert(wr.includes(".then((row) => pullShownEvaluation(supa, user.id, archiveCutoff(row?.programs_archived_at)))"));
   assert(wr.includes("(saved) => renderSavedEvaluationForCoach(saved)"));
   assert(!wr.includes("coach_states"), "the briefing still reads the stored coach state");
   for (const gone of ["renderCoachStateForChat", "plan-grounding", "THE ATHLETE'S CURRENT COACHING PLAN", "serves a ranked priority, say so"]) {
@@ -143,6 +148,7 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   }
   assert(wr.includes("never cue around equipment they do not have, and respect what they said about an injury"));
   for (const col of ["goal", "injuries_constraints", "equipment", "injuries_structured"]) assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
+  for (const col of PROFILE_ON_FILE_COLUMNS) assert((MEMBER_PROFILE_COLUMNS as readonly string[]).includes(col), `the member record does not read ${col}`);
 });
 
 // ── Step 2: one set of rules (founder, 2026-11-28) ──

@@ -5,10 +5,10 @@ import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shar
 import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { pullShownEvaluation } from "../_shared/member-record.ts";
-import { buildProfileOnFileBlock, PROFILE_ON_FILE_COLUMNS, type OnFileProfile } from "../_shared/profile-on-file.ts";
+import { loadMemberProfile, pullShownEvaluation } from "../_shared/member-record.ts";
+import { buildProfileOnFileBlock, type OnFileProfile } from "../_shared/profile-on-file.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
-import { loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { archiveCutoff } from "../_shared/program-archive.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -775,7 +775,15 @@ Deno.serve(async (req) => {
     // AI Programming and All Access are the plans that bundle Coach access;
     // both grant the `programming` feature via PLAN_ENTITLEMENTS in the
     // stripe-webhook. Year of the Engine, Coach-only, and Nutrition do not.
-    const [profileRes, entitlementRes, athleteRes, recentTraining, conditioningState, coachPlanContext, coachNotesText] = await Promise.all([
+    // The profile comes from the member record, read once (2026-12-04): the
+    // briefing's profile text and the programs-archived date both come off
+    // this one row. A read that fails is logged and the briefing goes on
+    // without a profile, as before.
+    const profileRead = loadMemberProfile(supa, user.id).then((section) => {
+      if (section.status === "failed") console.error("[workout-review] profile could not be read:", section.error);
+      return section.data;
+    });
+    const [profileRes, entitlementRes, athleteRow, recentTraining, conditioningState, coachPlanContext, coachNotesText] = await Promise.all([
       supa.from("profiles").select("role").eq("id", user.id).single(),
       supa.from("user_entitlements").select("id")
         .eq("user_id", user.id)
@@ -783,10 +791,8 @@ Deno.serve(async (req) => {
         .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
         .limit(1),
       // The briefing reads what the chats read (founder, 2026-11-28): goal,
-      // injuries, the avoid list, equipment and the signup answers. It used
-      // to select lifts, skills and conditioning only, and wrote cues without
-      // knowing an injury or missing equipment.
-      supa.from("athlete_profiles").select([...new Set(["lifts", "skills", "conditioning", "bodyweight", "units", "age", "height", "gender", ...PROFILE_ON_FILE_COLUMNS])].join(", ")).eq("user_id", user.id).maybeSingle(),
+      // injuries, the avoid list, equipment and the signup answers.
+      profileRead,
       // Sessions of an archived program stay out, as in the chats.
       fetchAndFormatRecentHistory(supa, user.id, { days: 14, maxLines: 25, hideArchivedPrograms: true }),
       // Soft-fail: a review without conditioning context beats no review —
@@ -798,8 +804,8 @@ Deno.serve(async (req) => {
       // The evaluation the athlete reads, labelled as an assessment (the same
       // text every chat gets). One written before the athlete's programs
       // were archived is not used, as in the chats. Soft-fails to "".
-      loadArchiveCutoff(supa, user.id)
-        .then((archiveCutoff) => pullShownEvaluation(supa, user.id, archiveCutoff))
+      profileRead
+        .then((row) => pullShownEvaluation(supa, user.id, archiveCutoff(row?.programs_archived_at)))
         .then(
           (saved) => renderSavedEvaluationForCoach(saved),
           (e) => {
@@ -811,11 +817,11 @@ Deno.serve(async (req) => {
       buildCoachNotesBlock(supa, user.id, "coach").then((n) => n.text, () => ""),
     ]);
 
-    const athleteProfile = athleteRes.data as AthleteProfileData | null;
+    const athleteProfile = athleteRow as AthleteProfileData | null;
     // Lifts, skills and conditioning as before, then the rest of the profile
     // on file and the notes, in the same wording the chats are given.
     const onFile = (() => {
-      try { return buildProfileOnFileBlock(athleteRes.data as OnFileProfile | null); } catch (e) {
+      try { return buildProfileOnFileBlock(athleteRow as OnFileProfile | null); } catch (e) {
         console.error("[workout-review] profile-on-file block failed:", e);
         return "";
       }
