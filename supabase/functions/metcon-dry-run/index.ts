@@ -207,6 +207,9 @@ Deno.serve(async (req) => {
           // "omit": ["THE ATHLETE'S EVALUATION"] leaves those sections out of
           // what the coach is given, for this one test question.
           ...(Array.isArray(body.omit) ? { dry_run_omit: body.omit } : {}),
+          // "thinking": true gives the coach a private thinking step for
+          // this one test question.
+          ...(body.thinking === true ? { dry_run_thinking: true } : {}),
         }),
         signal: AbortSignal.timeout(140_000),
       });
@@ -218,7 +221,7 @@ Deno.serve(async (req) => {
         if (!given || given.prompt_only !== true) {
           return json({ error: `${chatFunction} does not return its prompt yet; deploy it and try again`, ran: chatFunction }, 409);
         }
-        return json({ question, ran: chatFunction, system: given.system, tools: given.tools, messages: given.messages, omitted: given.omitted, omit_not_found: given.omit_not_found, saved: "nothing", coach_called: false });
+        return json({ question, ran: chatFunction, model: given.model, system: given.system, tools: given.tools, messages: given.messages, omitted: given.omitted, omit_not_found: given.omit_not_found, saved: "nothing", coach_called: false });
       }
       const events = readChatEvents(text);
       return json({

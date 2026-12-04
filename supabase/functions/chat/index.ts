@@ -1168,6 +1168,17 @@ Deno.serve(async (req) => {
       messages,
     };
 
+    // TEST ONLY (2026-12-04): a dry run may give the coach a private thinking
+    // step before it replies, to see whether that stops it stating a profile
+    // fact before it has looked. The live chat never sets this. Thinking does
+    // not take a temperature, and its tokens count toward max_tokens.
+    const thinkingTest = dryRun && body?.dry_run_thinking === true;
+    if (thinkingTest) {
+      claudeBody.thinking = { type: "adaptive" };
+      delete claudeBody.temperature;
+      claudeBody.max_tokens = editTool ? 12000 : 8000;
+    }
+
     const ANTHROPIC_HEADERS = {
       "Content-Type": "application/json",
       "x-api-key": ANTHROPIC_API_KEY!,
@@ -1179,6 +1190,7 @@ Deno.serve(async (req) => {
     if (dryRun && body?.dry_run_prompt_only === true) {
       return new Response(JSON.stringify({
         prompt_only: true,
+        model: claudeBody.model,
         system: [systemShared, systemAthleteSent, ...(context ? [context] : [])],
         ...(omitted ? { omitted: omitted.omitted, omit_not_found: omitted.missing } : {}),
         tools: [...(editTool ? [editTool] : []), profileTool, noteTool],
@@ -1217,7 +1229,11 @@ Deno.serve(async (req) => {
 
     type LegBlock =
       | { type: "text"; text: string }
-      | { type: "tool_use"; id: string; name: string; input: unknown; parse_failed: boolean };
+      | { type: "tool_use"; id: string; name: string; input: unknown; parse_failed: boolean }
+      // The coach's private working-out, when thinking is on. Never shown to
+      // the member; passed back unchanged on a tool continuation, as the API
+      // requires.
+      | { type: "thinking"; block: Record<string, unknown> };
 
     /** Read one streamed model response: forward text deltas to the client,
      *  accumulate content blocks (text + tool JSON) for the next leg. */
@@ -1228,7 +1244,11 @@ Deno.serve(async (req) => {
       let stopReason: string | null = null;
       let legInput = 0;
       let legOutput = 0;
-      const raw: Array<{ kind: "text"; text: string } | { kind: "tool"; id: string; name: string; json: string }> = [];
+      const raw: Array<
+        | { kind: "text"; text: string }
+        | { kind: "tool"; id: string; name: string; json: string }
+        | { kind: "thinking"; block: Record<string, unknown> }
+      > = [];
       const byIndex = new Map<number, number>();
       while (true) {
         const { done, value } = await reader.read();
@@ -1249,6 +1269,7 @@ Deno.serve(async (req) => {
               const cb = event.content_block;
               byIndex.set(event.index, raw.length);
               if (cb?.type === "tool_use") raw.push({ kind: "tool", id: cb.id, name: cb.name, json: "" });
+              else if (cb?.type === "thinking" || cb?.type === "redacted_thinking") raw.push({ kind: "thinking", block: { ...cb } });
               else raw.push({ kind: "text", text: "" });
             }
             if (event.type === "content_block_delta" && typeof event.index === "number") {
@@ -1256,6 +1277,10 @@ Deno.serve(async (req) => {
               const blk = pos != null ? raw[pos] : undefined;
               if (event.delta?.type === "input_json_delta" && blk?.kind === "tool") {
                 blk.json += event.delta.partial_json || "";
+              } else if (event.delta?.type === "thinking_delta" && blk?.kind === "thinking") {
+                blk.block.thinking = String(blk.block.thinking ?? "") + (event.delta.thinking || "");
+              } else if (event.delta?.type === "signature_delta" && blk?.kind === "thinking") {
+                blk.block.signature = String(blk.block.signature ?? "") + (event.delta.signature || "");
               } else if (event.delta?.text) {
                 if (blk?.kind === "text") blk.text += event.delta.text;
                 controller.enqueue(
@@ -1274,6 +1299,7 @@ Deno.serve(async (req) => {
       }
       const content: LegBlock[] = raw.map((b) => {
         if (b.kind === "text") return { type: "text", text: b.text };
+        if (b.kind === "thinking") return { type: "thinking", block: b.block };
         let input: unknown = {};
         let parse_failed = false;
         try {
@@ -1738,10 +1764,12 @@ Deno.serve(async (req) => {
             messages.push({
               role: "assistant",
               content: result.content
-                .filter((c) => c.type === "tool_use" || (c.type === "text" && c.text.trim().length > 0))
+                .filter((c) => c.type === "tool_use" || c.type === "thinking" || (c.type === "text" && c.text.trim().length > 0))
                 .map((c) =>
                   c.type === "text"
                     ? { type: "text", text: c.text }
+                    : c.type === "thinking"
+                    ? c.block
                     : { type: "tool_use", id: c.id, name: c.name, input: c.input }
                 ),
             });

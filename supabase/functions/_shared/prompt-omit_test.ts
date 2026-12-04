@@ -20,3 +20,9 @@ Deno.test("only a dry run can leave a section out of what the coach is given", (
   assertEquals(chat.split("omitSections(").length - 1, 1);
   assertEquals(chat.includes("dryRun && Array.isArray(body?.dry_run_omit)"), true);
 });
+
+Deno.test("only a dry run can turn the coach's thinking step on", () => {
+  const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
+  assertEquals(chat.includes("const thinkingTest = dryRun && body?.dry_run_thinking === true;"), true);
+  assertEquals(chat.split("claudeBody.thinking =").length - 1, 1);
+});
