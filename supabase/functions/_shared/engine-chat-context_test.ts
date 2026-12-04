@@ -81,7 +81,7 @@ Deno.test("session history: one line per day type per machine, newest first, old
   assertEquals(groups.map((g) => `${g.modality}/${g.day_type}/${g.sessions.length}`), ["c2_row_erg/endurance/1", "echo_bike/anaerobic/4"], "time trials are not in it");
   assertEquals(groups[1].sessions.map((x) => x.date), ["2026-11-20", "2026-11-01", "2026-10-01", "2026-09-01"]);
   const text = formatSessionHistory(groups, 2);
-  assert(text.includes("- echo bike / anaerobic (4): 2026-11-20 96.0 cal 24.0/min ratio 1.10 RPE 7, 4 intervals, 16:00 work / 12:00 rest; 2026-11-01 80.0 cal 20.0/min ratio 1.10 RPE 7, 5 of 6 intervals, 2:05 work; and 2 earlier (2026-09-01 to 2026-10-01): avg 17.0/min, best 18.0/min"), text);
+  assert(text.includes("- echo bike / anaerobic (4): 2026-11-20 96.0 cal 24.0/min ratio 1.10 RPE 7, 4 intervals, 16:00 work / 12:00 rest (work:rest 4:3); 2026-11-01 80.0 cal 20.0/min ratio 1.10 RPE 7, 5 of 6 intervals, 2:05 work; and 2 earlier (2026-09-01 to 2026-10-01): avg 17.0/min, best 18.0/min"), text);
   assert(text.includes("- c2 row erg / endurance (1): 2026-11-10 120.0 cal 30.0/min ratio 1.10 RPE 7\n"), "a group with nothing older has no summary");
   assertEquals(formatSessionHistory([]), "");
 });
@@ -89,4 +89,14 @@ Deno.test("session history: one line per day type per machine, newest first, old
 Deno.test("only the chat coach is given the session history", async () => {
   const src = await Deno.readTextFile(new URL("./conditioning-state.ts", import.meta.url));
   assertEquals(src.split("history: true").length - 1, 1, "conditioningStateFromRows (the chat) asks for it; the review, the assessment and the sequencer do not");
+});
+
+Deno.test("work-to-rest of a past session is worked out for the coach", async () => {
+  const { totalsRatio } = await import("./engine-analytics.ts");
+  assertEquals(totalsRatio(960, 720), "4:3");
+  assertEquals(totalsRatio(900, 900), "1:1");
+  assertEquals(totalsRatio(540, 510), "about 1:1");
+  assertEquals(totalsRatio(200, 900), "1:4.5");
+  assertEquals(totalsRatio(180, 675), "about 1:4");
+  assertEquals(totalsRatio(900, 720), "5:4");
 });

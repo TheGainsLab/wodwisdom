@@ -347,6 +347,23 @@ export interface HistoryGroup {
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 
+/** Total work time to total rest time as a ratio the coach can quote without
+ *  doing the arithmetic: "4:3" when a small whole-number ratio fits exactly,
+ *  "about 1:1" when one is close, else one side to a decimal ("1:4.5"). */
+export function totalsRatio(work: number, rest: number): string {
+  const actual = work / rest;
+  let best = { a: 1, b: 1, off: Infinity };
+  for (let a = 1; a <= 6; a++) {
+    for (let b = 1; b <= 6; b++) {
+      const off = Math.abs(a / b - actual) / actual;
+      if (off < best.off - 1e-9) best = { a, b, off };
+    }
+  }
+  if (best.off <= 0.005) return `${best.a}:${best.b}`;
+  if (best.off <= 0.07) return `about ${best.a}:${best.b}`;
+  return actual >= 1 ? `${actual.toFixed(1)}:1` : `1:${(1 / actual).toFixed(1)}`;
+}
+
 /** What the session was, as the day page saved it: how many intervals (and
  *  how many were done, when not all), total work time and total rest time.
  *  Totals only: intervals can be uneven, so no per-interval length is given.
@@ -357,7 +374,7 @@ export function sessionStructure(s: AnalyticsSession): string | null {
   const total = n("total_intervals"), done = n("intervals_completed"), work = workSeconds(s), rest = n("total_rest_time");
   const bits: string[] = [];
   if (total != null) bits.push(done != null && done !== total ? `${done} of ${total} intervals` : `${total} interval${total === 1 ? "" : "s"}`);
-  if (work != null) bits.push(`${clock(work)} work${rest != null ? ` / ${clock(rest)} rest` : ""}`);
+  if (work != null) bits.push(`${clock(work)} work${rest != null ? ` / ${clock(rest)} rest (work:rest ${totalsRatio(work, rest)})` : ""}`);
   return bits.length > 0 ? bits.join(", ") : null;
 }
 
@@ -408,7 +425,8 @@ export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity
   const lines = [
     "\n\nENGINE SESSION HISTORY (My History on their Analytics page: each day type on each machine, session by session, newest first. " +
     "Each entry: date, total output, pace per minute, ratio to that day's target where there was one, RPE where logged, then what the session was: number of intervals, total work time and total rest time. " +
-    "Those are totals: say '4 x 4:00' only when the totals divide evenly, and work out a work-to-rest ratio from these two totals, never from memory of the day type. " +
+    "Those are totals. Give a per-interval length (such as '4 x 4:00 with 3:00 rest') only when BOTH totals divide by the number of intervals to whole seconds; otherwise give the totals. " +
+    "The work-to-rest ratio of a past session is the one written in brackets: quote that, never one worked out yourself or remembered from the day type. " +
     "Where a line ends 'and N earlier', those older sessions are summarised by their average and best pace: compare the listed sessions against it to say whether they are improving. " +
     "Use it to answer how a day type is going: compare like with like, the same day type on the same machine.)",
   ];
