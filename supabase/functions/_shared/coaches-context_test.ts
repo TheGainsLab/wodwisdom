@@ -192,7 +192,7 @@ Deno.test("the coach can change blocks in the Chat tab and the day chat, never t
   assert(chat.includes('if (userTier === "ai_programming" || userTier === "all_access") {'));
   assert(chat.includes("engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data, outsideRead()),"));
   assert(chat.includes("if (view.position && ctx) {"));
-  assert(chat.includes("loadEditView(supa, user.id, openWorkoutId)"));
+  assert(chat.includes("loadEditView(supa, user.id, openWorkoutId, programRead())"));
   assert(chat.includes("WHAT A CHANGE CAN REACH"));
   // The block list rides outside the day context, so the Chat tab keeps its own base prompt.
   const shared = chat.slice(chat.indexOf("const systemShared ="), chat.indexOf("COACH_SCOPE;"));
