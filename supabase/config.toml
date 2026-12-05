@@ -7,9 +7,6 @@ verify_jwt = false
 [functions.summarize]
 verify_jwt = false
 
-[functions.invite-coach]
-verify_jwt = false
-
 [functions.ingest]
 verify_jwt = false
 

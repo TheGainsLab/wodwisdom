@@ -24,7 +24,7 @@ const TRUSTS_TOKEN_ROLE = /payload\?\.role === "service_role"/;
 
 Deno.test("no function with the platform check off trusts a role written inside the token", () => {
   const off = checkOff();
-  assert(off.length > 80, `expected the config's functions, found ${off.length}`);
+  assert(off.length > 70, `expected the config's functions, found ${off.length}`);
   for (const fn of off) {
     let src: string;
     try { src = source(fn); } catch { continue; } // an entry for a function no longer in the repo
