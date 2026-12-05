@@ -45,13 +45,11 @@ Deno.test("what the reading lines replaced is gone from every function, not left
     "Never program:", "these outrank every other rule", "refreshAvoidListForBuild", "enforceInjuryConfirmationGuard", "INJURY_CONFIRMATION_ENFORCED", "machineRowM1",
   ];
   for (const f of files) {
-    if (f.includes("/parse-injuries-constraints/")) continue; // the retired parser itself; nothing calls it
     const src = Deno.readTextFileSync(f);
     for (const g of gone) assert(!src.includes(g), `${f.split("/functions/")[1]} still has "${g}"`);
   }
-  // Nothing calls the parser that made the list: not a build, not a profile save, not the coach's card.
+  // The parser that made the list was deleted (2026-12-05), and nothing calls it: not a build, not a profile save, not the coach's card.
   for (const f of files) {
-    if (f.includes("/parse-injuries-constraints/")) continue;
     assert(!Deno.readTextFileSync(f).includes("functions/v1/parse-injuries-constraints"), f);
   }
   assert(!Deno.readTextFileSync(new URL("../../../src/pages/AthletePage.tsx", import.meta.url)).includes("parse-injuries-constraints"));

@@ -145,9 +145,9 @@ export interface TrainingContextPayload {
   injuries_constraints_text: string | null;
   /**
    * Structured form of injuries_constraints_text, produced asynchronously
-   * by the parse-injuries-constraints edge function. Null when never
-   * parsed (or text is empty). When present, it's the canonical
-   * banned-movement list the writer + safety review should consult.
+   * by the parse-injuries-constraints edge function (deleted 2026-12-05; the
+   * saved values are frozen). Null when never parsed. It was once the canonical
+   * banned-movement list; computeMergedAvoidance now ignores its AI content.
    */
   injuries_structured: InjuryConstraints | null;
   self_perception_level: string | null;

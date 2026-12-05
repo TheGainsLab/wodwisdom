@@ -18,7 +18,7 @@
  * _shared modules, and the ~16 functions that called the Anthropic API directly:
  * chat, generate-program(-v2), nutrition-*, chat-nudge-classify, analyze-workout,
  * summarize, incorporate-movements,
- * preprocess-program, parse-injuries-constraints, _shared/extract-movements-ai,
+ * preprocess-program, _shared/extract-movements-ai,
  * _shared/generate-notices-ai). A model retirement is a config change: set the
  * MODEL_SONNET / MODEL_HAIKU / MODEL_OPUS secret and redeploy. Verify no literals
  * ever creep back in:

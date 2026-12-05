@@ -46,9 +46,6 @@ verify_jwt = false
 [functions.profile-analysis-v2]
 verify_jwt = false
 
-[functions.parse-injuries-constraints]
-verify_jwt = false
-
 [functions.generate-program-v3]
 verify_jwt = false
 
