@@ -97,9 +97,6 @@ verify_jwt = false
 [functions.save-workout-block]
 verify_jwt = false
 
-[functions.complete-workout]
-verify_jwt = false
-
 [functions.update-workout-entry]
 verify_jwt = false
 
