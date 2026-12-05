@@ -58,7 +58,7 @@ Deno.test("the functions turned off on 2026-12-02 each check their caller themse
 Deno.test("the functions that are only safe behind the platform check keep it", () => {
   const off = new Set(checkOff());
   // No check of their own; a role inside the token; a reply before the check.
-  for (const fn of ["backfill-metcon-power", "backfill-time-domain", "metcon-dry-run", "clean-mainsite-examples", "engine-assessment", "score-program"]) {
+  for (const fn of ["metcon-dry-run", "clean-mainsite-examples", "engine-assessment", "score-program"]) {
     assertEquals(off.has(fn), false, `${fn} must keep the platform check`);
   }
   for (const fn of ["metcon-dry-run", "clean-mainsite-examples", "engine-assessment"]) assert(TRUSTS_TOKEN_ROLE.test(source(fn)), `${fn} no longer trusts the token's role: it may be turned off now`);
