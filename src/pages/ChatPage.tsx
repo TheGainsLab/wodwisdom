@@ -25,6 +25,7 @@ interface Message {
   profileProposal?: ProfileProposalData;
   proposalStatus?: ProfileCardStatus;
   proposalEffect?: string;
+  proposalError?: string;
   /** When set, this message renders as a "note for your coach" card. */
   noteProposal?: NoteProposalData;
   noteStatus?: NoteCardStatus;
@@ -491,7 +492,8 @@ export default function ChatPage({ session }: { session: Session }) {
                 data={m.profileProposal}
                 status={m.proposalStatus ?? 'pending'}
                 effect={m.proposalEffect}
-                onResolve={async (action) => {
+                error={m.proposalError}
+                onResolve={async (action, typed) => {
                   const pid = m.profileProposal!.proposal_id;
                   setMessages(prev => prev.map(msg =>
                     msg.profileProposal?.proposal_id === pid
@@ -502,10 +504,16 @@ export default function ChatPage({ session }: { session: Session }) {
                     const resp = await fetch(APPLY_PROFILE_UPDATE_ENDPOINT, {
                       method: 'POST',
                       headers: await getAuthHeaders(),
-                      body: JSON.stringify({ proposal_id: pid, action }),
+                      body: JSON.stringify({ proposal_id: pid, action, ...(action === 'apply' ? typed : {}) }),
                     });
                     const data = await resp.json();
-                    if (!resp.ok) throw new Error(data?.error || 'failed');
+                    if (!resp.ok) {
+                      const why = typeof data?.message === 'string' ? data.message : undefined;
+                      setMessages(prev => prev.map(msg =>
+                        msg.profileProposal?.proposal_id === pid ? { ...msg, proposalStatus: 'error', proposalError: why } : msg
+                      ));
+                      return;
+                    }
                     setMessages(prev => prev.map(msg =>
                       msg.profileProposal?.proposal_id === pid
                         ? { ...msg, proposalStatus: action === 'apply' ? 'applied' : 'declined', proposalEffect: typeof data?.effect === 'string' ? data.effect : undefined }

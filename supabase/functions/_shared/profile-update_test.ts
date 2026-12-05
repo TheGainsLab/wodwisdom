@@ -12,7 +12,7 @@ function fakeSupa(row: Any | null) {
     from(_t: string) {
       let op = "select"; let payload: Any = null;
       const run = () => {
-        if (op === "select") return { data: db.row ? { goal: db.row.goal, equipment: db.row.equipment, lifts: db.row.lifts, skills: db.row.skills, conditioning: db.row.conditioning } : null, error: null };
+        if (op === "select") return { data: db.row ? { goal: db.row.goal, injuries_constraints: db.row.injuries_constraints, equipment: db.row.equipment, lifts: db.row.lifts, skills: db.row.skills, conditioning: db.row.conditioning } : null, error: null };
         if (op === "update") { db.writes.push({ op, payload }); if (!db.row) return { data: [], error: null }; Object.assign(db.row, payload); return { data: [{ user_id: "u" }], error: null }; }
         db.writes.push({ op, payload }); db.row = { ...(db.row ?? {}), ...payload }; return { data: [{ user_id: "u" }], error: null };
       };
@@ -39,7 +39,7 @@ Deno.test("days per week: only 2 to 6 can be proposed", () => {
 });
 
 
-Deno.test("a goal addition goes onto the goal AS IT IS NOW, and to the Engine's copy too", async () => {
+Deno.test("a card drawn before 2026-12-05 still applies as drawn: its goal line is added to the goal as it is now", async () => {
   // The athlete edited their goal after the card was drawn from SNAPSHOT.
   const { db, supa } = fakeSupa({ goal: "Get strong and fix my snatch", engine_goal: "Get strong" });
   const r = await applyProposalToProfile(supa, "u", SNAPSHOT, { goal_append: "Nov 2026: hold 5 sets of strict HSPU" });
@@ -48,7 +48,7 @@ Deno.test("a goal addition goes onto the goal AS IT IS NOW, and to the Engine's 
   assertEquals(db.row.engine_goal, db.row.goal);
 });
 
-Deno.test("days and injuries are written and reported as changed", async () => {
+Deno.test("a card drawn before 2026-12-05 still applies as drawn: days and its injury text", async () => {
   const { db, supa } = fakeSupa({ goal: null });
   const r = await applyProposalToProfile(supa, "u", SNAPSHOT, { days_per_week: 3, injuries_replace: " Runner's knee, no running " });
   assertEquals(r.changed, { days: true, injuries: true });
@@ -98,7 +98,7 @@ Deno.test("a session length that slipped past validation is refused at apply, no
 });
 
 Deno.test("the coach is told the session length on file (60 when none is saved) and to propose the field, never goal text", () => {
-  assert(PROFILE_UPDATE_PROMPT.includes("NEVER write a session length into goal_append"));
+  assert(PROFILE_UPDATE_PROMPT.includes("propose THIS field: the program's time budget is read from this number, not from the goal text."));
   assert(PROFILE_UPDATE_PROMPT.includes("days per week, goal or session length RE-PLANS"));
 });
 
@@ -141,7 +141,7 @@ Deno.test("equipment is applied to the record AS IT IS NOW and reported as chang
 });
 
 Deno.test("the coach sees what is unticked, by the profile's own labels, and is not sent to the profile page for equipment", () => {
-  assert(PROFILE_UPDATE_PROMPT.includes("never send the athlete to the profile page or a human for it"));
+  assert(PROFILE_UPDATE_PROMPT.includes("Never send the athlete to the profile page or a human for it"));
 });
 
 Deno.test("the coach's own instructions in chat no longer route equipment to the checklist or 'the next generation'", () => {
@@ -194,7 +194,7 @@ Deno.test("the coach is offered the profile's own lifts, skills and benchmarks, 
   assertEquals(Object.keys(props.conditioning.properties).length, 7);
   assertEquals(props.skills.properties.hspu.enum, ["none", "beginner", "intermediate", "advanced"]);
   assertEquals(props.lifts.additionalProperties, false);
-  assert(PROFILE_UPDATE_PROMPT.includes("NEVER write a number or a rating into goal_append, and never send the athlete to the profile page for it."));
+  assert(PROFILE_UPDATE_PROMPT.includes("A number or a rating never belongs in the goal; never send the athlete to the profile page for it."));
   assert(PROFILE_UPDATE_PROMPT.includes("weeks already written keep their loads"));
   // What they say against what is on file (founder, 2026-12-01).
   assert(PROFILE_UPDATE_PROMPT.includes("say what is on file and ask which is right before you propose anything"));
@@ -212,8 +212,9 @@ Deno.test("every field the card can carry is copied from the coach's proposal on
   const src = Deno.readTextFileSync(new URL("./profile-update.ts", import.meta.url));
   const iface = src.slice(src.indexOf("export interface ProfileProposal {"), src.indexOf("/** A proposal's equipment list, cleaned"));
   const fields = [...iface.matchAll(/^  ([a-z_]+)\?:/gm)].map((m) => m[1]);
-  assertEquals(fields.length, 10);
-  for (const f of fields) assert(built.includes(`${f}:`), `the card is not given ${f}`);
+  assertEquals(fields.length, 12);
+  // The two the coach no longer sends (2026-12-05) are on old cards only.
+  for (const f of fields.filter((x) => x !== "goal_append" && x !== "injuries_replace")) assert(built.includes(`${f}:`), `the card is not given ${f}`);
 });
 
 // ── The card no longer carries its own copy of the profile (2026-12-04) ────
@@ -222,5 +223,59 @@ Deno.test("the card's tool points at MEMBER PROFILE and repeats none of the memb
   const d = buildProposeProfileUpdateTool().description;
   assert(d.includes("What their profile holds now is in MEMBER PROFILE, whole"));
   for (const gone of ["Their profile now", "UNTICKED", "days_per_week=", "lifts=", "skills="]) assert(!d.includes(gone), gone);
-  assert(PROFILE_UPDATE_PROMPT.includes("full current note is the Injury note line in MEMBER PROFILE"));
+});
+
+// ── The goal and the injury note are the member's own boxes (2026-12-05) ───
+
+Deno.test("the coach writes no goal or injury text: it can only ask for the box to be shown", () => {
+  const props = buildProposeProfileUpdateTool().input_schema.properties as Any;
+  assert(!("goal_append" in props) && !("injuries_replace" in props));
+  assertEquals([props.edit_goal.type, props.edit_injuries.type], ["boolean", "boolean"]);
+  assertEquals(validateProfileProposal({ edit_goal: true }), []);
+  assertEquals(validateProfileProposal({ edit_injuries: true }), []);
+  assert(validateProfileProposal({ goal_append: "Dec 2026 update: Hyrox" } as Any).some((x) => x.includes("You do not write the goal")));
+  assert(validateProfileProposal({ injuries_replace: "Sore shoulder" } as Any).some((x) => x.includes("You do not write the injury note")));
+  assert(PROFILE_UPDATE_PROMPT.includes("THEIR GOAL AND THEIR INJURY NOTE ARE THEIR OWN WORDS, and you never write either."));
+  for (const gone of ["goal_append", "injuries_replace", "carry over"]) assert(!PROFILE_UPDATE_PROMPT.includes(gone), gone);
+});
+
+Deno.test("what the member typed in the box is what is saved, for the goal and the injury note alike", async () => {
+  const snap = { days_per_week: 4, goal: "Get strong", injuries_constraints: "Achilles tendinitis" };
+  const { db, supa } = fakeSupa({ goal: "Get strong", engine_goal: "Get strong", injuries_constraints: "Achilles tendinitis" });
+  const r = await applyProposalToProfile(supa, "u", snap, { edit_goal: true, edit_injuries: true }, { goal: " Hyrox in March ", injuries: "Achilles tendinitis. Sore right shoulder." });
+  assertEquals(r.error, null); assertEquals(r.changed, { goal: true, injuries: true });
+  assertEquals([db.row.goal, db.row.engine_goal, db.row.injuries_constraints], ["Hyrox in March", "Hyrox in March", "Achilles tendinitis. Sore right shoulder."]);
+});
+
+Deno.test("an emptied box is saved the way the profile page saves it; a box left as shown saves nothing", async () => {
+  const snap = { days_per_week: 4, goal: "Get strong", injuries_constraints: "Achilles tendinitis" };
+  const a = fakeSupa({ goal: "Get strong", injuries_constraints: "Achilles tendinitis" });
+  const cleared = await applyProposalToProfile(a.supa, "u", snap, { edit_goal: true, edit_injuries: true }, { goal: "", injuries: "  " });
+  assertEquals(cleared.error, null);
+  assertEquals([a.db.row.goal, a.db.row.engine_goal, a.db.row.injuries_constraints], [null, null, "None"]);
+  const b = fakeSupa({ goal: "Get strong", injuries_constraints: "Achilles tendinitis" });
+  const untouched = await applyProposalToProfile(b.supa, "u", snap, { edit_goal: true, edit_injuries: true }, { goal: "Get strong ", injuries: "Achilles tendinitis" });
+  assertEquals(untouched.error, "Nothing to apply."); assertEquals(b.db.writes.length, 0);
+  // A saved "None" is an empty box: leaving it empty is no change.
+  const c = fakeSupa({ goal: null, injuries_constraints: "None" });
+  const none = await applyProposalToProfile(c.supa, "u", { days_per_week: 4, goal: null, injuries_constraints: "None" }, { edit_injuries: true }, { injuries: "" });
+  assertEquals(none.error, "Nothing to apply."); assertEquals(c.db.writes.length, 0);
+});
+
+Deno.test("an edit made on the profile page after the card was shown is never overwritten", async () => {
+  const snap = { days_per_week: 4, goal: "Get strong", injuries_constraints: "Achilles tendinitis" };
+  const g = fakeSupa({ goal: "Get strong and fix my snatch", injuries_constraints: "Achilles tendinitis" });
+  const goal = await applyProposalToProfile(g.supa, "u", snap, { edit_goal: true }, { goal: "Hyrox in March" });
+  assert((goal.error ?? "").includes("Your goal was changed after this card was shown")); assertEquals(g.db.writes.length, 0);
+  const i = fakeSupa({ goal: "Get strong", injuries_constraints: "Achilles tendinitis, torn calf" });
+  const inj = await applyProposalToProfile(i.supa, "u", snap, { edit_injuries: true }, { injuries: "Sore shoulder" });
+  assert((inj.error ?? "").includes("Your injury note was changed after this card was shown")); assertEquals(i.db.writes.length, 0);
+});
+
+Deno.test("text sent for a box the card did not show is ignored", async () => {
+  const snap = { days_per_week: 4, goal: "Get strong", injuries_constraints: null };
+  const { db, supa } = fakeSupa({ goal: "Get strong" });
+  const r = await applyProposalToProfile(supa, "u", snap, { days_per_week: 3 }, { goal: "Something else", injuries: "Made up" });
+  assertEquals(r.changed, { days: true });
+  assertEquals([db.row.goal, db.row.injuries_constraints], ["Get strong", undefined]);
 });

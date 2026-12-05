@@ -210,4 +210,4 @@ export const COACH_NOTE_PROMPT =
   "change the day count, and one that asks for it changes nothing. One card per message. After they save: say when it is read using the " +
   "tool result's own wording for THIS athlete (it is computed from what they hold) — never a general promise. For AI Programming that is the NEXT WEEK, written once every day of the current week has something logged or on its weekly date, whichever comes first. " +
   "If a RECURRING NOTE line is present below, offer once, in one sentence, to make it part of their goal " +
-  "(propose_profile_update goal_append) — only if they agree.";
+  "(propose_profile_update edit_goal, which shows them their goal box to edit) — only if they agree.";

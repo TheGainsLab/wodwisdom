@@ -4,9 +4,10 @@
  * The coach proposed a profile diff (logged in profile_update_proposals
  * BEFORE the card rendered); the athlete tapped Apply or Not now. This fn
  * resolves that logged row exactly once: on apply it writes the diff to
- * athlete_profiles (append-only goal, replace injuries, set days_per_week,
- * and from 2026-11-23 set session_length_minutes and the named equipment
- * keys) and marks the outcome; on decline it just marks the outcome. Mirrors
+ * athlete_profiles (days_per_week, session_length_minutes, the named
+ * equipment keys, their numbers, and from 2026-12-05 the goal and the injury
+ * note exactly as the athlete typed them in the card's boxes: goal_text /
+ * injuries_text in the request) and marks the outcome; on decline it just marks the outcome. Mirrors
  * apply-block-edit's shape.
  *
  * Auth: the athlete's own token; the proposal must belong to them and be
@@ -56,8 +57,14 @@ Deno.serve(async (req) => {
     if (action === "apply") {
       const applied = await applyProposalToProfile(
         supa, user.id, row.current as ProfileCurrent, row.proposal as ProfileProposal,
+        // What they typed in the card's goal box / injury note (2026-12-05).
+        {
+          ...(typeof body.goal_text === "string" ? { goal: body.goal_text } : {}),
+          ...(typeof body.injuries_text === "string" ? { injuries: body.injuries_text } : {}),
+        },
       );
-      if (applied.error) return json({ error: `Apply failed: ${applied.error}` }, 500);
+      // `message` is written for the member; the card shows it as it is.
+      if (applied.error) return json({ error: `Apply failed: ${applied.error}`, message: applied.error }, 500);
       try {
         effect = describeEffect(applied.changed, await loadEffectFacts(supa, user.id));
       } catch (e) {

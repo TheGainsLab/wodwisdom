@@ -1431,8 +1431,9 @@ Deno.serve(async (req) => {
                   ...(Object.keys(pNumbers.conditioning).length > 0 ? { conditioning: pNumbers.conditioning } : {}),
                   ...(pNumbers.bodyweight != null ? { bodyweight: pNumbers.bodyweight } : {}),
                   ...(pInput.days_per_week !== undefined ? { days_per_week: pInput.days_per_week } : {}),
-                  ...(pInput.goal_append?.trim() ? { goal_append: pInput.goal_append.trim() } : {}),
-                  ...(pInput.injuries_replace?.trim() ? { injuries_replace: pInput.injuries_replace.trim() } : {}),
+                  // Their own boxes: the card shows what is saved and they edit it (2026-12-05).
+                  ...(pInput.edit_goal === true ? { edit_goal: true } : {}),
+                  ...(pInput.edit_injuries === true ? { edit_injuries: true } : {}),
                   ...(pInput.session_length_minutes !== undefined ? { session_length_minutes: pInput.session_length_minutes } : {}),
                   ...(cleanEquipmentKeys(pInput.equipment_have).length > 0 ? { equipment_have: cleanEquipmentKeys(pInput.equipment_have) } : {}),
                   ...(cleanEquipmentKeys(pInput.equipment_dont_have).length > 0 ? { equipment_dont_have: cleanEquipmentKeys(pInput.equipment_dont_have) } : {}),
@@ -1467,6 +1468,9 @@ Deno.serve(async (req) => {
                   })}\n\n`)
                 );
                 answer(
+                  (pProposal.edit_goal || pProposal.edit_injuries
+                    ? `The card shows the athlete their ${[pProposal.edit_goal ? "goal" : "", pProposal.edit_injuries ? "injury note" : ""].filter(Boolean).join(" and their ")} as saved, in a box they edit themselves. You wrote nothing in it: do not say you updated or drafted it. `
+                    : "") +
                   "The profile-update card is on the athlete's screen with Apply / Not now. Conclude in one or two " +
                   "sentences. Do NOT say 'next month' and do NOT mention a human or a rebuild: once applied, the card " +
                   "itself states exactly what changes and when (for AI Programming, unwritten weeks of this month are " +
