@@ -179,7 +179,7 @@ export default function ProfileUpdateCard({ data, status, effect, error, onResol
                 cursor: nothingToSave ? 'default' : 'pointer', opacity: nothingToSave ? 0.5 : 1,
               }}
             >
-              {status === 'applying' ? 'Saving…' : (p.edit_goal || p.edit_injuries) ? 'Save' : 'Apply'}
+              {status === 'applying' ? 'Applying…' : 'Apply'}
             </button>
             <button
               onClick={() => onResolve('decline')}

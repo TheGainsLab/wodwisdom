@@ -237,6 +237,8 @@ Deno.test("the coach writes no goal or injury text: it can only ask for the box 
   assert(validateProfileProposal({ injuries_replace: "Sore shoulder" } as Any).some((x) => x.includes("You do not write the injury note")));
   assert(PROFILE_UPDATE_PROMPT.includes("THEIR GOAL AND THEIR INJURY NOTE ARE THEIR OWN WORDS, and you never write either."));
   for (const gone of ["goal_append", "injuries_replace", "carry over"]) assert(!PROFILE_UPDATE_PROMPT.includes(gone), gone);
+  // A suggestion is a short phrase of what they said, never a goal written for them.
+  assert(PROFILE_UPDATE_PROMPT.includes("add no detail, date, plan or reason they did not say, and never write out a full goal for them."));
 });
 
 Deno.test("what the member typed in the box is what is saved, for the goal and the injury note alike", async () => {
