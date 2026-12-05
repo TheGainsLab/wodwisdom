@@ -5,10 +5,10 @@ import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shar
 import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { pullShownEvaluation } from "../_shared/member-record.ts";
-import { buildProfileOnFileBlock, PROFILE_ON_FILE_COLUMNS, type OnFileProfile } from "../_shared/profile-on-file.ts";
+import { loadMemberProfile, pullShownEvaluation } from "../_shared/member-record.ts";
+import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
-import { loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { archiveCutoff } from "../_shared/program-archive.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -27,39 +27,6 @@ interface AthleteProfileData {
   age?: number | null;
   height?: number | null;
   gender?: string | null;
-}
-
-function formatAthleteProfile(profile: AthleteProfileData | null): string {
-  if (!profile) return "No profile data. Give general advice and suggest they add lifts/skills on their Profile for personalized scaling.";
-  const parts: string[] = [];
-  const u = profile.units === "kg" ? "kg" : "lbs";
-  if (profile.age != null && profile.age > 0) parts.push(`Age: ${profile.age}`);
-  if (profile.height != null && profile.height > 0) parts.push(`Height: ${profile.height} ${profile.units === "kg" ? "cm" : "in"}`);
-  if (profile.bodyweight && profile.bodyweight > 0) parts.push(`Bodyweight: ${profile.bodyweight} ${u}`);
-  if (profile.gender) parts.push(`Gender: ${profile.gender}`);
-  if (profile.lifts && Object.keys(profile.lifts).length > 0) {
-    const liftStr = Object.entries(profile.lifts)
-      .filter(([, v]) => v > 0)
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v} ${u}`)
-      .join(", ");
-    if (liftStr) parts.push("1RM Lifts — " + liftStr);
-  }
-  if (profile.skills && Object.keys(profile.skills).length > 0) {
-    const skillStr = Object.entries(profile.skills)
-      .filter(([, v]) => v && v !== "none")
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
-      .join(", ");
-    if (skillStr) parts.push("Skills — " + skillStr);
-  }
-  if (profile.conditioning && Object.keys(profile.conditioning).length > 0) {
-    const condStr = Object.entries(profile.conditioning)
-      .filter(([, v]) => v !== "" && v != null)
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
-      .join(", ");
-    if (condStr) parts.push("Conditioning — " + condStr);
-  }
-  if (parts.length === 0) return "No profile data. Give general advice and suggest they add lifts/skills on their Profile for personalized scaling.";
-  return parts.join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -436,7 +403,7 @@ async function runReview(
     ): string => {
       // coachPlanContext (the athlete's evaluation, labelled as an assessment)
       // rides in every call.
-      let content = `ATHLETE PROFILE:\n${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}\n\nWORKOUT:\n${workoutSection}`;
+      let content = `${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}\n\nWORKOUT:\n${workoutSection}`;
       if (structured) {
         content += `\n\nSTRUCTURED PRESCRIPTION (canonical typed prescription — treat these fields as authoritative over any numbers parsed from the prose above):\n${JSON.stringify(structured, null, 2)}`;
       }
@@ -698,10 +665,25 @@ Deno.serve(async (req) => {
 
     const supa = createClient(SUPABASE_URL!, SUPABASE_SERVICE_KEY!);
     const token = authHeader.replace("Bearer ", "");
-    const {
-      data: { user },
-      error: authErr,
-    } = await supa.auth.getUser(token);
+    // deno-lint-ignore no-explicit-any
+    const body: any = await req.json().catch(() => null);
+    // A DRY RUN (2026-12-04): returns what the briefing's AI would be told
+    // about a real member and stops there. No AI is called, nothing is saved
+    // and no usage is counted. Only for a caller holding this project's
+    // service key itself (the key is compared whole; nothing is read out of
+    // an unverified token), as in the chat.
+    const dryRun = !!SUPABASE_SERVICE_KEY && token === SUPABASE_SERVICE_KEY && typeof body?.dry_run_user_id === "string" && body.dry_run_user_id !== "";
+    let user: { id: string } | null = null;
+    let authErr: unknown = null;
+    if (dryRun) {
+      const { data, error } = await supa.auth.admin.getUserById(body.dry_run_user_id);
+      user = data?.user ? { id: data.user.id } : null;
+      authErr = error;
+    } else {
+      const res = await supa.auth.getUser(token);
+      user = res.data.user ? { id: res.data.user.id } : null;
+      authErr = res.error;
+    }
 
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
@@ -710,7 +692,8 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { workout_text, source_id } = await req.json();
+    const workout_text = dryRun && typeof body?.workout_text !== "string" ? "(dry run: no workout sent)" : body?.workout_text;
+    const source_id = body?.source_id;
     if (!workout_text || typeof workout_text !== "string") {
       return new Response(JSON.stringify({ error: "Missing workout_text" }), {
         status: 400,
@@ -729,7 +712,9 @@ Deno.serve(async (req) => {
     // -----------------------------------------------------------------------
     // Cache check: return existing review before any heavy data fetching
     // -----------------------------------------------------------------------
-    if (source_id) {
+    if (dryRun) {
+      // A dry run never answers from a saved review.
+    } else if (source_id) {
       // Content-address the cache: match source_id AND the exact workout text.
       // v3 days are editable, and the client sends the live reassembled text
       // (v3BlocksToProse of current blocks). An edited day produces different
@@ -775,7 +760,15 @@ Deno.serve(async (req) => {
     // AI Programming and All Access are the plans that bundle Coach access;
     // both grant the `programming` feature via PLAN_ENTITLEMENTS in the
     // stripe-webhook. Year of the Engine, Coach-only, and Nutrition do not.
-    const [profileRes, entitlementRes, athleteRes, recentTraining, conditioningState, coachPlanContext, coachNotesText] = await Promise.all([
+    // The profile comes from the member record, read once (2026-12-04): the
+    // briefing's profile text and the programs-archived date both come off
+    // this one row. A read that fails is logged and the briefing goes on
+    // without a profile, as before.
+    const profileRead = loadMemberProfile(supa, user.id).then((section) => {
+      if (section.status === "failed") console.error("[workout-review] profile could not be read:", section.error);
+      return section.data;
+    });
+    const [profileRes, entitlementRes, athleteRow, recentTraining, conditioningState, coachPlanContext, coachNotesText] = await Promise.all([
       supa.from("profiles").select("role").eq("id", user.id).single(),
       supa.from("user_entitlements").select("id")
         .eq("user_id", user.id)
@@ -783,10 +776,8 @@ Deno.serve(async (req) => {
         .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
         .limit(1),
       // The briefing reads what the chats read (founder, 2026-11-28): goal,
-      // injuries, the avoid list, equipment and the signup answers. It used
-      // to select lifts, skills and conditioning only, and wrote cues without
-      // knowing an injury or missing equipment.
-      supa.from("athlete_profiles").select([...new Set(["lifts", "skills", "conditioning", "bodyweight", "units", "age", "height", "gender", ...PROFILE_ON_FILE_COLUMNS])].join(", ")).eq("user_id", user.id).maybeSingle(),
+      // injuries, the avoid list, equipment and the signup answers.
+      profileRead,
       // Sessions of an archived program stay out, as in the chats.
       fetchAndFormatRecentHistory(supa, user.id, { days: 14, maxLines: 25, hideArchivedPrograms: true }),
       // Soft-fail: a review without conditioning context beats no review —
@@ -798,8 +789,8 @@ Deno.serve(async (req) => {
       // The evaluation the athlete reads, labelled as an assessment (the same
       // text every chat gets). One written before the athlete's programs
       // were archived is not used, as in the chats. Soft-fails to "".
-      loadArchiveCutoff(supa, user.id)
-        .then((archiveCutoff) => pullShownEvaluation(supa, user.id, archiveCutoff))
+      profileRead
+        .then((row) => pullShownEvaluation(supa, user.id, archiveCutoff(row?.programs_archived_at)))
         .then(
           (saved) => renderSavedEvaluationForCoach(saved),
           (e) => {
@@ -811,17 +802,34 @@ Deno.serve(async (req) => {
       buildCoachNotesBlock(supa, user.id, "coach").then((n) => n.text, () => ""),
     ]);
 
-    const athleteProfile = athleteRes.data as AthleteProfileData | null;
-    // Lifts, skills and conditioning as before, then the rest of the profile
-    // on file and the notes, in the same wording the chats are given.
-    const onFile = (() => {
-      try { return buildProfileOnFileBlock(athleteRes.data as OnFileProfile | null); } catch (e) {
-        console.error("[workout-review] profile-on-file block failed:", e);
+    const athleteProfile = athleteRow as AthleteProfileData | null;
+    // The one MEMBER PROFILE block the chats are given (2026-12-04), so the
+    // briefing and the chat describe the same member in the same words:
+    // every skill including those marked "none", the equipment checklist
+    // item by item, and the whole list of movements not to program. Then
+    // the member's saved requests.
+    const NO_PROFILE = "ATHLETE PROFILE:\nNo profile data. Give general advice and suggest they add lifts/skills on their Profile for personalized scaling.";
+    const memberProfileBlock = (() => {
+      try { return buildMemberProfileBlock(athleteRow as MemberProfileRow | null, "briefing").trim(); } catch (e) {
+        console.error("[workout-review] member profile block failed:", e);
         return "";
       }
     })();
-    const profileStr = [formatAthleteProfile(athleteProfile), onFile, coachNotesText].filter((t) => (t ?? "").trim() !== "").join("\n\n");
+    const profileStr = [memberProfileBlock || NO_PROFILE, coachNotesText].filter((t) => (t ?? "").trim() !== "").join("\n\n");
     const recentStr = recentTraining || "No recent workouts logged.";
+
+    if (dryRun) {
+      return new Response(JSON.stringify({
+        dry_run: true,
+        // The member's side of what every block's AI call is given, in the
+        // order it is sent. The workout itself and the library passages
+        // follow it in a real run.
+        member_text: `${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}`,
+        parts: { profile: profileStr, evaluation: coachPlanContext, recent_training: recentStr, conditioning: conditioningState },
+        ai_called: false,
+        saved: "nothing",
+      }), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });
+    }
 
     const isAdmin = profileRes.data?.role === "admin";
     const isFreeTier = !isAdmin && (!entitlementRes.data || entitlementRes.data.length === 0);

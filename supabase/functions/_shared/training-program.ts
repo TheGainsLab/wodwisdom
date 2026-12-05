@@ -123,11 +123,14 @@ export function programContextFromRows(input: {
  */
 export async function fetchAndFormatProgramContext(
   supa: SupabaseClient,
-  userId: string
+  userId: string,
+  /** The program, when the caller has already started reading it: one read
+   *  of the program per message (2026-12-04). Not given: read here. */
+  programRead?: Promise<Awaited<ReturnType<typeof pullProgram>>>,
 ): Promise<string> {
   let rows: Awaited<ReturnType<typeof pullProgram>>;
   try {
-    rows = await pullProgram(supa, userId);
+    rows = await (programRead ?? pullProgram(supa, userId));
   } catch {
     return "";
   }

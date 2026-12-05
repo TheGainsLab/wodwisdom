@@ -3,9 +3,14 @@
  * Apply. Shared by the chat fn (tool definition + validation + the prompt
  * addendum) and apply-profile-update (the resolver).
  *
- * SCOPE: days_per_week, goal (append-only — the goal box is the athlete's own
- * writing, never silently overwritten), injuries_constraints (replace — stale
- * injury text is worse than none), and from 2026-11-23:
+ * SCOPE: days_per_week, and from 2026-12-05 the goal and the injury note as
+ * the member's own boxes: the coach writes NO text for either. It only asks
+ * for the box to be shown (edit_goal / edit_injuries); the card shows what is
+ * saved, the member edits it, and what they typed is what is saved. Until
+ * then the coach appended a dated line to the goal and rewrote the whole
+ * injury note (two rules for the same kind of thing; the appended lines piled
+ * up and repeated, and a rewrite could drop what the member had written).
+ * From 2026-11-23:
  *   - session_length_minutes (30 to 120 in steps of 15, the profile slider's
  *     values). Before, "I only have 45 minutes" became a sentence in the goal
  *     and the time budget the program is built to never moved;
@@ -19,8 +24,8 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { ALL_CONDITIONING_KEYS, ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS, hydrateEquipment } from "./tier-status.ts";
-import { EQUIPMENT_LABELS, equipmentLabel } from "./equipment-labels.ts";
-import { goalForPrompt } from "./goal-text.ts";
+import { EQUIPMENT_LABELS } from "./equipment-labels.ts";
+import { GOAL_MAX_CHARS } from "./goal-text.ts";
 
 /** The profile slider's values: 30 to 120 minutes in steps of 15. */
 export const SESSION_LENGTH_OPTIONS = [30, 45, 60, 75, 90, 105, 120] as const;
@@ -57,6 +62,11 @@ export interface ProfileProposal {
   conditioning?: Record<string, string | number>;
   bodyweight?: number;
   days_per_week?: number;
+  /** Show the member their goal box / injury note to edit themselves. */
+  edit_goal?: boolean;
+  edit_injuries?: boolean;
+  /** Cards drawn before 2026-12-05 only: text the coach wrote. A new card
+   *  never carries either; an old one still applies as it was drawn. */
   goal_append?: string;
   injuries_replace?: string;
   session_length_minutes?: number;
@@ -71,12 +81,6 @@ export function cleanEquipmentKeys(list: unknown): string[] {
   return Array.from(new Set(list.filter((k): k is string => typeof k === "string").map((k) => k.trim()).filter(Boolean)));
 }
 
-/** What the athlete has UNTICKED, by label (an empty record = nothing unticked). */
-function untickedLabels(equipment: Record<string, unknown> | null | undefined): string[] {
-  const full = hydrateEquipment(equipment);
-  return ALL_EQUIPMENT_KEYS.filter((k) => full[k] === false).map(equipmentLabel);
-}
-
 export const PROFILE_UPDATE_PROMPT =
   "\n\nPROFILE UPDATE PROPOSALS (propose_profile_update): When the athlete states a DURABLE change to their " +
   "circumstances or goals — training days per week, how long they can train per session, equipment they have or " +
@@ -85,19 +89,21 @@ export const PROFILE_UPDATE_PROMPT =
   "the exact diff and Apply / Not now buttons; NOTHING changes unless they tap Apply.\n" +
   "- Durable only. 'My legs are smoked today' is day-scale — no proposal. 'Traveling next week', 'more pull-ups' " +
   "is week-scale — that is a propose_coach_note, not a profile update.\n" +
-  "- goal_append is ADDED to their goal text (date it, keep their phrasing: e.g. \"Oct 2026 update: ...\"); " +
-  "days_per_week replaces the number; injuries_replace replaces the injuries text entirely, so restate anything " +
-  "that still applies.\n" +
+  "- THEIR GOAL AND THEIR INJURY NOTE ARE THEIR OWN WORDS, and you never write either. When they tell you a lasting " +
+  "change to their goal, set edit_goal; for an injury or limitation that is new, changed or gone, set edit_injuries. " +
+  "The card then shows them the box with what they have saved, and they edit it themselves. Tell them in a sentence that " +
+  "the box is there for them to update. Do NOT suggest, draft or quote wording for it: what goes in the box is theirs to " +
+  "write. days_per_week replaces the number.\n" +
   "- session_length_minutes replaces the minutes per session (30 to 120 in steps of 15). When the athlete states " +
-  "how long they can train ('I only have 45 minutes', 'keep it under an hour'), propose THIS field — NEVER write a " +
-  "session length into goal_append: the program's time budget is read from this number, not from the goal text.\n" +
+  "how long they can train ('I only have 45 minutes', 'keep it under an hour'), propose THIS field: the program's " +
+  "time budget is read from this number, not from the goal text.\n" +
   "- equipment_have / equipment_dont_have change the profile's equipment checklist (use the keys listed in the tool; " +
   "only the items you name change). Use it for a LASTING change ('I sold my rower', 'my gym got a ski erg'). " +
-  "'No rower this week' is week-scale — a propose_coach_note. Never put equipment into goal_append or " +
-  "injuries_replace, and never send the athlete to the profile page or a human for it.\n" +
+  "'No rower this week' is week-scale — a propose_coach_note. Never send the athlete to the profile page or a " +
+  "human for it.\n" +
   "- THEIR NUMBERS: a 1-rep max, a skill rating, a conditioning benchmark or their bodyweight that the athlete states " +
   "goes in its own field (lifts, skills, conditioning, bodyweight), in their units and in the form their profile shows. " +
-  "NEVER write a number or a rating into goal_append, and never send the athlete to the profile page for it. " +
+  "A number or a rating never belongs in the goal; never send the athlete to the profile page for it. " +
   "Weeks written after they apply it use the new number; weeks already written keep their loads, so say that in a " +
   "sentence, and if they want a written week brought up to date, change it with change_blocks when they ask.\n" +
   "- WHAT THEY SAY AND WHAT IS ON FILE: when the athlete states something about themselves that their profile " +
@@ -112,33 +118,24 @@ export const PROFILE_UPDATE_PROMPT =
   "for a rebuild — none is needed. The card itself states the exact effect once applied; do not contradict it.\n" +
   "- days_per_week is AI Programming's setting (2 to 6). The Engine's days per week come from the Engine program " +
   "(Switch Program) — never propose days_per_week to change an Engine week; say where to change it instead.\n" +
-  "- injuries_replace REPLACES the whole note. You are shown the athlete's full current note below: carry over " +
-  "everything in it that still applies, word for word, and change only what they told you changed.\n" +
+
   "- Never claim the profile changed unless the card was applied.";
 
 /** key = the member-facing name, so the coach picks the right key. */
 const EQUIPMENT_KEY_GUIDE = "Keys: " +
   ALL_EQUIPMENT_KEYS.map((k) => `${k} = ${EQUIPMENT_LABELS[k]}`).join("; ") + ".";
 
-export function buildProposeProfileUpdateTool(current: ProfileCurrent) {
+/** The card's tool. It no longer repeats the member's current values: they
+ *  are in the MEMBER PROFILE block, said once (2026-12-04; this description
+ *  used to carry a second copy of the profile, with equipment written as
+ *  "unticked, everything else counts as owned"). */
+export function buildProposeProfileUpdateTool() {
   return {
     name: "propose_profile_update",
     description:
-      "Propose a durable update to the athlete's profile (a 1-rep max, a skill rating, a conditioning benchmark, bodyweight, training days per week, minutes per session, goal text " +
-      "to append, injuries/constraints, equipment they have or don't have). Renders as an Apply / Not now card — nothing changes unless the athlete taps Apply. " +
-      `Their profile now: days_per_week=${current.days_per_week ?? "unset"}; ` +
-      // Session length: an empty value is built as 60, so say 60 (2026-11-23).
-      `session_length_minutes=${current.session_length_minutes ?? `unset (${DEFAULT_SESSION_LENGTH} is used)`}; ` +
-      // The WHOLE goal (2026-11-23): this showed the first 400 characters, and
-      // additions are appended at the end, so the newest text was cut first.
-      `goal (whole)=${JSON.stringify(goalForPrompt(current.goal))}; ` +
-      `equipment they have UNTICKED (everything else on the checklist counts as owned)=${JSON.stringify(untickedLabels(current.equipment))}; ` +
-      // The FULL note: the card replaces it whole, so a truncated view meant
-      // everything past the cut was silently dropped on Apply (2026-11-23).
-      `injuries (their FULL current note)=${JSON.stringify(current.injuries_constraints ?? "")}; ` +
-      `units=${current.units === "kg" ? "kg" : "lbs"}; bodyweight=${current.bodyweight ?? "unset"}; ` +
-      `lifts=${JSON.stringify(current.lifts ?? {})}; skills=${JSON.stringify(current.skills ?? {})}; ` +
-      `conditioning=${JSON.stringify(current.conditioning ?? {})}.`,
+      "Propose a durable update to the athlete's profile (a 1-rep max, a skill rating, a conditioning benchmark, bodyweight, training days per week, minutes per session, " +
+      "equipment they have or don't have), or show them their goal box or injury note to edit themselves. Renders as an Apply / Not now card — nothing changes unless the athlete taps Apply. " +
+      "What their profile holds now is in MEMBER PROFILE, whole: read every current value there (the goal, the injury note, the equipment checklist, their numbers) before you propose a change to it.",
     input_schema: {
       type: "object",
       properties: {
@@ -169,13 +166,13 @@ export function buildProposeProfileUpdateTool(current: ProfileCurrent) {
           type: "integer", minimum: 2, maximum: 6,
           description: "New AI Programming training days per week (2 to 6), only if it changed. Not for the Engine.",
         },
-        goal_append: {
-          type: "string", maxLength: 600,
-          description: "Text to APPEND to their goal (dated, close to the athlete's own words). Never a rewrite.",
+        edit_goal: {
+          type: "boolean",
+          description: "true = show the athlete their goal box, holding what they have saved, to edit themselves. You write no goal text.",
         },
-        injuries_replace: {
-          type: "string", maxLength: 500,
-          description: "Full replacement injuries/constraints text — restate anything that still applies.",
+        edit_injuries: {
+          type: "boolean",
+          description: "true = show the athlete their injury note, holding what they have saved, to edit themselves. You write no injury text.",
         },
         session_length_minutes: {
           type: "integer", enum: [...SESSION_LENGTH_OPTIONS],
@@ -204,10 +201,16 @@ export function validateProfileProposal(input: ProfileProposal & { rationale?: s
   const hasAny = numbers.any || input.days_per_week !== undefined ||
     input.session_length_minutes !== undefined ||
     have.length > 0 || dontHave.length > 0 ||
-    (typeof input.goal_append === "string" && input.goal_append.trim().length > 0) ||
-    (typeof input.injuries_replace === "string" && input.injuries_replace.trim().length > 0);
+    input.edit_goal === true || input.edit_injuries === true;
+  // The coach writes no goal or injury text (2026-12-05): the member edits their own box.
+  if (typeof input.goal_append === "string" && input.goal_append.trim()) {
+    problems.push("You do not write the goal: set edit_goal to true and the athlete edits their own goal box.");
+  }
+  if (typeof input.injuries_replace === "string" && input.injuries_replace.trim()) {
+    problems.push("You do not write the injury note: set edit_injuries to true and the athlete edits their own note.");
+  }
   if (!hasAny) {
-    problems.push("Propose at least one change (lifts, skills, conditioning, bodyweight, days_per_week, session_length_minutes, goal_append, injuries_replace, equipment_have or equipment_dont_have).");
+    problems.push("Propose at least one change (lifts, skills, conditioning, bodyweight, days_per_week, session_length_minutes, edit_goal, edit_injuries, equipment_have or equipment_dont_have).");
   }
   // The athlete's numbers: each must be a field the profile has, in a form it can hold.
   problems.push(...numbers.problems);
@@ -231,12 +234,6 @@ export function validateProfileProposal(input: ProfileProposal & { rationale?: s
     // The generator builds 2 to 6 days; 1 or 7 used to save and then be
     // silently built as 2 or 6 while the profile showed the other number.
     problems.push("days_per_week must be an integer 2-6 (that is what a program can be built for).");
-  }
-  if (typeof input.goal_append === "string" && input.goal_append.length > 600) {
-    problems.push("goal_append too long (600 chars max).");
-  }
-  if (typeof input.injuries_replace === "string" && input.injuries_replace.length > 500) {
-    problems.push("injuries_replace too long (500 chars max).");
   }
   return problems;
 }
@@ -285,6 +282,14 @@ export function numbersOf(input: ProfileProposal): {
   return { any, problems, lifts, skills, conditioning, bodyweight };
 }
 
+/** The injury box's typing limit, as on the profile page. */
+export const INJURY_NOTE_MAX_CHARS = 500;
+/** A box's text for comparing: a missing value is an empty box. */
+const boxText = (v: unknown) => (typeof v === "string" ? v : "").trim();
+/** The profile page stores an empty injury box as "None" and shows it empty. */
+export const noneIsEmpty = (v: unknown) => (boxText(v) === "None" ? "" : boxText(v));
+const CHANGED_SINCE = (what: string) => `Your ${what} was changed after this card was shown, so nothing was saved. Ask again to see it as it is now.`;
+
 /** What an apply did. `changed` names the fields actually written. */
 export interface ApplyResult {
   error: string | null;
@@ -312,10 +317,12 @@ export function applyEquipmentChange(
  * The one place a proposal becomes profile state (called by apply-profile-update).
  *
  * Everything that depends on a field is written WITH it (2026-11-23):
- *   - the goal is appended to the goal AS IT IS NOW (not the snapshot taken
- *     when the card was drawn, which could erase an edit made in between) and
+ *   - the goal the member typed in the card's box is saved as typed, and
  *     written to engine_goal too — there is one goal, and the Engine reads
- *     its own copy;
+ *     its own copy. The box was filled from the profile when the card was
+ *     drawn: if the goal (or the injury note) on file has changed since, the
+ *     save is refused, so an edit made on the profile page in between is
+ *     never erased;
  *   - the write is confirmed: if the athlete has no profile row yet one is
  *     created, so "Applied" is never shown for a change that saved nothing.
  * The avoid list is refreshed by the caller after an injury change.
@@ -326,12 +333,14 @@ export function applyEquipmentChange(
 export async function applyProposalToProfile(
   supa: SupabaseClient,
   userId: string,
-  _current: ProfileCurrent,
+  current: ProfileCurrent,
   proposal: ProfileProposal,
+  /** What the member typed in the card's boxes (edit_goal / edit_injuries). */
+  typed: { goal?: string; injuries?: string } = {},
 ): Promise<ApplyResult> {
   const changed: ApplyResult["changed"] = {};
   const { data: live, error: readErr } = await supa
-    .from("athlete_profiles").select("goal, equipment, lifts, skills, conditioning").eq("user_id", userId).maybeSingle();
+    .from("athlete_profiles").select("goal, injuries_constraints, equipment, lifts, skills, conditioning").eq("user_id", userId).maybeSingle();
   if (readErr) return { error: readErr.message, changed };
 
   const update: Record<string, unknown> = {};
@@ -353,6 +362,24 @@ export async function applyProposalToProfile(
     changed.goal = true;
   }
   if (proposal.injuries_replace?.trim()) { update.injuries_constraints = proposal.injuries_replace.trim(); changed.injuries = true; }
+  // The member's own boxes (2026-12-05). Saved as typed, the way the profile
+  // page saves them: an empty goal is no goal, an empty injury note is "None".
+  // A box left exactly as it was shown changes nothing.
+  const same = (a: unknown, b: unknown) => boxText(a) === boxText(b);
+  if (proposal.edit_goal && typeof typed.goal === "string" && !same(typed.goal, current.goal)) {
+    if (typed.goal.length > GOAL_MAX_CHARS) return { error: `Your goal is too long (${GOAL_MAX_CHARS} characters at most).`, changed: {} };
+    if (!same(live?.goal, current.goal)) return { error: CHANGED_SINCE("goal"), changed: {} };
+    const next = typed.goal.trim() || null;
+    update.goal = next;
+    update.engine_goal = next;
+    changed.goal = true;
+  }
+  if (proposal.edit_injuries && typeof typed.injuries === "string" && !same(noneIsEmpty(typed.injuries), noneIsEmpty(current.injuries_constraints))) {
+    if (typed.injuries.length > INJURY_NOTE_MAX_CHARS) return { error: `Your injury note is too long (${INJURY_NOTE_MAX_CHARS} characters at most).`, changed: {} };
+    if (!same(noneIsEmpty(live?.injuries_constraints), noneIsEmpty(current.injuries_constraints))) return { error: CHANGED_SINCE("injury note"), changed: {} };
+    update.injuries_constraints = typed.injuries.trim() || "None";
+    changed.injuries = true;
+  }
   if (proposal.session_length_minutes !== undefined) {
     if (!(SESSION_LENGTH_OPTIONS as readonly number[]).includes(proposal.session_length_minutes)) {
       return { error: "Session length must be 30 to 120 minutes in steps of 15.", changed: {} };

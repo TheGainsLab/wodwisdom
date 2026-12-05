@@ -6,8 +6,8 @@
  *   - chat (immediate): buildActivityChatContext — whole-history aggregates
  *     (exact counts the model can cite without counting rows) + recent
  *     detail + benchmarks with previous-value trend.
- *   - adjust-workout (same-day): buildRecentLoadLine — compact last-7-days
- *     line for the AI-Edit athlete context.
+ *   - the chat's block changes (same-day): buildRecentLoadLine — compact last-7-days
+ *     line for the edit context.
  *   - monthly generation (boundary): buildOutsideTrainingFacts — facts-only
  *     slice for the Athlete Model's outside_training section (Step 1
  *     evidence; CoachState judges what it means).

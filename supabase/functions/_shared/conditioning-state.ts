@@ -23,7 +23,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics } from "./engine-analytics.ts";
+import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics, formatSessionHistory, HISTORY_SESSIONS_PER_GROUP, sessionHistory } from "./engine-analytics.ts";
 import { computeAthleteContinuum, loadCurves, type PdCurves, type StoredCurve } from "./engine-continuum-io.ts";
 import { resetCutoff, sinceReset } from "./engine-reset.ts";
 import { CURVE_GUIDE_FOR_COACH, ECHO_BIKE_CAL_CURVE_V1, type EngineCurve, formatCurveForPrompt, type PdCurvePoint, type ReplayResult, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
@@ -386,12 +386,38 @@ export async function buildContinuumBlock(supa: SupabaseClient, userId: string, 
     supa.from("engine_time_trials").select("modality, units, calculated_rpm, date, created_at").eq("user_id", userId).not("calculated_rpm", "is", null),
     curves ? Promise.resolve(curves) : loadCurves(supa).catch(() => ({} as PdCurves)),
   ]);
-  const stored = (prof as { engine_curve?: StoredCurve | null } | null)?.engine_curve ?? null;
+  return storedContinuumFromRows(
+    prof as StoredCurveProfile | null,
+    (sess ?? []) as StoredCurveSession[],
+    (tts ?? []) as StoredCurveTrial[],
+    loaded,
+    { positions: opts.positions, refreshFailed },
+  );
+}
+
+export type StoredCurveProfile = { engine_curve?: StoredCurve | null; engine_reset_at?: unknown };
+export type StoredCurveSession = { date: string; modality: string | null; units: string | null; continuum_effort_s: number | null; continuum_sustain: number | null; continuum_evidence: string | null; created_at: string | null };
+export type StoredCurveTrial = { modality: string; units: string | null; calculated_rpm: number; date: string; created_at: string | null };
+
+/**
+ * The stored curve as the prompt block, from rows already read: the profile's
+ * curve and reset date, every completed session, every time trial that has a
+ * pace, and the reference curves. No database read.
+ */
+export function storedContinuumFromRows(
+  prof: StoredCurveProfile | null,
+  sess: StoredCurveSession[],
+  tts: StoredCurveTrial[],
+  loaded: PdCurves,
+  opts: { positions?: boolean; refreshFailed?: boolean } = {},
+): ContinuumBlock {
+  const refreshFailed = opts.refreshFailed === true;
+  const stored = prof?.engine_curve ?? null;
   if (!stored?.nodes) return EMPTY_CONTINUUM;
   // Engine reset (2026-11-21): the stored curve of a reset athlete is built
   // from sessions and trials since the reset only; describe it with the same.
-  const resetAt = resetCutoff((prof as { engine_reset_at?: unknown } | null)?.engine_reset_at);
-  const rows = sinceReset((sess ?? []) as Array<{ date: string; modality: string | null; units: string | null; continuum_effort_s: number | null; continuum_sustain: number | null; continuum_evidence: string | null; created_at: string | null }>, resetAt);
+  const resetAt = resetCutoff(prof?.engine_reset_at);
+  const rows = sinceReset(sess, resetAt);
   // summarizeCurve reads date / evidence / effort_seconds / sustain only
   const results = rows.map((x) => ({
     date: x.date,
@@ -400,7 +426,7 @@ export async function buildContinuumBlock(supa: SupabaseClient, userId: string, 
     evidence: (x.continuum_evidence ?? "no_curve") as ReplayResult["sessions"][number]["evidence"],
   })) as unknown as ReplayResult["sessions"];
   const machines = rows.map((x) => `${x.modality ?? "unknown"}|${x.units ?? ""}`);
-  const trials: TrialInput[] = sinceReset((tts ?? []) as Array<{ modality: string; units: string | null; calculated_rpm: number; date: string; created_at: string | null }>, resetAt)
+  const trials: TrialInput[] = sinceReset(tts, resetAt)
     .map((t) => ({ modality: t.modality, units: t.units, pace: Number(t.calculated_rpm), date: t.date }));
   // A stored curve can carry an UNCALIBRATED flag for a machine that HAS a
   // time trial: curves computed before 2026-11-26 raised it for any session
@@ -452,7 +478,6 @@ export async function buildConditioningState(
   // block (below) and the session list use every completed session, as the
   // athlete's Analytics page does.
   const recentDays = opts?.recentDays ?? 90;
-  const cutoff = new Date(Date.now() - recentDays * 86400000).toISOString().slice(0, 10);
 
   const [metricsRes, ttRes, sessRes] = await Promise.all([
     supa
@@ -487,18 +512,9 @@ export async function buildConditioningState(
   const timeTrials = ttRes.data;
   const sessions = sessRes.data;
 
-  const allSessions = (sessions as AnalyticsSession[]) ?? [];
-  const signals = formatConditioningState({
-    metrics: (metrics as PerfMetricRow[]) ?? [],
-    timeTrials: (timeTrials as TimeTrialRow[]) ?? [],
-    sessions: allSessions.filter((s) => s.date >= cutoff),
-    daysPerWeek: opts?.daysPerWeek ?? null,
-  }, { underAssessment: opts?.underAssessment });
-  // ONE CALCULATION (founder, 2026-11-11): the sequencer and the Coach see
-  // exactly the analytics the athlete sees, computed by the same module as
-  // the Analytics page (engine-analytics.ts).
-  const analytics = formatEngineAnalytics(
-    computeEngineAnalytics(allSessions, ((timeTrials as AnalyticsTrial[]) ?? [])),
+  const head = signalsAndAnalytics(
+    (metrics as PerfMetricRow[]) ?? [], (timeTrials as TimeTrialRow[]) ?? [], (sessions as AnalyticsSession[]) ?? [],
+    { recentDays, daysPerWeek: opts?.daysPerWeek ?? null, underAssessment: opts?.underAssessment },
   );
   // The Coach reads the athlete's conditioning curve too (founder, 2026-11-17);
   // the stored one — chat is latency-sensitive and the daily tick keeps it fresh.
@@ -510,7 +526,61 @@ export async function buildConditioningState(
   // gets the guide to the curve and its flags; the assessment's own
   // instructions carry it, so it is not repeated there.
   const guide = continuum.text && !opts?.forAssessment ? "\n" + CURVE_GUIDE_FOR_COACH : "";
-  return signals + analytics + (continuum.text ? "\n\n" + continuum.text + guide : "");
+  return head + (continuum.text ? "\n\n" + continuum.text + guide : "");
+}
+
+/** The signals block and the analytics block, from rows already read.
+ *  `timeTrials` oldest first, `sessions` (every completed one) newest first. */
+function signalsAndAnalytics(
+  metrics: PerfMetricRow[], timeTrials: TimeTrialRow[], allSessions: AnalyticsSession[],
+  opts: { recentDays: number; daysPerWeek: number | null; underAssessment?: boolean; history?: boolean; currentProgram?: string | null },
+): string {
+  const cutoff = new Date(Date.now() - opts.recentDays * 86400000).toISOString().slice(0, 10);
+  const signals = formatConditioningState({
+    metrics,
+    timeTrials,
+    sessions: allSessions.filter((s) => s.date >= cutoff),
+    daysPerWeek: opts.daysPerWeek,
+  }, { underAssessment: opts.underAssessment });
+  // ONE CALCULATION (founder, 2026-11-11): the sequencer and the Coach see
+  // exactly the analytics the athlete sees, computed by the same module as
+  // the Analytics page (engine-analytics.ts).
+  const analytics = formatEngineAnalytics(
+    computeEngineAnalytics(allSessions, (timeTrials as unknown as AnalyticsTrial[])),
+  );
+  // The chat coach also gets the page's My History, session by session, so
+  // "how am I doing on anaerobic days?" can be answered in the chat (2026-12-04).
+  const history = opts.history && analytics ? formatSessionHistory(sessionHistory(allSessions), HISTORY_SESSIONS_PER_GROUP, { currentProgram: opts.currentProgram }) : "";
+  return signals + analytics + history;
+}
+
+export interface ConditioningRows {
+  metrics: PerfMetricRow[];
+  /** Every time trial, oldest first. */
+  timeTrials: Array<TimeTrialRow & { created_at?: string | null }>;
+  /** Every completed session, newest first. */
+  sessions: Array<AnalyticsSession & StoredCurveSession>;
+  profile: StoredCurveProfile | null;
+  curves: PdCurves;
+}
+
+/**
+ * What buildConditioningState returns for a coach reading the STORED curve,
+ * from rows already read (the member record). No database read.
+ */
+export function conditioningStateFromRows(rows: ConditioningRows, opts?: { recentDays?: number; daysPerWeek?: number | null; underAssessment?: boolean }): string {
+  const head = signalsAndAnalytics(rows.metrics, rows.timeTrials, rows.sessions, {
+    recentDays: opts?.recentDays ?? 90, daysPerWeek: opts?.daysPerWeek ?? null, underAssessment: opts?.underAssessment, history: true,
+    currentProgram: (rows.profile as { engine_program_version?: string | null } | null)?.engine_program_version ?? null,
+  });
+  const continuum = storedContinuumFromRows(
+    rows.profile,
+    rows.sessions,
+    rows.timeTrials.filter((t) => t.calculated_rpm != null).map((t) => ({ modality: t.modality, units: t.units ?? null, calculated_rpm: Number(t.calculated_rpm), date: t.date, created_at: t.created_at ?? null })),
+    rows.curves,
+    { positions: true },
+  );
+  return head + (continuum.text ? "\n\n" + continuum.text + "\n" + CURVE_GUIDE_FOR_COACH : "");
 }
 
 /**

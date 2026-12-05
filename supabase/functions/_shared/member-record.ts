@@ -716,20 +716,61 @@ async function rowsOf(
   return (must(res, table) ?? []) as Rows;
 }
 
-/** The Engine beyond its sessions: every time trial, the pacing history per
- *  day type and machine, the machine and unit preferences, and the saved
- *  assessments. Nothing is cut at a reset: engine_reset_at is on the profile
- *  section and the reader applies it. */
-export interface EngineDetailRows { timeTrials: Rows; pacing: Rows; preferences: Rows; assessments: Rows }
+/** The Engine in full: every completed session, every time trial, the pacing
+ *  history per day type and machine, the machine and unit preferences, the
+ *  saved assessments, and the days the sequencer rewrote that are still in
+ *  force. Nothing is cut at a reset: engine_reset_at is on the profile section
+ *  and the reader applies it. */
+export interface EngineDetailRows { sessions: Rows; timeTrials: Rows; pacing: Rows; preferences: Rows; assessments: Rows; dayOverrides: Rows }
+/** What is read of a completed Engine session. */
+export const ENGINE_SESSION_COLUMNS =
+  "id, date, created_at, program_version, sequence_position, program_day_number, day_type, modality, units, actual_pace, target_pace, total_output, " +
+  "performance_ratio, perceived_exertion, average_heart_rate, peak_heart_rate, workout_data, " +
+  "continuum_effort_s, continuum_sustain, continuum_evidence";
 export async function pullEngineDetail(supa: SupabaseClient, userId: string): Promise<EngineDetailRows> {
-  const [timeTrials, pacing, preferences, assessments] = await Promise.all([
+  const [sessionsRes, timeTrials, pacing, preferences, assessments, overridesRes] = await Promise.all([
+    // Every completed session, newest first: the Analytics page and the
+    // coach's analytics are worked out from all of them.
+    supa.from("engine_workout_sessions").select(ENGINE_SESSION_COLUMNS).eq("user_id", userId).eq("completed", true)
+      .order("date", { ascending: false }).order("created_at", { ascending: false }),
     rowsOf(supa, "engine_time_trials", userId, { order: "date", limit: 500 }),
     rowsOf(supa, "engine_user_performance_metrics", userId, { order: "day_type", limit: 500 }),
     rowsOf(supa, "engine_user_modality_preferences", userId, { order: "user_id", limit: 50 }),
     rowsOf(supa, "engine_assessments", userId, { order: "created_at", limit: 5 }),
+    // Days retired by an Engine reset are history and are not read (2026-11-21).
+    supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, reason")
+      .eq("user_id", userId).is("archived_at", null).order("sequence_position"),
   ]);
-  return { timeTrials, pacing, preferences, assessments };
+  return {
+    sessions: (must(sessionsRes, "engine_workout_sessions") ?? []) as unknown as Rows,
+    timeTrials, pacing, preferences, assessments,
+    dayOverrides: (must(overridesRes, "engine_user_day_overrides") ?? []) as Rows,
+  };
 }
+
+/** The profile section alone: the member's one profile row, read once.
+ *  Never throws: a read that fails is marked failed and holds null. */
+export function loadMemberProfile(supa: SupabaseClient, userId: string): Promise<Section<ProfileRow | null>> {
+  return section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
+}
+
+/** The two sections an Engine reader needs and nothing else: the profile row
+ *  and the Engine in full. The same pulls as the whole record, so a reader
+ *  that needs only these does not pay for the rest. Never throws. */
+export async function loadMemberEngine(
+  supa: SupabaseClient, userId: string,
+  /** The profile section when the caller has read it already: it is not read again. */
+  profileRead?: Section<ProfileRow | null>,
+): Promise<{ profile: Section<ProfileRow | null>; engine_detail: Section<EngineDetailRows> }> {
+  const [profile, engine_detail] = await Promise.all([
+    profileRead ? Promise.resolve(profileRead) : loadMemberProfile(supa, userId),
+    section<EngineDetailRows>({ ...NO_ENGINE_DETAIL }, engineDetailIsEmpty, () => pullEngineDetail(supa, userId)),
+  ]);
+  return { profile, engine_detail };
+}
+const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], assessments: [], dayOverrides: [] };
+const engineDetailIsEmpty = (v: EngineDetailRows) =>
+  v.sessions.length === 0 && v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.assessments.length === 0 && v.dayOverrides.length === 0;
 
 /** How far back the food log is read: the same window as the training logs. */
 export const FOOD_LOG_DAYS = 62;
@@ -946,10 +987,7 @@ export async function loadMemberRecord(
       { person: null, entitlements: [], paidPeriods: [], questionsToday: 0, questionsTotal: 0 },
       (v) => v.person == null && v.entitlements.length === 0 && v.paidPeriods.length === 0,
       () => pullAccount(supa, userId)),
-    engine_detail: () => section<EngineDetailRows>(
-      { timeTrials: [], pacing: [], preferences: [], assessments: [] },
-      (v) => v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.assessments.length === 0,
-      () => pullEngineDetail(supa, userId)),
+    engine_detail: () => section<EngineDetailRows>({ ...NO_ENGINE_DETAIL }, engineDetailIsEmpty, () => pullEngineDetail(supa, userId)),
     nutrition: () => section<NutritionRows>({ since: readAt, food: [], evaluations: [] }, (v) => v.food.length === 0 && v.evaluations.length === 0, () => pullNutrition(supa, userId)),
     workout_reviews: () => rows(() => pullWorkoutReviews(supa, userId)),
     chat_history: () => rows(() => pullChatHistory(supa, userId)),

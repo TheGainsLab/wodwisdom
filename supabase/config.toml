@@ -7,9 +7,6 @@ verify_jwt = false
 [functions.summarize]
 verify_jwt = false
 
-[functions.invite-coach]
-verify_jwt = false
-
 [functions.ingest]
 verify_jwt = false
 
@@ -40,9 +37,6 @@ verify_jwt = false
 [functions.monthly-generation-cron]
 verify_jwt = false
 
-[functions.migrate-cohort-to-v3]
-verify_jwt = false
-
 [functions.engine-resequence-cron]
 verify_jwt = false
 
@@ -50,9 +44,6 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.profile-analysis-v2]
-verify_jwt = false
-
-[functions.parse-injuries-constraints]
 verify_jwt = false
 
 [functions.generate-program-v3]
@@ -97,25 +88,10 @@ verify_jwt = false
 [functions.favorites-manage]
 verify_jwt = false
 
-[functions.parse-goal]
-verify_jwt = false
-
-[functions.parse-injuries]
-verify_jwt = false
-
-[functions.classify-day-type]
-verify_jwt = false
-
 [functions.save-workout-block]
 verify_jwt = false
 
-[functions.complete-workout]
-verify_jwt = false
-
 [functions.update-workout-entry]
-verify_jwt = false
-
-[functions.adjust-workout]
 verify_jwt = false
 
 [functions.apply-block-edit]
@@ -330,8 +306,7 @@ verify_jwt = false
 [functions.sync-resend-audiences]
 verify_jwt = false
 
-# LEFT ON, on purpose (no entry): backfill-metcon-power and
-# backfill-time-domain have no check of their own; metcon-dry-run,
+# LEFT ON, on purpose (no entry): metcon-dry-run,
 # clean-mainsite-examples and engine-assessment trust a role written inside
 # the token, which is only safe while the platform verifies that token;
 # score-program answers one request (selftest) before it checks the caller.

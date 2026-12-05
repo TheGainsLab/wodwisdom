@@ -24,7 +24,11 @@ Deno.test("the old instruction is gone: no single number is called authoritative
   assert(!chat.includes("This is the number on the athlete's screen"));
   assert(!chat.includes("AUTHORITATIVE): "));
   assert(!chat.includes("rather than proposing a different number"));
-  assert(chat.includes("screenTargetsBlock(screenTargets, targetPace, selectedUnits)"));
+  const blocks = await Deno.readTextFile(new URL("./engine-chat-context.ts", import.meta.url));
+  assert(!blocks.includes("This is the number on the athlete's screen"));
+  assert(!blocks.includes("AUTHORITATIVE): "));
+  assert(!blocks.includes("rather than proposing a different number"));
+  assert(blocks.includes("screenTargetsBlock(screenTargets, targetPace, selectedUnits)"));
   assert(chat.includes("cleanScreenTargets(engine_screen_targets)"));
   // A cached quick answer is keyed by the screen it was written for.
   assert(chat.includes("screenTargetsKey(engineScreenTargets)"));

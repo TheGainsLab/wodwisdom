@@ -121,8 +121,13 @@ Deno.test("a rewrite is shown the previous read and told to keep it unless the f
 Deno.test("the coach, the workout review, the sequencer and session completion all use the stored read", async () => {
   const read = (p: string) => Deno.readTextFile(new URL(p, import.meta.url));
   const chat = await read("../chat/index.ts");
-  assertEquals(chat.split("await conditioningForCoach(supa, userId)").length - 1, 2);
-  assert(!chat.includes("buildConditioningState("), "the chat must not read the numbers without the assessment");
+  // The chat's two Engine blocks are written in engine-chat-context.ts and
+  // read the member through the member record (2026-12-04).
+  const blocks = await read("./engine-chat-context.ts");
+  assertEquals(blocks.split("await reads.conditioning()").length - 1, 2);
+  assert(blocks.includes("storedAssessmentFromRows("), "the record's reads put the stored assessment first");
+  assert(chat.includes("recordReadsForChat(supa, userId, record.profile.data, record.engine_detail.data"));
+  assert(!chat.includes("buildConditioningState(") && !blocks.includes("buildConditioningState("), "the chat must not read the numbers without the assessment");
   const review = await read("../workout-review/index.ts");
   assert(review.includes("conditioningForCoach(supa, user.id)"));
   assert(!review.includes("buildConditioningState("));

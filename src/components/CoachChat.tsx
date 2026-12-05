@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, CHAT_ENDPOINT, APPLY_PROFILE_UPDATE_ENDPOINT, getAuthHeaders } from '../lib/supabase';
-import ProfileUpdateCard, { type ProfileProposalData, type ProfileCardStatus } from './ProfileUpdateCard';
+import ProfileUpdateCard, { type ProfileProposalData, type ProfileCardStatus, type ProfileCardTyped } from './ProfileUpdateCard';
 import type { NoteProposalData } from './CoachNoteCard';
 import { NoteCardHost } from './CoachCards';
 import HumanCoachButton from './HumanCoachButton';
@@ -12,7 +12,7 @@ type CoachMessage =
   | { kind: 'text'; role: 'user' | 'assistant'; content: string; streaming?: boolean }
   // What the coach changed, with Undo (components/ChangeReceipt.tsx).
   | { kind: 'change'; data: ChangeReceiptData }
-  | { kind: 'profile_proposal'; data: ProfileProposalData; status: ProfileCardStatus; effect?: string }
+  | { kind: 'profile_proposal'; data: ProfileProposalData; status: ProfileCardStatus; effect?: string; error?: string }
   // The note card (2026-11-24): this chat used to drop it, so the coach asked
   // the member to tap Save on a card that was not there. See lib/coachCards.ts.
   | { kind: 'note_proposal'; data: NoteProposalData };
@@ -84,7 +84,7 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
     return () => { cancelled = true; };
   }, [workoutId, session.user.id]);
 
-  const resolveProfileProposal = useCallback(async (proposalId: string, action: 'apply' | 'decline') => {
+  const resolveProfileProposal = useCallback(async (proposalId: string, action: 'apply' | 'decline', typed?: ProfileCardTyped) => {
     setMessages(prev => prev.map(m =>
       m.kind === 'profile_proposal' && m.data.proposal_id === proposalId
         ? { ...m, status: action === 'apply' ? 'applying' as const : m.status }
@@ -94,10 +94,16 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
       const resp = await fetch(APPLY_PROFILE_UPDATE_ENDPOINT, {
         method: 'POST',
         headers: await getAuthHeaders(),
-        body: JSON.stringify({ proposal_id: proposalId, action }),
+        body: JSON.stringify({ proposal_id: proposalId, action, ...(action === 'apply' ? typed : {}) }),
       });
       const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || `Failed (${resp.status})`);
+      if (!resp.ok) {
+        const why = typeof data?.message === 'string' ? data.message : undefined;
+        setMessages(prev => prev.map(m =>
+          m.kind === 'profile_proposal' && m.data.proposal_id === proposalId ? { ...m, status: 'error' as const, error: why } : m
+        ));
+        return;
+      }
       setMessages(prev => prev.map(m =>
         m.kind === 'profile_proposal' && m.data.proposal_id === proposalId
           ? { ...m, status: action === 'apply' ? 'applied' as const : 'declined' as const, effect: typeof data?.effect === 'string' ? data.effect : undefined }
@@ -295,7 +301,8 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
               data={m.data}
               status={m.status}
               effect={m.effect}
-              onResolve={(action) => resolveProfileProposal(m.data.proposal_id, action)}
+              error={m.error}
+              onResolve={(action, typed) => resolveProfileProposal(m.data.proposal_id, action, typed)}
             />
           ) : m.kind === 'note_proposal' ? (
             <NoteCardHost key={m.data.proposal_id} data={m.data} />

@@ -278,14 +278,37 @@ export async function currentBasis(supa: SupabaseClient, userId: string): Promis
     supa.from("engine_workout_sessions").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("completed", true),
     supa.from("engine_time_trials").select("created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
+  return basisFromRows(p, count ?? 0, (trial as { created_at?: string | null } | null)?.created_at ?? null);
+}
+
+/** The basis from rows already read: the profile's Engine settings, how many
+ *  sessions are completed, and when the newest time trial was saved. */
+export function basisFromRows(
+  p: { engine_program_version?: string | null; engine_goal?: string | null; engine_reset_at?: unknown },
+  sessions: number,
+  latestTrialAt: string | null,
+): AssessmentBasis | null {
+  if (!p.engine_program_version) return null;
   return {
-    sessions: count ?? 0,
-    latest_trial_at: (trial as { created_at?: string | null } | null)?.created_at ?? null,
+    sessions,
+    latest_trial_at: latestTrialAt,
     goal: (p.engine_goal ?? "").trim(),
     program: p.engine_program_version,
     reset_at: p.engine_reset_at == null ? "" : typeof p.engine_reset_at === "string" ? p.engine_reset_at : JSON.stringify(p.engine_reset_at),
     builder_version: ENGINE_ASSESSMENT_BUILDER_VERSION,
   };
+}
+
+/** storedAssessmentForCoach from rows already read. `latest` is the newest
+ *  engine_assessments row, or null. */
+export function storedAssessmentFromRows(
+  latest: { assessment?: unknown; basis?: unknown } | null,
+  now: AssessmentBasis | null,
+): { text: string; due: boolean } {
+  if (!now) return { text: "", due: false };
+  const assessment = latest ? parseEngineAssessment(latest.assessment) : null;
+  const stored = assessment ? { assessment, basis: latest!.basis as AssessmentBasis } : null;
+  return { text: stored ? renderEngineAssessment(stored.assessment) : "", due: !stored || !assessmentIsCurrent(stored.basis, now) };
 }
 
 /** The athlete's latest stored read, or null. Never throws (a missing table,

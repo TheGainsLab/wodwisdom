@@ -6,7 +6,7 @@
  * Edit button — conversation is the deliberation the button's one-shot lock
  * was simulating, so proposals are unlimited and each rides the thread).
  *
- * Contract (mirrors adjust-workout's propose path, which this supersedes):
+ * Contract (it replaced the old AI Edit function, adjust-workout, deleted 2026-12-05):
  *   - Proposals are emitted in the SAME BlockPrescription schema the program
  *     writer uses, so an edited block is indistinguishable from a generated
  *     one — logging, review, history, and next-cycle reads all keep working.
@@ -35,7 +35,7 @@ import {
   type AvoidanceConfirmed,
   type InjuryConstraints,
 } from "./build-writer-payload.ts";
-import { buildRecentLoadLine, fetchOutsideTraining } from "./athlete-activities.ts";
+import { buildRecentLoadLine, fetchOutsideTraining, type OutsideTraining } from "./athlete-activities.ts";
 import { computeBlockBenchmark } from "./compute-block-benchmark.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
 import { normalizeGender } from "./metcon-workcalc.ts";
@@ -209,10 +209,13 @@ export async function loadEditView(
   supa: SupabaseClient,
   userId: string,
   openWorkoutId?: string | null,
+  /** The program, when the caller has already started reading it: one read
+   *  of the program per message (2026-12-04). Not given: read here. */
+  programRead?: Promise<Awaited<ReturnType<typeof pullProgram>>>,
 ): Promise<{ days: ChangeDay[]; position: ProgramPosition | null; facts: string }> {
   let rows: Awaited<ReturnType<typeof pullProgram>>;
   try {
-    rows = await pullProgram(supa, userId);
+    rows = await (programRead ?? pullProgram(supa, userId));
   } catch {
     return { days: [], position: null, facts: "" };
   }
@@ -371,7 +374,7 @@ export async function loadOwnedBlock(
 }
 
 // ---------------------------------------------------------------------------
-// Athlete safety context (same merge as adjust-workout + generation)
+// Athlete safety context (same merge as generation)
 // ---------------------------------------------------------------------------
 
 interface EditProfileRow {
@@ -390,42 +393,36 @@ export interface BlockEditContext {
   gender: string | null;
   doNotProgram: string[];
   injuryNotes: string;
-  /** Compact object rendered into the coach's prompt. */
-  promptContext: Record<string, unknown>;
+  /** The last week of training logged outside the program, as one line; null
+   *  when there is none. The rest of what a change must respect (lifts,
+   *  equipment, the avoid list, the injury note) is in the member profile
+   *  block, said once (2026-12-04; it used to be repeated here as JSON). */
+  recentOutsideTraining: string | null;
 }
 
 export async function buildBlockEditContext(
   supa: SupabaseClient,
   userId: string,
+  /** The member's profile row, already read (the member record's profile
+   *  section). It is not read here: one read of the profile per message
+   *  (2026-12-04; this function used to make its own, with its own columns). */
+  profile: Record<string, unknown> | null,
+  /** Their outside training, when the caller has already started reading it
+   *  (one read per message). Not given: read here. */
+  outsideRead?: Promise<OutsideTraining | null>,
 ): Promise<BlockEditContext> {
-  const [{ data: profile }, recentLoad] = await Promise.all([
-    supa.from("athlete_profiles")
-      .select("lifts, equipment, units, gender, injuries_constraints, injuries_structured, injuries_constraints_hash, injuries_avoidance_confirmed")
-      .eq("user_id", userId)
-      .maybeSingle(),
-    fetchOutsideTraining(supa, userId).then(buildRecentLoadLine).catch(() => null),
-  ]);
+  const recentLoad = await (outsideRead ?? fetchOutsideTraining(supa, userId)).then(buildRecentLoadLine).catch(() => null);
   const prof = (profile ?? {}) as EditProfileRow;
   const units = (prof.units === "kg" ? "kg" : "lbs") as "lbs" | "kg";
   const avoidance = computeMergedAvoidance(prof);
   const doNotProgram = avoidance.injuries_structured.do_not_program;
   const injuryNotes = (prof.injuries_constraints ?? "").trim();
-  const equipmentUnavailable = prof.equipment
-    ? Object.entries(prof.equipment).filter(([, v]) => v === false).map(([k]) => k.replace(/_/g, " "))
-    : [];
   return {
     units,
     gender: prof.gender ?? null,
     doNotProgram,
     injuryNotes,
-    promptContext: {
-      units,
-      lifts: prof.lifts ?? {},
-      equipment_not_available: equipmentUnavailable,
-      ...(doNotProgram.length > 0 ? { do_not_program: doNotProgram } : {}),
-      ...(injuryNotes ? { injury_notes: injuryNotes } : {}),
-      ...(recentLoad ? { recent_outside_training: recentLoad } : {}),
-    },
+    recentOutsideTraining: recentLoad,
   };
 }
 

@@ -155,7 +155,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "month_review"];
+  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "month_review", "review"];
   if (!userId || !STEPS.includes(step)) {
     return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
@@ -172,6 +172,30 @@ Deno.serve(async (req) => {
   // instructions, the same block writer, and no save of any kind.
   // "history" is the conversation so far, the new question last, as the app
   // sends it; "workout_id" makes it the coach on that program day.
+  // ── What the workout briefing's AI is told about a member (2026-12-04) ──
+  //   POST { user_id, step: "review" }
+  //     → { member_text, parts, chat_profile_block }
+  // Reads only: no AI is called and nothing is saved.
+  if (step === "review") {
+    try {
+      const resp = await fetch(`${SUPABASE_URL}/functions/v1/workout-review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, apikey: SUPABASE_SERVICE_KEY },
+        body: JSON.stringify({ dry_run_user_id: userId }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const text = await resp.text();
+      let given: Record<string, unknown> | null = null;
+      try { given = JSON.parse(text); } catch { /* not JSON */ }
+      if (!resp.ok || !given || given.dry_run !== true) {
+        return json({ error: `workout-review answered ${resp.status} without a dry run; deploy it and try again`, body: text.slice(0, 300) }, resp.ok ? 409 : 502);
+      }
+      return json(given);
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
+
   if (step === "chat") {
     const question = typeof body.question === "string" ? body.question : "";
     if (!question.trim()) return json({ error: 'chat needs "question"' }, 400);
@@ -188,14 +212,41 @@ Deno.serve(async (req) => {
           question,
           history: Array.isArray(body.history) ? body.history : [{ role: "user", content: question }],
           ...(typeof body.workout_id === "string" && body.workout_id ? { workout_id: body.workout_id } : {}),
+          // An Engine day chat: "engine_day" is the day's position in the
+          // member's program (what the day page sends), with the machine and
+          // unit chosen there and, optionally, the page's target rows.
+          ...(typeof body.engine_day === "number" && body.engine_day > 0 ? {
+            engine_sequence_position: body.engine_day,
+            ...(typeof body.engine_modality === "string" ? { engine_modality: body.engine_modality } : {}),
+            ...(typeof body.engine_units === "string" ? { engine_units: body.engine_units } : {}),
+            ...(typeof body.engine_target_pace === "number" ? { engine_target_pace: body.engine_target_pace } : {}),
+            ...(Array.isArray(body.engine_screen_targets) ? { engine_screen_targets: body.engine_screen_targets } : {}),
+          } : {}),
           // Unless "writer": true is sent, the run stops once the coach has
           // named the days: the day writer (one AI call per day) is skipped.
           dry_run_stop_at_days: body.writer !== true,
+          // "prompt_only": true returns what the coach would be given and
+          // stops there: the coach is not called.
+          ...(body.prompt_only === true ? { dry_run_prompt_only: true } : {}),
+          // "omit": ["THE ATHLETE'S EVALUATION"] leaves those sections out of
+          // what the coach is given, for this one test question.
+          ...(Array.isArray(body.omit) ? { dry_run_omit: body.omit } : {}),
+          // "thinking": true gives the coach a private thinking step for
+          // this one test question.
+          ...(body.thinking === true ? { dry_run_thinking: true } : {}),
         }),
         signal: AbortSignal.timeout(140_000),
       });
       const text = await resp.text();
       if (!resp.ok) return json({ error: `chat answered ${resp.status}`, body: text.slice(0, 500) }, 502);
+      if (body.prompt_only === true) {
+        let given: Record<string, unknown> | null = null;
+        try { given = JSON.parse(text); } catch { /* an older chat answers with a stream */ }
+        if (!given || given.prompt_only !== true) {
+          return json({ error: `${chatFunction} does not return its prompt yet; deploy it and try again`, ran: chatFunction }, 409);
+        }
+        return json({ question, ran: chatFunction, model: given.model, system: given.system, tools: given.tools, messages: given.messages, omitted: given.omitted, omit_not_found: given.omit_not_found, saved: "nothing", coach_called: false });
+      }
       const events = readChatEvents(text);
       return json({
         seconds: Math.round((Date.now() - started) / 1000),

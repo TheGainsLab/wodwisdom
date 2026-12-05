@@ -145,9 +145,9 @@ export interface TrainingContextPayload {
   injuries_constraints_text: string | null;
   /**
    * Structured form of injuries_constraints_text, produced asynchronously
-   * by the parse-injuries-constraints edge function. Null when never
-   * parsed (or text is empty). When present, it's the canonical
-   * banned-movement list the writer + safety review should consult.
+   * by the parse-injuries-constraints edge function (deleted 2026-12-05; the
+   * saved values are frozen). Null when never parsed. It was once the canonical
+   * banned-movement list; computeMergedAvoidance now ignores its AI content.
    */
   injuries_structured: InjuryConstraints | null;
   self_perception_level: string | null;
@@ -450,7 +450,7 @@ function asUnits(v: unknown): "lbs" | "kg" | null {
 // ============================================================
 // Do-not-program merge — the ONE precedence rule for movements the AI
 // must never prescribe. Shared by program generation (buildWriterPayload)
-// and AI-Edit (adjust-workout) so the two paths cannot drift.
+// and the chat's block changes (block-edit.ts) so the two paths cannot drift.
 // ============================================================
 
 /**
@@ -966,7 +966,7 @@ export function writerPayloadFromRecord(
   }
 
   // Equipment normalization + the do-not-program merge live in
-  // computeMergedAvoidance — shared with AI-Edit (adjust-workout) so the
+  // computeMergedAvoidance — shared with the chat's block changes so the
   // generate and edit paths enforce the identical avoidance rule. See the
   // helper's doc for the confirmed-list hash gate and blocked_by provenance.
   const { equipment, injuries_structured: mergedInjuriesStructured } =

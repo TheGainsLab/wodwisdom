@@ -123,9 +123,12 @@ export async function buildCoachNotesBlock(
   userId: string,
   audience: NoteAudience,
   at?: NoteReaderPosition | null,
+  /** The member's notes, when the caller has already started reading them
+   *  (one read per message, 2026-12-04). Not given: read here. */
+  notesRead?: Promise<CoachNote[]>,
 ): Promise<{ text: string; ids: string[] }> {
   try {
-    const active = activeNotes(await loadCoachNotes(supa, userId), audience, new Date(), at);
+    const active = activeNotes(await (notesRead ?? loadCoachNotes(supa, userId)), audience, new Date(), at);
     return { text: formatCoachNotes(active, audience), ids: active.map((n) => n.id) };
   } catch (e) {
     console.warn(`[coach-notes] load failed for ${userId}:`, e instanceof Error ? e.message : String(e));
@@ -207,4 +210,4 @@ export const COACH_NOTE_PROMPT =
   "change the day count, and one that asks for it changes nothing. One card per message. After they save: say when it is read using the " +
   "tool result's own wording for THIS athlete (it is computed from what they hold) — never a general promise. For AI Programming that is the NEXT WEEK, written once every day of the current week has something logged or on its weekly date, whichever comes first. " +
   "If a RECURRING NOTE line is present below, offer once, in one sentence, to make it part of their goal " +
-  "(propose_profile_update goal_append) — only if they agree.";
+  "(propose_profile_update edit_goal, which shows them their goal box to edit) — only if they agree.";

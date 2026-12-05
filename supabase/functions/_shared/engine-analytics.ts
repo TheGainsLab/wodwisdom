@@ -25,6 +25,9 @@ export interface AnalyticsSession {
   average_heart_rate?: number | null;
   peak_heart_rate?: number | null;
   workout_data?: Record<string, unknown> | null;
+  /** The member's own day number in the program the session was done on. */
+  sequence_position?: number | null;
+  program_version?: string | null;
 }
 
 export interface AnalyticsTrial {
@@ -321,7 +324,7 @@ export function formatEngineAnalytics(a: EngineAnalyticsSummary): string {
     "\n\nENGINE ANALYTICS (the same numbers the athlete sees on their Analytics page; every figure is the athlete vs themselves)",
     `Overview: ${o.workouts} workouts, ${o.time_trials} time trials; avg performance ratio ${f2(o.avg_performance)}; avg RPE ${f1(o.avg_rpe)} (n${o.rpe_count}).`,
     `Sessions by day type: ${o.by_day_type.map((x) => `${label(x.day_type)} ${x.count}`).join(", ") || "—"}.`,
-    `Sessions by equipment: ${o.by_modality.map((x) => `${label(x.modality)} ${x.count}`).join(", ") || "—"}.`,
+    `Sessions by machine: ${o.by_modality.map((x) => `${label(x.modality)} ${x.count}`).join(", ") || "—"}.`,
   ];
   for (const m of a.modalities) {
     parts.push(`\n${label(m.modality)}:`);
@@ -334,4 +337,142 @@ export function formatEngineAnalytics(a: EngineAnalyticsSummary): string {
     if (m.heart_rate.length) parts.push(`- heart rate (when logged): ${m.heart_rate.map((h) => `${label(h.day_type)} n${h.sessions} avg ${f0(h.avg_hr)} peak ${f0(h.avg_peak_hr)} max ${f0(h.max_peak_hr)} eff ${f1(h.efficiency)} load ${f0(h.training_load)}`).join("; ")}`);
   }
   return parts.join("\n");
+}
+
+// ─── Session history (the page's "My History") ──────────────────────────────
+
+export interface HistoryGroup {
+  modality: string;
+  day_type: string;
+  /** Every session of this day type on this machine, newest first. */
+  sessions: Array<{ date: string; output: number | null; units: string | null; pace: number | null; ratio: number | null; rpe: number | null; structure: string | null; target: number | null; hr: number | null; peak_hr: number | null; day: number | null; program: string | null }>;
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+
+/** Work to rest as a ratio the coach can quote without doing the
+ *  arithmetic: "4:3" when a small whole-number ratio fits exactly,
+ *  "about 1:1" when one is close, else one side to a decimal ("1:4.5"). */
+export function totalsRatio(work: number, rest: number): string {
+  const actual = work / rest;
+  let best = { a: 1, b: 1, off: Infinity };
+  for (let a = 1; a <= 6; a++) {
+    for (let b = 1; b <= 6; b++) {
+      const off = Math.abs(a / b - actual) / actual;
+      if (off < best.off - 1e-9) best = { a, b, off };
+    }
+  }
+  if (best.off <= 0.005) return `${best.a}:${best.b}`;
+  if (best.off <= 0.07) return `about ${best.a}:${best.b}`;
+  return actual >= 1 ? `${actual.toFixed(1)}:1` : `1:${(1 / actual).toFixed(1)}`;
+}
+
+/** Day types whose intervals are all the same length with the same rest
+ *  between them. Only for these can one interval be worked out from the
+ *  session's totals; the others (ladders, mixed blocks, bursts) cannot. */
+const EVEN_INTERVAL_DAY_TYPES = new Set(["anaerobic", "max_aerobic_power", "interval", "rocket_races_a", "rocket_races_b", "ascending"]);
+
+/**
+ * What the session was, from what the day page saved: the number of
+ * intervals, total work time and total rest time. The saved rest is the rest
+ * BETWEEN intervals (4 intervals have 3 rests): checked 2026-12-04 on 462
+ * sessions of the even-interval day types, where it divides by one fewer than
+ * the interval count in 459. So for those day types the session is written
+ * per interval, "4 x 4:00 work, 4:00 rest between (work:rest 1:1)"; for every
+ * other day type, and whenever the totals do not divide evenly, the totals
+ * are given and no ratio. null when nothing was saved.
+ */
+export function sessionStructure(s: AnalyticsSession): string | null {
+  const wd = s.workout_data ?? null;
+  const n = (k: string) => (typeof wd?.[k] === "number" && (wd[k] as number) > 0 ? (wd[k] as number) : null);
+  const total = n("total_intervals"), done = n("intervals_completed"), work = workSeconds(s), rest = n("total_rest_time");
+  const partial = total != null && done != null && done !== total;
+  if (total != null && total >= 2 && work != null && rest != null && !partial && EVEN_INTERVAL_DAY_TYPES.has(s.day_type ?? "") &&
+    work % total === 0 && rest % (total - 1) === 0) {
+    const each = work / total, between = rest / (total - 1);
+    return `${total} x ${clock(each)} work, ${clock(between)} rest between (work:rest ${totalsRatio(each, between)})`;
+  }
+  const bits: string[] = [];
+  if (total != null) bits.push(partial ? `${done} of ${total} intervals` : `${total} interval${total === 1 ? "" : "s"}`);
+  if (work != null) bits.push(`${clock(work)} work${rest != null ? ` / ${clock(rest)} rest in total` : ""}`);
+  return bits.length > 0 ? bits.join(", ") : null;
+}
+
+/** Sessions grouped as the page's My History view shows them: one machine,
+ *  one day type, newest first. Time trials are not in it (they have their
+ *  own history). Groups are in machine, then day type, order. */
+export function sessionHistory(sessions: AnalyticsSession[]): HistoryGroup[] {
+  const groups = new Map<string, HistoryGroup>();
+  for (const s of regular(sessions)) {
+    if (!s.modality || !s.day_type) continue;
+    const key = `${s.modality}|${s.day_type}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = { modality: s.modality, day_type: s.day_type, sessions: [] });
+    g.sessions.push({
+      date: s.date,
+      output: s.total_output ?? null,
+      units: s.units ?? null,
+      pace: calculatePace(s),
+      ratio: s.performance_ratio != null && s.performance_ratio > 0 ? s.performance_ratio : null,
+      rpe: s.perceived_exertion != null && s.perceived_exertion > 0 ? s.perceived_exertion : null,
+      structure: sessionStructure(s),
+      target: s.target_pace != null && s.target_pace > 0 ? s.target_pace : null,
+      hr: s.average_heart_rate != null && s.average_heart_rate > 0 ? s.average_heart_rate : null,
+      peak_hr: s.peak_heart_rate != null && s.peak_heart_rate > 0 ? s.peak_heart_rate : null,
+      day: s.sequence_position ?? null,
+      program: s.program_version ?? null,
+    });
+  }
+  const out = [...groups.values()].sort((a, b) => a.modality.localeCompare(b.modality) || a.day_type.localeCompare(b.day_type));
+  for (const g of out) g.sessions.sort((a, b) => b.date.localeCompare(a.date));
+  return out;
+}
+
+/** A pace to one decimal, or to three when it is under 1 (miles per minute). */
+const pace = (n: number) => (n < 1 ? n.toFixed(3) : n.toFixed(1));
+
+/** The sessions older than the ones listed, as one summary: how many, over
+ *  which dates, their average and best pace. "" when there are none. */
+function earlierSummary(older: HistoryGroup["sessions"]): string {
+  if (older.length === 0) return "";
+  const dates = older.map((s) => s.date).sort();
+  const paces = older.map((s) => s.pace).filter((p): p is number => p != null && p > 0);
+  const span = dates[0] === dates[dates.length - 1] ? dates[0] : `${dates[0]} to ${dates[dates.length - 1]}`;
+  const summary = paces.length > 0 ? `: avg ${pace(mean(paces) as number)}/min, best ${pace(Math.max(...paces))}/min` : "";
+  return `; and ${older.length} earlier (${span})${summary}`;
+}
+
+/** How many sessions of one day type on one machine the coach is shown one
+ *  by one (the newest); older ones are summarised (founder, 2026-12-04). */
+export const HISTORY_SESSIONS_PER_GROUP = 12;
+
+/** The history as text for the coach. `perGroup` caps how many sessions of a
+ *  group are listed (the newest); the rest are summarised. */
+export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity, opts: { currentProgram?: string | null } = {}): string {
+  if (groups.length === 0) return "";
+  const lines = [
+    "\n\nENGINE SESSION HISTORY (My History on their Analytics page: each day type on each machine, session by session, newest first. " +
+    "Each entry: the day number in their current program (sessions done on an earlier program carry none), date, total output, pace per minute, the target pace it was set against and the ratio to it where there was one, RPE and heart rate (average/peak) where logged, then what the session was: number of intervals, total work time and total rest time. " +
+    "Where it reads like '4 x 4:00 work, 4:00 rest between (work:rest 1:1)', that is the session exactly: quote it, and quote that ratio, never one worked out yourself or remembered from the day type. " +
+    "Where it gives only totals ('7 intervals, 21:00 work / 6:00 rest in total'), the intervals were not all alike: give the totals and do not work out a per-interval length or a ratio. " +
+    "Where a line ends 'and N earlier', those older sessions are summarised by their average and best pace: compare the listed sessions against it to say whether they are improving. " +
+    "Use it to answer how a day type is going: compare like with like, the same day type on the same machine.)",
+  ];
+  for (const g of groups) {
+    const shown = g.sessions.slice(0, perGroup);
+    const entries = shown.map((s) => {
+      const bits: string[] = [];
+      if (s.day != null && opts.currentProgram && s.program === opts.currentProgram) bits.push(`Day ${s.day}`);
+      bits.push(s.date);
+      if (s.output != null) bits.push(`${f1(s.output)} ${s.units ?? ""}`.trim());
+      if (s.pace != null) bits.push(`${pace(s.pace)}/min`);
+      if (s.target != null) bits.push(`(target ${pace(s.target)})`);
+      if (s.ratio != null) bits.push(`ratio ${f2(s.ratio)}`);
+      if (s.rpe != null) bits.push(`RPE ${s.rpe}`);
+      if (s.hr != null) bits.push(`HR ${f0(s.hr)}${s.peak_hr != null ? `/${f0(s.peak_hr)}` : ""}`);
+      return bits.join(" ") + (s.structure ? `, ${s.structure}` : "");
+    });
+    lines.push(`- ${label(g.modality)} / ${label(g.day_type)} (${g.sessions.length}): ${entries.join("; ")}${earlierSummary(g.sessions.slice(perGroup))}`);
+  }
+  return lines.join("\n");
 }

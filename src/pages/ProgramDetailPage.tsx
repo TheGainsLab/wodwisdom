@@ -121,7 +121,7 @@ export interface ProgramBlockV2 {
   movements: ProgramMovementV2[];
 }
 
-// AI Edit proposal shape (BlockPrescription from the adjust-workout edge fn).
+// AI Edit proposal shape (BlockPrescription, as the chat's block changes emit it).
 export interface BlockProposalMovement {
   movement: string;
   sets?: number | null;
