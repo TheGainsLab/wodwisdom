@@ -115,9 +115,6 @@ verify_jwt = false
 [functions.update-workout-entry]
 verify_jwt = false
 
-[functions.adjust-workout]
-verify_jwt = false
-
 [functions.apply-block-edit]
 verify_jwt = false
 

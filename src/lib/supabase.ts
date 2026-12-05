@@ -31,4 +31,3 @@ export const CREATE_PORTAL_ENDPOINT = SUPABASE_URL + '/functions/v1/create-porta
 export const ADMIN_ENDPOINT = SUPABASE_URL + '/functions/v1/admin-data';
 export const APPLY_BLOCK_EDIT_ENDPOINT = SUPABASE_URL + '/functions/v1/apply-block-edit';
 export const APPLY_PROFILE_UPDATE_ENDPOINT = SUPABASE_URL + '/functions/v1/apply-profile-update';
-export const ADJUST_WORKOUT_ENDPOINT = SUPABASE_URL + '/functions/v1/adjust-workout';

@@ -450,7 +450,7 @@ function asUnits(v: unknown): "lbs" | "kg" | null {
 // ============================================================
 // Do-not-program merge — the ONE precedence rule for movements the AI
 // must never prescribe. Shared by program generation (buildWriterPayload)
-// and AI-Edit (adjust-workout) so the two paths cannot drift.
+// and the chat's block changes (block-edit.ts) so the two paths cannot drift.
 // ============================================================
 
 /**
@@ -966,7 +966,7 @@ export function writerPayloadFromRecord(
   }
 
   // Equipment normalization + the do-not-program merge live in
-  // computeMergedAvoidance — shared with AI-Edit (adjust-workout) so the
+  // computeMergedAvoidance — shared with the chat's block changes so the
   // generate and edit paths enforce the identical avoidance rule. See the
   // helper's doc for the confirmed-list hash gate and blocked_by provenance.
   const { equipment, injuries_structured: mergedInjuriesStructured } =

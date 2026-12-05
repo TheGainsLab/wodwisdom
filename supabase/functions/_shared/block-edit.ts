@@ -6,7 +6,7 @@
  * Edit button — conversation is the deliberation the button's one-shot lock
  * was simulating, so proposals are unlimited and each rides the thread).
  *
- * Contract (mirrors adjust-workout's propose path, which this supersedes):
+ * Contract (it replaced the old AI Edit function, adjust-workout, deleted 2026-12-05):
  *   - Proposals are emitted in the SAME BlockPrescription schema the program
  *     writer uses, so an edited block is indistinguishable from a generated
  *     one — logging, review, history, and next-cycle reads all keep working.
@@ -374,7 +374,7 @@ export async function loadOwnedBlock(
 }
 
 // ---------------------------------------------------------------------------
-// Athlete safety context (same merge as adjust-workout + generation)
+// Athlete safety context (same merge as generation)
 // ---------------------------------------------------------------------------
 
 interface EditProfileRow {

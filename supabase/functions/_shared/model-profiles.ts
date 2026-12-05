@@ -17,7 +17,7 @@
  * MODELS.* / resolveModelProfile() (call-claude and its callers, the generation
  * _shared modules, and the ~16 functions that called the Anthropic API directly:
  * chat, generate-program(-v2), nutrition-*, chat-nudge-classify, analyze-workout,
- * adjust-workout, summarize, incorporate-movements,
+ * summarize, incorporate-movements,
  * preprocess-program, parse-injuries-constraints, _shared/extract-movements-ai,
  * _shared/generate-notices-ai). A model retirement is a config change: set the
  * MODEL_SONNET / MODEL_HAIKU / MODEL_OPUS secret and redeploy. Verify no literals
@@ -27,7 +27,7 @@
  * CAVEAT (2026-11): "config change" holds within a model generation. The 5.x
  * models (Sonnet 5.5, Haiku 5.5, Fable 5.1+) return 400 on forced
  * `tool_choice: { type: "tool" }` and on non-default `temperature`, which the
- * forced-tool seats (pipeline week-fill, adjust-workout, safety-review, ...)
+ * forced-tool seats (pipeline week-fill, safety-review, ...)
  * and the streaming chat seats still send. Do not point MODEL_SONNET /
  * MODEL_HAIKU / MODEL_FABLE at a 5.x id without migrating those seats first.
  * Also: those models think by default and return a `thinking` block BEFORE
