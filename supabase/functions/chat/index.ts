@@ -1469,7 +1469,7 @@ Deno.serve(async (req) => {
                 );
                 answer(
                   (pProposal.edit_goal || pProposal.edit_injuries
-                    ? `The card shows the athlete their ${[pProposal.edit_goal ? "goal" : "", pProposal.edit_injuries ? "injury note" : ""].filter(Boolean).join(" and their ")} as saved, in a box they edit themselves. You wrote nothing in it: do not say you updated or drafted it. `
+                    ? `The card shows the athlete their ${[pProposal.edit_goal ? "goal" : "", pProposal.edit_injuries ? "injury note" : ""].filter(Boolean).join(" and their ")} as saved, in a box they edit themselves. You wrote nothing in it: do not say you updated or drafted it, and do not suggest wording for it. `
                     : "") +
                   "The profile-update card is on the athlete's screen with Apply / Not now. Conclude in one or two " +
                   "sentences. Do NOT say 'next month' and do NOT mention a human or a rebuild: once applied, the card " +

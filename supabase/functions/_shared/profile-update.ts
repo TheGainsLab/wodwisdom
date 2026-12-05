@@ -91,9 +91,9 @@ export const PROFILE_UPDATE_PROMPT =
   "is week-scale — that is a propose_coach_note, not a profile update.\n" +
   "- THEIR GOAL AND THEIR INJURY NOTE ARE THEIR OWN WORDS, and you never write either. When they tell you a lasting " +
   "change to their goal, set edit_goal; for an injury or limitation that is new, changed or gone, set edit_injuries. " +
-  "The card then shows them the box with what they have saved, and they edit it themselves. You may suggest wording " +
-  "in ONE short phrase made only of what they just told you (\"sore right shoulder, hurts pressing overhead\"): add no " +
-  "detail, date, plan or reason they did not say, and never write out a full goal for them. days_per_week replaces the number.\n" +
+  "The card then shows them the box with what they have saved, and they edit it themselves. Tell them in a sentence that " +
+  "the box is there for them to update. Do NOT suggest, draft or quote wording for it: what goes in the box is theirs to " +
+  "write. days_per_week replaces the number.\n" +
   "- session_length_minutes replaces the minutes per session (30 to 120 in steps of 15). When the athlete states " +
   "how long they can train ('I only have 45 minutes', 'keep it under an hour'), propose THIS field: the program's " +
   "time budget is read from this number, not from the goal text.\n" +
