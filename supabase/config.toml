@@ -97,15 +97,6 @@ verify_jwt = false
 [functions.favorites-manage]
 verify_jwt = false
 
-[functions.parse-goal]
-verify_jwt = false
-
-[functions.parse-injuries]
-verify_jwt = false
-
-[functions.classify-day-type]
-verify_jwt = false
-
 [functions.save-workout-block]
 verify_jwt = false
 
