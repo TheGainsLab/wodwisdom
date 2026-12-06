@@ -70,3 +70,28 @@ Deno.test("the saved profile copy has the same fifteen fields as before", () => 
     competition_athlete_id: null,
   });
 });
+
+// The "fill in your profile" line under a free member's chat answer
+// (chat-nudge-classify) reads the same record. A failed read shows no nudge
+// and makes no AI call.
+Deno.test("the chat nudge shows nothing on a failed profile read, and asks no AI", () => {
+  const n = Deno.readTextFileSync(new URL("../chat-nudge-classify/index.ts", import.meta.url));
+  assert(!/\.from\(\s*["']athlete_profiles["']\s*\)/.test(n), "it still reads the profile table for itself");
+  const read = n.indexOf("await loadMemberProfile(supa, user.id)");
+  const failed = n.indexOf('profileRead.status === "failed"');
+  assert(read > 0 && failed > read);
+  const after = n.slice(failed, failed + 330);
+  assert(after.includes('tag: "profile_read_failed"') && after.includes("return SKIP_NUDGE(cors);"));
+  assert(n.indexOf("getTierStatus(athleteProfile)") > failed);
+  assert(n.indexOf("await callHaikuClassifier(candidates") > failed, "the AI can be asked before the failed read is checked");
+});
+
+Deno.test("an unfinished profile read through the record still gets its nudge candidates", () => {
+  // No basics: tier 1 is open.
+  assertEquals(getTierStatus({ athletic_reviewed_at: "2026-10-05" }).tier1.complete, false);
+  // Basics in, athletic data never saved: tier 2 is open and names what is missing.
+  const t = getTierStatus({ age: 30, height: 70, bodyweight: 180, gender: "male", units: "lbs" });
+  assertEquals(t.tier1.complete, true);
+  assertEquals(t.tier2.complete, false);
+  assert(t.tier2.missing.length > 0);
+});
