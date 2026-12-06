@@ -127,20 +127,15 @@ Deno.test("no new direct reads of the profile table: the list only shrinks", () 
     "stripe-webhook/index.ts": 2, // billing counters, read to be changed
     "nutrition-analysis/index.ts": 1, // nutrition stays as is until the nutrition product
     // Still to move.
-    "_shared/block-edit-after.ts": 1,
     "_shared/profile-update.ts": 1,
     "_shared/program-archive.ts": 1,
     "athlete-model-inspect/index.ts": 1,
     "chat-nudge-classify/index.ts": 1,
-    "compute-benchmarks/index.ts": 1,
     "contact-coach/index.ts": 1,
     "discuss-paper/index.ts": 1,
-    "log-throwback/index.ts": 1,
-    "log-workout/index.ts": 1,
     "metcon-dry-run/index.ts": 1,
     "profile-analysis/index.ts": 2, // one is a billing counter (evaluation credits)
     "reconcile-programming-months/index.ts": 2, // one is a billing counter
-    "save-workout-block/index.ts": 1,
     "signature-profile-refit/index.ts": 2,
     "verify-competition-athlete/index.ts": 1,
   };

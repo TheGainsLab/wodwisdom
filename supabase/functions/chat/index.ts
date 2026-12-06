@@ -1678,6 +1678,7 @@ Deno.serve(async (req) => {
                 supa, userId,
                 saved.map((c) => ({ block_id: c.block_id, block: c.block })),
                 "chat",
+                profileSection, // already read for this message
               );
               // The weeks not written yet: the athlete's request is kept for as
               // long as they meant, saved here and not on a card they have to

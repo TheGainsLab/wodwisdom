@@ -46,6 +46,7 @@ import {
   type Gender,
   type WorkCalcMovement,
 } from "../_shared/compute-benchmarks.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -70,15 +71,18 @@ Deno.serve(async (req) => {
     const { data: { user }, error: authErr } = await supa.auth.getUser(token);
     if (authErr || !user) return json({ error: "UNAUTHORIZED" }, 401);
 
-    // 2. Look up gender from athlete_profiles. Falls back to null → computeBenchmarks
-    //    defaults to "men" and logs the warning with user_id.
+    // 2. Gender, from the member record. A member with no gender on file is
+    //    null → computeBenchmarks defaults to "men" and logs the warning with
+    //    user_id. A read that FAILS is different: nothing is computed, because
+    //    the default would give a woman men's standards. The caller gets the
+    //    same empty answer as when upstream is unavailable and falls back.
     let gender: Gender | null = null;
-    const { data: profile } = await supa
-      .from("athlete_profiles")
-      .select("gender")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    const profileGender = (profile as { gender: string | null } | null)?.gender?.toLowerCase();
+    const profileRead = await loadMemberProfile(supa, user.id);
+    if (profileRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "compute-benchmarks", user: user.id, effect: "no benchmark computed", error: profileRead.error ?? null }));
+      return json({ data: null, reason: "profile_unavailable" }, 200);
+    }
+    const profileGender = (profileRead.data as { gender?: string | null } | null)?.gender?.toLowerCase();
     if (profileGender === "men" || profileGender === "male") gender = "men";
     else if (profileGender === "women" || profileGender === "female") gender = "women";
 

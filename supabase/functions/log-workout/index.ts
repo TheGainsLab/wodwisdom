@@ -17,6 +17,7 @@ import {
   enqueueSignatureDraftForLoggedText,
   triggerDraftWorker,
 } from "../_shared/signature-draft-queue.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -250,12 +251,14 @@ Deno.serve(async (req) => {
 
     // Athlete profile — body mass for cardio power, and reused by the metcon
     // power pass below. One fetch serves both.
-    const { data: apRow } = await supa
-      .from("athlete_profiles")
-      .select("bodyweight, units, gender")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    const apr = apRow as { bodyweight?: number; units?: string; gender?: string } | null;
+    // From the member record. The workout is already saved by now, so a read
+    // that fails must not fail the request (the member would log it twice):
+    // it is saved without its power numbers, and the miss is logged.
+    const profileRead = await loadMemberProfile(supa, user.id);
+    if (profileRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "log-workout", user: user.id, log_id: log?.id ?? null, effect: "saved without power numbers", error: profileRead.error ?? null }));
+    }
+    const apr = profileRead.data as { bodyweight?: number; units?: string; gender?: string } | null;
     const athlete = {
       bodyweight: apr?.bodyweight ?? null,
       units: apr?.units ?? null,
