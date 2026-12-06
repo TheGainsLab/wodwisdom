@@ -53,7 +53,7 @@ export const HOW_TO_READ_THE_FILE = [
   "=== HOW TO READ THE MEMBER'S FILE ===",
   "- It is everything the member has told us and everything they have done. Read all of it. Add no injury, limit or restriction they did not state.",
   "- Their injury note and sign-up answers are in their own words. Write around what they said.",
-  "- Equipment they have unticked is not used.",
+  "- Equipment marked NO on their checklist is not used.",
   `- A lift with no max on file gets no weight and no percentage: set rpe 8 and the note "${EFFORT_NOTE}"`,
   "- No conditioning benchmark on file: prescribe by effort. Do not invent a pace.",
   "- The session length is the whole session, warm-up to cool-down.",

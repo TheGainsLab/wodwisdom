@@ -41,7 +41,7 @@ import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-act
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
 import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
-import { buildProfileOnFileBlock, type OnFileProfile } from "./profile-on-file.ts";
+import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { recentHistoryFromRows } from "./training-history.ts";
 import { programContextFromRows } from "./training-program.ts";
 import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow } from "./v3-workout-prose.ts";
@@ -73,29 +73,6 @@ type NumbersRow = OnFileProfile & {
   age?: number | null;
   engine_current_day?: number | null;
 };
-
-const label = (key: string) => key.replace(/_/g, " ");
-
-/** Pure: one line of "name value" pairs for the entries that hold something. */
-export function filledPairs(record: Record<string, unknown> | null | undefined): string {
-  return Object.entries(record ?? {})
-    .filter(([, v]) => v != null && String(v).trim() !== "" && v !== 0)
-    .map(([k, v]) => `${label(k)} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
-    .join(" · ");
-}
-
-/** Pure: the member's numbers, as entered. Nothing worked out from them. */
-export function numbersSection(p: NumbersRow | null): string {
-  if (!p) return "";
-  const u = p.units === "kg" ? "kg" : "lbs";
-  const lines = [
-    `Sex: ${p.gender ?? "not set"} · Age: ${p.age ?? "not set"}`,
-    `Lifts, 1-rep max in ${u}: ${filledPairs(p.lifts) || "none entered"}`,
-    `Skills, as they rated them: ${filledPairs(p.skills) || "none rated"}`,
-    `Conditioning benchmarks: ${filledPairs(p.conditioning) || "none entered"}`,
-  ];
-  return lines.map((l) => `- ${l}`).join("\n");
-}
 
 /** Pure: the add-ons a member is on, as plain facts. */
 export function addOnsSection(p: NumbersRow | null): string {
@@ -243,8 +220,10 @@ export function memberFileFromRecord(record: MemberRecord, library = ""): Member
     buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
 
   const sections: MemberFileSection[] = [
-    { key: "numbers", title: "THEIR NUMBERS (as they entered them)", text: numbersSection(profile) },
-    { key: "profile", title: "THEIR PROFILE", text: buildProfileOnFileBlock(profile) },
+    // The one profile text (profile-on-file.ts memberProfileText): the same
+    // words the coach and the briefing read. Until 2026-12-06 the file wrote
+    // the profile its own, older way, in two sections.
+    { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: memberProfileText(profile as MemberProfileRow | null) },
     { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
     { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },

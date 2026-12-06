@@ -1,18 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { addOnsSection, assembleMemberFile, filledPairs, numbersSection, savedRequestsSection } from "./member-file.ts";
-
-Deno.test("filledPairs lists only what holds a value", () => {
-  assertEquals(filledPairs({ back_squat: 225, deadlift: null, bench_press: 0, snatch: "" }), "back squat 225");
-  assertEquals(filledPairs(null), "");
-});
-
-Deno.test("the numbers are given as entered, in the member's units, and say when nothing is entered", () => {
-  const text = numbersSection({ units: "kg", gender: "female", age: 34, lifts: { back_squat: 90 }, skills: {}, conditioning: null });
-  assert(text.includes("1-rep max in kg: back squat 90"));
-  assert(text.includes("Skills, as they rated them: none rated"));
-  assert(text.includes("Conditioning benchmarks: none entered"));
-  assertEquals(numbersSection(null), "");
-});
+import { addOnsSection, assembleMemberFile, savedRequestsSection } from "./member-file.ts";
 
 Deno.test("add-ons are stated only when the member is on them", () => {
   assertEquals(addOnsSection({ days_per_week: 4 }), "");

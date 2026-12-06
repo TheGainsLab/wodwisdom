@@ -1,6 +1,7 @@
 // deno test supabase/functions/_shared/profile-on-file_test.ts --no-check --allow-env --allow-read
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { buildMemberProfileBlock, buildProfileOnFileBlock, flattenIntake, MEMBER_PROFILE_BLOCK_COLUMNS, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
+import { buildMemberProfileBlock, flattenIntake, MEMBER_PROFILE_BLOCK_COLUMNS, MEMBER_PROFILE_HEADING, MEMBER_PROFILE_RULES, MEMBER_PROFILE_RULES_BRIEFING, memberProfileText, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
+import { memberFileFromRecord } from "./member-file.ts";
 
 const FULL = {
   days_per_week: 4,
@@ -30,63 +31,6 @@ const FULL = {
 };
 import { MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
 
-Deno.test("the block carries every setting the coach could not see: session length, height, equipment, avoid list, signup answers", () => {
-  const b = buildProfileOnFileBlock(FULL);
-  assert(b.startsWith("\n\nPROFILE ON FILE"));
-  assert(b.includes("- Days per week (AI Programming): 4"));
-  assert(b.includes("- Session length: 45 minutes"));
-  assert(b.includes("- Units: kg"));
-  assert(b.includes("- Height: 180 cm · Bodyweight: 82 kg"));
-  assert(b.includes("- Equipment they have unticked (don't have): Rower, Climbing Rope"));
-  assert(b.includes("- Equipment they have: Air Bike (Echo / Assault / other), Ski Erg"));
-  assert(b.includes('Anything else we should know? "I love long chippers. Hate burpees."'));
-  assert(b.includes("preferences, loved: long chippers; preferences, disliked: burpees; history, training age: 6 years; goals, competes: no"));
-});
-
-Deno.test("the goal and the injury note are whole: the end of each is there", () => {
-  const b = buildProfileOnFileBlock(FULL);
-  assert(FULL.goal.length > 500 && FULL.injuries_constraints.length > 200);
-  assert(b.includes("Nov 2026 update: strict HSPU first."));
-  assert(b.includes("ALSO right shoulder: no overhead pressing."));
-});
-
-Deno.test("the Engine goal is shown only when it differs from the goal", () => {
-  assert(buildProfileOnFileBlock(FULL).includes('- Engine goal (differs from the goal above): "Row a 2k under 7:00"'));
-  assert(!buildProfileOnFileBlock({ ...FULL, engine_goal: FULL.goal }).includes("Engine goal"));
-  // Cleared on the Engine dashboard while the profile goal stays: said, for an Engine athlete.
-  assert(buildProfileOnFileBlock({ ...FULL, engine_goal: null }).includes("- Engine goal (differs from the goal above): none saved"));
-  assert(!buildProfileOnFileBlock({ ...FULL, engine_goal: null, engine_program_version: null }).includes("Engine goal"));
-});
-
-Deno.test("the avoid list is the equipment list only: nothing made from the injury note is shown", () => {
-  const b = buildProfileOnFileBlock(FULL);
-  assert(!b.includes("Avoid list, from their injury note"));
-  const equipLine = b.split("\n").find((l) => l.startsWith("- Avoid list, from equipment they don't have:"))!;
-  // No rower and no rope: the movements that need them are on the equipment line.
-  assert(/row/i.test(equipLine) && /rope climb/i.test(equipLine), equipLine);
-  // What an AI made from the injury note, and what the member confirmed, are not read.
-  assert(!equipLine.includes("Strict Press") && !equipLine.includes("Running"), equipLine);
-  // Their own words are still there.
-  assert(b.includes("- Injury note (whole, their words):"));
-});
-
-Deno.test("an empty session length is said to be 60 (what the generator uses), and empties are stated, not dumped", () => {
-  const b = buildProfileOnFileBlock({ units: null, equipment: {} });
-  assert(b.includes("- Session length: 60 minutes (none saved; 60 is what the program is built to)"));
-  assert(b.includes("- Days per week (AI Programming): not set"));
-  assert(b.includes("- Units: lbs"));
-  assert(b.includes("- Height: not set · Bodyweight: not set"));
-  assert(b.includes("- Goal (whole, their words): none saved"));
-  assert(b.includes("- Injury note (whole, their words): none saved"));
-  assert(b.includes("- Equipment: checklist not reviewed yet"));
-  assert(b.includes("- Signup answers: none saved"));
-  assert(!b.includes("null") && !b.includes("{") && !b.includes("undefined"));
-});
-
-Deno.test("no profile row: no block", () => {
-  assertEquals(buildProfileOnFileBlock(null), "");
-});
-
 Deno.test("signup facts: only fields that hold something, never nulls, empty lists or the version stamp", () => {
   assertEquals(flattenIntake(FULL.coaching_intake), [
     "preferences, loved: long chippers",
@@ -96,12 +40,6 @@ Deno.test("signup facts: only fields that hold something, never nulls, empty lis
   ]);
   assertEquals(flattenIntake(null), []);
   assertEquals(flattenIntake({ freeform_notes: " trains at 5am " }), ["freeform notes: trains at 5am"]);
-});
-
-Deno.test("compact: a full profile stays a short block with no raw JSON objects", () => {
-  const b = buildProfileOnFileBlock(FULL);
-  assert(b.split("\n").length <= 16, String(b.split("\n").length));
-  assert(!b.includes("{") && !b.includes("null"));
 });
 
 Deno.test("every chat builds the block: chat selects its columns and puts it in the athlete context", () => {
@@ -187,15 +125,24 @@ Deno.test("the equipment checklist gives every item its own line and its own ans
   assertEquals(b.split(": YES").length - 1 + b.split(": NO").length - 1, 20);
 });
 
-Deno.test("the briefing gets the same profile lines as the chat; only the heading's chat-only sentences are left out", () => {
-  const row = { age: 35, gender: "male", units: "lbs", height: 72, bodyweight: 154, lifts: { deadlift: 335 }, skills: { double_unders: "none", pistols: "beginner" }, equipment: { jump_rope: true, rower: false }, injuries_constraints: "Achilles tendinitis" };
-  // deno-lint-ignore no-explicit-any
-  const chat = buildMemberProfileBlock(row as any);
-  // deno-lint-ignore no-explicit-any
-  const briefing = buildMemberProfileBlock(row as any, "briefing");
-  const body = (t: string) => t.slice(t.indexOf("TIER 1"));
-  assertEquals(body(briefing), body(chat));
-  assert(chat.includes("in this chat"));
-  assert(!briefing.includes("in this chat") && !briefing.includes("what do you have on file"));
-  assert(briefing.includes("MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it):"));
+Deno.test("one profile text for every AI: the coach's block and the writers' file section are the same lines", () => {
+  const text = memberProfileText(MEMBER);
+  assert(text.startsWith("TIER 1"));
+  assertEquals(buildMemberProfileBlock(MEMBER), `\n\n${MEMBER_PROFILE_HEADING}\n${text}`);
+  assertEquals(memberProfileText(null), "");
+  const file = Deno.readTextFileSync(new URL("./member-file.ts", import.meta.url));
+  assert(file.includes("text: memberProfileText(profile as MemberProfileRow | null)"));
+  for (const gone of ["numbersSection", "filledPairs", "THEIR NUMBERS"]) assert(!file.includes(gone), gone);
+  assert(typeof memberFileFromRecord === "function");
+});
+
+Deno.test("the profile text is facts only: what to do with it is said in the instructions, not in the text", () => {
+  const block = buildMemberProfileBlock(MEMBER);
+  for (const told of ["in this chat", "what do you have on file", "Personalize", "suggest appropriate"]) assert(!block.includes(told), told);
+  assert(MEMBER_PROFILE_RULES.includes("what do you have on file") && MEMBER_PROFILE_RULES.includes("Personalize advice"));
+  assert(MEMBER_PROFILE_RULES_BRIEFING.includes("Personalize advice") && !MEMBER_PROFILE_RULES_BRIEFING.includes("in this chat"));
+  const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
+  assert(chat.includes('(memberProfileBlock ? MEMBER_PROFILE_RULES : "") +'));
+  const wr = Deno.readTextFileSync(new URL("../workout-review/index.ts", import.meta.url));
+  assert(wr.includes("MEMBER_PROFILE_RULES_BRIEFING"));
 });

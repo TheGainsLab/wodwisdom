@@ -6,7 +6,7 @@ import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
 import { loadMemberProfile, pullDayBlocks, pullShownEvaluation } from "../_shared/member-record.ts";
-import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
+import { buildMemberProfileBlock, MEMBER_PROFILE_RULES_BRIEFING, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
 import { archiveCutoff } from "../_shared/program-archive.ts";
 
@@ -815,7 +815,12 @@ Deno.serve(async (req) => {
     // the member's saved requests.
     const NO_PROFILE = "ATHLETE PROFILE:\nNo profile data. Give general advice and suggest they add lifts/skills on their Profile for personalized scaling.";
     const memberProfileBlock = (() => {
-      try { return buildMemberProfileBlock(athleteRow as MemberProfileRow | null, "briefing").trim(); } catch (e) {
+      try {
+        // The profile text holds facts only; what the briefing is to do with
+        // it is the briefing's own line, added here.
+        const block = buildMemberProfileBlock(athleteRow as MemberProfileRow | null).trim();
+        return block ? block + MEMBER_PROFILE_RULES_BRIEFING : "";
+      } catch (e) {
         console.error("[workout-review] member profile block failed:", e);
         return "";
       }

@@ -20,9 +20,7 @@ import { goalForPrompt } from "./goal-text.ts";
 
 /** What the generator uses when the profile holds no session length. */
 const DEFAULT_SESSION_LENGTH_MINUTES = 60;
-/** Movements blocked by missing equipment can run long; the list of unticked
- *  equipment above it already says why. */
-const EQUIPMENT_AVOID_SHOWN = 30;
+
 
 /** The athlete_profiles columns this block reads. The chat's profile select
  *  must name every one (checked by profile-on-file_test.ts). */
@@ -80,81 +78,6 @@ export function flattenIntake(intake: unknown): string[] {
   return out;
 }
 
-/** The labelled block ("" when there is no profile row). */
-export function buildProfileOnFileBlock(profile: OnFileProfile | null | undefined): string {
-  if (!profile) return "";
-  const p = profile;
-  const u = p.units === "kg" ? "kg" : "lbs";
-  const lines: string[] = [];
-
-  lines.push(`Days per week (AI Programming): ${p.days_per_week != null ? p.days_per_week : "not set"}`);
-  lines.push(
-    p.session_length_minutes != null
-      ? `Session length: ${p.session_length_minutes} minutes`
-      // An empty value is built as 60 minutes; say what is used.
-      : `Session length: ${DEFAULT_SESSION_LENGTH_MINUTES} minutes (none saved; ${DEFAULT_SESSION_LENGTH_MINUTES} is what the program is built to)`,
-  );
-  lines.push(`Units: ${u}`);
-  lines.push(
-    `Height: ${p.height != null && p.height > 0 ? `${p.height} ${u === "kg" ? "cm" : "in"}` : "not set"}` +
-    ` · Bodyweight: ${p.bodyweight != null && p.bodyweight > 0 ? `${p.bodyweight} ${u}` : "not set"}`,
-  );
-
-  const goal = goalForPrompt(p.goal);
-  lines.push(`Goal (whole, their words): ${goal ? JSON.stringify(goal) : "none saved"}`);
-  // The Engine reads its own copy. Shown only when it is not the same text.
-  const engineGoal = goalForPrompt(p.engine_goal);
-  if (engineGoal !== goal && (engineGoal || p.engine_program_version)) {
-    lines.push(`Engine goal (differs from the goal above): ${engineGoal ? JSON.stringify(engineGoal) : "none saved"}`);
-  }
-
-  const injuryNote = (p.injuries_constraints ?? "").trim();
-  lines.push(`Injury note (whole, their words): ${injuryNote ? JSON.stringify(injuryNote) : "none saved"}`);
-
-  // Equipment. An empty record = the checklist was never reviewed, which the
-  // generator reads as fully equipped (hydrateEquipment).
-  const reviewed = Object.keys(p.equipment ?? {}).length > 0;
-  const merged = computeMergedAvoidance(p);
-  const have = ALL_EQUIPMENT_KEYS.filter((k) => merged.equipment[k] !== false).map(equipmentLabel);
-  const unticked = ALL_EQUIPMENT_KEYS.filter((k) => merged.equipment[k] === false).map(equipmentLabel);
-  if (!reviewed) {
-    lines.push("Equipment: checklist not reviewed yet — treated as having everything on it.");
-  } else {
-    lines.push(`Equipment they have: ${have.length > 0 ? have.join(", ") : "none ticked"}`);
-    lines.push(`Equipment they have unticked (don't have): ${unticked.length > 0 ? unticked.join(", ") : "none"}`);
-  }
-
-  // The avoid list is the movements that need equipment they don't have.
-  // (The list an AI made from the injury note was retired on 2026-12-01:
-  // their own words, on the line above, are what is read.)
-  const fromEquipment = merged.injuries_structured.do_not_program;
-  if (fromEquipment.length > 0) {
-    const shown = fromEquipment.slice(0, EQUIPMENT_AVOID_SHOWN);
-    const more = fromEquipment.length - shown.length;
-    lines.push(`Avoid list, from equipment they don't have: ${shown.join(", ")}${more > 0 ? ` (+${more} more that need the same equipment)` : ""}`);
-  } else {
-    lines.push("Avoid list, from equipment they don't have: none");
-  }
-
-  // Signup answers: their own words first, then what was extracted from them.
-  const raw = p.coaching_intake_raw && typeof p.coaching_intake_raw === "object"
-    ? Object.entries(p.coaching_intake_raw as Record<string, unknown>)
-      .filter(([, v]) => typeof v === "string" && v.trim() !== "")
-      .map(([k, v]) => `${INTAKE_QUESTION_LABELS[k] ?? words(k)} ${JSON.stringify(oneLine(v as string))}`)
-    : [];
-  const facts = flattenIntake(p.coaching_intake);
-  if (raw.length === 0 && facts.length === 0) {
-    lines.push("Signup answers: none saved");
-  } else {
-    if (raw.length > 0) lines.push(`Signup answers (their words): ${raw.join(" · ")}`);
-    if (facts.length > 0) lines.push(`Signup answers (noted from them): ${facts.join("; ")}`);
-  }
-
-  return "\n\nPROFILE ON FILE (what this athlete has saved in their profile — answer \"what do you have on file\" from this; " +
-    "what they tell you in this chat is newer than any line here):\n" +
-    lines.map((l) => `- ${l}`).join("\n");
-}
-
 /** The athlete_profiles columns the single member-profile block reads. */
 export const MEMBER_PROFILE_BLOCK_COLUMNS = [
   ...PROFILE_ON_FILE_COLUMNS, "age", "gender", "lifts", "skills", "conditioning",
@@ -169,21 +92,19 @@ export interface MemberProfileRow extends OnFileProfile {
 }
 
 /**
- * The member's profile as ONE block, laid out as the intake is: Tier 1
- * Basics, Tier 2 Your Numbers, Tier 3 Goals & Schedule (founder, 2026-12-04).
+ * THE member's profile, as words: the one text every AI that is told about a
+ * member's profile reads (founder, 2026-12-06: "I just want one single source
+ * of information"). Laid out as the intake is: Tier 1 Basics, Tier 2 Your
+ * Numbers, Tier 3 Goals & Schedule (2026-12-04). Each fact is said once.
+ * Everything in it is an intake answer or worked out from one (the movements
+ * that need equipment they don't have).
  *
- * The chat used to carry three profile blocks (ATHLETE PROFILE, PROFILE ON
- * FILE, and a JSON "edit context"), which repeated bodyweight, units, lifts,
- * the injury note and equipment, and described equipment and lifts by two
- * rules. Here each fact is said once. Everything in it is an intake answer
- * or worked out from one (the movements that need equipment they don't
- * have). "" when there is no profile row.
- *
- * `audience` "briefing" is the workout briefing, which is written once and
- * has no conversation: its heading leaves out the two chat-only sentences.
- * Every line under the heading is the same for both.
+ * FACTS ONLY. It holds no instruction to any reader: what a reader is to do
+ * with it is said in that reader's own instructions (the chat's
+ * MEMBER_PROFILE_RULES below, the writers' reading lines in writer-rules.ts).
+ * It is the same text whoever reads it. "" when there is no profile row.
  */
-export function buildMemberProfileBlock(profile: MemberProfileRow | null | undefined, audience: "chat" | "briefing" = "chat"): string {
+export function memberProfileText(profile: MemberProfileRow | null | undefined): string {
   if (!profile) return "";
   const p = profile;
   const u = p.units === "kg" ? "kg" : "lbs";
@@ -268,13 +189,27 @@ export function buildMemberProfileBlock(profile: MemberProfileRow | null | undef
   }
 
   const tier = (title: string, lines: string[]) => `${title}\n${lines.map((l) => `- ${l}`).join("\n")}`;
-  const heading = audience === "briefing"
-    ? "MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it):\n"
-    : "MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it — " +
-      "answer \"what do you have on file\" from this; what they tell you in this chat is newer than any line here):\n";
-  return "\n\n" + heading +
-    tier("TIER 1 — BASICS", t1) + "\n" +
+  return tier("TIER 1 — BASICS", t1) + "\n" +
     tier("TIER 2 — YOUR NUMBERS", t2) + "\n" +
-    tier("TIER 3 — GOALS & SCHEDULE", t3) + "\n" +
-    "Personalize advice when relevant: suggest appropriate weights, scaling options, and progressions based on their current abilities.";
+    tier("TIER 3 — GOALS & SCHEDULE", t3);
 }
+
+/** The heading the text is given under, where a reader's prompt is made of
+ *  headed blocks (the chat, the briefing, the test rig). */
+export const MEMBER_PROFILE_HEADING = "MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it):";
+
+/** The headed block: the heading, then the text. "" when there is no profile row. */
+export function buildMemberProfileBlock(profile: MemberProfileRow | null | undefined): string {
+  const text = memberProfileText(profile);
+  return text ? `\n\n${MEMBER_PROFILE_HEADING}\n${text}` : "";
+}
+
+/** What the chat coach is to do with the profile. This used to be written
+ *  into the profile text itself, so readers with no chat were given it too. */
+export const MEMBER_PROFILE_RULES =
+  "\n\nUSING THE MEMBER PROFILE: answer \"what do you have on file\" from MEMBER PROFILE; what they tell you in this chat is newer than any line in it. " +
+  "Personalize advice when relevant: suggest appropriate weights, scaling options, and progressions based on their current abilities.";
+
+/** The same for the workout briefing, which has no conversation. */
+export const MEMBER_PROFILE_RULES_BRIEFING =
+  "\nPersonalize advice when relevant: suggest appropriate weights, scaling options, and progressions based on their current abilities.";

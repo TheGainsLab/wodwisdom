@@ -128,7 +128,7 @@ Deno.test("the file is written from the record alone: writing it reads nothing",
   const before = asked.length;
   const file = memberFileFromRecord(record);
   assertEquals(asked.length, before);
-  for (const title of ["THEIR NUMBERS", "THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHICH DAYS THEY HAVE TRAINED", "THEIR PROGRAM", "WHAT THEY LOGGED", "TRAINING OUTSIDE THE PROGRAM"]) {
+  for (const title of ["THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHICH DAYS THEY HAVE TRAINED", "THEIR PROGRAM", "WHAT THEY LOGGED", "TRAINING OUTSIDE THE PROGRAM"]) {
     assert(file.text.includes(`=== ${title}`), title);
   }
   assert(file.text.includes('"more pulling"'));

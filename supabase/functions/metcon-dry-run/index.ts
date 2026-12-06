@@ -420,7 +420,7 @@ Deno.serve(async (req) => {
       if (profileRead.status === "failed") {
         return json({ error: "the member's profile could not be read; nothing was run", detail: profileRead.error ?? null }, 503);
       }
-      const profile = buildMemberProfileBlock(profileRead.data as MemberProfileRow | null, "briefing").trim();
+      const profile = buildMemberProfileBlock(profileRead.data as MemberProfileRow | null).trim();
 
       if (step === "compare") {
         if (typeof body.a !== "string" || typeof body.b !== "string") return json({ error: 'compare needs "a" and "b"' }, 400);

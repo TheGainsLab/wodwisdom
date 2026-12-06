@@ -45,7 +45,7 @@ import {
   type ProfileProposal,
 } from "../_shared/profile-update.ts";
 import { reassembleV3WorkoutText } from "../_shared/v3-workout-prose.ts";
-import { buildMemberProfileBlock } from "../_shared/profile-on-file.ts";
+import { buildMemberProfileBlock, MEMBER_PROFILE_RULES } from "../_shared/profile-on-file.ts";
 import { omitSections } from "../_shared/prompt-omit.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "../_shared/fetch-tier4-bundle.ts";
 
@@ -1128,6 +1128,8 @@ Deno.serve(async (req) => {
           editPromptAddendum +
           // The athlete's notes for their coach + the note-card behavior
           coachNotesContext +
+          // What to do with MEMBER PROFILE (it holds facts only)
+          (memberProfileBlock ? MEMBER_PROFILE_RULES : "") +
           // Profile-update behavior — mounted in every signed-in chat
           PROFILE_UPDATE_PROMPT +
           COACH_NOTE_PROMPT +
