@@ -134,7 +134,7 @@ Deno.test("no new direct reads of the profile table: the list only shrinks", () 
     "contact-coach/index.ts": 1,
     "discuss-paper/index.ts": 1,
     "metcon-dry-run/index.ts": 1,
-    "profile-analysis/index.ts": 2, // one is a billing counter (evaluation credits)
+    "profile-analysis/index.ts": 1, // a billing counter (evaluation credits), read to refund one
     "reconcile-programming-months/index.ts": 2, // one is a billing counter
     "signature-profile-refit/index.ts": 2,
     "verify-competition-athlete/index.ts": 1,

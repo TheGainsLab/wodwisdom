@@ -88,6 +88,9 @@ export const MEMBER_PROFILE_COLUMNS = [
   // so no reader has to read the profile row for itself to get them.
   "engine_curve", "engine_reset_at", "engine_restarts", "engine_months_unlocked", "engine_targets_v2",
   "tdee_override", "eval_credits_remaining",
+  // When the member saved their athletic data: the "is the profile finished?"
+  // check passes on it (tier-status.ts), so its readers need it (2026-12-06).
+  "athletic_reviewed_at",
 ] as const;
 
 export type ProfileRow = Record<string, unknown>;
