@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
-import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loadCoachNotes, NOTE_TTL_DAYS, recurringNotes } from "../_shared/coach-notes.ts";
+import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loadCoachNotes, NOTE_TTL_DAYS, recurringNotes, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
@@ -1130,6 +1130,8 @@ Deno.serve(async (req) => {
           coachNotesContext +
           // What to do with MEMBER PROFILE (it holds facts only)
           (memberProfileBlock ? MEMBER_PROFILE_RULES : "") +
+          // What to do with their saved requests (the list holds facts only)
+          (coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "") +
           // Profile-update behavior — mounted in every signed-in chat
           PROFILE_UPDATE_PROMPT +
           COACH_NOTE_PROMPT +

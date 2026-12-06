@@ -35,7 +35,7 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
-import { activeNotes, type CoachNote, type NoteReaderPosition } from "./coach-notes.ts";
+import { activeNotes, type CoachNote, type NoteReaderPosition, savedRequestsText } from "./coach-notes.ts";
 import { trainedDayLogs } from "./day-trained.ts";
 import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
@@ -92,17 +92,13 @@ export function addOnsSection(p: NumbersRow | null): string {
  * next-week request a written week has already used is left out; a this-month
  * request counts only in its own program month; a standing one always counts.
  *
- * The file took the coach's list at first (2026-12-01). The coach is shown
- * every request, used or not, so it can answer "did you get my note?". A
- * writer shown the same list could write a second week from a request meant
- * for one. The coach's list also ends with a paragraph on who reads notes,
- * which is no use to a writer; these are the requests and nothing else.
+ * The coach is shown every request, used or not, so it can answer "did you
+ * get my note?". A writer shown the same list could write a second week from
+ * a request meant for one. The lines themselves are the one text every AI is
+ * given (coach-notes.ts savedRequestsText).
  */
 export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
-  const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
-  return activeNotes(notes, "programming", now, at)
-    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)})`)
-    .join("\n");
+  return savedRequestsText(activeNotes(notes, "programming", now, at));
 }
 
 /** Pure: put the sections together. Empty sections are left out. */

@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/coach-notes_test.ts --no-check
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { activeNotes, formatCoachNotes, recurringNotes, type CoachNote } from "./coach-notes.ts";
+import { activeNotes, recurringNotes, SAVED_REQUESTS_HEADING, SAVED_REQUESTS_RULES_COACH, SAVED_REQUESTS_RULES_ENGINE, savedRequestsText, type CoachNote } from "./coach-notes.ts";
 
 const note = (o: Partial<CoachNote> & { id: string; text: string }): CoachNote => ({
   horizon: "next_week", created_at: "2026-11-12T10:00:00Z", expires_at: null, week_num: null,
@@ -22,12 +22,20 @@ Deno.test("an until_removed note is never spent; an expired note is gone for eve
   assertEquals(activeNotes([standing, expired], "coach", now).map((n) => n.id), ["s"]);
 });
 
-Deno.test("format names the rule for the audience and is empty with nothing", () => {
-  const out = formatCoachNotes([note({ id: "a", text: "more chest-to-bar" })], "engine");
-  assertEquals(out.includes('"more chest-to-bar"'), true);
-  assertEquals(out.includes("never changes the day count"), true);
-  assertEquals(formatCoachNotes([], "engine"), "");
-  assertEquals(formatCoachNotes([note({ id: "a", text: "x" })], "coach").includes("never claim one was applied"), true);
+Deno.test("one saved-requests text for every AI: facts only, the instructions are each AI's own", () => {
+  const text = savedRequestsText([note({ id: "a", text: "more  chest-to-bar" }), note({ id: "s", text: "run 3 days", horizon: "until_removed" })]);
+  assertEquals(text, '- "more chest-to-bar" (for the next week written; asked 2026-11-12)\n- "run 3 days" (until they remove it; asked 2026-11-12)');
+  assertEquals(savedRequestsText([]), "");
+  for (const told of ["Honour", "never claim", "AI Programming reads"]) assert(!text.includes(told) && !SAVED_REQUESTS_HEADING.includes(told), told);
+  assert(SAVED_REQUESTS_RULES_COACH.includes("never claim one was applied"));
+  assert(SAVED_REQUESTS_RULES_ENGINE.includes("never changes the day count"));
+  const read = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
+  // The writers' file, the coach, the briefing and the Engine all use the one text.
+  assert(read("./member-file.ts").includes('savedRequestsText(activeNotes(notes, "programming", now, at))'));
+  assert(read("../chat/index.ts").includes('(coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "")'));
+  assert(read("../workout-review/index.ts").includes("n.text ? n.text + SAVED_REQUESTS_RULES_COACH"));
+  assert(read("./run-resequence.ts").includes("${coachNotes.text}\\n${SAVED_REQUESTS_RULES_ENGINE}"));
+  assert(!read("./coach-notes.ts").includes("formatCoachNotes"));
 });
 
 Deno.test("a note written three times on different days is recurring; the same day three times is not", () => {
@@ -106,7 +114,7 @@ Deno.test("a this-month note is read only while writing a week of the same progr
   assertEquals(ids("coach", { programId: "p1", month: 3 }), []);
   // Being read does not spend it: every remaining week of the month is written from it.
   assertEquals(activeNotes([{ ...n, consumed_programming_at: "2026-11-29T01:00:00Z" }], "programming", now, { programId: "p1", month: 2 }).length, 1);
-  assert(formatCoachNotes([n], "programming").includes("(for this month, written 2026-11-29)"));
+  assert(savedRequestsText([n]).includes("(for this month; asked 2026-11-29)"));
 });
 
 Deno.test("the generator says which program and month it is writing when it reads the notes", () => {

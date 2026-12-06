@@ -7,7 +7,8 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
 import { loadMemberProfile, pullDayBlocks, pullShownEvaluation } from "../_shared/member-record.ts";
 import { buildMemberProfileBlock, MEMBER_PROFILE_RULES_BRIEFING, type MemberProfileRow } from "../_shared/profile-on-file.ts";
-import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
+import { buildCoachNotesBlock, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
+import { loadEditView } from "../_shared/block-edit.ts";
 import { archiveCutoff } from "../_shared/program-archive.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -803,8 +804,13 @@ Deno.serve(async (req) => {
             return "";
           },
         ),
-      // The athlete's notes to their coach, as the chats see them.
-      buildCoachNotesBlock(supa, user.id, "coach").then((n) => n.text, () => ""),
+      // The member's saved requests, as the chats see them: the one text,
+      // plus the coach's line on what to do with it. Where the member is in
+      // their program is given, so a request made for this month is there
+      // (2026-12-06; until then the briefing never saw one).
+      loadEditView(supa, user.id)
+        .then((view) => buildCoachNotesBlock(supa, user.id, "coach", view.position ? { programId: view.position.programId, month: view.position.month } : null))
+        .then((n) => n.text ? n.text + SAVED_REQUESTS_RULES_COACH : "", () => ""),
     ]);
 
     const athleteProfile = athleteRow as AthleteProfileData | null;

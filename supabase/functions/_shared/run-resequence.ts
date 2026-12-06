@@ -25,7 +25,7 @@ import { ensureEngineAssessment, renderEngineAssessment } from "./engine-assessm
 import { formatReaches } from "./engine-continuum-reaches.ts";
 import { buildOtherTrainingLoadBlock } from "./athlete-activities.ts";
 import { loadUpcomingProgrammingWeek } from "./programming-week.ts";
-import { buildCoachNotesBlock, markNotesConsumed } from "./coach-notes.ts";
+import { buildCoachNotesBlock, markNotesConsumed, SAVED_REQUESTS_RULES_ENGINE } from "./coach-notes.ts";
 import { checkEntitlement } from "./entitlements.ts";
 import { goalForPrompt } from "./goal-text.ts";
 import { restartAtFor, sinceRestart } from "./engine-restart.ts";
@@ -498,7 +498,7 @@ export async function runResequence(
     `${diagnosis}\n\n` +
     (otherLoad ? `${otherLoad}\n\n` : "") +
     (programmingWeek ? `${programmingWeek}\n` : "") +
-    (coachNotes.text ? `${coachNotes.text}\n` : "") +
+    (coachNotes.text ? `${coachNotes.text}\n${SAVED_REQUESTS_RULES_ENGINE}\n` : "") +
     programGoal +
     athleteContext +
     `PROGRAM MONTH: ${blockMonth} — the catalogue below contains exactly the day-types the program has ` +
