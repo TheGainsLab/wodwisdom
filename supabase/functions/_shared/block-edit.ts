@@ -30,11 +30,7 @@ import {
   type BlockPrescription,
   type MovementPrescription,
 } from "./v2-output-schema.ts";
-import {
-  computeMergedAvoidance,
-  type AvoidanceConfirmed,
-  type InjuryConstraints,
-} from "./build-writer-payload.ts";
+import { computeMergedAvoidance } from "./build-writer-payload.ts";
 import { buildRecentLoadLine, fetchOutsideTraining, type OutsideTraining } from "./athlete-activities.ts";
 import { computeBlockBenchmark } from "./compute-block-benchmark.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
@@ -383,9 +379,6 @@ interface EditProfileRow {
   units?: string | null;
   gender?: string | null;
   injuries_constraints?: string | null;
-  injuries_structured?: InjuryConstraints | null;
-  injuries_constraints_hash?: string | null;
-  injuries_avoidance_confirmed?: AvoidanceConfirmed | null;
 }
 
 export interface BlockEditContext {

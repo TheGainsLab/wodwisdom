@@ -13,7 +13,7 @@
  * JSON. Pure — the caller selects the row.
  */
 
-import { computeMergedAvoidance, type AvoidanceConfirmed, type InjuryConstraints } from "./build-writer-payload.ts";
+import { computeMergedAvoidance } from "./build-writer-payload.ts";
 import { ALL_EQUIPMENT_KEYS } from "./tier-status.ts";
 import { equipmentLabel } from "./equipment-labels.ts";
 import { goalForPrompt } from "./goal-text.ts";
@@ -28,8 +28,7 @@ const EQUIPMENT_AVOID_SHOWN = 30;
  *  must name every one (checked by profile-on-file_test.ts). */
 export const PROFILE_ON_FILE_COLUMNS = [
   "days_per_week", "session_length_minutes", "units", "height", "bodyweight", "goal", "engine_goal",
-  "engine_program_version", "injuries_constraints", "injuries_structured", "injuries_constraints_hash",
-  "injuries_avoidance_confirmed", "equipment", "coaching_intake", "coaching_intake_raw",
+  "engine_program_version", "injuries_constraints", "equipment", "coaching_intake", "coaching_intake_raw",
 ] as const;
 
 export interface OnFileProfile {
@@ -42,9 +41,6 @@ export interface OnFileProfile {
   engine_goal?: string | null;
   engine_program_version?: string | null;
   injuries_constraints?: string | null;
-  injuries_structured?: InjuryConstraints | null;
-  injuries_constraints_hash?: string | null;
-  injuries_avoidance_confirmed?: AvoidanceConfirmed | null;
   equipment?: Record<string, unknown> | null;
   coaching_intake?: unknown;
   coaching_intake_raw?: unknown;

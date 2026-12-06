@@ -195,19 +195,6 @@ export default function AdminAthleteProfilePage({ session }: { session: Session 
             <TextRow label="Goal" text={profile.goal} />
             <Row label="Days / Week" value={profile.days_per_week} />
             <TextRow label="Injuries & Constraints" text={profile.injuries_constraints} />
-            {(() => {
-              // Confirmation only matters when there IS a real injury note —
-              // mirror the server's no-injury sentinels.
-              const text = (profile.injuries_constraints ?? '').trim();
-              const hasInjuries = text !== '' && !/^(none|no|nothing|no injuries|n\/a)$/i.test(text);
-              if (!hasInjuries) return null;
-              return (
-                <Row
-                  label="Avoidance Confirmation"
-                  value={profile.injuries_avoidance_confirmed ? 'Recorded' : 'Not recorded'}
-                />
-              );
-            })()}
           </Section>
 
           <Section title={`Lifts (${profile.units ?? ''})`}>

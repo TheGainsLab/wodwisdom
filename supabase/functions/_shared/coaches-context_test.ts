@@ -149,7 +149,7 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
     assert(!wr.includes(gone), `the briefing still has ${gone}`);
   }
   assert(wr.includes("never cue around equipment they do not have, and respect what they said about an injury"));
-  for (const col of ["goal", "injuries_constraints", "equipment", "injuries_structured"]) assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
+  for (const col of ["goal", "injuries_constraints", "equipment"]) assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
   for (const col of PROFILE_ON_FILE_COLUMNS) assert((MEMBER_PROFILE_COLUMNS as readonly string[]).includes(col), `the member record does not read ${col}`);
 });
 
