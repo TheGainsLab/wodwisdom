@@ -69,3 +69,17 @@ Deno.test("the hourly job calls the tagger with the stored service key", () => {
   const fill = cron.slice(cron.indexOf("async function fillEmptyMovementTags("));
   assert(fill.includes("/functions/v1/label-movements") && fill.includes('"Authorization": `Bearer ${SUPABASE_SERVICE_KEY}`'));
 });
+
+// 2026-12-06: these three were open to any caller by design, and the two
+// reconcilers' replies carry the email addresses of flagged members.
+Deno.test("the reconcilers and the question labeller answer only the scheduler", () => {
+  for (const fn of ["reconcile-engine-months", "reconcile-programming-months", "classify-chat-questions"]) {
+    const src = source(fn);
+    const serve = src.indexOf("Deno.serve(");
+    const gate = src.indexOf("requireCronKey(req, RECONCILE_CRON_KEY)", serve);
+    assert(serve > 0 && gate > serve, `${fn} must check the scheduler's key`);
+    // The check comes before any database client or body read does work.
+    assert(gate - serve < 600, `${fn} must check the key first`);
+    assert(/if \(denied\) return denied;/.test(src.slice(gate, gate + 120)), `${fn} must refuse when denied`);
+  }
+});

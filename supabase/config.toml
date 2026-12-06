@@ -214,19 +214,19 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.reconcile-programming-months]
-# Daily paid-vs-delivered sweep (auto-heal + audit). Called by pg_cron —
-# same no-JWT posture and key-drift rationale as monthly-generation-cron.
+# Daily paid-vs-delivered sweep (auto-heal + audit). Called by pg_cron, which
+# can't mint a JWT; the function gates itself on X-Cron-Key (RECONCILE_CRON_KEY).
 verify_jwt = false
 
 [functions.reconcile-engine-months]
-# Daily engine paid-vs-unlocked sweep (only-raise, audited). Called by pg_cron —
-# same no-JWT posture and key-drift rationale as monthly-generation-cron.
+# Daily engine paid-vs-unlocked sweep (only-raise, audited). Called by pg_cron;
+# the function gates itself on X-Cron-Key (RECONCILE_CRON_KEY).
 verify_jwt = false
 
 [functions.classify-chat-questions]
 # Nightly AI labeling of chat questions (chat_question_insights). Called by
-# pg_cron — same no-JWT posture and key-drift rationale as the reconcilers;
-# responses carry counts/ids/labels only, never chat content.
+# pg_cron; the function gates itself on X-Cron-Key (RECONCILE_CRON_KEY).
+# Responses carry counts/ids/labels only, never chat content.
 verify_jwt = false
 
 [functions.save-offer]

@@ -32,12 +32,10 @@
  * Body/query: { dry_run?: boolean } or ?dry_run=true — full report, no side
  * effects (still writes the audit row, marked dry_run).
  *
- * Auth: none inside the function — gated by verify_jwt=false in config.toml and
- * the URL only being called by pg_cron (same posture and rationale as
- * monthly-generation-cron: the platform's service-key drift, sb_secret_ vs
- * legacy JWT, makes byte-comparison checks 401 legitimate callers). Worst-case
- * abuse is triggering a reconciliation that only ever moves delivery TOWARD
- * what was already paid for.
+ * Auth: X-Cron-Key header = RECONCILE_CRON_KEY (verify_jwt=false; pg_cron
+ * sends the header). The key is a secret we set ourselves, so the platform's
+ * service-key drift (sb_secret_ vs legacy JWT) that broke the old bearer
+ * comparison cannot affect it. Anyone else gets 403 and no report.
  *
  * Deploy:   supabase functions deploy reconcile-programming-months
  * Schedule: daily via pg_cron (see cron.schedule snippet in the PR/docs), after
@@ -48,10 +46,12 @@ import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import { getTierStatus } from "../_shared/tier-status.ts";
 import { RETURNER_BUILD_WAIT_DAYS, returnerStillHasTheButton } from "../_shared/program-archive.ts";
 import { entitledProgrammingMonths, loadPaidPeriods, mergePeriods } from "../_shared/paid-periods.ts";
+import { requireCronKey } from "../_shared/cron-auth.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const STRIPE_SECRET_KEY = Deno.env.get("STRIPE_SECRET_KEY")!;
+const RECONCILE_CRON_KEY = Deno.env.get("RECONCILE_CRON_KEY");
 
 const STRIPE_AUTH = "Basic " + btoa(STRIPE_SECRET_KEY + ":");
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -74,6 +74,11 @@ interface Healed {
 }
 
 Deno.serve(async (req) => {
+  // Only the scheduler may call this. It sends X-Cron-Key = RECONCILE_CRON_KEY,
+  // a secret we set ourselves (not the platform service key, whose format
+  // drift is why the old bearer check was dropped). Fail-closed.
+  const denied = requireCronKey(req, RECONCILE_CRON_KEY);
+  if (denied) return denied;
   const supa = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
   const body = await req.json().catch(() => ({}));
   const dryRun =
