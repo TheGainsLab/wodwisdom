@@ -117,7 +117,7 @@ Deno.test("every chat builds the block: chat selects its columns and puts it in 
   assert(chat.includes("memberProfileBlock = buildMemberProfileBlock(athleteProfile);"));
   // One string for general, program-day and Engine-day chat: the block is in it, unconditionally.
   assert(/const systemAthlete =\n\s*memberProfileBlock \+/.test(chat));
-  for (const col of ["session_length_minutes", "height", "equipment", "injuries_structured", "injuries_avoidance_confirmed", "coaching_intake", "coaching_intake_raw"]) {
+  for (const col of ["session_length_minutes", "height", "equipment", "coaching_intake", "coaching_intake_raw"]) {
     assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
   }
 });

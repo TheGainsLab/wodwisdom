@@ -116,17 +116,6 @@ export interface InjuryConstraints {
   blocked_by?: Record<string, "equipment" | "injury" | "both">;
 }
 
-/**
- * The athlete-confirmed avoidance gate (handoff 1.1). Stored on
- * athlete_profiles.injuries_avoidance_confirmed; valid only for the exact text it
- * was confirmed against (confirmed_against_hash === injuries_constraints_hash).
- */
-export interface AvoidanceConfirmed {
-  do_not_program: string[];
-  confirmed_at: string;
-  confirmed_against_hash: string;
-}
-
 export interface TrainingContextPayload {
   /** User-specified or default 5; clamped to [3, 6]. */
   days_per_week: 2 | 3 | 4 | 5 | 6;
@@ -144,10 +133,11 @@ export interface TrainingContextPayload {
   /** Raw user free-text — NOT parsed. */
   injuries_constraints_text: string | null;
   /**
-   * Structured form of injuries_constraints_text, produced asynchronously
-   * by the parse-injuries-constraints edge function (deleted 2026-12-05; the
-   * saved values are frozen). Null when never parsed. It was once the canonical
-   * banned-movement list; computeMergedAvoidance now ignores its AI content.
+   * The movements not to program, worked out by computeMergedAvoidance from
+   * the equipment the member doesn't have, and from nothing else. The name is
+   * from when an AI made this list out of the injury note; that list was
+   * retired on 2026-12-01 and its columns are no longer read (2026-12-06).
+   * The injury note itself is injuries_constraints_text, read as written.
    */
   injuries_structured: InjuryConstraints | null;
   self_perception_level: string | null;
@@ -454,28 +444,15 @@ function asUnits(v: unknown): "lbs" | "kg" | null {
 // ============================================================
 
 /**
- * Normalize equipment and merge every avoidance source into one canonical
- * `InjuryConstraints` with per-movement provenance:
+ * The equipment checklist, filled in, and the movements not to program:
+ * every movement that needs equipment the member doesn't have. `blocked_by`
+ * says why each is on the list, and today the only reason is "equipment".
  *
- *   1. Injury blocks — the athlete-CONFIRMED avoidance list (handoff 1.1)
- *      when it is valid for the current constraint text
- *      (confirmed_against_hash === injuries_constraints_hash). ROLLOUT
- *      SAFETY (T4 before T3/T6): with no valid confirmation — every
- *      existing user until they complete the one-time show-back — fall
- *      back to the raw parsed list so protection is NEVER dropped.
- *   2. Equipment blocks — the static movement expansion of missing
- *      equipment (boolean map → movement list).
- *   3. Union of both, `blocked_by` derived at merge (handoff Priority 2),
- *      NOT persisted. Injury blocks are bodily (liftable only via the
- *      confirmation flow); equipment blocks are situational (a future
- *      "full gym this week" toggle may lift them). A consumer that lifts
- *      blocks MUST consult blocked_by and never clear `injury`/`both`.
+ * Nothing about an injury is in here. The member's injury note is read as
+ * they wrote it, by the AI, wherever the profile is given.
  */
 export function computeMergedAvoidance(profile: {
   equipment?: Record<string, unknown> | null;
-  injuries_structured?: InjuryConstraints | null;
-  injuries_constraints_hash?: string | null;
-  injuries_avoidance_confirmed?: AvoidanceConfirmed | null;
 }): { equipment: Record<string, boolean>; injuries_structured: InjuryConstraints } {
   // Empty record = never reviewed = assume fully equipped (see hydrateEquipment) —
   // otherwise an unreviewed profile would block EVERY equipment movement here.
@@ -484,9 +461,7 @@ export function computeMergedAvoidance(profile: {
 
   // The list an AI made from the injury note is retired (founder,
   // 2026-12-01): every writer reads the member's own words in their file
-  // instead. Whatever a profile still holds in injuries_structured or
-  // injuries_avoidance_confirmed is not read. The avoid list is the equipment
-  // list and nothing else.
+  // instead. The avoid list is the equipment list and nothing else.
   const base: InjuryConstraints = { summary: "", do_not_program: [], suggested_subs: [] };
   const injuryBlocked: string[] = [];
 
@@ -691,9 +666,6 @@ interface AthleteProfileRow {
   session_length_minutes: number | null;
   goal: string | null;
   injuries_constraints: string | null;
-  injuries_structured: InjuryConstraints | null;
-  injuries_constraints_hash: string | null;
-  injuries_avoidance_confirmed: AvoidanceConfirmed | null;
   self_perception_level: string | null;
   competition_athlete_id: string | null;
   coaching_intake: CoachingIntake | null;
