@@ -126,7 +126,7 @@ Deno.test("the coach, the workout review, the sequencer and session completion a
   const blocks = await read("./engine-chat-context.ts");
   assertEquals(blocks.split("await reads.conditioning()").length - 1, 2);
   assert(blocks.includes("storedAssessmentFromRows("), "the record's reads put the stored assessment first");
-  assert(chat.includes("recordReadsForChat(supa, userId, record.profile.data, record.engine_detail.data"));
+  assert(chat.includes("recordReadsForChat(supa, userId, profile.data, detail.data"));
   assert(!chat.includes("buildConditioningState(") && !blocks.includes("buildConditioningState("), "the chat must not read the numbers without the assessment");
   const review = await read("../workout-review/index.ts");
   assert(review.includes("conditioningForCoach(supa, user.id)"));

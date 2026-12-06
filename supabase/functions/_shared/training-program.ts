@@ -9,9 +9,8 @@
  *   Week 1, Day 2: Bench Press 5×5 @80%, Barbell Row 4×8
  */
 
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow, v3DaysFromRows } from "./v3-workout-prose.ts";
-import { currentMonthOf, pullDayBlocks, pullMonthPlans, pullProgram } from "./member-record.ts";
+import { currentMonthOf, type MemberRecord } from "./member-record.ts";
 
 interface ProgramRow {
   id: string;
@@ -116,42 +115,20 @@ export function programContextFromRows(input: {
   return formatProgramContext(program, workouts) + outlineNote;
 }
 
-/**
- * Fetch the user's most recent program and format it for AI context.
- * Returns an empty string if the user has no programs. The rows are read by
- * member-record.ts; a read that fails reads as nothing there.
- */
-export async function fetchAndFormatProgramContext(
-  supa: SupabaseClient,
-  userId: string,
-  /** The program, when the caller has already started reading it: one read
-   *  of the program per message (2026-12-04). Not given: read here. */
-  programRead?: Promise<Awaited<ReturnType<typeof pullProgram>>>,
-): Promise<string> {
-  let rows: Awaited<ReturnType<typeof pullProgram>>;
-  try {
-    rows = await (programRead ?? pullProgram(supa, userId));
-  } catch {
-    return "";
-  }
-  if (!rows.program) return "";
-  const month = currentMonthOf(rows.days);
-  const inMonth = rows.days.filter((r) => (r.month_number ?? 1) === month);
-  const written = inMonth.filter((r) => r.status !== "outline");
-  const v3 = rows.program.program_version === "v3";
-  let skeleton: unknown = null;
-  if (v3 && inMonth.some((r) => r.status === "outline")) {
-    skeleton = (await pullMonthPlans(supa, rows.program.id, [month]).catch(() => []))[0]?.skeleton ?? null;
-  }
-  const dayBlocks = v3
-    ? await pullDayBlocks(supa, written.map((w) => w.id), BLOCK_COLUMNS, MOVEMENT_COLUMNS).catch(() => ({ blocks: [], movements: [] }))
-    : { blocks: [], movements: [] };
+/** Pure: the member's program as the coach reads it, from the member record:
+ *  the current month's written days in full, then the plan for the weeks not
+ *  written. "" when they have no program. */
+export function programTextFromRecord(record: MemberRecord): string {
+  const r = record.sections;
+  const { program, days } = r.program.data;
+  if (!program) return "";
+  const month = currentMonthOf(days);
   return programContextFromRows({
-    program: rows.program,
-    days: rows.days,
-    skeleton,
-    blocks: dayBlocks.blocks as BlockRow[],
-    movements: dayBlocks.movements as MovementRow[],
+    program,
+    days,
+    skeleton: r.month_plans.data.find((p) => p.month_number === month)?.skeleton ?? null,
+    blocks: r.day_blocks.data.blocks as BlockRow[],
+    movements: r.day_blocks.data.movements as MovementRow[],
   });
 }
 

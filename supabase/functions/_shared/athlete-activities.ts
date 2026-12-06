@@ -85,21 +85,6 @@ export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: Benchma
   };
 }
 
-/** Fetch the full outside-training picture for one athlete. The rows are read
- *  by member-record.ts; a read that fails reads as nothing logged. */
-export async function fetchOutsideTraining(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<OutsideTraining | null> {
-  let rows: Awaited<ReturnType<typeof pullOutsideTraining>>;
-  try {
-    rows = await pullOutsideTraining(supa, userId);
-  } catch {
-    rows = { activities: [], benchmarks: [] };
-  }
-  return outsideTrainingFromRows(rows.activities, rows.benchmarks);
-}
-
 function fmtActivity(r: ActivityRow): string {
   const bits: string[] = [r.date];
   const label = r.workout_type && r.workout_type !== "other"

@@ -1,15 +1,15 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { fetchAndFormatRecentHistory } from "../_shared/training-history.ts";
+import { recentHistoryFromRows } from "../_shared/training-history.ts";
 import { conditioningForCoach } from "../_shared/engine-assessment.ts";
 import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shared/rag.ts";
 import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { loadMemberProfile, pullDayBlocks, pullShownEvaluation } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
 import { buildMemberProfileBlock, MEMBER_PROFILE_RULES_BRIEFING, type MemberProfileRow } from "../_shared/profile-on-file.ts";
-import { buildCoachNotesBlock, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
-import { loadEditView } from "../_shared/block-edit.ts";
-import { archiveCutoff } from "../_shared/program-archive.ts";
+import { SAVED_REQUESTS_RULES_COACH, savedRequestsBlock } from "../_shared/coach-notes.ts";
+import { editViewFromRecord } from "../_shared/block-edit.ts";
+import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -766,52 +766,31 @@ Deno.serve(async (req) => {
     // AI Programming and All Access are the plans that bundle Coach access;
     // both grant the `programming` feature via PLAN_ENTITLEMENTS in the
     // stripe-webhook. Year of the Engine, Coach-only, and Nutrition do not.
-    // The profile comes from the member record, read once (2026-12-04): the
-    // briefing's profile text and the programs-archived date both come off
-    // this one row. A read that fails is logged and the briefing goes on
-    // without a profile, as before.
-    const profileRead = loadMemberProfile(supa, user.id).then((section) => {
-      if (section.status === "failed") console.error("[workout-review] profile could not be read:", section.error);
-      return section.data;
+    // THE MEMBER RECORD, read once (2026-12-06). Everything the briefing says
+    // about the member comes from it: the profile, what they logged, the
+    // evaluation they were shown, their saved requests and their account.
+    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account"]);
+    const R = record.sections;
+    if (R.profile.status === "failed") console.error("[workout-review] profile could not be read:", R.profile.error);
+    const athleteRow = R.profile.data;
+    const account = R.account!.data;
+    // Sessions of an archived program stay out, as in the chats.
+    const recentTraining = recentHistoryFromRows(R.recent_training.data, { days: 14, maxLines: 25, hideArchivedPrograms: true });
+    // The evaluation the athlete reads, labelled as an assessment (the same
+    // text every chat gets).
+    const coachPlanContext = renderSavedEvaluationForCoach(R.evaluations.data.shown);
+    // The member's saved requests, as the chats see them: the one text, plus
+    // the coach's line on what to do with it. Where the member is in their
+    // program is given, so a request made for this month is there.
+    const view = editViewFromRecord(record);
+    const requests = savedRequestsBlock(R.saved_requests.data, "coach", view.position ? { programId: view.position.programId, month: view.position.month } : null).text;
+    const coachNotesText = requests ? requests + SAVED_REQUESTS_RULES_COACH : "";
+    // Soft-fail: a review without conditioning context beats no review —
+    // but log loudly (buildConditioningState now throws on fetch errors).
+    const conditioningState = await conditioningForCoach(supa, user.id).catch((err) => {
+      console.error(JSON.stringify({ tag: "conditioning_state_failed", at: "workout-review", error: err instanceof Error ? err.message : String(err) }));
+      return "";
     });
-    const [profileRes, entitlementRes, athleteRow, recentTraining, conditioningState, coachPlanContext, coachNotesText] = await Promise.all([
-      supa.from("profiles").select("role").eq("id", user.id).single(),
-      supa.from("user_entitlements").select("id")
-        .eq("user_id", user.id)
-        .eq("feature", "programming")
-        .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
-        .limit(1),
-      // The briefing reads what the chats read (founder, 2026-11-28): goal,
-      // injuries, the avoid list, equipment and the signup answers.
-      profileRead,
-      // Sessions of an archived program stay out, as in the chats.
-      fetchAndFormatRecentHistory(supa, user.id, { days: 14, maxLines: 25, hideArchivedPrograms: true }),
-      // Soft-fail: a review without conditioning context beats no review —
-      // but log loudly (buildConditioningState now throws on fetch errors).
-      conditioningForCoach(supa, user.id).catch((err) => {
-        console.error(JSON.stringify({ tag: "conditioning_state_failed", at: "workout-review", error: err instanceof Error ? err.message : String(err) }));
-        return "";
-      }),
-      // The evaluation the athlete reads, labelled as an assessment (the same
-      // text every chat gets). One written before the athlete's programs
-      // were archived is not used, as in the chats. Soft-fails to "".
-      profileRead
-        .then((row) => pullShownEvaluation(supa, user.id, archiveCutoff(row?.programs_archived_at)))
-        .then(
-          (saved) => renderSavedEvaluationForCoach(saved),
-          (e) => {
-            console.error("[workout-review] evaluation fetch failed (continuing without):", e);
-            return "";
-          },
-        ),
-      // The member's saved requests, as the chats see them: the one text,
-      // plus the coach's line on what to do with it. Where the member is in
-      // their program is given, so a request made for this month is there
-      // (2026-12-06; until then the briefing never saw one).
-      loadEditView(supa, user.id)
-        .then((view) => buildCoachNotesBlock(supa, user.id, "coach", view.position ? { programId: view.position.programId, month: view.position.month } : null))
-        .then((n) => n.text ? n.text + SAVED_REQUESTS_RULES_COACH : "", () => ""),
-    ]);
 
     const athleteProfile = athleteRow as AthleteProfileData | null;
     // The one MEMBER PROFILE block the chats are given (2026-12-04), so the
@@ -847,8 +826,8 @@ Deno.serve(async (req) => {
       }), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });
     }
 
-    const isAdmin = profileRes.data?.role === "admin";
-    const isFreeTier = !isAdmin && (!entitlementRes.data || entitlementRes.data.length === 0);
+    const isAdmin = (account.person as { role?: string | null } | null)?.role === "admin";
+    const isFreeTier = !isAdmin && !featuresInForce(account).has("programming");
 
     // Usage limits: count chat_messages + workout_reviews.
     // INVARIANT (project law): no limit ever applies to an admin — free OR

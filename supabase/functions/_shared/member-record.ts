@@ -296,19 +296,24 @@ export async function pullRecentTraining(supa: SupabaseClient, userId: string, d
   let blocks: WorkoutLogBlockRow[] = [];
   let entries: WorkoutLogEntryRow[] = [];
   const logIds = logs.map((l) => l.id);
-  if (logIds.length > 0) {
-    const [blocksRes, entriesRes] = await Promise.all([
-      supa
-        .from("workout_log_blocks")
-        .select("id, log_id, block_type, block_label, block_text, score, rx, rpe, capped, capped_reps, notes, sort_order")
-        .in("log_id", logIds),
-      supa
-        .from("workout_log_entries")
-        .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason")
-        .in("log_id", logIds),
-    ]);
-    blocks = (must(blocksRes, "workout_log_blocks") ?? []) as WorkoutLogBlockRow[];
-    entries = (must(entriesRes, "workout_log_entries") ?? []) as WorkoutLogEntryRow[];
+  // Read ten logs at a time: one read returns at most 1,000 rows, and two
+  // months of a member who logs every set comes close to that (2026-12-06).
+  const LOGS_PER_READ = 10;
+  const groups: string[][] = [];
+  for (let i = 0; i < logIds.length; i += LOGS_PER_READ) groups.push(logIds.slice(i, i + LOGS_PER_READ));
+  const read = await Promise.all(groups.map((ids) => Promise.all([
+    supa
+      .from("workout_log_blocks")
+      .select("id, log_id, block_type, block_label, block_text, score, rx, rpe, capped, capped_reps, notes, sort_order")
+      .in("log_id", ids),
+    supa
+      .from("workout_log_entries")
+      .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason")
+      .in("log_id", ids),
+  ])));
+  for (const [blocksRes, entriesRes] of read) {
+    blocks = blocks.concat((must(blocksRes, "workout_log_blocks") ?? []) as WorkoutLogBlockRow[]);
+    entries = entries.concat((must(entriesRes, "workout_log_entries") ?? []) as WorkoutLogEntryRow[]);
   }
   return { timezone, days, logs, blocks, entries, engineSessions, archivedDayIds };
 }
@@ -756,20 +761,6 @@ export function loadMemberProfile(supa: SupabaseClient, userId: string): Promise
   return section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
 }
 
-/** The two sections an Engine reader needs and nothing else: the profile row
- *  and the Engine in full. The same pulls as the whole record, so a reader
- *  that needs only these does not pay for the rest. Never throws. */
-export async function loadMemberEngine(
-  supa: SupabaseClient, userId: string,
-  /** The profile section when the caller has read it already: it is not read again. */
-  profileRead?: Section<ProfileRow | null>,
-): Promise<{ profile: Section<ProfileRow | null>; engine_detail: Section<EngineDetailRows> }> {
-  const [profile, engine_detail] = await Promise.all([
-    profileRead ? Promise.resolve(profileRead) : loadMemberProfile(supa, userId),
-    section<EngineDetailRows>({ ...NO_ENGINE_DETAIL }, engineDetailIsEmpty, () => pullEngineDetail(supa, userId)),
-  ]);
-  return { profile, engine_detail };
-}
 const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], assessments: [], dayOverrides: [] };
 const engineDetailIsEmpty = (v: EngineDetailRows) =>
   v.sessions.length === 0 && v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.assessments.length === 0 && v.dayOverrides.length === 0;
@@ -843,16 +834,6 @@ export async function pullAccount(supa: SupabaseClient, userId: string): Promise
     questionsToday: Number(must(today, "get_daily_usage") ?? 0) || 0,
     questionsTotal: (total as { count?: number | null }).count ?? 0,
   };
-}
-
-/** The account section alone. Never throws: a read that fails is marked
- *  failed, and the reader decides what that means (a failed read is not
- *  "this member pays for nothing"). */
-export function loadMemberAccount(supa: SupabaseClient, userId: string): Promise<Section<AccountRows>> {
-  return section<AccountRows>(
-    { person: null, entitlements: [], paidPeriods: [], questionsToday: 0, questionsTotal: 0 },
-    (v) => v.person == null && v.entitlements.length === 0 && v.paidPeriods.length === 0,
-    () => pullAccount(supa, userId));
 }
 
 /** Pure: the features the member has in force at `now`: an entitlement with

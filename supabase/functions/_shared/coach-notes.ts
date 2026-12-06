@@ -126,20 +126,28 @@ export async function loadCoachNotes(supa: SupabaseClient, userId: string, limit
   }
 }
 
-/** The requests in force for an audience, under the one heading; "" when none. */
+/** Pure: the requests in force for an audience, under the one heading ("" when
+ *  none), and their ids. */
+export function savedRequestsBlock(
+  notes: CoachNote[],
+  audience: NoteAudience,
+  at?: NoteReaderPosition | null,
+  now: Date = new Date(),
+): { text: string; ids: string[] } {
+  const active = activeNotes(notes, audience, now, at);
+  const lines = savedRequestsText(active);
+  return { text: lines ? `${SAVED_REQUESTS_HEADING}\n${lines}` : "", ids: active.map((n) => n.id) };
+}
+
+/** The same, reading the requests first. Used by the Engine sequencer. */
 export async function buildCoachNotesBlock(
   supa: SupabaseClient,
   userId: string,
   audience: NoteAudience,
   at?: NoteReaderPosition | null,
-  /** The member's notes, when the caller has already started reading them
-   *  (one read per message, 2026-12-04). Not given: read here. */
-  notesRead?: Promise<CoachNote[]>,
 ): Promise<{ text: string; ids: string[] }> {
   try {
-    const active = activeNotes(await (notesRead ?? loadCoachNotes(supa, userId)), audience, new Date(), at);
-    const lines = savedRequestsText(active);
-    return { text: lines ? `${SAVED_REQUESTS_HEADING}\n${lines}` : "", ids: active.map((n) => n.id) };
+    return savedRequestsBlock(await loadCoachNotes(supa, userId), audience, at);
   } catch (e) {
     console.warn(`[coach-notes] load failed for ${userId}:`, e instanceof Error ? e.message : String(e));
     return { text: "", ids: [] };

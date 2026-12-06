@@ -31,14 +31,14 @@ import {
   type MovementPrescription,
 } from "./v2-output-schema.ts";
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
-import { buildRecentLoadLine, fetchOutsideTraining, type OutsideTraining } from "./athlete-activities.ts";
+import { buildRecentLoadLine, type OutsideTraining } from "./athlete-activities.ts";
 import { computeBlockBenchmark } from "./compute-block-benchmark.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
 import { normalizeGender } from "./metcon-workcalc.ts";
 import { isArchived } from "./program-archive.ts";
 import { storedCountsToward } from "./counts-toward.ts";
-import { loadTrainedDayLogs } from "./day-trained.ts";
-import { pullProgram } from "./member-record.ts";
+import { trainedDayLogs } from "./day-trained.ts";
+import type { MemberRecord } from "./member-record.ts";
 
 // ---------------------------------------------------------------------------
 // Day blocks — what the coach may reference
@@ -199,27 +199,16 @@ export function editViewFromRows(
   return { days, position, facts: programDaysFacts(all, trained, openWorkoutId) };
 }
 
-/** The rows are read by member-record.ts; a program that cannot be read
- *  reads as no program. */
-export async function loadEditView(
-  supa: SupabaseClient,
-  userId: string,
-  openWorkoutId?: string | null,
-  /** The program, when the caller has already started reading it: one read
-   *  of the program per message (2026-12-04). Not given: read here. */
-  programRead?: Promise<Awaited<ReturnType<typeof pullProgram>>>,
-): Promise<{ days: ChangeDay[]; position: ProgramPosition | null; facts: string }> {
-  let rows: Awaited<ReturnType<typeof pullProgram>>;
-  try {
-    rows = await (programRead ?? pullProgram(supa, userId));
-  } catch {
-    return { days: [], position: null, facts: "" };
-  }
-  if (!rows.program) return { days: [], position: null, facts: "" };
-  const all = rows.days as OpenDayRow[];
-  const written = all.filter((r) => r.status !== "outline");
-  const trained = await loadTrainedDayLogs(supa, userId, written.map((r) => r.id));
-  return editViewFromRows(rows.program.id, all, trained, openWorkoutId);
+/** Pure: the same, from the member record. `openWorkoutId` is the day open
+ *  on the member's screen, when there is one. */
+export function editViewFromRecord(record: MemberRecord, openWorkoutId?: string | null): { days: ChangeDay[]; position: ProgramPosition | null; facts: string } {
+  const r = record.sections;
+  return editViewFromRows(
+    r.program.data.program?.id ?? null,
+    r.program.data.days as OpenDayRow[],
+    trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks),
+    openWorkoutId,
+  );
 }
 
 /**
@@ -393,18 +382,15 @@ export interface BlockEditContext {
   recentOutsideTraining: string | null;
 }
 
-export async function buildBlockEditContext(
-  supa: SupabaseClient,
-  userId: string,
-  /** The member's profile row, already read (the member record's profile
-   *  section). It is not read here: one read of the profile per message
-   *  (2026-12-04; this function used to make its own, with its own columns). */
+/** Pure: what a change must respect that the member profile block does not
+ *  say, from the profile row and their outside training (both from the
+ *  member record). */
+export function blockEditContextOf(
   profile: Record<string, unknown> | null,
-  /** Their outside training, when the caller has already started reading it
-   *  (one read per message). Not given: read here. */
-  outsideRead?: Promise<OutsideTraining | null>,
-): Promise<BlockEditContext> {
-  const recentLoad = await (outsideRead ?? fetchOutsideTraining(supa, userId)).then(buildRecentLoadLine).catch(() => null);
+  outside: OutsideTraining | null,
+): BlockEditContext {
+  let recentLoad: string | null = null;
+  try { recentLoad = buildRecentLoadLine(outside); } catch { recentLoad = null; }
   const prof = (profile ?? {}) as EditProfileRow;
   const units = (prof.units === "kg" ? "kg" : "lbs") as "lbs" | "kg";
   const avoidance = computeMergedAvoidance(prof);

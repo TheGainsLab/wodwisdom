@@ -65,7 +65,7 @@ import {
   proseProblems,
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
-import { loadMemberProfile, pullEvaluations, pullProgram } from "../_shared/member-record.ts";
+import { pullEvaluations } from "../_shared/member-record.ts";
 import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
@@ -88,13 +88,13 @@ import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { loadMonthStore } from "../_shared/weekly-fill.ts";
 
-import { loadDaysBlocks, loadEditView, sameWork } from "../_shared/block-edit.ts";
+import { editViewFromRecord, loadDaysBlocks, sameWork } from "../_shared/block-edit.ts";
 import { blockFormProblems, formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
-import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
-import { loadTrainedDayLogs } from "../_shared/day-trained.ts";
-import { buildMemberFile } from "../_shared/member-file.ts";
-import { fetchAndFormatProgramContext } from "../_shared/training-program.ts";
+import { savedRequestsBlock } from "../_shared/coach-notes.ts";
+import { trainedDayLogs } from "../_shared/day-trained.ts";
+import { buildMemberFile, loadRecordForFile, memberFileFromRecord } from "../_shared/member-file.ts";
+import { programTextFromRecord } from "../_shared/training-program.ts";
 import {
   askJson, buildCompareMessage, buildJudgeMessage, buildMemberMessage, COMPARE_SYSTEM,
   JUDGE_MODELS, JUDGE_SYSTEM, MEMBER_MODEL, MEMBER_SYSTEM, type Turn,
@@ -132,7 +132,7 @@ interface BuildInputs {
  * avoid list removed that morning was still in two members' stored inputs).
  */
 async function loadBuildInputs(supa: SupabaseClient, userId: string): Promise<BuildInputs | null> {
-  const view = await loadEditView(supa, userId);
+  const view = editViewFromRecord(await loadRecordForFile(supa, userId));
   if (!view.position) return null;
   const { programId, month } = view.position;
   // The same options a build passes, plus readOnly.
@@ -344,16 +344,18 @@ Deno.serve(async (req) => {
     try {
       const request = typeof body.request === "string" ? body.request.trim() : "";
       if (!request || typeof body.week !== "number" || typeof body.day !== "number") return json({ error: 'day needs "week", "day" and "request"' }, 400);
-      const view = await loadEditView(supa, userId);
+      // The member record, read once: the program's days, which are trained,
+      // and the member's file all come from it.
+      const record = await loadRecordForFile(supa, userId);
+      const view = editViewFromRecord(record);
       if (!view.position) return json({ error: "this member has no program" }, 404);
-      // The program's days, from the member record (pullProgram).
-      const rows = (await pullProgram(supa, userId)).days;
+      const rows = record.sections.program.data.days;
       const dayRow = (rows as Array<{ id: string; week_num: number; day_num: number; month_number?: number | null; status?: string | null }>)
         .find((r) => (r.month_number ?? 1) === view.position!.month && r.week_num === body.week && r.day_num === body.day && r.status !== "outline");
       if (!dayRow) return json({ error: "that day is not written in this member's current month" }, 404);
       const [payload, file, blocksByDay] = await Promise.all([
         loadDayWriterPayload(supa, userId, { programId: view.position.programId, month: view.position.month }, { readOnly: true }),
-        buildMemberFile(supa, userId),
+        Promise.resolve(memberFileFromRecord(record)),
         loadDaysBlocks(supa, [dayRow.id]),
       ]);
       const stored = blocksByDay.get(dayRow.id) ?? [];
@@ -416,7 +418,8 @@ Deno.serve(async (req) => {
       // judge saw the profile in a different form from the coach they check.
       // A read that FAILED stops the step: a rehearsal on an empty profile
       // would mislead.
-      const profileRead = await loadMemberProfile(supa, userId);
+      const record = await loadRecordForFile(supa, userId);
+      const profileRead = record.sections.profile;
       if (profileRead.status === "failed") {
         return json({ error: "the member's profile could not be read; nothing was run", detail: profileRead.error ?? null }, 503);
       }
@@ -429,21 +432,19 @@ Deno.serve(async (req) => {
       }
 
       if (!situation.trim()) return json({ error: `${step} needs "situation"` }, 400);
-      const [program, view] = await Promise.all([fetchAndFormatProgramContext(supa, userId), loadEditView(supa, userId)]);
+      // Their program, which days are trained and their saved requests: all
+      // from the member record, in the words the coach is given.
+      const program = programTextFromRecord(record);
+      const view = editViewFromRecord(record);
       // Which days are trained and which are not: facts, as the coach is given them.
       const position = view.facts;
-      // What the coach can see and the program text does not say: the member's
-      // saved requests, and which days of this month are already trained.
       let savedRequests = "", trained = "";
       if (view.position) {
         const p = view.position;
-        savedRequests = (await buildCoachNotesBlock(supa, userId, "coach", { programId: p.programId, month: p.month })).text;
-        // The program's days, from the member record (pullProgram).
-        const rows = (await pullProgram(supa, userId)).days;
-        const days = (rows as Array<{ id: string; week_num: number; day_num: number; month_number?: number | null; status?: string | null }>)
-          .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline");
-        const done = await loadTrainedDayLogs(supa, userId, days.map((d) => d.id));
-        trained = days.filter((d) => done.has(d.id))
+        savedRequests = savedRequestsBlock(record.sections.saved_requests.data, "coach", { programId: p.programId, month: p.month }).text;
+        const done = trainedDayLogs(record.sections.trained.data.logs, record.sections.trained.data.logIdsWithBlocks);
+        trained = record.sections.program.data.days
+          .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline" && done.has(r.id))
           .sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num)
           .map((d) => `Week ${d.week_num} Day ${d.day_num}`).join(", ");
       }

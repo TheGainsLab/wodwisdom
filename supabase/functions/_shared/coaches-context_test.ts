@@ -12,7 +12,8 @@
  * Nothing here gives a coach a new ability to change anything.
  */
 import { assert, assertEquals } from "jsr:@std/assert";
-import { formatBlock, MOVEMENT_COLUMNS, BLOCK_COLUMNS, planLine, reassembleV3Days } from "./v3-workout-prose.ts";
+import { formatBlock, MOVEMENT_COLUMNS, BLOCK_COLUMNS, planLine, v3DaysFromRows } from "./v3-workout-prose.ts";
+import { pullDayBlocks } from "./member-record.ts";
 import { formatV3ProgramMonth, outlineWeeksText } from "./training-program.ts";
 import { PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
 import { MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
@@ -63,7 +64,7 @@ Deno.test("every query that builds workout text loads every column the text is b
   // column lists passed to it: this file reads nothing itself.
   const src = read("./v3-workout-prose.ts");
   assertEquals((src.match(/\.select\(/g) ?? []).length, 0);
-  assert(src.includes("pullDayBlocks(supa, workoutIds, BLOCK_COLUMNS, MOVEMENT_COLUMNS)"));
+  assert(!src.includes("member-record.ts\""), "the day text reads the member for itself");
   const record = read("./member-record.ts");
   assert(record.includes(".select(blockColumns)") && record.includes(".select(movementColumns)"));
 });
@@ -76,12 +77,16 @@ Deno.test("many days are read in two queries and returned by day", async () => {
       ? [{ id: "b1", program_workout_id: "d1", block_type: "strength", block_scheme: "5 x 5", sort_order: 1 }, { id: "b2", program_workout_id: "d2", block_type: "metcon", block_scheme: "AMRAP 10", sort_order: 1 }]
       : [mv("Back Squat", { block_id: "b1", sets: 5, reps: 5 }), mv("Burpee", { block_id: "b2", reps: 10 })] });
   } }) }) }) };
-  const days = await reassembleV3Days(supa, ["d1", "d2", "d3"]);
+  const text = async (ids: string[]) => {
+    const rows = await pullDayBlocks(supa, ids, BLOCK_COLUMNS, MOVEMENT_COLUMNS);
+    return v3DaysFromRows(rows.blocks as Any, rows.movements as Any);
+  };
+  const days = await text(["d1", "d2", "d3"]);
   assertEquals(calls, ["program_blocks_v2", "program_movements_v2"]);
   assertEquals(days.get("d1"), "Strength\n5 x 5\nBack Squat — 5×5");
   assertEquals(days.get("d2"), "Metcon\nAMRAP 10\nBurpee — 10 reps");
   assertEquals(days.has("d3"), false);
-  assertEquals((await reassembleV3Days(supa, [])).size, 0);
+  assertEquals((await text([])).size, 0);
 });
 
 Deno.test("the coach reads every written day of the month in full, then the plan for the weeks not yet written", () => {
@@ -121,7 +126,7 @@ Deno.test("every chat searches the same library sections and reads the evaluatio
   assert(!chat.includes('engineCoachingMode\n        ? ["engine", "journal"]'));
   assert(chat.includes('const filterCategories = questionType === "methodology"'));
   assert(chat.includes('if (scopedChat && questionType === "meta") questionType = "personal_programming";'));
-  assert(chat.includes("coachLetterContext = renderSavedEvaluationForCoach(await pullShownEvaluation(supa, user.id, archivedOn));"));
+  assert(chat.includes("coachLetterContext = renderSavedEvaluationForCoach(R.evaluations.data.shown);"));
   assert(!chat.includes("coach_states"), "chat still reads the stored coach state");
   for (const gone of ["renderCoachStateForChat", '"adjustment-rules"', '"no-program"', "No profile on file.", "Honor the coaching plan"]) {
     assert(!chat.includes(gone), `chat still has ${gone}`);
@@ -134,16 +139,15 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   const wr = read("../workout-review/index.ts");
   // The profile comes from the member record, read once (2026-12-04), not
   // from a read of its own; the archive date comes off that same row.
-  assert(wr.includes("loadMemberProfile(supa, user.id)"));
+  assert(wr.includes('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account"])'));
   assert(!wr.includes('from("athlete_profiles")'), "the briefing reads the profile table for itself");
   assert(!wr.includes("loadArchiveCutoff"), "the briefing reads the archive date a second time");
   // One profile block, the chat's (2026-12-04): the briefing no longer builds its own.
   assert(wr.includes('buildMemberProfileBlock(athleteRow as MemberProfileRow | null)'));
   for (const gone of ["formatAthleteProfile", "buildProfileOnFileBlock"]) assert(!wr.includes(gone), `the briefing still has ${gone}`);
-  assert(wr.includes('buildCoachNotesBlock(supa, user.id, "coach", view.position ?'));
+  assert(wr.includes('savedRequestsBlock(R.saved_requests.data, "coach", view.position ?'));
   assert(wr.includes("hideArchivedPrograms: true"));
-  assert(wr.includes(".then((row) => pullShownEvaluation(supa, user.id, archiveCutoff(row?.programs_archived_at)))"));
-  assert(wr.includes("(saved) => renderSavedEvaluationForCoach(saved)"));
+  assert(wr.includes("renderSavedEvaluationForCoach(R.evaluations.data.shown)"));
   assert(!wr.includes("coach_states"), "the briefing still reads the stored coach state");
   for (const gone of ["renderCoachStateForChat", "plan-grounding", "THE ATHLETE'S CURRENT COACHING PLAN", "serves a ranked priority, say so"]) {
     assert(!wr.includes(gone), `the briefing still has ${gone}`);
@@ -198,9 +202,9 @@ Deno.test("the coach can change blocks in the Chat tab and the day chat, never t
   const chat = read("../chat/index.ts");
   // Every chat of a Programming member is given the facts about their days; the tool is not mounted in the Engine day chat.
   assert(chat.includes('if (userTier === "ai_programming" || userTier === "all_access") {'));
-  assert(chat.includes("engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data, outsideRead()),"));
+  assert(chat.includes("const ctx = engineCoachingMode ? null : blockEditContextOf(profileSection.data, outside);"));
   assert(chat.includes("if (view.position && ctx) {"));
-  assert(chat.includes("loadEditView(supa, user.id, openWorkoutId, programRead())"));
+  assert(chat.includes("const view = editViewFromRecord(record, openWorkoutId);"));
   assert(chat.includes("WHAT A CHANGE CAN REACH"));
   // The block list rides outside the day context, so the Chat tab keeps its own base prompt.
   const shared = chat.slice(chat.indexOf("const systemShared ="), chat.indexOf("COACH_SCOPE;"));
@@ -261,7 +265,7 @@ Deno.test("weeks not written yet: the athlete's own request is kept for as long 
   assert(chat.includes("const keepIt = !!request;"));
   assert(!chat.includes("nextWeekIsWritten"));
   // The coach reads this-month notes for the month the athlete is in.
-  assert(chat.includes('buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null, notesRead())'));
+  assert(chat.includes('savedRequestsBlock(R.saved_requests.data, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null)'));
 });
 
 Deno.test("the coach always knows today's date and which days are trained; it is never told which day they are 'on'", () => {
@@ -399,19 +403,28 @@ Deno.test("the coach decides what and names the days; the server checks them; th
 
 // ── One read per message (2026-12-04) ──────────────────────────────────────
 
-Deno.test("the chat reads the program, the saved requests and outside training once per message, and the archive date from the profile it holds", () => {
+Deno.test("the chat, the briefing and the rehearsal read the member record once and nothing else about the member", () => {
   const chat = read("../chat/index.ts");
-  // Each is started in exactly one place and shared.
-  assertEquals(chat.split("pullProgram(supa, user.id)").length - 1, 1);
-  assertEquals(chat.split("loadCoachNotes(supa, user.id)").length - 1, 1);
-  assertEquals(chat.split("fetchOutsideTraining(supa, user.id)").length - 1, 1);
-  assert(chat.includes("loadEditView(supa, user.id, openWorkoutId, programRead())"));
-  assert(chat.includes("fetchAndFormatProgramContext(supa, user.id, programRead())"));
-  assert(chat.includes("notesRead().then((ns) => recurringNotes(ns))"));
-  assert(chat.includes("? outsideRead()"));
-  // The profile row is not read a second time for the archive date.
-  assert(!chat.includes("loadArchiveCutoff"));
-  assert(chat.includes("archiveCutoff(profileSection.data?.programs_archived_at)"));
+  assertEquals(chat.split("loadMemberRecord(").length - 1, 1);
+  // What it says about the member is written from that record.
+  for (const from of [
+    "const profileSection = R.profile;",
+    "editViewFromRecord(record, openWorkoutId)",
+    "programTextFromRecord(record)",
+    "recentHistoryFromRows(R.recent_training.data, { hideArchivedPrograms: true })",
+    "outsideTrainingFromRows(R.outside_training.data.activities, R.outside_training.data.benchmarks)",
+    "recurringNotes(R.saved_requests.data)",
+    "R.competition_linked.data",
+    "R.evaluations.data.shown",
+  ]) assert(chat.includes(from), from);
+  // The helpers that each read a part of the member for themselves are gone from all three.
+  const gone = ["loadMemberProfile(", "loadMemberAccount(", "loadMemberEngine(", "pullProgram(", "loadCoachNotes(", "buildCoachNotesBlock(", "fetchOutsideTraining(",
+    "loadEditView(", "buildBlockEditContext(", "fetchAndFormatRecentHistory(", "fetchAndFormatProgramContext(", "reassembleV3WorkoutText(", "pullShownEvaluation(", "fetchTier4Bundle(", "loadArchiveCutoff", "loadTrainedDayLogs("];
+  for (const g of gone) assert(!chat.includes(g), `the chat still calls ${g}`);
+  const wr = read("../workout-review/index.ts");
+  assertEquals(wr.split("loadMemberRecord(").length - 1, 1);
+  for (const g of gone) assert(!wr.includes(g), `the briefing still calls ${g}`);
+  for (const t of ["profiles", "user_entitlements", "athlete_profiles"]) assert(!wr.includes(`.from("${t}")`), `the briefing still reads ${t}`);
 });
 
 Deno.test("the chat no longer asks the database for an access answer it never used", () => {
@@ -425,7 +438,7 @@ Deno.test("the briefing's dry run stops before any limit, any save and any AI ca
   assert(wr.includes('const dryRun = !!SUPABASE_SERVICE_KEY && token === SUPABASE_SERVICE_KEY && typeof body?.dry_run_user_id === "string" && body.dry_run_user_id !== "";'));
   const stop = wr.indexOf("if (dryRun) {\n      return new Response(JSON.stringify({\n        dry_run: true,");
   assert(stop > 0, "the dry run does not return on its own");
-  for (const later of ['const isAdmin = profileRes.data?.role === "admin";', '.insert(insertPayload)', "EdgeRuntime.waitUntil("]) {
+  for (const later of ['const isAdmin = (account.person as { role?: string | null } | null)?.role === "admin";', '.insert(insertPayload)', "EdgeRuntime.waitUntil("]) {
     assert(wr.indexOf(later) > stop, `the dry run returns after: ${later}`);
   }
   assert(wr.includes("if (dryRun) {\n      // A dry run never answers from a saved review."));

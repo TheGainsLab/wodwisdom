@@ -4,7 +4,7 @@
 // a member is read by the member record and by nothing else (2026-12-06).
 // These are the reads that were still made by the functions themselves.
 import { assert, assertEquals } from "jsr:@std/assert";
-import { type AccountRows, featuresInForce, loadMemberAccount, programmingCadenceOf, pullProgramDay } from "./member-record.ts";
+import { type AccountRows, featuresInForce, programmingCadenceOf, pullAccount, pullProgramDay } from "./member-record.ts";
 
 type Any = any;
 const src = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
@@ -60,16 +60,17 @@ Deno.test("a program day is given only to the member who owns its program", asyn
 });
 
 Deno.test("an account that could not be read is marked failed, never 'pays for nothing'", async () => {
-  const failed = await loadMemberAccount(fake({ user_entitlements: { data: null, error: { message: "connection reset" } } }), "u1");
-  assertEquals(failed.status, "failed");
-  const ok = await loadMemberAccount(fake({ profiles: { data: { role: "user" }, error: null }, user_entitlements: { data: [{ feature: "engine", expires_at: null }], error: null } }), "u1");
-  assertEquals(ok.status, "loaded");
-  assert(featuresInForce(ok.data).has("engine"));
+  // The read throws; the member record marks the account section failed.
+  let threw = false;
+  try { await pullAccount(fake({ user_entitlements: { data: null, error: { message: "connection reset" } } }), "u1"); } catch { threw = true; }
+  assert(threw);
+  const ok = await pullAccount(fake({ profiles: { data: { role: "user" }, error: null }, user_entitlements: { data: [{ feature: "engine", expires_at: null }], error: null } }), "u1");
+  assert(featuresInForce(ok).has("engine"));
 });
 
 Deno.test("the chat stops on a failed account read, before it decides the member's tier", () => {
   const s = src("../chat/index.ts");
-  const read = s.indexOf("await loadMemberAccount(supa, user.id)");
+  const read = s.indexOf('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"])');
   const failed = s.indexOf('accountRead.status === "failed"');
   assert(read > 0 && failed > read);
   const after = s.slice(failed, failed + 520);

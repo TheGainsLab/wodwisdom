@@ -46,7 +46,7 @@ Deno.test("every chat builds the block: chat selects its columns and puts it in 
   const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
   // The chat's one profile read is the member record's profile section, and
   // that names every column the block reads.
-  assert(chat.includes("const profileSection = await loadMemberProfile(supa, user.id);"));
+  assert(chat.includes("const profileSection = R.profile;"));
   assert(!chat.includes('.from("athlete_profiles")'), "the chat reads the profile row itself");
   const selected: readonly string[] = MEMBER_PROFILE_COLUMNS;
   for (const col of PROFILE_ON_FILE_COLUMNS) assert(selected.includes(col), `the member record does not read ${col}`);

@@ -33,7 +33,7 @@ Deno.test("one saved-requests text for every AI: facts only, the instructions ar
   // The writers' file, the coach, the briefing and the Engine all use the one text.
   assert(read("./member-file.ts").includes('savedRequestsText(activeNotes(notes, "programming", now, at))'));
   assert(read("../chat/index.ts").includes('(coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "")'));
-  assert(read("../workout-review/index.ts").includes("n.text ? n.text + SAVED_REQUESTS_RULES_COACH"));
+  assert(read("../workout-review/index.ts").includes("requests ? requests + SAVED_REQUESTS_RULES_COACH"));
   assert(read("./run-resequence.ts").includes("${coachNotes.text}\\n${SAVED_REQUESTS_RULES_ENGINE}"));
   assert(!read("./coach-notes.ts").includes("formatCoachNotes"));
 });
