@@ -65,7 +65,8 @@ import {
   proseProblems,
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
-import { pullEvaluations } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullEvaluations } from "../_shared/member-record.ts";
+import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
@@ -408,11 +409,17 @@ Deno.serve(async (req) => {
         // deno-lint-ignore no-explicit-any
         .filter((t: any) => (t?.role === "member" || t?.role === "coach") && typeof t?.text === "string");
       const situation = typeof body.situation === "string" ? body.situation : "";
-      const { data: profile } = await supa
-        .from("athlete_profiles")
-        .select("lifts, skills, conditioning, bodyweight, units, gender, age, days_per_week, goal, injuries_constraints, session_length_minutes, height, equipment, coaching_intake_raw")
-        .eq("user_id", userId)
-        .maybeSingle();
+      // The member's profile, as the coach is shown it: read from the member
+      // record and written out by the one function the chat uses (2026-12-06).
+      // It used to be a database row read here, so the rehearsal's member and
+      // judge saw the profile in a different form from the coach they check.
+      // A read that FAILED stops the step: a rehearsal on an empty profile
+      // would mislead.
+      const profileRead = await loadMemberProfile(supa, userId);
+      if (profileRead.status === "failed") {
+        return json({ error: "the member's profile could not be read; nothing was run", detail: profileRead.error ?? null }, 503);
+      }
+      const profile = buildMemberProfileBlock(profileRead.data as MemberProfileRow | null, "briefing").trim();
 
       if (step === "compare") {
         if (typeof body.a !== "string" || typeof body.b !== "string") return json({ error: 'compare needs "a" and "b"' }, 400);

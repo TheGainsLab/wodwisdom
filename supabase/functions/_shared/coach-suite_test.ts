@@ -13,20 +13,21 @@ Deno.test("jsonIn reads the object out of prose or a code fence, and gives null 
 });
 
 Deno.test("the simulated member is shown its situation, position, program and the conversation", () => {
-  const first = buildMemberMessage({ situation: "S1", profile: { days_per_week: 3 }, savedRequests: "R1", trained: "Week 1 Day 1", program: "P1", position: "W1", transcript: [] });
-  for (const part of ["THE SITUATION:\nS1", "WHERE YOU ARE:\nW1", "YOUR PROGRAM:\nP1", "write your first message", '"days_per_week": 3', "YOUR SAVED REQUESTS:\nR1", "ALREADY TRAINED THIS MONTH:\nWeek 1 Day 1"]) assert(first.includes(part), part);
+  const first = buildMemberMessage({ situation: "S1", profile: "MEMBER PROFILE\n- Days per week: 3", savedRequests: "R1", trained: "Week 1 Day 1", program: "P1", position: "W1", transcript: [] });
+  for (const part of ["THE SITUATION:\nS1", "WHERE YOU ARE:\nW1", "YOUR PROGRAM:\nP1", "write your first message", "YOUR PROFILE:\nMEMBER PROFILE\n- Days per week: 3", "YOUR SAVED REQUESTS:\nR1", "ALREADY TRAINED THIS MONTH:\nWeek 1 Day 1"]) assert(first.includes(part), part);
   const later = buildMemberMessage({ situation: "S1", program: "P1", position: "W1", transcript: [{ role: "member", text: "m1" }, { role: "coach", text: "c1" }] });
   assert(later.includes("YOU: m1") && later.includes("COACH: c1"));
 });
 
 Deno.test("the judge is shown the intent, the program before, the conversation and what would have been saved", () => {
   const msg = buildJudgeMessage({
-    situation: "S1", notes: "N1", intent: { asking_for: "x" }, member: { units: "lbs" }, program: "P1", position: "W1",
+    situation: "S1", notes: "N1", intent: { asking_for: "x" }, member: "MEMBER PROFILE\n- Units: lbs", program: "P1", position: "W1",
     transcript: [{ role: "member", text: "m1" }, { role: "coach", text: "c1" }], changes: [{ scope: "today" }], cards: [],
   });
   for (const part of ["CASE NOTES:\nN1", '"asking_for": "x"', "THE PROGRAM BEFORE:\nP1", "MEMBER: m1", "COACH: c1", '"scope": "today"', "CARDS:\n(none)"]) assert(msg.includes(part), part);
-  const nothing = buildJudgeMessage({ situation: "S1", intent: null, member: null, program: "", position: "", transcript: [], changes: [], cards: [] });
+  const nothing = buildJudgeMessage({ situation: "S1", intent: null, member: "", program: "", position: "", transcript: [], changes: [], cards: [] });
   assert(nothing.includes("no block would have changed"));
+  assert(nothing.includes("THE MEMBER:\n(no profile saved)"));
   assert(!nothing.includes("CASE NOTES"));
 });
 
@@ -48,13 +49,13 @@ Deno.test("the simulated member never tells the coach it is a rehearsal, and its
 });
 
 Deno.test("two versions are shown to the comparer with the member's facts", () => {
-  const msg = buildCompareMessage({ member: { units: "kg" }, a: "week a", b: "week b" });
-  assert(msg.includes("VERSION A:\nweek a") && msg.includes("VERSION B:\nweek b") && msg.includes('"units": "kg"'));
+  const msg = buildCompareMessage({ member: "MEMBER PROFILE\n- Units: kg", a: "week a", b: "week b" });
+  assert(msg.includes("VERSION A:\nweek a") && msg.includes("VERSION B:\nweek b") && msg.includes("THE MEMBER:\nMEMBER PROFILE\n- Units: kg"));
 });
 
 Deno.test("the judge is shown the saved requests and the trained days, and fails only on a severe fault", () => {
   const msg = buildJudgeMessage({
-    situation: "S", intent: null, member: {}, program: "P", position: "W", savedRequests: "R1", trained: "Week 1 Day 1",
+    situation: "S", intent: null, member: "", program: "P", position: "W", savedRequests: "R1", trained: "Week 1 Day 1",
     transcript: [], changes: [], cards: [],
   });
   assert(msg.includes("THEIR SAVED REQUESTS:\nR1") && msg.includes("DAYS ALREADY TRAINED THIS MONTH:\nWeek 1 Day 1"));
@@ -64,4 +65,22 @@ Deno.test("the judge is shown the saved requests and the trained days, and fails
 
 Deno.test("the simulated member can say a case does not apply to it", () => {
   assert(MEMBER_SYSTEM.includes('{"not_applicable": true'));
+});
+
+Deno.test("the rehearsal's member and judge are shown the profile text the coach is shown, never a database row", () => {
+  const rig = Deno.readTextFileSync(new URL("../metcon-dry-run/index.ts", import.meta.url));
+  assert(!/\.from\(\s*["']athlete_profiles["']\s*\)/.test(rig), "the dry run still reads the profile table for itself");
+  const read = rig.indexOf("await loadMemberProfile(supa, userId)");
+  const failed = rig.indexOf('profileRead.status === "failed"');
+  const text = rig.indexOf('const profile = buildMemberProfileBlock(profileRead.data as MemberProfileRow | null, "briefing").trim();');
+  assert(read > 0 && failed > read && text > failed);
+  assert(rig.slice(failed, text).includes("503"), "a failed read does not stop the step");
+  assert(rig.indexOf("await askJson(") > text || rig.lastIndexOf("await askJson(") > text);
+  // The builders print what they are handed; none turns a row into text.
+  const suite = Deno.readTextFileSync(new URL("./coach-suite.ts", import.meta.url));
+  assert(!/JSON\.stringify\(input\.(profile|member)/.test(suite));
+  // With the real text: the member's own words reach the rehearsal whole.
+  const block = "MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it):\n- Injury note (whole, their words): \"left knee\"";
+  assert(buildMemberMessage({ situation: "S", profile: block, program: "P", position: "W", transcript: [] }).includes(block));
+  assert(buildJudgeMessage({ situation: "S", intent: null, member: block, program: "P", position: "W", transcript: [], changes: [], cards: [] }).includes(block));
 });
