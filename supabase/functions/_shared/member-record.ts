@@ -403,13 +403,24 @@ export async function pullLoggedSets(
   sinceDate: string,
   loggedAfter: string | null,
 ): Promise<Array<Record<string, unknown>>> {
-  let query = supa
-    .from("workout_log_entries")
-    .select("movement, reps, weight, weight_unit, rpe, sets, workout_log_blocks(rpe), workout_logs!inner(user_id, workout_date)")
-    .eq("workout_logs.user_id", userId)
-    .gte("workout_logs.workout_date", sinceDate);
-  if (loggedAfter) query = query.gt("workout_logs.created_at", loggedAfter);
-  return (must(await query, "workout_log_entries (sets)") ?? []) as Array<Record<string, unknown>>;
+  const pageOf = (from: number, to: number) => {
+    let query = supa
+      .from("workout_log_entries")
+      .select("movement, reps, weight, weight_unit, rpe, sets, workout_log_blocks(rpe), workout_logs!inner(user_id, workout_date)")
+      .eq("workout_logs.user_id", userId)
+      .gte("workout_logs.workout_date", sinceDate);
+    if (loggedAfter) query = query.gt("workout_logs.created_at", loggedAfter);
+    return query.order("id").range(from, to);
+  };
+  // One read returns at most 1,000 rows, and eight weeks of a member who logs
+  // every set comes close to that (2026-12-06): read on until a page is short.
+  const PAGE = 1000;
+  const all: Array<Record<string, unknown>> = [];
+  for (let from = 0; ; from += PAGE) {
+    const page = (must(await pageOf(from, from + PAGE - 1), "workout_log_entries (sets)") ?? []) as Array<Record<string, unknown>>;
+    all.push(...page);
+    if (page.length < PAGE) return all;
+  }
 }
 
 /** The names on the movement list, A to Z. */
