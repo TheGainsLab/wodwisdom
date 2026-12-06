@@ -4,7 +4,7 @@ import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loa
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { loadMemberEngine, loadMemberProfile, type ProfileRow, pullProgram, pullShownEvaluation, type Section } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberAccount, loadMemberEngine, loadMemberProfile, type ProfileRow, programmingCadenceOf, pullProgram, pullProgramDay, pullShownEvaluation, type Section } from "../_shared/member-record.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
@@ -283,16 +283,23 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Determine subscription tier via entitlements
-    const [{ data: profile }, { data: entitlements }] = await Promise.all([
-      supa.from("profiles").select("role, timezone").eq("id", user.id).single(),
-      supa.from("user_entitlements").select("feature")
-        .eq("user_id", user.id)
-        .in("feature", ["ai_chat", "engine", "programming"])
-        .or("expires_at.is.null,expires_at.gt." + new Date().toISOString()),
-    ]);
-
-    const features = new Set((entitlements || []).map((e: { feature: string }) => e.feature));
+    // Who they are, what they pay for, how they pay and how much of the
+    // coach they have used: the member record's account section, read once
+    // (2026-12-06). This function used to read each for itself and ignore a
+    // failed read, so a database hiccup made a paying member a free one: told
+    // their free questions were used up, or coached as "Free trial". A read
+    // that FAILED now stops the message with "try again".
+    const accountRead = await loadMemberAccount(supa, user.id);
+    if (accountRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "account_read_failed", fn: "chat", user: user.id, effect: "message not answered", error: accountRead.error ?? null }));
+      return new Response(
+        JSON.stringify({ error: "We couldn't load your account. Please try again.", code: "ACCOUNT_UNAVAILABLE" }),
+        { status: 503, headers: { ...cors, "Content-Type": "application/json" } }
+      );
+    }
+    const account = accountRead.data;
+    const profile = account.person as { role?: string | null; timezone?: string | null } | null;
+    const features = featuresInForce(account);
     const isAdmin = profile?.role === "admin";
 
     // Body is parsed BEFORE the tier is decided: the embedded Engine day-coach
@@ -343,21 +350,7 @@ Deno.serve(async (req) => {
     // everyone. Best-effort: on any failure the line is simply left out.
     let programmingNextMonthLine = "";
     if (features.has("programming")) {
-      try {
-        const { data: lastPaid } = await supa
-          .from("paid_periods")
-          .select("cadence")
-          .eq("user_id", user.id)
-          .eq("includes_programming", true)
-          .eq("counts", true)
-          .is("refunded_at", null)
-          .order("period_start", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        programmingNextMonthLine = nextMonthLine((lastPaid as { cadence?: string } | null)?.cadence);
-      } catch (e) {
-        console.warn("[chat] billing cadence read failed (non-fatal):", e instanceof Error ? e.message : String(e));
-      }
+      programmingNextMonthLine = nextMonthLine(programmingCadenceOf(account) ?? undefined);
     }
 
     // The member's profile: ONE read per message, the member record's profile
@@ -388,12 +381,7 @@ Deno.serve(async (req) => {
 
     if (isFreeTier) {
       // Free tier: 3 lifetime questions
-      const { count } = await supa
-        .from("chat_messages")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id);
-
-      totalCount = count || 0;
+      totalCount = account.questionsTotal;
 
       if (totalCount >= FREE_LIMIT && !dryRun) {
         return new Response(
@@ -405,10 +393,7 @@ Deno.serve(async (req) => {
       // Paid tier: 20 questions per day (admins unlimited)
       const isAdmin = profile?.role === "admin";
       if (!isAdmin) {
-        const { data: dc } = await supa.rpc("get_daily_usage", {
-          check_user_id: user.id,
-        });
-        dailyCount = dc || 0;
+        dailyCount = account.questionsToday;
 
         if (dailyCount >= DAILY_LIMIT && !dryRun) {
           return new Response(
@@ -621,22 +606,20 @@ Deno.serve(async (req) => {
     // Their program and its current month, and which of its weeks are written.
     let editPosition: ProgramPosition | null = null;
     if (workout_id) {
-      const { data: workoutRow } = await supa
-        .from("program_workouts")
-        .select("id, week_num, day_num, workout_text, program_id")
-        .eq("id", workout_id)
-        .single();
       // OWNERSHIP: this runs under the service key, so the day must be checked
       // against the asker. Without it, any signed-in user who knew a workout id
       // could pull another athlete's day into their chat (found 2026-11-21).
-      let workout = workoutRow;
-      if (workoutRow) {
-        const { data: owner } = await supa
-          .from("programs").select("id, archived_at").eq("id", workoutRow.program_id).eq("user_id", user.id).maybeSingle();
-        if (!owner) {
-          console.warn(`[chat] workout ${workout_id} is not in a program owned by ${user.id}; ignoring day scope`);
-          workout = null;
-        } else if (isArchived(owner)) {
+      // The member record reads the day and checks it (pullProgramDay): null
+      // when there is no such day or it is not theirs. A read that fails is
+      // logged and the chat goes on with no day, as it did before.
+      let workout = await pullProgramDay(supa, user.id, workout_id).catch((e) => {
+        console.error("[chat] the open program day could not be read:", e instanceof Error ? e.message : String(e));
+        return null;
+      });
+      if (!workout) {
+        console.warn(`[chat] workout ${workout_id} is not a day in a program owned by ${user.id}; ignoring day scope`);
+      } else {
+        if (isArchived(workout)) {
           // The AI Coach does not see archived programs (2026-11-21): a day of
           // one gets no day context and no edit tool, as if no day were given.
           console.log(`[chat] workout ${workout_id} is in an archived program; ignoring day scope`);

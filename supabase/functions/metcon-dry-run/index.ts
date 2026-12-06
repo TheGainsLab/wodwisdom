@@ -65,7 +65,7 @@ import {
   proseProblems,
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
-import { loadMemberProfile, pullEvaluations } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullEvaluations, pullProgram } from "../_shared/member-record.ts";
 import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
@@ -346,8 +346,9 @@ Deno.serve(async (req) => {
       if (!request || typeof body.week !== "number" || typeof body.day !== "number") return json({ error: 'day needs "week", "day" and "request"' }, 400);
       const view = await loadEditView(supa, userId);
       if (!view.position) return json({ error: "this member has no program" }, 404);
-      const { data: rows } = await supa.from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", view.position.programId);
-      const dayRow = ((rows ?? []) as Array<{ id: string; week_num: number; day_num: number; month_number: number | null; status: string | null }>)
+      // The program's days, from the member record (pullProgram).
+      const rows = (await pullProgram(supa, userId)).days;
+      const dayRow = (rows as Array<{ id: string; week_num: number; day_num: number; month_number?: number | null; status?: string | null }>)
         .find((r) => (r.month_number ?? 1) === view.position!.month && r.week_num === body.week && r.day_num === body.day && r.status !== "outline");
       if (!dayRow) return json({ error: "that day is not written in this member's current month" }, 404);
       const [payload, file, blocksByDay] = await Promise.all([
@@ -437,9 +438,9 @@ Deno.serve(async (req) => {
       if (view.position) {
         const p = view.position;
         savedRequests = (await buildCoachNotesBlock(supa, userId, "coach", { programId: p.programId, month: p.month })).text;
-        const { data: rows } = await supa
-          .from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", p.programId);
-        const days = ((rows ?? []) as Array<{ id: string; week_num: number; day_num: number; month_number: number | null; status: string | null }>)
+        // The program's days, from the member record (pullProgram).
+        const rows = (await pullProgram(supa, userId)).days;
+        const days = (rows as Array<{ id: string; week_num: number; day_num: number; month_number?: number | null; status?: string | null }>)
           .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline");
         const done = await loadTrainedDayLogs(supa, userId, days.map((d) => d.id));
         trained = days.filter((d) => done.has(d.id))

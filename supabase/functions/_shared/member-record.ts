@@ -845,6 +845,55 @@ export async function pullAccount(supa: SupabaseClient, userId: string): Promise
   };
 }
 
+/** The account section alone. Never throws: a read that fails is marked
+ *  failed, and the reader decides what that means (a failed read is not
+ *  "this member pays for nothing"). */
+export function loadMemberAccount(supa: SupabaseClient, userId: string): Promise<Section<AccountRows>> {
+  return section<AccountRows>(
+    { person: null, entitlements: [], paidPeriods: [], questionsToday: 0, questionsTotal: 0 },
+    (v) => v.person == null && v.entitlements.length === 0 && v.paidPeriods.length === 0,
+    () => pullAccount(supa, userId));
+}
+
+/** Pure: the features the member has in force at `now`: an entitlement with
+ *  no end date, or one that ends later. */
+export function featuresInForce(account: AccountRows, now: Date = new Date()): Set<string> {
+  const out = new Set<string>();
+  for (const e of account.entitlements) {
+    const ends = e.expires_at;
+    if (typeof e.feature !== "string") continue;
+    if (ends == null || Date.parse(String(ends)) > now.getTime()) out.add(e.feature);
+  }
+  return out;
+}
+
+/** Pure: how a Programming member pays, from their latest payment that
+ *  counts (not refunded): "monthly", "quarterly", ..., or null when none. */
+export function programmingCadenceOf(account: AccountRows): string | null {
+  const latest = [...account.paidPeriods]
+    .filter((p) => p.includes_programming === true && p.counts === true && p.refunded_at == null)
+    .sort((a, b) => String(b.period_start ?? "").localeCompare(String(a.period_start ?? "")))[0];
+  return typeof latest?.cadence === "string" ? latest.cadence : null;
+}
+
+/** One program day by its id, only when it is in a program the member owns.
+ *  null when there is no such day or it is someone else's. `archived_at` is
+ *  the owning program's: the reader decides what an archived day means. */
+export interface OwnedProgramDay { id: string; week_num: number; day_num: number; workout_text: string | null; program_id: string; archived_at: string | null }
+export async function pullProgramDay(supa: SupabaseClient, userId: string, workoutId: string): Promise<OwnedProgramDay | null> {
+  const day = must(
+    await supa.from("program_workouts").select("id, week_num, day_num, workout_text, program_id").eq("id", workoutId).maybeSingle(),
+    "program_workouts",
+  ) as Omit<OwnedProgramDay, "archived_at"> | null;
+  if (!day) return null;
+  const owner = must(
+    await supa.from("programs").select("id, archived_at").eq("id", day.program_id).eq("user_id", userId).maybeSingle(),
+    "programs",
+  ) as { id: string; archived_at: string | null } | null;
+  if (!owner) return null;
+  return { ...day, archived_at: owner.archived_at ?? null };
+}
+
 /** The sections read only when named. */
 export const ASKED_SECTIONS = ["account", "engine_detail", "nutrition", "workout_reviews", "chat_history", "coach_changes", "signature_evidence"] as const;
 export type AskedSection = typeof ASKED_SECTIONS[number];

@@ -5,7 +5,7 @@ import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shar
 import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { loadMemberProfile, pullShownEvaluation } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullDayBlocks, pullShownEvaluation } from "../_shared/member-record.ts";
 import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
 import { archiveCutoff } from "../_shared/program-archive.ts";
@@ -424,18 +424,23 @@ async function runReview(
     let blockRows: { block_type: string; block_text: string; block_order: number }[] = [];
 
     if (blockRows.length === 0 && sourceId) {
-      const { data: v3Blocks } = await supa
-        .from("program_blocks_v2")
-        .select("id, block_type, block_label, block_scheme, time_cap_seconds, block_notes, block_intent, sort_order")
-        .eq("program_workout_id", sourceId)
-        .order("sort_order");
+      // The day's blocks and movements come from the member record's read
+      // (pullDayBlocks, 2026-12-06), with the same columns as before. A read
+      // that fails is logged and the day is treated as having no blocks, as
+      // it was before.
+      const dayRows = await pullDayBlocks(
+        supa, [sourceId],
+        "id, block_type, block_label, block_scheme, time_cap_seconds, block_notes, block_intent, sort_order",
+        "block_id, movement, sets, reps, rep_scheme, calories, weight, weight_unit, rpe, time_seconds, distance, distance_unit, scaling_note, target_pct_1rm, sort_order",
+      ).catch((e) => {
+        console.error(JSON.stringify({ tag: "day_blocks_read_failed", fn: "workout-review", review: reviewId, error: e instanceof Error ? e.message : String(e) }));
+        return { blocks: [], movements: [] };
+      });
+      // deno-lint-ignore no-explicit-any
+      const v3Blocks = dayRows.blocks as any[];
+      // deno-lint-ignore no-explicit-any
+      const v3Movements = dayRows.movements as any[];
       if (v3Blocks && v3Blocks.length > 0) {
-        const blockIds = (v3Blocks as { id: string }[]).map((b) => b.id);
-        const { data: v3Movements } = await supa
-          .from("program_movements_v2")
-          .select("block_id, movement, sets, reps, rep_scheme, calories, weight, weight_unit, rpe, time_seconds, distance, distance_unit, scaling_note, target_pct_1rm, sort_order")
-          .in("block_id", blockIds)
-          .order("sort_order");
         const movsByBlock = new Map<string, typeof v3Movements>();
         for (const m of v3Movements || []) {
           // deno-lint-ignore no-explicit-any
