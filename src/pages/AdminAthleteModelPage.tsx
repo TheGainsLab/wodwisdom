@@ -35,32 +35,12 @@ interface ModelLike {
   }>;
 }
 
-interface CoachStateLike {
-  version: number;
-  athlete_model_version: number;
-  cycle_pointer?: { month: number } | null;
-  headline?: string;
-  summary?: string;
-  priorities?: Array<{
-    focus: string; rank: number; confidence: string; reasons: string[];
-    evidence: string[]; athlete_facing_rationale: string; recommended_action: string;
-  }>;
-  maintain?: Array<{ focus: string; reasons: string[]; athlete_facing_rationale: string }>;
-  deprioritize?: Array<{ focus: string; reasons: string[] }>;
-  recovery_posture?: { stance: string; confidence: string; reasons: string[] };
-  strength_emphasis?: { value: string; confidence: string; reasons: string[] };
-}
-
 interface InspectResponse {
   user_id: string;
   builder: { thresholds_version: string; model_builder_version: string };
   profile_exists: boolean;
   competition_linked: boolean;
   live: { model: ModelLike; profile_static: unknown } | null;
-  coach_state: {
-    version: number; athlete_model_version: number;
-    coach_state_builder_version: string; coach_state: CoachStateLike; created_at: string;
-  } | null;
   diffs: {
     training: {
       lift_changes: Array<{ lift: string; from_est_1rm: number | null; to_est_1rm: number; from_sessions: number; to_sessions: number }>;
@@ -70,12 +50,6 @@ interface InspectResponse {
     belief: {
       capability_changes: Array<{ lift: string; from: number | null; to: number | null; from_source: string; to_source: string }>;
       position_changes: Array<{ key: string; from: string; to: string }>;
-    } | null;
-    decisions: {
-      priorities_added: string[]; priorities_removed: string[];
-      rank_changes: Array<{ focus: string; from: number; to: number }>;
-      recovery_change: { from: string; to: string } | null;
-      strength_emphasis_change: { from: string; to: string } | null;
     } | null;
   } | null;
   persisted: {
@@ -178,6 +152,7 @@ export default function AdminAthleteModelPage({ session }: { session: Session })
   const [selected, setSelected] = useState<string>('live'); // 'live' | version number
   const [showJson, setShowJson] = useState(false);
   const [running, setRunning] = useState(false);
+  const [ranNote, setRanNote] = useState('');
 
   async function load() {
     if (!id) return;
@@ -199,16 +174,22 @@ export default function AdminAthleteModelPage({ session }: { session: Session })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  async function runCoachState() {
+  // Writes a fresh evaluation for this member (one AI call) and saves it. The
+  // member's profile page shows their newest evaluation, so this replaces
+  // what they see.
+  async function runEvaluation() {
     if (!id) return;
     setRunning(true);
     setError('');
-    // force: bypass reuse-if-current so the admin always gets a fresh roll.
+    setRanNote('');
     const { error: err } = await supabase.functions.invoke('profile-analysis-v2', {
-      body: { user_id: id, force: true },
+      body: { user_id: id },
     });
     if (err) setError(err.message);
-    else await load();
+    else {
+      setRanNote('A new evaluation was saved for this member.');
+      await load();
+    }
     setRunning(false);
   }
 
@@ -286,16 +267,18 @@ export default function AdminAthleteModelPage({ session }: { session: Session })
             ))}
           </div>
 
-          {/* The three diffs — what changed in training / belief / decisions (Step 4) */}
+          {/* What changed in training and in the fact sheet */}
           <DiffsBlock diffs={data.diffs} />
 
-          {/* CoachState — the judgment layer (Step 2) */}
-          <CoachStateBlock
-            cs={data.coach_state}
-            latestModelVersion={data.persisted.latest?.model.version ?? null}
-            onRun={runCoachState}
-            running={running}
-          />
+          <Section title="Evaluation">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                Writes a fresh evaluation for this member and saves it. It replaces the evaluation they see on their profile.
+              </div>
+              <RunButton onRun={runEvaluation} running={running} label="Re-run evaluation ▸" />
+            </div>
+            {ranNote && <div style={{ fontSize: 12.5, marginTop: 8 }}>{ranNote}</div>}
+          </Section>
 
           {selectedModel && (
             <>
@@ -422,14 +405,13 @@ export default function AdminAthleteModelPage({ session }: { session: Session })
 
 function DiffsBlock({ diffs }: { diffs: InspectResponse['diffs'] }) {
   if (!diffs) return null;
-  const { training, belief, decisions } = diffs;
+  const { training, belief } = diffs;
   const nothing =
     (!training || (training.lift_changes.length === 0 && training.new_movements.length === 0)) &&
-    (!belief || (belief.capability_changes.length === 0 && belief.position_changes.length === 0)) &&
-    (!decisions || (decisions.priorities_added.length === 0 && decisions.priorities_removed.length === 0 && decisions.rank_changes.length === 0 && !decisions.recovery_change && !decisions.strength_emphasis_change));
+    (!belief || (belief.capability_changes.length === 0 && belief.position_changes.length === 0));
 
   return (
-    <Section title="What changed (training → belief → decisions)">
+    <Section title="What changed (training → belief)">
       {nothing && <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No prior version to compare against yet (first snapshot).</div>}
 
       {/* 1. Training */}
@@ -465,19 +447,6 @@ function DiffsBlock({ diffs }: { diffs: InspectResponse['diffs'] }) {
         </div>
       )}
 
-      {/* 3. Decisions */}
-      {decisions && (decisions.priorities_added.length > 0 || decisions.priorities_removed.length > 0 || decisions.rank_changes.length > 0 || decisions.recovery_change || decisions.strength_emphasis_change) && (
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 6 }}>What we're changing (decisions)</div>
-          {decisions.priorities_added.length > 0 && <div style={{ fontSize: 12.5 }}>+ now developing: {decisions.priorities_added.join(', ')}</div>}
-          {decisions.priorities_removed.length > 0 && <div style={{ fontSize: 12.5 }}>− no longer developing: {decisions.priorities_removed.join(', ')}</div>}
-          {decisions.rank_changes.map((c) => (
-            <div key={c.focus} style={{ fontSize: 12.5 }}>{c.focus}: priority #{c.from} → #{c.to}</div>
-          ))}
-          {decisions.recovery_change && <div style={{ fontSize: 12.5 }}>recovery: {decisions.recovery_change.from} → {decisions.recovery_change.to}</div>}
-          {decisions.strength_emphasis_change && <div style={{ fontSize: 12.5 }}>strength emphasis: {decisions.strength_emphasis_change.from} → {decisions.strength_emphasis_change.to}</div>}
-        </div>
-      )}
     </Section>
   );
 }
@@ -502,109 +471,6 @@ function RunButton({ onRun, running, label }: { onRun: () => void; running: bool
     }}>
       {running ? 'Running…' : label}
     </button>
-  );
-}
-
-function CoachStateBlock({ cs, latestModelVersion, onRun, running }: {
-  cs: InspectResponse['coach_state'];
-  latestModelVersion: number | null;
-  onRun: () => void;
-  running: boolean;
-}) {
-  if (!cs) {
-    return (
-      <Section title="CoachState (judgment layer)">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-          <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            No CoachState yet — generate one from this athlete's current Athlete Model.
-          </div>
-          <RunButton onRun={onRun} running={running} label="Run CoachState ▸" />
-        </div>
-      </Section>
-    );
-  }
-  const c = cs.coach_state;
-  // Stale = built on an older Athlete Model than the latest persisted one.
-  const stale = latestModelVersion != null && cs.athlete_model_version < latestModelVersion;
-  const priorities = [...(c.priorities ?? [])].sort((a, b) => a.rank - b.rank);
-
-  return (
-    <Section title={`CoachState v${cs.version} — judgment layer`}>
-      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <span>refs Athlete Model v{cs.athlete_model_version}</span>
-        <Tag text={cs.coach_state_builder_version} />
-        {stale && <Tag text={`stale → latest model is v${latestModelVersion}`} tone="warn" />}
-        <span style={{ marginLeft: 'auto' }}>
-          <RunButton onRun={onRun} running={running} label="Re-run ▸" />
-        </span>
-      </div>
-
-      {c.headline && <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>{c.headline}</div>}
-
-      <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', margin: '8px 0 6px' }}>
-        Priorities (develop)
-      </div>
-      {priorities.map((p) => (
-        <div key={p.rank} style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
-            <Tag text={`#${p.rank}`} tone="accent" />
-            <span style={{ fontWeight: 600, fontSize: 13 }}>{p.focus}</span>
-            <Tag text={`confidence: ${p.confidence}`} tone={p.confidence === 'low' ? 'warn' : 'muted'} />
-          </div>
-          <div style={{ fontSize: 12.5, color: 'var(--text-dim)', marginBottom: 4 }}>{p.athlete_facing_rationale}</div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>→ {p.recommended_action}</div>
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 3 }}>
-            {p.reasons.map((r) => <Tag key={r} text={r} />)}
-          </div>
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-            {p.evidence.length === 0
-              ? <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>no normative evidence (soft signal)</span>
-              : p.evidence.map((e) => <Tag key={e} text={`◆ ${e}`} tone="accent" />)}
-          </div>
-        </div>
-      ))}
-
-      {(c.maintain ?? []).length > 0 && (
-        <>
-          <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', margin: '12px 0 6px' }}>Maintain</div>
-          {(c.maintain ?? []).map((m, i) => (
-            <div key={i} style={{ padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12.5 }}>
-              <span style={{ fontWeight: 600 }}>{m.focus}</span> — {m.athlete_facing_rationale}
-            </div>
-          ))}
-        </>
-      )}
-
-      {(c.deprioritize ?? []).length > 0 && (
-        <div style={{ marginTop: 12 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 6 }}>Deprioritize</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {(c.deprioritize ?? []).map((d, i) => <Tag key={i} text={`${d.focus} (${d.reasons.join(', ')})`} />)}
-          </div>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 14 }}>
-        {c.recovery_posture && (
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 4 }}>Recovery</div>
-            <Tag text={c.recovery_posture.stance} tone="accent" /> <Tag text={c.recovery_posture.confidence} />
-          </div>
-        )}
-        {c.strength_emphasis && (
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 4 }}>Strength emphasis</div>
-            <Tag text={c.strength_emphasis.value} tone="accent" /> <Tag text={c.strength_emphasis.confidence} />
-          </div>
-        )}
-      </div>
-
-      {c.summary && (
-        <div style={{ marginTop: 14, fontSize: 12.5, color: 'var(--text-dim)', lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
-          {c.summary}
-        </div>
-      )}
-    </Section>
   );
 }
 

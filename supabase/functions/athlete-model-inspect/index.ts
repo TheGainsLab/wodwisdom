@@ -29,7 +29,6 @@ import {
   type RawProfileRow,
   THRESHOLDS_VERSION,
 } from "../_shared/athlete-model.ts";
-import { coachStateDiff } from "../_shared/coach-state.ts";
 import { trainingSummaryDiff } from "../_shared/training-summary.ts";
 import { fetchTier4Bundle } from "../_shared/fetch-tier4-bundle.ts";
 
@@ -122,17 +121,6 @@ Deno.serve(async (req) => {
     const versions = rows ?? [];
     const latest = versions[0] ?? null;
 
-    // --- Latest CoachState (Step 2 — the judgment layer) ---
-    // Read-only: the inspector shows what the coach currently believes beside
-    // the facts, so a strange priority traces straight to its evidence keys.
-    const { data: coachRows } = await supa
-      .from("coach_states")
-      .select("version, athlete_model_version, coach_state_builder_version, coach_state, created_at")
-      .eq("user_id", targetUserId)
-      .order("version", { ascending: false })
-      .limit(2);
-    const latestCoachState = coachRows?.[0] ?? null;
-
     // Latest-two training summaries (for the "what changed in training" diff).
     const { data: tsRows } = await supa
       .from("training_summaries")
@@ -141,11 +129,10 @@ Deno.serve(async (req) => {
       .order("version", { ascending: false })
       .limit(2);
 
-    // The THREE DIFFS — what changed in training / belief / decisions — each a
-    // pure compare of the latest two versions of that layer. null when there's
-    // no prior version to compare against yet.
-    // deno-lint-ignore no-explicit-any
-    const cs = coachRows as any[] | null;
+    // The two diffs — what changed in training / belief — each a pure compare
+    // of the latest two versions of that layer. null when there's no prior
+    // version to compare against yet. (A third, over coach states, was removed
+    // 2026-12-06: no coach state has been made since 2026-12-03.)
     // deno-lint-ignore no-explicit-any
     const ts = tsRows as any[] | null;
     const diffs = {
@@ -155,9 +142,6 @@ Deno.serve(async (req) => {
       belief: versions[0]
         ? athleteModelDiff(versions[1]?.model ?? null, versions[0].model)
         : null,
-      decisions: cs && cs[0]
-        ? coachStateDiff(cs[1]?.coach_state ?? null, cs[0].coach_state)
-        : null,
     };
 
     return json({
@@ -166,7 +150,6 @@ Deno.serve(async (req) => {
       profile_exists: !!profile,
       competition_linked: competitionLinked,
       live: live ? { model: live, profile_static: liveProfileStatic } : null,
-      coach_state: latestCoachState,
       diffs,
       persisted: {
         latest,
