@@ -410,7 +410,7 @@ Deno.serve(async (req) => {
       const situation = typeof body.situation === "string" ? body.situation : "";
       const { data: profile } = await supa
         .from("athlete_profiles")
-        .select("lifts, skills, conditioning, bodyweight, units, gender, age, days_per_week, goal, injuries_constraints, session_length_minutes, height, equipment, injuries_structured, coaching_intake_raw")
+        .select("lifts, skills, conditioning, bodyweight, units, gender, age, days_per_week, goal, injuries_constraints, session_length_minutes, height, equipment, coaching_intake_raw")
         .eq("user_id", userId)
         .maybeSingle();
 
