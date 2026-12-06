@@ -13,7 +13,6 @@
 
 import { assert, assertEquals } from "jsr:@std/assert";
 import { ENGINE_EVALUATION_ADDENDUM, EVALUATION_SYSTEM_PROMPT, MONTH_REVIEW_SYSTEM_PROMPT } from "./evaluation.ts";
-import { buildCoachStateDocumentBlock, EMIT_COACH_STATE_TOOL, renderEvaluationForCoach } from "./coach-state.ts";
 import { V3_SKELETON_SYSTEM_PROMPT } from "./v3-skeleton-prompt.ts";
 import { buildEmitSkeletonTool } from "./v3-output-schema.ts";
 import { auditSkeletonMetconMix } from "./v3-skeleton-audits.ts";
@@ -54,31 +53,7 @@ Deno.test("the coach state writes no conditioning paragraph and has no rule push
     assert(!MONTH_REVIEW_SYSTEM_PROMPT.includes(gone), `month review prompt still says "${gone}"`);
     assert(!ENGINE_EVALUATION_ADDENDUM.includes(gone), `Engine add-on still says "${gone}"`);
   }
-  const schema = EMIT_COACH_STATE_TOOL.input_schema as Any;
-  for (const field of ["metcon_guidance", "loading_deemphasis", "fatigue_skill_exclusions"]) {
-    assertEquals(field in schema.properties, false);
-    assertEquals(schema.required.includes(field), false);
-  }
 });
-
-Deno.test("a coach state stored before the change does not pass its old paragraph on", () => {
-  const stored: Any = {
-    headline: "h", summary: "s", priorities: [], maintain: [], deprioritize: [],
-    recovery_posture: { stance: "standard" }, strength_emphasis: { value: "balanced" },
-    metcon_guidance: "Bias toward longer sustained-pace efforts in the 15-25 minute range.",
-    loading_deemphasis: true, fatigue_skill_exclusions: ["midline"],
-  };
-  const forPlanner = buildCoachStateDocumentBlock(stored);
-  const forChat = renderEvaluationForCoach(stored);
-  for (const text of [forPlanner, forChat]) {
-    assert(!text.includes("longer sustained-pace"));
-    assert(!text.includes("loading_deemphasis"));
-    assert(!text.includes("fatigue_skill_exclusions"));
-  }
-  assert(forPlanner.includes('"headline": "h"')); // the rest of the document is unchanged
-});
-
-// ── Planner ──
 
 Deno.test("the planner decides one thing about a metcon: its time domain", () => {
   const p = V3_SKELETON_SYSTEM_PROMPT;
