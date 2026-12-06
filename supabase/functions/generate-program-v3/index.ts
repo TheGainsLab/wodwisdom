@@ -61,7 +61,7 @@ import {
 import { formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { clampLoadSanity, stripInternalMarkers, enforceNoLabelOnCoachedBlocks } from "../_shared/programmatic-fixes.ts";
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
-import { buildMemberFile, memberFileFromRecord } from "../_shared/member-file.ts";
+import { memberFileFromRecord } from "../_shared/member-file.ts";
 import { failedSections, loadMemberRecord, type MemberRecord, recordForJob } from "../_shared/member-record.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-block-benchmark.ts";
@@ -97,10 +97,11 @@ const FUNCTION_NAME = "generate-program-v3";
 /** The member's file, as every writer in this build is sent it
  *  (member-file.ts): written from the record this job read at its first
  *  stage, so every stage sees the same member. A build never writes for a
- *  member whose file came out empty: the stage fails. A job started before
- *  the record was kept on the job has none, and reads the file as before. */
-async function memberFileFor(supa: SupabaseClient, job: ProgramJobRow, rs: ResumeState): Promise<string> {
-  const file = rs.memberRecord ? memberFileFromRecord(rs.memberRecord) : await buildMemberFile(supa, job.user_id);
+ *  member whose file came out empty: the stage fails. There is no other
+ *  way to read a member here (2026-12-06). */
+function memberFileFor(rs: ResumeState): string {
+  if (!rs.memberRecord) throw new Error("the job holds no member record");
+  const file = memberFileFromRecord(rs.memberRecord);
   if (!file.text.trim()) throw new Error("the member's file came back empty");
   return file.text;
 }
@@ -363,7 +364,7 @@ async function stageSkeleton(
   // The planner also reads the Theoretical Template article (founder,
   // 2026-11-27). "" when the library cannot be read: the build goes on.
   const plannerArticles = await loadArticleBlock(supa, PLANNER_ARTICLES);
-  const intentDocument = plannerDocument(await memberFileFor(supa, job, rs), rs.payload!, plannerArticles);
+  const intentDocument = plannerDocument(memberFileFor(rs), rs.payload!, plannerArticles);
 
   // WEEK JOB (PR 4): the month's skeleton already exists. Load it; if the
   // athlete's notes touch what the skeleton owns (which lifts, how much
@@ -550,7 +551,7 @@ async function stageMetcons(
       console.warn("[generate-program-v3] last month's metcons could not be read (continuing without):", e instanceof Error ? e.message : String(e));
     }
   }
-  const memberFile = await memberFileFor(supa, job, rs);
+  const memberFile = memberFileFor(rs);
   const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons, memberFile });
   const auditOpts = {
     slots,
@@ -638,7 +639,7 @@ async function stageFillWeek(
   // On a send-back the week writer is told, first, what could not be saved.
   const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten) : "";
   const context = [sentBack, evidence].filter(Boolean).join("\n\n");
-  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, await memberFileFor(supa, job, rs));
+  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, memberFileFor(rs));
   // Render every header from scheme_format + rows BEFORE audits/benchmarks —
   // downstream stages read block_scheme text and must see the final strings.
   renderWeekSchemesInPlace(wk);

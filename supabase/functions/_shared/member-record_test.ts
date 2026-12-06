@@ -205,8 +205,10 @@ Deno.test("a program build reads the member once and every stage uses that recor
   assert(gen.includes("memberRecord: recordForJob(record)"));
   // The bundle is made from it, and so is the file at every later stage.
   assert(gen.includes("const payload = await buildWriterPayload(supa, userId, {\n    record,"));
-  assertEquals((gen.match(/await memberFileFor\(supa, job, rs\)/g) ?? []).length, 3);
-  assert(gen.includes("rs.memberRecord ? memberFileFromRecord(rs.memberRecord) : await buildMemberFile(supa, job.user_id)"));
+  assertEquals((gen.match(/memberFileFor\(rs\)/g) ?? []).length, 4);
+  // No other way to read a member: a job with no record stops.
+  assert(gen.includes('if (!rs.memberRecord) throw new Error("the job holds no member record");'));
+  assert(!gen.includes("buildMemberFile"));
   // The first stage no longer reads the profile row or the saved requests for itself.
   const first = gen.slice(gen.indexOf("async function stagePayloadBuilding("), gen.indexOf("async function stageCoachState("));
   assertEquals((first.match(/\.from\("/g) ?? []).length, 0);

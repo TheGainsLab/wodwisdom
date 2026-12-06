@@ -36,12 +36,12 @@ export function plannerInputFor(payload: WriterPayload): TrainingDesignInput {
  *  left out. Nothing from the evaluation is here (2026-12-01): the planner
  *  decides the month's emphasis from the file. */
 export function plannerDocument(
-  memberFile: string | null,
+  memberFile: string,
   payload: Pick<WriterPayload, "skills" | "equipment" | "training_context" | "lifts" | "basics" | "athlete_model">,
   articles: string,
 ): string {
   return [
-    memberFile ? memberFileBlock(memberFile) : "",
+    memberFileBlock(memberFile),
     buildLiftsBrief({
       lifts: payload.lifts,
       // deno-lint-ignore no-explicit-any
