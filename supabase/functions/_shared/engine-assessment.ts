@@ -27,6 +27,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { buildConditioningState } from "./conditioning-state.ts";
 import { flagGuide, REGIONS } from "./engine-continuum.ts";
 import { MODELS } from "./model-profiles.ts";
+import { pullProfileRow } from "./member-record.ts";
 
 export const ENGINE_ASSESSMENT_BUILDER_VERSION = "v1.3";
 
@@ -162,11 +163,9 @@ export function parseEngineAssessment(input: unknown): EngineAssessment | null {
 /** The facts the assessment is written from, as one text block, or "" when the
  *  athlete has no Engine data to read. */
 export async function buildEngineAssessmentInputs(supa: SupabaseClient, userId: string, opts: { curve?: "fresh" | "fresh_unsaved" } = {}): Promise<string> {
-  const { data: prof } = await supa
-    .from("athlete_profiles")
-    .select("age, engine_program_version, engine_goal, engine_current_day, engine_ai_sequencing")
-    .eq("user_id", userId)
-    .maybeSingle();
+  // From the member record: a read that fails stops here (it used to read as
+  // "no Engine program", and the assessment came back empty).
+  const prof = await pullProfileRow(supa, userId);
   const p = (prof ?? {}) as { age?: number | null; engine_program_version?: string | null; engine_goal?: string | null; engine_current_day?: number | null; engine_ai_sequencing?: boolean | null };
   if (!p.engine_program_version) return "";
   const { data: program } = await supa.from("engine_programs").select("name, days_per_week").eq("id", p.engine_program_version).maybeSingle();
@@ -270,8 +269,7 @@ export function assessmentIsCurrent(stored: AssessmentBasis | null | undefined, 
 
 /** The athlete's basis as of now, or null when they have no Engine program. */
 export async function currentBasis(supa: SupabaseClient, userId: string): Promise<AssessmentBasis | null> {
-  const { data: prof } = await supa
-    .from("athlete_profiles").select("engine_program_version, engine_goal, engine_reset_at").eq("user_id", userId).maybeSingle();
+  const prof = await pullProfileRow(supa, userId);
   const p = (prof ?? {}) as { engine_program_version?: string | null; engine_goal?: string | null; engine_reset_at?: unknown };
   if (!p.engine_program_version) return null;
   const [{ count }, { data: trial }] = await Promise.all([

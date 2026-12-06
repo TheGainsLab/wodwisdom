@@ -32,6 +32,7 @@ import { restartAtFor, sinceRestart } from "./engine-restart.ts";
 import { formatDayTypeCatalogue, loadDayTypeCatalogue } from "./engine-catalogue.ts";
 import { parseProposal, type ProposedDay, validateProposal } from "./engine-sequence.ts";
 import { computeReadyDayTypes, missingPrerequisites, sequencerGate, thinDataNote, typeCapsForBlock, validateWeekRules, type WeekRuleDay } from "./engine-readiness.ts";
+import { pullProfileRow } from "./member-record.ts";
 
 
 const SYSTEM_PROMPT =
@@ -159,11 +160,9 @@ export async function runResequence(
   // 3) Program + cadence. The athlete's program defines the position space:
   // specialty programs curate NON-consecutive catalog days via engine_program_mapping,
   // so "the next N positions" must come from the mapping, not currentDay+i.
-  const { data: prof } = await supa
-    .from("athlete_profiles")
-    .select("engine_program_version, age, engine_goal, engine_current_day, engine_restarts")
-    .eq("user_id", userId)
-    .maybeSingle();
+  // From the member record: a read that fails stops here (it used to read as
+  // "no Engine program chosen", and the run was reported as skipped).
+  const prof = await pullProfileRow(supa, userId);
   // No program chosen (never set up, or reset): nothing to sequence. This used
   // to fall back to main_5day and generate for an athlete with no program.
   if (typeof prof?.engine_program_version !== "string" || prof.engine_program_version.trim() === "") {

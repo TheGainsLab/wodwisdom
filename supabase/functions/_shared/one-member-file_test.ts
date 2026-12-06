@@ -109,3 +109,52 @@ Deno.test("nothing asks the database for the retired injury-list columns", async
     }
   }
 });
+
+// The plumbing stage (2026-12-06): every reader of a member's profile is being
+// moved onto the member record. This is the list of files that still read the
+// profile table for themselves, and how many times. It can only shrink: a new
+// direct read fails here, and so does a moved one until its line is removed.
+// When the stage is done the list holds the member record and the named
+// exceptions, and nothing else.
+Deno.test("no new direct reads of the profile table: the list only shrinks", () => {
+  const expected: Record<string, number> = {
+    // The one reader.
+    "_shared/member-record.ts": 1,
+    // Named exceptions.
+    "engine-resequence-cron/index.ts": 1, // finds which members opted in: ids only
+    "monthly-generation-cron/index.ts": 2, // billing counters, read to be changed
+    "reconcile-engine-months/index.ts": 1, // billing counter, read to be changed
+    "stripe-webhook/index.ts": 2, // billing counters, read to be changed
+    "nutrition-analysis/index.ts": 1, // nutrition stays as is until the nutrition product
+    // Still to move.
+    "_shared/block-edit-after.ts": 1,
+    "_shared/profile-update.ts": 1,
+    "_shared/program-archive.ts": 1,
+    "athlete-model-inspect/index.ts": 1,
+    "chat-nudge-classify/index.ts": 1,
+    "compute-benchmarks/index.ts": 1,
+    "contact-coach/index.ts": 1,
+    "discuss-paper/index.ts": 1,
+    "log-throwback/index.ts": 1,
+    "log-workout/index.ts": 1,
+    "metcon-dry-run/index.ts": 1,
+    "profile-analysis/index.ts": 2, // one is a billing counter (evaluation credits)
+    "reconcile-programming-months/index.ts": 2, // one is a billing counter
+    "save-workout-block/index.ts": 1,
+    "signature-profile-refit/index.ts": 2,
+    "verify-competition-athlete/index.ts": 1,
+  };
+  const found: Record<string, number> = {};
+  const root = new URL("../", import.meta.url);
+  const walk = (dir: URL) => {
+    for (const e of Deno.readDirSync(dir)) {
+      const u = new URL(e.name + (e.isDirectory ? "/" : ""), dir);
+      if (e.isDirectory) { walk(u); continue; }
+      if (!e.name.endsWith(".ts") || e.name.endsWith("_test.ts")) continue;
+      const n = [...Deno.readTextFileSync(u).matchAll(/\.from\(\s*["']athlete_profiles["']\s*\)\s*\.\s*select\(/g)].length;
+      if (n > 0) found[u.pathname.slice(root.pathname.length)] = n;
+    }
+  };
+  walk(root);
+  assertEquals(found, expected);
+});

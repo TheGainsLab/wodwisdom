@@ -24,6 +24,7 @@ import { CATALOG_PROGRAM } from "../_shared/engine-continuum-io.ts";
 import { resetCutoff } from "../_shared/engine-reset.ts";
 import { restartAtFor } from "../_shared/engine-restart.ts";
 import { applyRocketB, dayTargets, type DayTargets, deliveredPaceFloor, previousFromSnapshot, type SegmentTarget } from "../_shared/engine-targets.ts";
+import { pullProfileRow } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -102,9 +103,10 @@ Deno.serve(async (req) => {
       userId = body.target_user_id;
     }
 
-    const { data: profile } = await supa.from("athlete_profiles")
-      .select("engine_program_version, engine_current_day, engine_targets_v2, engine_curve, engine_reset_at, engine_restarts")
-      .eq("user_id", userId).maybeSingle();
+    // From the member record. A read that fails is an error here: it used to
+    // fall through to the 5-day program at day 1, which could show a member
+    // targets for the wrong day.
+    const profile = await pullProfileRow(supa, userId);
     const version = (profile?.engine_program_version as string | null) ?? "main_5day";
     const currentDay = (profile?.engine_current_day as number | null) ?? 1;
     const flag = profile?.engine_targets_v2 === true;

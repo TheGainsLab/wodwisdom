@@ -27,6 +27,7 @@ import {
   summarizeCurve,
   type TrialInput,
 } from "./engine-continuum.ts";
+import { pullProfileRow } from "./member-record.ts";
 
 export type PdCurves = Record<string, PdCurvePoint[]>;
 
@@ -103,18 +104,19 @@ export async function computeAthleteContinuum(
   curves: PdCurves,
   opts: { write: boolean },
 ): Promise<AthleteContinuum | null> {
-  const [sessRes, trialRes, ovRes, profRes] = await Promise.all([
+  // The profile comes from the member record, which throws when the read fails.
+  const [sessRes, trialRes, ovRes, profileRow] = await Promise.all([
     supa.from("engine_workout_sessions").select(SESSION_SEL).eq("user_id", userId).eq("completed", true).order("date").order("created_at"),
     supa.from("engine_time_trials").select("modality, units, calculated_rpm, date, created_at").eq("user_id", userId).not("calculated_rpm", "is", null),
     // Archived rows INCLUDED: this is the one reader that reconstructs what a
     // past session prescribed (see overrideForSession).
     supa.from("engine_user_day_overrides").select("sequence_position, program_version, engine_workout_id, created_at, archived_at").eq("user_id", userId),
-    supa.from("athlete_profiles").select("user_id, engine_program_version, engine_curve, engine_reset_at").eq("user_id", userId).maybeSingle(),
+    pullProfileRow(supa, userId),
   ]);
-  for (const [name, res] of [["sessions", sessRes], ["time_trials", trialRes], ["overrides", ovRes], ["profile", profRes]] as const) {
+  for (const [name, res] of [["sessions", sessRes], ["time_trials", trialRes], ["overrides", ovRes]] as const) {
     if (res.error) throw new Error(`[engine-continuum-io] ${name} read failed for ${userId}: ${res.error.message}`);
   }
-  const profile = profRes.data as { engine_program_version?: string | null; engine_curve?: StoredCurve | null; engine_reset_at?: unknown } | null;
+  const profile = profileRow as { engine_program_version?: string | null; engine_curve?: StoredCurve | null; engine_reset_at?: unknown } | null;
   const resetAt = resetCutoff(profile?.engine_reset_at);
   const sessions = sinceReset((sessRes.data ?? []) as unknown as SessionRow[], resetAt);
   if (sessions.length === 0) return null;
@@ -242,8 +244,8 @@ function sameCurve(a: EngineCurve, b: EngineCurve): boolean {
 
 /** True when the stored curve is current: same module version and no completed session newer than it. */
 export async function curveIsFresh(supa: SupabaseClient, userId: string): Promise<boolean> {
-  const [{ data: prof }, { data: latest }] = await Promise.all([
-    supa.from("athlete_profiles").select("engine_curve").eq("user_id", userId).maybeSingle(),
+  const [prof, { data: latest }] = await Promise.all([
+    pullProfileRow(supa, userId),
     supa.from("engine_workout_sessions").select("created_at").eq("user_id", userId).eq("completed", true).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const curve = (prof as { engine_curve?: StoredCurve | null } | null)?.engine_curve;

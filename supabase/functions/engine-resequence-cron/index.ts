@@ -38,6 +38,7 @@ import { runResequence } from "../_shared/run-resequence.ts";
 import { requireCronKey } from "../_shared/cron-auth.ts";
 import { checkEntitlement } from "../_shared/entitlements.ts";
 import { restartAtFor, sinceRestart } from "../_shared/engine-restart.ts";
+import { pullProfileRow } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -59,7 +60,9 @@ async function runTick(supa: SupabaseClient): Promise<void> {
   const t0 = Date.now();
 
   try {
-    // Only athletes explicitly opted in.
+    // Only athletes explicitly opted in. This finds members, it does not
+    // read one: it returns ids and nothing else, so it is not a read of the
+    // member record (a named exception in one-member-file_test.ts).
     const { data: flagged } = await supa
       .from("athlete_profiles")
       .select("user_id")
@@ -70,8 +73,7 @@ async function runTick(supa: SupabaseClient): Promise<void> {
       try {
         // Position + overrides are program-scoped (the athlete may have switched
         // programs; positions are reused across programs). Resolve their program.
-        const { data: prof } = await supa
-          .from("athlete_profiles").select("engine_program_version, engine_restarts").eq("user_id", uid).maybeSingle();
+        const prof = await pullProfileRow(supa, uid);
         // No program chosen (never set up, or reset) or no Engine access:
         // nothing to sequence. Both used to reach a paid generation — the
         // fallback was main_5day, and access was never checked.

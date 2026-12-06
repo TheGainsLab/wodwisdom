@@ -27,6 +27,7 @@ import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, for
 import { computeAthleteContinuum, loadCurves, type PdCurves, type StoredCurve } from "./engine-continuum-io.ts";
 import { resetCutoff, sinceReset } from "./engine-reset.ts";
 import { CURVE_GUIDE_FOR_COACH, ECHO_BIKE_CAL_CURVE_V1, type EngineCurve, formatCurveForPrompt, type PdCurvePoint, type ReplayResult, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
+import { pullProfileRow } from "./member-record.ts";
 
 // ─── Competency-graph metadata (taxonomy, not judgment) ──────────────────────
 
@@ -380,8 +381,10 @@ export async function buildContinuumBlock(supa: SupabaseClient, userId: string, 
     }
   }
   // The stored curve (daily tick / admin button / a successful earlier refresh).
-  const [{ data: prof }, { data: sess }, { data: tts }, loaded] = await Promise.all([
-    supa.from("athlete_profiles").select("engine_curve, engine_reset_at").eq("user_id", userId).maybeSingle(),
+  // The profile comes from the member record: a read that fails stops here
+  // (it used to read as "no stored curve").
+  const [prof, { data: sess }, { data: tts }, loaded] = await Promise.all([
+    pullProfileRow(supa, userId),
     supa.from("engine_workout_sessions").select("date, modality, units, continuum_effort_s, continuum_sustain, continuum_evidence, created_at").eq("user_id", userId).eq("completed", true),
     supa.from("engine_time_trials").select("modality, units, calculated_rpm, date, created_at").eq("user_id", userId).not("calculated_rpm", "is", null),
     curves ? Promise.resolve(curves) : loadCurves(supa).catch(() => ({} as PdCurves)),
