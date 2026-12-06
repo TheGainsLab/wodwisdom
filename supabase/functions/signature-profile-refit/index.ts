@@ -35,6 +35,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
 import {
   type EvidenceObservation,
   convertEvidenceToZ,
@@ -159,12 +160,16 @@ async function ingestOpenHistory(
   supa: SupabaseClient,
   userId: string,
 ): Promise<{ upserted: number; skipped: number } | { error: string }> {
-  const { data: ap } = await supa
-    .from("athlete_profiles")
-    .select("competition_athlete_id")
-    .eq("user_id", userId)
-    .maybeSingle();
-  const competitorId = (ap as { competition_athlete_id: string | null } | null)
+  // Which competition athlete the member is linked to comes from the member
+  // record (2026-12-06). A read that FAILED is not "not linked": it is
+  // reported and logged as its own thing, and the refit goes on from the
+  // results already stored.
+  const profileRead = await loadMemberProfile(supa, userId);
+  if (profileRead.status === "failed") {
+    console.error(JSON.stringify({ tag: "profile_read_failed", fn: "signature-profile-refit", user: userId, effect: "competition results not pulled in", error: profileRead.error ?? null }));
+    return { error: "PROFILE_UNAVAILABLE" };
+  }
+  const competitorId = (profileRead.data as { competition_athlete_id?: string | null } | null)
     ?.competition_athlete_id;
   if (!competitorId) return { error: "NOT_LINKED" };
 

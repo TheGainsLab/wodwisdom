@@ -135,7 +135,7 @@ Deno.test("no new direct reads of the profile table: the list only shrinks", () 
     "metcon-dry-run/index.ts": 1,
     "profile-analysis/index.ts": 1, // a billing counter (evaluation credits), read to refund one
     "reconcile-programming-months/index.ts": 2, // one is a billing counter
-    "signature-profile-refit/index.ts": 2,
+    "signature-profile-refit/index.ts": 1, // inside ingestIntake, which nothing calls
     "verify-competition-athlete/index.ts": 1,
   };
   const found: Record<string, number> = {};

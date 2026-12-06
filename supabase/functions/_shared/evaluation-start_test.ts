@@ -95,3 +95,18 @@ Deno.test("an unfinished profile read through the record still gets its nudge ca
   assertEquals(t.tier2.complete, false);
   assert(t.tier2.missing.length > 0);
 });
+
+// The signature refit's competition-history step reads which athlete the
+// member is linked to from the same record. A failed read is not "not linked".
+Deno.test("the signature refit does not call a failed profile read 'not linked'", () => {
+  const n = Deno.readTextFileSync(new URL("../signature-profile-refit/index.ts", import.meta.url));
+  const fn = n.slice(n.indexOf("async function ingestOpenHistory("), n.indexOf("function parseTimeSeconds("));
+  assert(!/\.from\(\s*["']athlete_profiles["']\s*\)/.test(fn), "it still reads the profile table for itself");
+  const read = fn.indexOf("await loadMemberProfile(supa, userId)");
+  const failed = fn.indexOf('profileRead.status === "failed"');
+  const notLinked = fn.indexOf('return { error: "NOT_LINKED" }');
+  assert(read > 0 && failed > read && notLinked > failed);
+  const after = fn.slice(failed, notLinked);
+  assert(after.includes('tag: "profile_read_failed"') && after.includes('return { error: "PROFILE_UNAVAILABLE" };'));
+  assert(fn.indexOf("await fetchTier4Bundle(") > notLinked);
+});
