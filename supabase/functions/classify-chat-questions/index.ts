@@ -21,15 +21,12 @@
  *   ?dry_run=true      classify ONE batch, return labels + message ids,
  *                      insert nothing. For eyeballing label quality. Returns
  *                      ids and labels only — no question text — so the
- *                      response leaks no user content to unauthenticated
- *                      callers (see auth note).
+ *                      response carries no user content.
  *   ?max_batches=N     cap batches this invocation (1..20, default 5).
  *
- * Auth: none inside the function — verify_jwt=false in config.toml, called by
- * pg_cron (same posture and service-key-drift rationale as the reconcilers).
- * Worst-case abuse is triggering bounded classification spend on messages
- * that needed classifying anyway; responses carry counts/ids/labels, never
- * chat content.
+ * Auth: X-Cron-Key header = RECONCILE_CRON_KEY (verify_jwt=false; pg_cron
+ * sends the header). Anyone else gets 403. Responses carry counts/ids/labels,
+ * never chat content.
  *
  * Deploy:   supabase functions deploy classify-chat-questions
  * Schedule: nightly via pg_cron, e.g.
@@ -44,10 +41,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
+import { requireCronKey } from "../_shared/cron-auth.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY")!;
+const RECONCILE_CRON_KEY = Deno.env.get("RECONCILE_CRON_KEY");
 
 const BATCH_SIZE = 20;
 const MAX_Q_CHARS = 800;
@@ -156,6 +155,11 @@ async function classifyBatch(rows: MsgRow[]): Promise<Map<number, Label>> {
 }
 
 Deno.serve(async (req) => {
+  // Only the scheduler may call this. It sends X-Cron-Key = RECONCILE_CRON_KEY,
+  // a secret we set ourselves (not the platform service key, whose format
+  // drift is why the old bearer check was dropped). Fail-closed.
+  const denied = requireCronKey(req, RECONCILE_CRON_KEY);
+  if (denied) return denied;
   const supa = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
   const url = new URL(req.url);
   const dryRun = url.searchParams.get("dry_run") === "true";

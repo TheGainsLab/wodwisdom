@@ -37,9 +37,11 @@
  *      arrives on schedule — anchored to when the most recent unlock
  *      *would* have happened, not now().
  *
- * Auth: service role bearer only (mirrors monthly-generation-cron).
+ * Auth: X-Cron-Key header = RECONCILE_CRON_KEY (verify_jwt=false; pg_cron
+ *       sends the header). Anyone else gets 403 and no report.
  * Deploy: supabase functions deploy reconcile-engine-months
- * Invoke: curl -X POST <fn-url> -H "Authorization: Bearer $SERVICE_ROLE"
+ * Invoke: POST <fn-url> with the X-Cron-Key header (add ?dry_run=true to
+ *         report without changing anything).
  *
  * Returns a per-user report: { user_id, email, before, after, reason }.
  */
@@ -47,11 +49,14 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import { ENGINE_MONTHS_CAP, lastUnlockIso, subscriptionCadence } from "../_shared/engine-entitlement.ts";
 import { entitledEngineMonthsFromPeriods, loadPaidPeriods, mergePeriods } from "../_shared/paid-periods.ts";
+import { requireCronKey } from "../_shared/cron-auth.ts";
 import { ALERT_EMAIL, emailWrap, escapeHtml, sendViaResend } from "../_shared/checkout-emails.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const STRIPE_SECRET_KEY = Deno.env.get("STRIPE_SECRET_KEY")!;
+
+const RECONCILE_CRON_KEY = Deno.env.get("RECONCILE_CRON_KEY");
 
 const STRIPE_AUTH = "Basic " + btoa(STRIPE_SECRET_KEY + ":");
 
@@ -63,12 +68,13 @@ interface Report {
   reason: string;
 }
 
-// No custom auth check inside the function. Gating is by `verify_jwt = false`
-// in config.toml + the URL only being called by pg_cron (same posture and
-// key-drift rationale as monthly-generation-cron). Worst-case abuse is
-// triggering an only-raise reconciliation toward what was already paid for.
 Deno.serve(async (_req) => {
   const req = _req;
+  // Only the scheduler may call this. It sends X-Cron-Key = RECONCILE_CRON_KEY,
+  // a secret we set ourselves (not the platform service key, whose format
+  // drift is why the old bearer check was dropped). Fail-closed.
+  const denied = requireCronKey(req, RECONCILE_CRON_KEY);
+  if (denied) return denied;
   const supa = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
   const dryRun = new URL(req.url).searchParams.get("dry_run") === "true";
 
