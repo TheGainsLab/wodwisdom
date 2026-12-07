@@ -49,6 +49,12 @@ Deno.test("the record's Engine reads: rewritten days are those of this program o
   assertEquals(await reads.overridesAt([12, 13, 14]), [{ sequence_position: 12, engine_workout_id: "w12", reason: "eased after a hard week" }, { sequence_position: 14, engine_workout_id: "w14", reason: null }]);
 });
 
+Deno.test("the days the sequencer wrote for the member come from the record, by id", () => {
+  const reads = recordReads("u", { engine_program_version: "main" }, engine({ sequencedDays: [{ id: "w12", day_type: "endurance" }, { id: "w14", day_type: "anaerobic" }] }), "main", {});
+  assertEquals(reads.sequencedDays(["w12"]), [{ id: "w12", day_type: "endurance" }]);
+  assertEquals(reads.sequencedDays(["nope"]), []);
+});
+
 Deno.test("the record's Engine reads: current baselines, the last chosen machine, and machines of the last 90 days", async () => {
   const reads = recordReads("u", { engine_program_version: "main" }, engine(), "main", {});
   assertEquals(await reads.currentTrials(), [{ modality: "echo_bike", total_output: 150, calculated_rpm: 15, units: "cal", date: "2026-11-20" }]);

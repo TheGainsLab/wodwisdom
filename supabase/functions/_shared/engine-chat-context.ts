@@ -48,6 +48,8 @@ export interface EngineMemberReads {
   scopedOverride(seq: number): Promise<{ engine_workout_id: string | null; reason: string | null } | null>;
   /** The rewrites in force at these positions. */
   overridesAt(positions: number[]): Promise<Array<{ sequence_position: number; engine_workout_id: string | null; reason: string | null }>>;
+  /** The days the sequencer wrote for this member, by id. A day not among them is absent. */
+  sequencedDays(ids: string[]): Array<Record<string, unknown> & { id: string }>;
   /** What their Engine has been so far: access, resets, and the programs they have trained on. */
   programFacts(): Promise<EngineProgramFacts>;
   /** The last 14 completed sessions on this program, newest first. */
@@ -89,6 +91,10 @@ export function recordReads(
       const want = new Set(positions);
       return Promise.resolve(overrides.filter((o) => want.has(o.sequence_position as number))
         .map((o) => pick<{ sequence_position: number; engine_workout_id: string | null; reason: string | null }>(o, ["sequence_position", "engine_workout_id", "reason"])));
+    },
+    sequencedDays(ids) {
+      const want = new Set(ids);
+      return (engine.sequencedDays as Array<Row & { id: string }>).filter((d) => want.has(d.id));
     },
     programFacts() {
       const p = (profile ?? {}) as Row;
@@ -186,9 +192,8 @@ export async function upcomingDaysBlock(supa: SupabaseClient, reads: EngineMembe
     reads.overridesAt(days.map((d) => d.program_sequence_order)),
   ]);
   const ovIds = overrides.map((o) => o.engine_workout_id).filter((v): v is string => !!v);
-  const { data: rewritten } = ovIds.length > 0
-    ? await supa.from("engine_workouts").select(DAY_COLS).in("id", ovIds)
-    : { data: [] as unknown[] };
+  // The days the sequencer wrote for them are in the member record.
+  const rewritten = reads.sequencedDays(ovIds);
   type Day = CatalogEngineDay & { id: string };
   const byDayNumber = new Map(((catalog ?? []) as unknown as Day[]).map((w) => [w.day_number, w]));
   const byId = new Map(((rewritten ?? []) as unknown as Day[]).map((w) => [w.id, w]));
@@ -339,11 +344,8 @@ export async function buildEngineCoachingContext(
     // whole context silently comes back empty. Override rows are fetched by id —
     // they ARE those 'gen:' rows.
     overrideWorkoutId
-      ? supa
-        .from("engine_workouts")
-        .select(WORKOUT_COLS)
-        .eq("id", overrideWorkoutId)
-        .maybeSingle()
+      // The day the sequencer wrote for them is in the member record.
+      ? Promise.resolve({ data: reads.sequencedDays([overrideWorkoutId])[0] ?? null })
       : supa
         .from("engine_workouts")
         .select(WORKOUT_COLS)
@@ -582,9 +584,8 @@ export async function buildEngineAthleteCard(
     ]);
     const typeByDay = new Map((ws ?? []).map((w) => [w.day_number as number, w.day_type as string]));
     const ovIds = (ovs ?? []).map((o) => o.engine_workout_id as string).filter(Boolean);
-    const { data: ovWs } = ovIds.length > 0
-      ? await supa.from("engine_workouts").select("id, day_type").in("id", ovIds)
-      : { data: [] as { id: string; day_type: string }[] };
+    // The days the sequencer wrote for them are in the member record.
+    const ovWs = reads.sequencedDays(ovIds);
     const ovTypeById = new Map((ovWs ?? []).map((w) => [w.id as string, w.day_type as string]));
     const ovTypeByPos = new Map<number, string>();
     for (const o of ovs ?? []) {

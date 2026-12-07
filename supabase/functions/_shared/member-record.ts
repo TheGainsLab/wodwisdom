@@ -774,7 +774,7 @@ export const ENGINE_SESSION_COLUMNS =
   "continuum_r, continuum_effort_s, continuum_bout_s, continuum_sustain, continuum_evidence";
 /** What is read of a day the sequencer wrote. */
 export const SEQUENCED_DAY_COLUMNS =
-  "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
+  "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, base_intensity_percent, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
 /** The member's saved Engine assessments, newest first. */
 export function pullEngineAssessments(supa: SupabaseClient, userId: string): Promise<Rows> {
   return rowsOf(supa, "engine_assessments", userId, { order: "created_at", limit: 5 });
