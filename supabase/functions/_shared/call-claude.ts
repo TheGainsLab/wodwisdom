@@ -70,10 +70,10 @@ export async function warmClaudeCache(opts: { apiKey: string; prefix: string; mo
   try {
     const resp = await attempt(model, opts.apiKey, systemOf("", opts.prefix).slice(0, 1) as SystemBlock[], [{ role: "user", content: "warmup" }], 0, false, 20_000);
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) { console.warn(`[cache] ${opts.tag ?? "warm-up"} not accepted (${resp.status}):`, JSON.stringify(data).slice(0, 300)); return; }
-    console.log(JSON.stringify({ tag: "claude_cache", call: opts.tag ?? "warm-up", model, written: data.usage?.cache_creation_input_tokens ?? 0, read: data.usage?.cache_read_input_tokens ?? 0 }));
+    if (!resp.ok) { console.log(`[claude_cache] ${opts.tag ?? "warm-up"} not accepted (${resp.status}):`, JSON.stringify(data).slice(0, 300)); return; }
+    console.log(`[claude_cache] ${opts.tag ?? "warm-up"} (${model}): written ${data.usage?.cache_creation_input_tokens ?? 0}, read ${data.usage?.cache_read_input_tokens ?? 0}`);
   } catch (e) {
-    console.warn(`[cache] ${opts.tag ?? "warm-up"} failed:`, e instanceof Error ? e.message : String(e));
+    console.log(`[claude_cache] ${opts.tag ?? "warm-up"} failed:`, e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -165,7 +165,7 @@ export async function callClaude(opts: {
         console.warn(`Claude ${primaryModel} stop_reason=${data.stop_reason} (max_tokens=${maxTokens})`);
       }
       if (opts.cachedPrefix) {
-        console.log(JSON.stringify({ tag: "claude_cache", call: opts.tag ?? "", model: primaryModel, written: data.usage?.cache_creation_input_tokens ?? 0, read: data.usage?.cache_read_input_tokens ?? 0, uncached: data.usage?.input_tokens ?? 0 }));
+        console.log(`[claude_cache] ${opts.tag ?? "call"} (${primaryModel}): written ${data.usage?.cache_creation_input_tokens ?? 0}, read ${data.usage?.cache_read_input_tokens ?? 0}, uncached ${data.usage?.input_tokens ?? 0}`);
       }
       return textOf(data);
     }

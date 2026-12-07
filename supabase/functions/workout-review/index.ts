@@ -814,6 +814,8 @@ Deno.serve(async (req) => {
     if (dryRun) {
       return new Response(JSON.stringify({
         dry_run: true,
+        // Says which build is deployed: the member's text is cached across the calls.
+        member_text_cached: true,
         // The member's side of what every block's AI call is given, in the
         // order it is sent. The workout itself and the library passages
         // follow it in a real run.
