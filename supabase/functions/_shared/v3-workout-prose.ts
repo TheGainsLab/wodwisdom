@@ -47,10 +47,13 @@ export interface MovementRow {
 /** Every column formatMovement reads. ONE list, used by every query here: the
  *  day chat's query used to leave out cal_scheme, max_effort and
  *  distance_scheme, so a "21-15-9 cal" or "max effort" line read wrong. */
+// ONE list each (2026-12-07): every column any AI reader uses, the coach's
+// text and the program writers' alike. The member record reads the program's
+// blocks and movements with these and nothing else reads them for an AI.
 export const MOVEMENT_COLUMNS =
-  "block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, sort_order";
+  "block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, counts_toward, sort_order";
 export const BLOCK_COLUMNS =
-  "id, program_workout_id, block_type, block_label, block_scheme, time_cap_seconds, stimulus_note, block_intent, sort_order";
+  "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, stimulus_note, block_intent, block_notes, cardio_modality, expected_benchmark, sort_order";
 
 /** Varying scheme → "21-15-9"; uniform → "3×250"; null when unusable. */
 function schemeLabel(scheme: number[] | null | undefined): string | null {

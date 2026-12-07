@@ -17,6 +17,7 @@ import type { ComposedMetcon } from "./metcon-composer.ts";
 import { MODELS } from "./model-profiles.ts";
 import { fetchWithTimeout } from "./fetch-with-timeout.ts";
 import { loadTrainedDayLogs } from "./day-trained.ts";
+import type { MemberRecord } from "./member-record.ts";
 
 /** What the skeleton was built from — the profile fields the skeleton's
  *  shape depends on. A change to any of them during the month re-plans the
@@ -82,21 +83,18 @@ export interface MonthStore {
   built_from: BuiltFrom | null;
 }
 
-export async function loadMonthStore(supa: SupabaseClient, programId: string, monthNumber: number): Promise<MonthStore | null> {
-  const { data } = await supa
-    .from("program_month_skeletons")
-    .select("id, skeleton, composed_metcons, written_weeks, replan_count, built_from")
-    .eq("program_id", programId)
-    .eq("month_number", monthNumber)
-    .maybeSingle();
-  if (!data) return null;
+/** Pure: one month's stored plan, from the member record. Null when the
+ *  record holds no plan for that month. */
+export function monthStoreFromRecord(record: MemberRecord, monthNumber: number): MonthStore | null {
+  const row = record.sections.month_plans.data.find((p) => p.month_number === monthNumber);
+  if (!row) return null;
   return {
-    id: data.id as string,
-    skeleton: data.skeleton as SkeletonOutput,
-    composed_metcons: (data.composed_metcons as ComposedMetcon[] | null) ?? null,
-    written_weeks: ((data.written_weeks as WeekPrescription[] | null) ?? []),
-    replan_count: (data.replan_count as number | null) ?? 0,
-    built_from: (data.built_from as BuiltFrom | null) ?? null,
+    id: row.id,
+    skeleton: row.skeleton as SkeletonOutput,
+    composed_metcons: (row.composed_metcons as ComposedMetcon[] | null) ?? null,
+    written_weeks: ((row.written_weeks as WeekPrescription[] | null) ?? []),
+    replan_count: row.replan_count ?? 0,
+    built_from: (row.built_from as BuiltFrom | null) ?? null,
   };
 }
 

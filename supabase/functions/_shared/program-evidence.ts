@@ -5,14 +5,14 @@
  * fill progresses from what was lifted, not what was planned; skipped days
  * and blocks are not progressed from; skip reasons are data.
  *
- * Pure (summarizeEvidence, tested) + one loader. Under monthly generation
+ * Pure, from the member record. Under monthly generation
  * nothing is logged yet when the weeks are written, so the block is ""
  * and the prompt is byte-identical to before; the weekly cron (PR 4) is
  * where this pays off.
  */
 
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { loadTrainedDayLogs } from "./day-trained.ts";
+import { trainedDayLogs } from "./day-trained.ts";
+import type { MemberRecord } from "./member-record.ts";
 
 export interface EvidenceMovement {
   movement: string;
@@ -96,46 +96,22 @@ export function summarizeEvidence(days: EvidenceDay[], now: Date = new Date()): 
 }
 
 /**
- * The athlete's logs for weeks < `uptoWeek` of ONE MONTH of a program, as
- * evidence. A program holds every month under one id and each month restarts
- * at week 1, so without the month the lookup also returned earlier months'
- * weeks, labelled the same: loads were progressed from lifts done a month
- * before, and old unlogged days read as "not done" (2026-11-23).
+ * Pure: the athlete's logs for weeks < `uptoWeek` of ONE MONTH of their
+ * program, as evidence, from the member record. A program holds every month
+ * under one id and each month restarts at week 1, so the month is named:
+ * without it earlier months' weeks came back labelled the same (2026-11-23).
+ *
+ * "Trained" is the shared rule (day-trained.ts): a log, in progress or
+ * completed, with at least one saved block.
  */
-export async function loadProgramEvidence(
-  supa: SupabaseClient,
-  userId: string,
-  programId: string,
-  uptoWeek: number,
-  monthNumber: number,
-): Promise<EvidenceDay[]> {
-  const { data: pw } = await supa
-    .from("program_workouts")
-    .select("id, week_num, day_num")
-    .eq("program_id", programId)
-    .eq("month_number", monthNumber)
-    .lt("week_num", uptoWeek);
-  const days = (pw ?? []) as Array<{ id: string; week_num: number; day_num: number }>;
+export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, monthNumber: number): EvidenceDay[] {
+  const r = record.sections;
+  const days = r.program.data.days.filter((d) => (d.month_number ?? 1) === monthNumber && d.week_num < uptoWeek);
   if (days.length === 0) return [];
-
-  // "Trained" is the shared rule (day-trained.ts, 2026-11-23): a log, in
-  // progress or completed, with at least one saved block. This used to read
-  // completed logs only, so a day that had opened this week for the weekly
-  // job could read as NOT DONE here. An in-progress day is reported as done,
-  // with the blocks that were saved.
-  const logByDay = await loadTrainedDayLogs(supa, userId, days.map((d) => d.id));
-  const logIds = [...logByDay.values()].map((l) => l.id);
-
-  const [{ data: blocks }, { data: entries }] = logIds.length
-    ? await Promise.all([
-      supa.from("workout_log_blocks")
-        .select("id, log_id, block_type, block_label, score, time_domain, rpe, notes, sort_order")
-        .in("log_id", logIds).order("sort_order"),
-      supa.from("workout_log_entries")
-        .select("log_id, block_id, block_label, movement, sets, reps, reps_completed, weight, weight_unit, prescribed_weight, prescribed_reps, rpe, completed, skip_reason, sort_order")
-        .in("log_id", logIds).order("sort_order"),
-    ])
-    : [{ data: [] }, { data: [] }];
+  const logByDay = trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks);
+  const bySort = (a: { sort_order?: number | null }, b: { sort_order?: number | null }) => (a.sort_order ?? 0) - (b.sort_order ?? 0);
+  const blocks = [...(r.recent_training.data.blocks as unknown as Array<B & { sort_order?: number | null }>)].sort(bySort);
+  const entries = [...(r.recent_training.data.entries as unknown as Array<E & { sort_order?: number | null }>)].sort(bySort);
 
   type B = { id: string; log_id: string; block_type: string | null; block_label: string | null; score: string | null; time_domain: string | null; rpe: number | null; notes: string | null };
   type E = { log_id: string; block_id: string | null; block_label: string | null; movement: string; sets: number | null; reps: number | null; reps_completed: number | null; weight: number | null; weight_unit: string | null; prescribed_weight: number | null; prescribed_reps: number | null; rpe: number | null; completed: boolean | null; skip_reason: string | null };
@@ -188,20 +164,9 @@ export async function loadProgramEvidence(
 }
 
 /** The fill's extra context for `weekNum`: "" when nothing is logged yet. */
-export async function buildProgramEvidenceContext(
-  supa: SupabaseClient,
-  userId: string,
-  programId: string | null | undefined,
-  weekNum: number,
-  monthNumber: number,
-): Promise<string> {
-  if (!programId || weekNum <= 1) return "";
-  try {
-    const days = await loadProgramEvidence(supa, userId, programId, weekNum, monthNumber);
-    if (!days.some((d) => d.status === "logged")) return "";
-    return summarizeEvidence(days);
-  } catch (e) {
-    console.warn(`[program-evidence] failed for ${userId}/${programId}:`, e instanceof Error ? e.message : String(e));
-    return "";
-  }
+export function programEvidenceText(record: MemberRecord, weekNum: number, monthNumber: number): string {
+  if (weekNum <= 1) return "";
+  const days = evidenceFromRecord(record, weekNum, monthNumber);
+  if (!days.some((d) => d.status === "logged")) return "";
+  return summarizeEvidence(days);
 }

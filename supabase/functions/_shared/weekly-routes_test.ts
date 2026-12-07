@@ -37,13 +37,13 @@ Deno.test("the weekly job picks from every month with unwritten weeks, in turn, 
 Deno.test("opening a week and reading what was trained use the one shared definition of a trained day", () => {
   assert(read("_shared/weekly-fill.ts").includes("loadTrainedDayLogs("));
   const evidence = read("_shared/program-evidence.ts");
-  assert(evidence.includes("loadTrainedDayLogs("));
+  assert(evidence.includes("trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks)"));
   assertEquals(evidence.includes('.eq("status", "completed")'), false);
   assertEquals(/from\("workout_logs"\)/.test(CRON), false); // the weekly job has no log query of its own
 });
 
 Deno.test("a week job builds on the program's current rows, not the copy stored when the weeks were first written", () => {
-  assert(SKELETON.includes("priorWeeksForWeekJob("));
+  assert(SKELETON.includes("priorWeeksFromRecord(rs.memberRecord, rs.continuation.monthNumber, weekNum)"));
   assert(SKELETON.includes("priorWrittenWeeks: prior.weeks"));
   assertEquals(SKELETON.includes("priorWrittenWeeks: store.written_weeks"), false);
 });

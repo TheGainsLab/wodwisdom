@@ -86,7 +86,9 @@ import { timeDomainTable, weekAsText } from "../_shared/metcon-dry-run-text.ts";
 import { pieceAsText, placeComposedMetcons, withoutComposedMetcons } from "../_shared/place-metcons.ts";
 import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-metcons.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
-import { loadMonthStore } from "../_shared/weekly-fill.ts";
+import { monthStoreFromRecord } from "../_shared/weekly-fill.ts";
+import { priorWeeksFromRecord } from "../_shared/written-weeks.ts";
+import { programEvidenceText } from "../_shared/program-evidence.ts";
 
 import { editViewFromRecord, loadDaysBlocks, sameWork } from "../_shared/block-edit.ts";
 import { blockFormProblems, formSendBack, weekFormProblems } from "../_shared/form-check.ts";
@@ -273,10 +275,27 @@ Deno.serve(async (req) => {
   if (step === "member_file") {
     try {
       const file = await buildMemberFile(supa, userId, { library: body.library === true });
+      // "week": N also shows what a week job writing week N of "month" (the
+      // current month when not given) would be sent besides the file: the
+      // earlier weeks as they stand and what was logged against them. No AI.
+      let weekJob: unknown = undefined;
+      if (Number.isInteger(body.week)) {
+        const record = await loadRecordForFile(supa, userId);
+        const month = Number.isInteger(body.month) ? body.month : (editViewFromRecord(record).position?.month ?? 1);
+        weekJob = {
+          month,
+          week: body.week,
+          prior_weeks: priorWeeksFromRecord(record, month, body.week),
+          evidence: programEvidenceText(record, body.week, month),
+          month_plan_stored: !!monthStoreFromRecord(record, month),
+          last_month_metcons: (monthStoreFromRecord(record, month - 1)?.composed_metcons ?? []).map(describeComposedPiece),
+        };
+      }
       return json({
         sections: file.sections.map((x) => ({ key: x.key, title: x.title, characters: x.text.length })),
         characters: file.text.length,
         text: file.text,
+        ...(weekJob ? { week_job: weekJob } : {}),
         saved: "nothing",
       });
     } catch (e) {
@@ -582,7 +601,7 @@ Deno.serve(async (req) => {
     const [examples, articles] = await Promise.all([loadExampleBlock(supa), loadArticleBlock(supa, COMPOSER_ARTICLES)]);
     let previousCycleMetcons: string[] = [];
     if (build.programId && build.monthNumber > 1) {
-      const last = await loadMonthStore(supa, build.programId, build.monthNumber - 1).catch(() => null);
+      const last = monthStoreFromRecord(await loadRecordForFile(supa, userId), build.monthNumber - 1);
       previousCycleMetcons = (last?.composed_metcons ?? []).map(describeComposedPiece);
     }
     const composed = await composeMetconsForSlots({

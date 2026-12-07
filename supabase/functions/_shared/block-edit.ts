@@ -38,7 +38,8 @@ import { normalizeGender } from "./metcon-workcalc.ts";
 import { isArchived } from "./program-archive.ts";
 import { storedCountsToward } from "./counts-toward.ts";
 import { trainedDayLogs } from "./day-trained.ts";
-import type { MemberRecord } from "./member-record.ts";
+import { type MemberRecord, pullDayBlocks } from "./member-record.ts";
+import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
 // ---------------------------------------------------------------------------
 // Day blocks — what the coach may reference
@@ -282,15 +283,13 @@ export async function loadDaysBlocks(
 ): Promise<Map<string, Array<{ id: string; original: BlockPrescription }>>> {
   const out = new Map<string, Array<{ id: string; original: BlockPrescription }>>();
   if (workoutIds.length === 0) return out;
-  const { data: blocks, error } = await supa
-    .from("program_blocks_v2").select(`${BLOCK_COLS}, stimulus_note, sort_order`).in("program_workout_id", workoutIds).order("sort_order");
-  if (error) throw new Error(`reading the days' blocks failed: ${error.message}`);
+  // Read now, by the member record's reader, with its one column list: a
+  // change is written from the day as it stands at this moment.
+  const read = await pullDayBlocks(supa, workoutIds, BLOCK_COLUMNS, MOVEMENT_COLUMNS);
   // deno-lint-ignore no-explicit-any
-  const rows = (blocks ?? []) as any[];
+  const rows = read.blocks as any[];
   if (rows.length === 0) return out;
-  const { data: movementRows, error: mvErr } = await supa
-    .from("program_movements_v2").select(`block_id, ${MOVEMENT_COLS}, counts_toward`).in("block_id", rows.map((b) => b.id)).order("sort_order");
-  if (mvErr) throw new Error(`reading the days' movements failed: ${mvErr.message}`);
+  const movementRows = read.movements;
   // deno-lint-ignore no-explicit-any
   const byBlock = new Map<string, any[]>();
   // deno-lint-ignore no-explicit-any

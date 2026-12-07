@@ -3,8 +3,8 @@
 // The next week builds on the program as it stands now, edits included
 // (2026-11-23).
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { loadWrittenWeeksFromRows, priorWeeksForWeekJob, weeksFromRows } from "./written-weeks.ts";
-import { memorySupa } from "./fixtures/memory-supa.ts";
+import { priorWeeksFromRecord, weeksFromRows } from "./written-weeks.ts";
+import { recordOf } from "./fixtures/record-of.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
 
@@ -39,24 +39,22 @@ function tables(extra: Record<string, Any[]> = {}) {
   };
 }
 
-Deno.test("an edit to a written day is what the next week is built from, not the week as first written", async () => {
-  const { supa } = memorySupa(tables());
-  const { weeks, source } = await priorWeeksForWeekJob(supa, "P", 1, 2, STORED);
-  assertEquals(source, "rows");
+Deno.test("an edit to a written day is what the next week is built from, not the week as first written", () => {
+  const weeks = priorWeeksFromRecord(recordOf(tables()), 1, 2);
   const strength = weeks[0].days[0].blocks[0];
   assertEquals(strength.movements[0], { movement: "Front Squat", sets: 5, reps: 5, weight: 80, weight_unit: "kg", target_pct_1rm: 70 } as Any);
   assertEquals(JSON.stringify(weeks).includes("Back Squat"), false); // the original prescription is gone from the context
 });
 
-Deno.test("prior weeks are this month's written weeks before the one being written, in week, day, block and movement order", async () => {
-  const { supa } = memorySupa(tables());
-  const w2 = await loadWrittenWeeksFromRows(supa, "P", 1, 2);
+Deno.test("prior weeks are this month's written weeks before the one being written, in week, day, block and movement order", () => {
+  const record = recordOf(tables());
+  const w2 = priorWeeksFromRecord(record, 1, 2);
   assertEquals(w2.map((w) => w.week_num), [1]);
   assertEquals(w2[0].days.map((d) => d.day_num), [1, 2]);
   assertEquals(w2[0].days[0].blocks.map((b) => b.block_type), ["strength", "metcon"]);
   assertEquals(w2[0].days[0].blocks[1].movements.map((m) => m.movement), ["Burpee", "Row"]);
   // Week 3's job sees weeks 1 and 2; outline weeks and other months are never included.
-  const w3 = await loadWrittenWeeksFromRows(supa, "P", 1, 3);
+  const w3 = priorWeeksFromRecord(record, 1, 3);
   assertEquals(w3.map((w) => w.week_num), [1, 2]);
   assertEquals(JSON.stringify(w3).includes("Bench Press"), false);
 });
@@ -94,17 +92,10 @@ Deno.test("a day stored twice is used once", () => {
   assertEquals(weeks[0].days.length, 1);
 });
 
-Deno.test("when the rows cannot be read, the stored copy of the earlier weeks is used instead", async () => {
-  for (const broken of ["program_workouts", "program_blocks_v2", "program_movements_v2"]) {
-    const { supa } = memorySupa(tables(), { fail: (t, op) => (t === broken && op === "select" ? "connection lost" : null) });
-    const stored = [...STORED, { week_num: 2, days: [] }];
-    const { weeks, source } = await priorWeeksForWeekJob(supa, "P", 1, 2, stored);
-    assertEquals(source, "stored", broken);
-    assertEquals(weeks, STORED);
-  }
-});
-
-Deno.test("rows that read fine but are empty are the truth: the stored copy is not used", async () => {
-  const { supa } = memorySupa({ program_workouts: [], program_blocks_v2: [], program_movements_v2: [] });
-  assertEquals(await priorWeeksForWeekJob(supa, "P", 1, 2, STORED), { weeks: [], source: "rows" });
+Deno.test("there is no stored copy to fall back on: the earlier weeks are the member record's rows and nothing else", () => {
+  assertEquals(priorWeeksFromRecord(recordOf({ program_workouts: [], program_blocks_v2: [], program_movements_v2: [] }), 1, 2), []);
+  const src = Deno.readTextFileSync(new URL("./written-weeks.ts", import.meta.url));
+  for (const gone of [".from(", "storedWrittenWeeks", "SupabaseClient"]) assertEquals(src.includes(gone), false, gone);
+  const gen = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
+  assertEquals(gen.includes("store.written_weeks"), false);
 });

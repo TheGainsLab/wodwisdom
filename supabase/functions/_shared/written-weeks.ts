@@ -7,11 +7,10 @@
  * first written. When the athlete or the coach then edited a written day
  * (a swapped movement, a changed load: rows in program_blocks_v2 /
  * program_movements_v2), later weeks still progressed from the original. The
- * prior weeks are now read from the current rows; the stored copy is only the
- * fallback for when the rows cannot be read.
+ * prior weeks are the current rows, as the member record read them.
  */
 
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { MemberRecord } from "./member-record.ts";
 import type { BlockPrescription, MovementPrescription, WeekPrescription } from "./v2-output-schema.ts";
 
 export interface WorkoutRow { id: string; week_num: number; day_num: number; sort_order?: number | null }
@@ -116,67 +115,19 @@ export function weeksFromRows(workouts: WorkoutRow[], blocks: BlockRow[], moveme
   return [...weeks.values()].sort((a, b) => a.week_num - b.week_num);
 }
 
-const CHUNK = 50;
-
-/** The written weeks before `beforeWeek` of one month, from the current rows.
- *  THROWS when any read fails — the caller falls back to the stored copy. */
-export async function loadWrittenWeeksFromRows(
-  supa: SupabaseClient,
-  programId: string,
-  monthNumber: number,
-  beforeWeek: number,
-): Promise<WeekPrescription[]> {
-  const { data: pw, error: pwErr } = await supa
-    .from("program_workouts")
-    .select("id, week_num, day_num, sort_order")
-    .eq("program_id", programId)
-    .eq("month_number", monthNumber)
-    .eq("status", "written")
-    .lt("week_num", beforeWeek);
-  if (pwErr) throw new Error(`program_workouts read failed: ${pwErr.message}`);
-  const workouts = (pw ?? []) as WorkoutRow[];
-  if (workouts.length === 0) return [];
-
-  const blocks: BlockRow[] = [];
-  const workoutIds = workouts.map((w) => w.id);
-  for (let i = 0; i < workoutIds.length; i += CHUNK) {
-    const { data, error } = await supa
-      .from("program_blocks_v2")
-      .select("id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, cardio_modality, expected_benchmark, sort_order")
-      .in("program_workout_id", workoutIds.slice(i, i + CHUNK));
-    if (error) throw new Error(`program_blocks_v2 read failed: ${error.message}`);
-    blocks.push(...((data ?? []) as BlockRow[]));
-  }
-
-  const movements: MovementRow[] = [];
-  const blockIds = blocks.map((b) => b.id);
-  for (let i = 0; i < blockIds.length; i += CHUNK) {
-    const { data, error } = await supa
-      .from("program_movements_v2")
-      .select("block_id, movement, sets, reps, rep_scheme, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, calories, cal_scheme, max_effort, cardio_modality, scaling_note, target_pct_1rm, sort_order")
-      .in("block_id", blockIds.slice(i, i + CHUNK));
-    if (error) throw new Error(`program_movements_v2 read failed: ${error.message}`);
-    movements.push(...((data ?? []) as MovementRow[]));
-  }
-  return weeksFromRows(workouts, blocks, movements);
-}
-
 /**
- * The prior weeks a week job progresses from: the program as it stands now,
- * edits included. Falls back to the stored copy (the weeks as first written)
- * only when the rows cannot be read.
+ * Pure: the written weeks before `beforeWeek` of one month, as the program
+ * stands now (edits by the member or the coach included), from the member
+ * record. The record is the only reader of the program's rows.
  */
-export async function priorWeeksForWeekJob(
-  supa: SupabaseClient,
-  programId: string,
-  monthNumber: number,
-  weekNum: number,
-  storedWrittenWeeks: WeekPrescription[],
-): Promise<{ weeks: WeekPrescription[]; source: "rows" | "stored" }> {
-  try {
-    return { weeks: await loadWrittenWeeksFromRows(supa, programId, monthNumber, weekNum), source: "rows" };
-  } catch (e) {
-    console.warn(`[written-weeks] ${programId} m${monthNumber}: current rows unreadable, using the stored copy:`, e instanceof Error ? e.message : String(e));
-    return { weeks: storedWrittenWeeks.filter((w) => w.week_num < weekNum), source: "stored" };
-  }
+export function priorWeeksFromRecord(record: MemberRecord, monthNumber: number, beforeWeek: number): WeekPrescription[] {
+  const r = record.sections;
+  const workouts = r.program.data.days
+    .filter((d) => (d.month_number ?? 1) === monthNumber && d.status === "written" && d.week_num < beforeWeek) as WorkoutRow[];
+  if (workouts.length === 0) return [];
+  const dayIds = new Set(workouts.map((w) => w.id));
+  const blocks = (r.day_blocks.data.blocks as unknown as BlockRow[]).filter((b) => dayIds.has(b.program_workout_id));
+  const blockIds = new Set(blocks.map((b) => b.id));
+  const movements = (r.day_blocks.data.movements as MovementRow[]).filter((m) => blockIds.has(m.block_id));
+  return weeksFromRows(workouts, blocks, movements);
 }

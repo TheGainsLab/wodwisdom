@@ -304,11 +304,11 @@ export async function pullRecentTraining(supa: SupabaseClient, userId: string, d
   const read = await Promise.all(groups.map((ids) => Promise.all([
     supa
       .from("workout_log_blocks")
-      .select("id, log_id, block_type, block_label, block_text, score, rx, rpe, capped, capped_reps, notes, sort_order")
+      .select("id, log_id, block_type, block_label, block_text, score, time_domain, rx, rpe, capped, capped_reps, notes, sort_order")
       .in("log_id", ids),
     supa
       .from("workout_log_entries")
-      .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason")
+      .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason, prescribed_weight, prescribed_reps")
       .in("log_id", ids),
   ])));
   for (const [blocksRes, entriesRes] of read) {

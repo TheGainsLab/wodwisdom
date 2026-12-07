@@ -35,13 +35,13 @@ import {
   builtFromForWeekSave,
   builtFromOf,
   classifyNotesForReplan,
-  loadMonthStore,
+  monthStoreFromRecord,
   noteIdsToConsume,
   profileDrift,
   weeksToCarryForward,
   type MonthStore,
 } from "../_shared/weekly-fill.ts";
-import { priorWeeksForWeekJob } from "../_shared/written-weeks.ts";
+import { priorWeeksFromRecord } from "../_shared/written-weeks.ts";
 import { placeComposedMetcons, withoutComposedMetcons } from "../_shared/place-metcons.ts";
 import type { ComposedMetcon } from "../_shared/metcon-composer.ts";
 import { logGenerationAudit } from "../_shared/generation-audit-log.ts";
@@ -52,7 +52,7 @@ import {
 } from "../_shared/signature-draft-queue.ts";
 import { markNotesConsumed, noteIdsForTexts } from "../_shared/coach-notes.ts";
 import { isArchived, isProgramArchived, loadArchiveCutoff } from "../_shared/program-archive.ts";
-import { buildProgramEvidenceContext } from "../_shared/program-evidence.ts";
+import { programEvidenceText } from "../_shared/program-evidence.ts";
 import { type SkeletonOutput } from "../_shared/v3-output-schema.ts";
 import {
   type WriterOutput,
@@ -373,7 +373,8 @@ async function stageSkeleton(
   // this week from the (possibly new) skeleton.
   if (rs.weeklyFill) {
     const weekNum = rs.weeklyFill.weekNum;
-    const store: MonthStore | null = await loadMonthStore(supa, rs.continuation.programId!, rs.continuation.monthNumber);
+    if (!rs.memberRecord) throw new Error("the job holds no member record");
+    const store: MonthStore | null = monthStoreFromRecord(rs.memberRecord, rs.continuation.monthNumber);
     if (!store) throw new Error(`[generate-program-v3] week job: no stored skeleton for program ${rs.continuation.programId} month ${rs.continuation.monthNumber}`);
     const notes = rs.payload?.training_context.coach_notes ?? [];
     // Two triggers for a re-plan: notes that touch what the skeleton owns,
@@ -453,10 +454,9 @@ async function stageSkeleton(
     }
     // The prior weeks the fill progresses from are the program AS IT STANDS
     // NOW — the current rows, edits by the athlete or the coach included —
-    // not the copy stored when each week was first written (2026-11-23). The
-    // stored copy is the fallback when the rows cannot be read.
-    const prior = await priorWeeksForWeekJob(supa, rs.continuation.programId!, rs.continuation.monthNumber, weekNum, store.written_weeks);
-    console.log(`[generate-program-v3] week ${weekNum}: ${prior.weeks.length} prior week(s) from ${prior.source === "rows" ? "the current program rows" : "the stored copy (rows unreadable)"}`);
+    // from the member record this job read (2026-12-07).
+    const prior = { weeks: priorWeeksFromRecord(rs.memberRecord, rs.continuation.monthNumber, weekNum) };
+    console.log(`[generate-program-v3] week ${weekNum}: ${prior.weeks.length} prior week(s) from the member record`);
     return {
       next: "metcons",
       resumeState: { ...rs, memberRecord, skeleton, weeks: [], priorWrittenWeeks: prior.weeks, replan, composedMetcons: store.composed_metcons ?? [] },
@@ -539,17 +539,11 @@ async function stageMetcons(
     loadExampleBlock(supa),
     loadArticleBlock(supa, COMPOSER_ARTICLES),
   ]);
-  // Last month's metcons, so none is served again. Read from where each
-  // month's composed pieces are stored; "" lines when there is no last month
-  // or it cannot be read.
+  // Last month's metcons, so none is served again: the pieces stored with
+  // last month's plan, from the member record.
   let previousCycleMetcons: string[] = [];
-  if (rs.continuation.programId && rs.continuation.monthNumber > 1) {
-    try {
-      const last = await loadMonthStore(supa, rs.continuation.programId, rs.continuation.monthNumber - 1);
-      previousCycleMetcons = (last?.composed_metcons ?? []).map(describeComposedPiece);
-    } catch (e) {
-      console.warn("[generate-program-v3] last month's metcons could not be read (continuing without):", e instanceof Error ? e.message : String(e));
-    }
+  if (rs.memberRecord && rs.continuation.monthNumber > 1) {
+    previousCycleMetcons = (monthStoreFromRecord(rs.memberRecord, rs.continuation.monthNumber - 1)?.composed_metcons ?? []).map(describeComposedPiece);
   }
   const memberFile = memberFileFor(rs);
   const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons, memberFile });
@@ -633,9 +627,8 @@ async function stageFillWeek(
   // not done, layoffs. "" when nothing is logged yet — which is every week
   // under monthly generation, so today's prompt is byte-identical. The
   // weekly cron is where this pays off.
-  const evidence = await buildProgramEvidenceContext(
-    supa, job.user_id, rs.continuation.programId ?? null, weekNum, rs.continuation.monthNumber,
-  );
+  const evidence = rs.memberRecord ? programEvidenceText(rs.memberRecord, weekNum, rs.continuation.monthNumber) : "";
+
   // On a send-back the week writer is told, first, what could not be saved.
   const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten) : "";
   const context = [sentBack, evidence].filter(Boolean).join("\n\n");

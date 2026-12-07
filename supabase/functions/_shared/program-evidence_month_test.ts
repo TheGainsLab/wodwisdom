@@ -1,36 +1,29 @@
 // deno test supabase/functions/_shared/program-evidence_month_test.ts --no-check --allow-env
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { buildProgramEvidenceContext, loadProgramEvidence } from "./program-evidence.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { evidenceFromRecord, programEvidenceText } from "./program-evidence.ts";
+import { recordOf } from "./fixtures/record-of.ts";
 import { buildComposerUserMessage } from "./metcon-composer.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
 
-/** Records the filters put on the program_workouts lookup; returns no days. */
-function recordingSupa() {
-  const filters: Record<string, unknown> = {};
-  const chain: Any = {
-    select() { return chain; },
-    eq(c: string, v: unknown) { filters["eq:" + c] = v; return chain; },
-    lt(c: string, v: unknown) { filters["lt:" + c] = v; return chain; },
-    then(res: Any) { return Promise.resolve({ data: [], error: null }).then(res); },
-  };
-  return { filters, supa: { from: (_t: string) => chain } as Any };
-}
-
-Deno.test("progress evidence is read from the CURRENT month only", async () => {
-  const { filters, supa } = recordingSupa();
-  await loadProgramEvidence(supa, "u", "prog", 3, 2);
-  assertEquals(filters, { "eq:program_id": "prog", "eq:month_number": 2, "lt:week_num": 3 });
+const pw = (id: string, month: number, week: number, day: number) => ({ id, month_number: month, week_num: week, day_num: day, status: "written" });
+const RECORD = recordOf({
+  program_workouts: [pw("m1w1", 1, 1, 1), pw("m2w1", 2, 1, 1), pw("m2w2", 2, 2, 1), pw("m2w3", 2, 3, 1)],
+  workout_logs: [{ id: "old", source_id: "m1w1", status: "completed", workout_date: "2026-10-20" }, { id: "new", source_id: "m2w1", status: "completed", workout_date: "2026-11-20" }],
+  workout_log_blocks: [{ id: "bo", log_id: "old", block_label: "Strength" }, { id: "bn", log_id: "new", block_label: "Strength" }],
 });
 
-Deno.test("the month is passed through from the week being written", async () => {
-  const { filters, supa } = recordingSupa();
-  assertEquals(await buildProgramEvidenceContext(supa, "u", "prog", 2, 4), "");
-  assertEquals(filters["eq:month_number"], 4);
-  // Week 1 has nothing before it in its month: no lookup at all.
-  const second = recordingSupa();
-  await buildProgramEvidenceContext(second.supa, "u", "prog", 1, 4);
-  assertEquals(second.filters, {});
+Deno.test("progress evidence is read from the CURRENT month only", () => {
+  // Week 3 of month 2: weeks 1 and 2 of month 2, and nothing of month 1.
+  assertEquals(evidenceFromRecord(RECORD, 3, 2).map((d) => `${d.week}:${d.status}:${d.date}`), ["1:logged:2026-11-20", "2:not_done:null"]);
+});
+
+Deno.test("the month is passed through from the week being written", () => {
+  assert(programEvidenceText(RECORD, 2, 2).includes("W1D1 (2026-11-20)"));
+  assertEquals(programEvidenceText(RECORD, 2, 2).includes("2026-10-20"), false);
+  // Week 1 has nothing before it in its month, and a month with nothing logged says nothing.
+  assertEquals(programEvidenceText(RECORD, 1, 2), "");
+  assertEquals(programEvidenceText(RECORD, 2, 4), "");
 });
 
 const COMPOSER_BASE: Any = {
