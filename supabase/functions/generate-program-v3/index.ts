@@ -384,7 +384,6 @@ async function stageSkeleton(
     const verdict = drift.length ? "replan" : notes.length ? await classifyNotesForReplan(notes) : "fill";
     let skeleton = store.skeleton;
     let memberRecord = rs.memberRecord;
-    let replanned = false;
     // What the save needs to know when the re-plan fails (2026-11-23): it
     // must not record the new built_from, and must not spend notes that asked
     // for the re-plan — see builtFromForWeekSave / noteIdsToConsume.
@@ -415,7 +414,6 @@ async function stageSkeleton(
         };
         // The time-domain mix is counted on the re-planned weeks too.
         skeleton = await withMixCheck(supa, job, rs, { skeleton: finish(fresh), tdi, doc: replanDoc, fromWeek: weekNum, finish });
-        replanned = true;
         console.log(`[generate-program-v3] week ${weekNum}: skeleton RE-PLANNED on ${drift.length ? `profile (${drift.join("; ")})` : ""}${drift.length && notes.length ? " + " : ""}${notes.length ? `notes (${notes.join(" | ")})` : ""}`);
         await supa.from("program_month_skeletons")
           .update({ skeleton, replanned_at: new Date().toISOString(), replan_count: (store.replan_count ?? 0) + 1, built_from: builtFromOf(rs.payload!.training_context, rs.payload!.equipment) })
@@ -460,7 +458,7 @@ async function stageSkeleton(
       next: "metcons",
       resumeState: { ...rs, memberRecord, skeleton, weeks: [], priorWrittenWeeks: prior.weeks, replan, composedMetcons: store.composed_metcons ?? [] },
       displayStage: "skeleton_done",
-      extraPatch: { skeleton_json: skeleton, ...(replanned ? { replanned: true } : {}) },
+      extraPatch: { skeleton_json: skeleton },
     };
   }
 
