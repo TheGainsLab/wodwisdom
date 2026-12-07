@@ -44,10 +44,43 @@ function isRetryable(status: number, errorBody: Record<string, unknown>): boolea
   );
 }
 
+/** A system prompt as blocks: used when its opening is cached. */
+type SystemBlock = { type: "text"; text: string; cache_control?: { type: "ephemeral" } };
+
+/** The system prompt with `cachedPrefix` first, marked cacheable: calls that
+ *  open with the same prefix read it from the cache at about a tenth of the
+ *  price. Without a prefix the system prompt is sent as it always was. */
+function systemOf(system: string, cachedPrefix?: string): string | SystemBlock[] {
+  if (!cachedPrefix) return system;
+  return [
+    { type: "text", text: cachedPrefix, cache_control: { type: "ephemeral" } },
+    { type: "text", text: system },
+  ];
+}
+
+/**
+ * Load a prefix into the prompt cache before calls that share it are sent
+ * side by side. A cache entry can be read only once the request that writes
+ * it has been accepted, so calls started together would each pay full price.
+ * Asks for no reply (max_tokens 0). A warm-up that fails is logged and the
+ * calls go on without the saving.
+ */
+export async function warmClaudeCache(opts: { apiKey: string; prefix: string; model?: string; tag?: string }): Promise<void> {
+  const model = opts.model ?? SONNET_MODEL;
+  try {
+    const resp = await attempt(model, opts.apiKey, systemOf("", opts.prefix).slice(0, 1) as SystemBlock[], [{ role: "user", content: "warmup" }], 0, false, 20_000);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) { console.warn(`[cache] ${opts.tag ?? "warm-up"} not accepted (${resp.status}):`, JSON.stringify(data).slice(0, 300)); return; }
+    console.log(JSON.stringify({ tag: "claude_cache", call: opts.tag ?? "warm-up", model, written: data.usage?.cache_creation_input_tokens ?? 0, read: data.usage?.cache_read_input_tokens ?? 0 }));
+  } catch (e) {
+    console.warn(`[cache] ${opts.tag ?? "warm-up"} failed:`, e instanceof Error ? e.message : String(e));
+  }
+}
+
 async function attempt(
   model: string,
   apiKey: string,
-  system: string,
+  system: string | SystemBlock[],
   messages: { role: string; content: string }[],
   maxTokens: number,
   stream: boolean,
@@ -90,16 +123,21 @@ export async function callClaude(opts: {
    *  that opts into another tier (e.g. MODELS.sonnet5) passes it here; the
    *  retry policy and the Haiku fallback are unchanged. */
   model?: string;
+  /** Text every call of a set opens with (the member's text): sent first and
+   *  marked cacheable, with `system` after it. */
+  cachedPrefix?: string;
+  /** Names the call in the cache log line. */
+  tag?: string;
 }): Promise<string> {
   const {
     apiKey,
-    system,
     userContent,
     maxTokens,
     timeoutMs = ATTEMPT_TIMEOUT_MS,
     fallbackToHaiku = true,
     model: primaryModel = SONNET_MODEL,
   } = opts;
+  const system = systemOf(opts.system, opts.cachedPrefix);
   const msgs = [{ role: "user", content: userContent }];
 
   // A thrown attempt (timeout / transport abort) is as retryable as a 529 —
@@ -125,6 +163,9 @@ export async function callClaude(opts: {
       // the log so the caller's parse failure has a cause next to it.
       if (data.stop_reason && data.stop_reason !== "end_turn") {
         console.warn(`Claude ${primaryModel} stop_reason=${data.stop_reason} (max_tokens=${maxTokens})`);
+      }
+      if (opts.cachedPrefix) {
+        console.log(JSON.stringify({ tag: "claude_cache", call: opts.tag ?? "", model: primaryModel, written: data.usage?.cache_creation_input_tokens ?? 0, read: data.usage?.cache_read_input_tokens ?? 0, uncached: data.usage?.input_tokens ?? 0 }));
       }
       return textOf(data);
     }

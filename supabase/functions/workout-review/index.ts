@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { conditioningForCoach } from "../_shared/engine-assessment.ts";
 import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shared/rag.ts";
-import { callClaude } from "../_shared/call-claude.ts";
+import { callClaude, warmClaudeCache } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
 import { engineMemberOf, featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
@@ -411,8 +411,9 @@ async function runReview(
       structured?: V3StructuredBlock,
       fullDay?: string,
     ): string => {
-      // The member's text rides in every call.
-      let content = `${memberText}\n\nWORKOUT:\n${workoutSection}`;
+      // The member's text rides in every call, at the front of its
+      // instructions (see claudeOpts), where the five calls share it.
+      let content = `WORKOUT:\n${workoutSection}`;
       if (structured) {
         content += `\n\nSTRUCTURED PRESCRIPTION (canonical typed prescription):\n${JSON.stringify(structured, null, 2)}`;
       }
@@ -558,9 +559,14 @@ async function runReview(
       : "";
 
     // Step 2: Per-block Claude calls — only for blocks that exist
-    const claudeOpts = (system: string, userContent: string, maxTokens: number) => ({
-      apiKey: ANTHROPIC_API_KEY!, system, userContent, maxTokens,
+    // The member's text opens every call and is cached (2026-12-07): it is
+    // the bulk of each call and the same in all five. It is loaded into the
+    // cache once, before the calls start side by side, so each reads it at
+    // about a tenth of the price instead of paying for it five times.
+    const claudeOpts = (system: string, userContent: string, maxTokens: number, tag: string) => ({
+      apiKey: ANTHROPIC_API_KEY!, system, userContent, maxTokens, cachedPrefix: memberText, tag,
     });
+    await warmClaudeCache({ apiKey: ANTHROPIC_API_KEY!, prefix: memberText, tag: "briefing warm-up" });
 
     const stagger = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const calls: Promise<[string, string]>[] = [];
@@ -573,34 +579,34 @@ async function runReview(
       ? `${buildUserContent(fullWorkoutText)}\n\nWRITER'S DAY INTENT (the structural reasoning behind this session):\n${v3DayIntent}`
       : buildUserContent(fullWorkoutText);
     calls.push(
-      callClaude(claudeOpts(INTENT_PROMPT + (hasEvaluation ? EVALUATION_RULES_COACH : "") + intentContext, intentUserContent, 384))
+      callClaude(claudeOpts(INTENT_PROMPT + (hasEvaluation ? EVALUATION_RULES_COACH : "") + intentContext, intentUserContent, 384, "intent"))
         .then((r): [string, string] => ["intent", r])
     );
 
     if (blockTextByType["metcon"]) {
       const metconIntent = detectSessionIntent(blockTextByType["metcon"], "metcon", athleteProfile);
       calls.push(
-        stagger(500).then(() => callClaude(claudeOpts(applyIntentModifier(METCON_PROMPT, metconIntent) + COACH_OUTPUT_RULES + journalContext, buildUserContent(blockTextByType["metcon"], blockStructuredByType["metcon"], fullWorkoutText), 2000)))
+        stagger(500).then(() => callClaude(claudeOpts(applyIntentModifier(METCON_PROMPT, metconIntent) + COACH_OUTPUT_RULES + journalContext, buildUserContent(blockTextByType["metcon"], blockStructuredByType["metcon"], fullWorkoutText), 2000, "metcon")))
           .then((r): [string, string] => ["metcon", r])
       );
     }
     if (blockTextByType["strength"]) {
       const strengthIntent = detectSessionIntent(blockTextByType["strength"], "strength", athleteProfile);
       calls.push(
-        stagger(1000).then(() => callClaude(claudeOpts(applyIntentModifier(STRENGTH_PROMPT, strengthIntent) + COACH_OUTPUT_RULES + strengthContext, buildUserContent(blockTextByType["strength"], blockStructuredByType["strength"], fullWorkoutText), 2000)))
+        stagger(1000).then(() => callClaude(claudeOpts(applyIntentModifier(STRENGTH_PROMPT, strengthIntent) + COACH_OUTPUT_RULES + strengthContext, buildUserContent(blockTextByType["strength"], blockStructuredByType["strength"], fullWorkoutText), 2000, "strength")))
           .then((r): [string, string] => ["strength", r])
       );
     }
     if (blockTextByType["skills"]) {
       const skillsIntent = detectSessionIntent(blockTextByType["skills"], "skills", athleteProfile);
       calls.push(
-        stagger(1500).then(() => callClaude(claudeOpts(applyIntentModifier(SKILLS_PROMPT, skillsIntent) + COACH_OUTPUT_RULES + journalContext, buildUserContent(blockTextByType["skills"], blockStructuredByType["skills"], fullWorkoutText), 2000)))
+        stagger(1500).then(() => callClaude(claudeOpts(applyIntentModifier(SKILLS_PROMPT, skillsIntent) + COACH_OUTPUT_RULES + journalContext, buildUserContent(blockTextByType["skills"], blockStructuredByType["skills"], fullWorkoutText), 2000, "skills")))
           .then((r): [string, string] => ["skills", r])
       );
     }
     if (blockTextByType["accessory"]) {
       calls.push(
-        stagger(2000).then(() => callClaude(claudeOpts(ACCESSORY_PROMPT + COACH_OUTPUT_RULES + strengthContext, buildUserContent(blockTextByType["accessory"], blockStructuredByType["accessory"], fullWorkoutText), 2000)))
+        stagger(2000).then(() => callClaude(claudeOpts(ACCESSORY_PROMPT + COACH_OUTPUT_RULES + strengthContext, buildUserContent(blockTextByType["accessory"], blockStructuredByType["accessory"], fullWorkoutText), 2000, "accessory")))
           .then((r): [string, string] => ["accessory", r])
       );
     }
