@@ -656,7 +656,7 @@ export async function buildEngineAthleteCard(
       .map(([m, n]) => `${m.replace(/_/g, " ")} (${n} session${n === 1 ? "" : "s"})`)
       .join(", ");
     parts.push(
-      `Engine machines they have trained on (last 90 days; these are the machines chosen for Engine sessions, NOT the list of equipment they own, which is the Equipment checklist in MEMBER PROFILE): ${dist}.${usualModality ? ` Most recent selection: ${usualModality}.` : ""}`,
+      `Engine machines they have trained on (last 90 days; these are the machines chosen for Engine sessions, NOT the list of equipment they own, which is the Equipment checklist in THEIR PROFILE): ${dist}.${usualModality ? ` Most recent selection: ${usualModality}.` : ""}`,
     );
   } else if (usualModality) {
     parts.push(

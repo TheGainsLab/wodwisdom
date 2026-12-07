@@ -10,7 +10,7 @@
 
 /** Where a section starts: a blank line, then at least 7 characters of
  *  capitals (spaces, apostrophes, commas, ampersands and dashes allowed). */
-const SECTION_START = /\n\n[A-Z][A-Z0-9 ,'’&\-—]{6,}/g;
+const SECTION_START = /\n\n(?:=== )?[A-Z][A-Z0-9 ,'’&\-—]{6,}/g;
 
 /** Pure. Each heading is matched from the start of a section's heading line;
  *  one that matches nothing is reported in `missing` and removes nothing. */
@@ -21,7 +21,9 @@ export function omitSections(text: string, headings: string[]): { text: string; 
   for (const h of headings) {
     const heading = h.trim();
     if (!heading) continue;
-    const start = out.indexOf("\n\n" + heading);
+    const plain = out.indexOf("\n\n" + heading);
+    // A section of the member's text is headed "=== TITLE ===".
+    const start = plain >= 0 ? plain : out.indexOf("\n\n=== " + heading);
     if (start < 0) { missing.push(heading); continue; }
     SECTION_START.lastIndex = start + 2;
     const next = SECTION_START.exec(out);

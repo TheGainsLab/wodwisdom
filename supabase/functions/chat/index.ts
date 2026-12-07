@@ -1,15 +1,16 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
-import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, NOTE_TTL_DAYS, recurringNotes, SAVED_REQUESTS_RULES_COACH, savedRequestsBlock } from "../_shared/coach-notes.ts";
+import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, NOTE_TTL_DAYS, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
-import { EVALUATION_RULES_COACH, renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
+import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
 import { featuresInForce, loadMemberRecord, type MemberRecord, programmingCadenceOf, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
 import { loadDayWriterPayload, writeDayChange } from "../_shared/day-writer.ts";
-import { loadMemberText } from "../_shared/member-record-text.ts";
+import { COACH_SECTIONS, loadMemberText, memberTextFromRecord, sectionsText } from "../_shared/member-record-text.ts";
+import { COMPETITION_RULES } from "../_shared/competition-text.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
 import { cleanScreenTargets, screenTargetsKey } from "../_shared/engine-screen-targets.ts";
 import {
@@ -28,10 +29,8 @@ import {
   applyBlockProposal,
   sameWork,
 } from "../_shared/block-edit.ts";
-import { localDateAnchor, recentHistoryFromRows } from "../_shared/training-history.ts";
 import { buildEngineAthleteCard, buildEngineCoachingContext, ENGINE_CARD_RULES, ENGINE_DAY_RULES, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
-import { ACTIVITY_RULES_COACH, buildActivityChatContext, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
-import { programTextFromRecord } from "../_shared/training-program.ts";
+import { ACTIVITY_RULES_COACH, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
@@ -45,9 +44,8 @@ import {
   type ProfileProposal,
 } from "../_shared/profile-update.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS, v3DaysFromRows } from "../_shared/v3-workout-prose.ts";
-import { buildMemberProfileBlock, MEMBER_PROFILE_RULES } from "../_shared/profile-on-file.ts";
+import { MEMBER_PROFILE_RULES } from "../_shared/profile-on-file.ts";
 import { omitSections } from "../_shared/prompt-omit.ts";
-import type { Tier4Bundle } from "../_shared/fetch-tier4-bundle.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -67,45 +65,10 @@ const KEEP_WORDS: Record<string, string> = {
   until_removed: "every week written from now on",
 };
 
-/**
- * Build the Coach's competition-history context from a linked athlete's Tier 4
- * bundle. Injects the athlete's REAL competition data (Open / Quarterfinals /
- * Games results, movement affinities, fitness signature, power profile) as
- * trimmed JSON so the Coach can ground performance/competition/weakness/
- * programming answers in specific evidence. JSON (not prose) keeps it accurate —
- * the model cites only what's here, no fabrication. Available to ALL linked
- * users, free tier included (Athlete Data is a free feature).
- */
-function buildCompetitionContext(bundle: Tier4Bundle): string {
-  const compact = {
-    identity: bundle.identity,
-    competition_summary: bundle.competition_summary,
-    movement_affinity: (bundle.movement_affinity ?? []).slice(0, 12),
-    character_affinity: bundle.character_affinity ?? [],
-    fitness_signature: bundle.fitness_signature ?? null,
-    movement_competency: bundle.movement_competency ?? null,
-    power_profile: bundle.power_profile ?? null,
-    recent_results: (bundle.recent_raw_results ?? []).slice(0, 12),
-  };
-  return (
-    "\n\nLINKED COMPETITION HISTORY — the athlete's REAL CrossFit competition data " +
-    "(Open / Quarterfinals / Games results, movement affinities, fitness signature, " +
-    "and power profile). Power figures use a population body-mass estimate unless the " +
-    "athlete's bodyweight is known.\n" +
-    JSON.stringify(compact)
-  );
-}
-
-/** What the Coach does with LINKED COMPETITION HISTORY (the text holds facts only). */
-const COMPETITION_RULES =
-  "\n\nUSING THE LINKED COMPETITION HISTORY: Use it to ground any performance, competition, weakness, or " +
-  "programming question with SPECIFIC evidence — cite real placements, percentiles, " +
-  "and movements. Treat the power figures as cohort-relative rather than exact " +
-  "prescriptions. Never invent results beyond what is provided there.";
-
 /** What the Coach does with THEIR PROGRAM DAYS (the text holds facts only). */
 const PROGRAM_DAYS_RULES =
-  "\n\nUSING THEIR PROGRAM DAYS: NEVER state a 'current day' or 'next session' as a fact. Asked where they are or what is next, say which days are trained and which are not; you may point to 'the first day you have not trained' in those words, never as 'your next session' or 'the day you are on'.";
+  "\n\nUSING THEIR PROGRAM DAYS: These are facts from their own logs: a day is trained once it has a log with at least one saved block, on the date shown. " +
+  "The app does not record which day they are \"on\": they may train any written day, in any order, and skip days. NEVER state a 'current day' or 'next session' as a fact. Asked where they are or what is next, say which days are trained and which are not; you may point to 'the first day you have not trained' in those words, never as 'your next session' or 'the day you are on'.";
 
 /**
  * PRODUCT KNOWLEDGE — verified facts about The Gains Lab, injected into every
@@ -660,7 +623,6 @@ Deno.serve(async (req) => {
     // The coach names the days a change is for; the day writer reads each of
     // them whole (day-writer.ts). Kept out of workoutContext so the Chat tab
     // keeps its own base prompt.
-    let programDaysContext = "";
     let editBlocksContext = "";
     if (userTier === "ai_programming" || userTier === "all_access") {
       try {
@@ -668,11 +630,6 @@ Deno.serve(async (req) => {
         const view = editViewFromRecord(record, openWorkoutId);
         const ctx = engineCoachingMode ? null : blockEditContextOf(profileSection.data, outside);
         editPosition = view.position;
-        if (view.facts) {
-          programDaysContext = `\n\n${view.facts}\n` +
-            "These are facts from their own logs: a day is trained once it has a log with at least one saved block, on the date shown. " +
-            "The app does not record which day they are \"on\": they may train any written day, in any order, and skip days.";
-        }
         // Mounted whenever they have a program: with no written day left to
         // change, a request can still be kept for the weeks to come.
         if (view.position && ctx) {
@@ -681,7 +638,7 @@ Deno.serve(async (req) => {
           editTool = buildChangeBlocksTool();
           editBlocksContext =
             `\n\nWHAT A CHANGE CAN REACH: the days marked not trained in THEIR PROGRAM DAYS${openWorkoutId ? ", and the day open on their screen now" : ""}. No others: a day they have trained is finished, and a week not written yet has nothing to change (a request can be kept for it: change_blocks with keep and request_to_keep).` +
-            "\n\nCONSTRAINTS FOR ANY CHANGE: MEMBER PROFILE holds them, once — the units, their 1RM lifts, the equipment they don't have, the movements not to program, and the injury note." +
+            "\n\nCONSTRAINTS FOR ANY CHANGE: THEIR PROFILE holds them, once — the units, their 1RM lifts, the equipment they don't have, the movements not to program, and the injury note." +
             (ctx.recentOutsideTraining ? `\nRECENT OUTSIDE TRAINING: ${ctx.recentOutsideTraining}` : "");
         }
       } catch (err) {
@@ -720,28 +677,6 @@ Deno.serve(async (req) => {
         );
       } catch (err) {
         console.error("[chat] Engine coaching context failed:", err);
-      }
-    }
-
-    // ── The athlete's evaluation: every paid tier's chat is shown the
-    //    evaluation the athlete last read on their profile, as an assessment
-    //    (not as the plan). Athletes with no evaluation have none. Soft-fails
-    //    to "" (chat never blocks on it). ──
-    let coachLetterContext = "";
-    if (userTier !== "free_trial") {
-      try {
-        // Programming archive (2026-11-21): a letter written before the
-        // athlete's programs were archived is the judgment behind the program
-        // they left — the coach does not speak from it. A fresh evaluation
-        // writes a new one. No cut-off (never archived) keeps today's read.
-        // The date is on the profile row already read for this message.
-        // The evaluation text the athlete reads, labelled as an assessment
-        // (founder, 2026-11-28): the latest evaluation they have been shown,
-        // read through the member record (2026-12-03; it used to be rendered
-        // from the stored coach state).
-        coachLetterContext = renderSavedEvaluationForCoach(R.evaluations.data.shown);
-      } catch (err) {
-        console.error("[chat] coach letter context failed (continuing without):", err);
       }
     }
 
@@ -826,7 +761,6 @@ Deno.serve(async (req) => {
     // Linked competition history (Tier 4) — available to ALL linked users, free
     // tier included. Fetched in parallel below (zero added latency); skipped for
     // meta questions where it's noise.
-    const competitorId = (athleteProfile?.competition_athlete_id as string | null) ?? null;
     // Engine athlete card: user-level Engine context (position, baselines,
     // conditioning state) for Engine-tier athletes in every NON-day-scoped
     // mode — INCLUDING meta-routed questions: the router misclassifies some
@@ -845,7 +779,7 @@ Deno.serve(async (req) => {
     // product-agnostic for the future AI Logger; the gate is UI/tier only.
     const shouldFetchActivities =
       userTier === "ai_programming" || userTier === "all_access" || userTier === "engine";
-    const [embData, recentTraining, programContext, competitionBundle, engineAthleteCard, activityContext, engineProgramCatalog] = await Promise.all([
+    const [embData, engineAthleteCard, engineProgramCatalog] = await Promise.all([
       isMeta
         ? Promise.resolve(null)
         : fetchWithTimeout("https://api.openai.com/v1/embeddings", {
@@ -859,12 +793,6 @@ Deno.serve(async (req) => {
               input: searchQuery,
             }),
           }, 10_000).then((r) => r.json()),
-      // hideArchivedPrograms: sessions of an archived program stay out of the
-      // coach's view (2026-11-21). Engine sessions are untouched.
-      Promise.resolve(shouldFetchHistory ? recentHistoryFromRows(R.recent_training.data, { hideArchivedPrograms: true }) : ""),
-      Promise.resolve(shouldFetchProgram ? programTextFromRecord(record) : ""),
-      // Their official competition history, as the record read it.
-      Promise.resolve((competitorId && !isMeta) ? R.competition_linked.data : null),
       shouldBuildEngineCard
         ? engineReads().then((reads) => buildEngineAthleteCard(
             supa,
@@ -879,7 +807,6 @@ Deno.serve(async (req) => {
             return "";
           })
         : Promise.resolve(""),
-      Promise.resolve(shouldFetchActivities ? buildActivityChatContext(outside) : ""),
       // Engine program catalog — live from engine_programs so program-selection
       // consults (a recurring, high-intent question pattern) are answered from
       // real facts and can never drift as programs change. All tiers: prospects
@@ -907,7 +834,6 @@ Deno.serve(async (req) => {
       ? await engineReads().then((reads) => reads.conditioningRules()).catch(() => "")
       : "";
     const queryEmb = embData?.data?.[0]?.embedding;
-    const competitionContext = competitionBundle ? buildCompetitionContext(competitionBundle) : "";
 
     // Retrieve matching chunks from vector store, filtered by category. Skipped for META.
     // Engine coaching mode locks retrieval to ['engine', 'journal']. The router's
@@ -1005,7 +931,7 @@ Deno.serve(async (req) => {
         // note and a jump rope that they had no jump rope, 14 times in 14:
         // it gave the equipment reason for what was an injury matter.
         "- WHEN THEIR REQUEST GOES AGAINST THEIR OWN FILE. There are two separate checks. Make each on its own, and never give one as the reason for the other.\n" +
-        "  - EQUIPMENT: find what the request needs in the Equipment checklist in MEMBER PROFILE. Only an item marked NO is missing. If it is marked YES they have it, and you say nothing about equipment.\n" +
+        "  - EQUIPMENT: find what the request needs in the Equipment checklist in THEIR PROFILE. Only an item marked NO is missing. If it is marked YES they have it, and you say nothing about equipment.\n" +
         "  - THINGS TO AVOID: their injury note, or one of their own saved requests, speaks against it. Name which one.\n" +
         "  If either check finds something, say once, in one sentence, what is on file, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat it. Never put such a thing into a block on your own. If what is on file no longer applies, offer to update their profile.\n" +
         "- If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) in the same message.\n" +
@@ -1035,12 +961,6 @@ Deno.serve(async (req) => {
     // "Tell your coach" notes (founder, 2026-11-12): the Coach is the second
     // front door — it drafts a note card; the athlete saves it.
     const noteTool = buildProposeCoachNoteTool();
-    const coachNotesBlock = savedRequestsBlock(R.saved_requests.data, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null).text;
-    const recurring = recurringNotes(R.saved_requests.data);
-    const coachNotesContext = (coachNotesBlock ? "\n\n" + coachNotesBlock : "") +
-      (recurring.length > 0
-        ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (${r.times} weeks)`).join("; ")} — a standing preference.`
-        : "");
 
     // Prompt caching (2026-10-25): the system prompt is split into blocks so
     // Anthropic can cache the repeated prefix. One TURN spans multiple legs
@@ -1084,57 +1004,46 @@ Deno.serve(async (req) => {
           PRODUCT_KNOWLEDGE +
           engineProgramCatalog;
 
-    // The member's profile, once, in the intake's own order (2026-12-04).
-    // In EVERY chat, meta included: when a personal question is misrouted
-    // as meta, the answer still knows who the member is.
-    let memberProfileBlock = "";
-    try {
-      memberProfileBlock = buildMemberProfileBlock(athleteProfile);
-    } catch (err) {
-      console.error("[chat] member profile block failed:", err);
-    }
+    // THE MEMBER'S TEXT (2026-12-07): every section is written by the one
+    // function every AI reads a member through (member-record-text.ts), under
+    // the one heading. The chat names the sections it reads; what the member
+    // pays for decides which (that is access, not wording).
+    const programmingTier = userTier === "ai_programming" || userTier === "all_access";
+    const file = memberTextFromRecord(record, {
+      reader: "coach",
+      openWorkoutId: contextType === "workout" ? contextId : null,
+      // The full day-scoped dossier when the request scopes to an Engine day,
+      // else the Engine card (exactly one of these is ever non-empty).
+      engine: (engineContext + engineAthleteCard).trim(),
+    });
+    const read = COACH_SECTIONS.filter((k) =>
+      k === "position" ? programmingTier
+      : k === "program" || k === "last_month_metcons" ? shouldFetchProgram
+      : k === "did" || k === "logged" ? shouldFetchHistory
+      : k === "outside" ? shouldFetchActivities
+      // Skipped for small talk about the app, where it is noise.
+      : k === "competition" ? !isMeta
+      : k === "evaluation" ? userTier !== "free_trial"
+      : true
+    );
+    const has = (k: string) => read.includes(k as typeof read[number]) && file.sections.some((sec) => sec.key === k);
     const systemAthlete =
-          memberProfileBlock +
-          // Engine program context — the full day-scoped dossier when the
-          // request scopes to a day, else the user-level athlete card for
-          // Engine-tier users (exactly one of these is ever non-empty).
-          engineContext +
-          engineAthleteCard +
-          // Their program days: which are trained and which are not (facts)
-          programDaysContext +
-          // The coach's current plan + adjustment rules (programming tiers)
-          coachLetterContext +
-          // Logged outside activities (Programming tiers): exact aggregates +
-          // recent detail + benchmark trends.
-          activityContext +
-          // Linked competition history (Tier 4) — grounds performance/competition answers
-          competitionContext +
-          // Recent training history
-          (recentTraining ? "\n\n" + recentTraining : "") +
-          // User program workouts (non-Engine)
-          (programContext ? "\n\n" + programContext : "") +
+          "\n\n" + sectionsText(file, read) +
           // Workout coaching context (specific day)
           workoutContext +
-          // Today's date, in every chat (founder, 2026-11-29: "the coach needs
-          // a way to get the day and date any/every time as a reference"). It
-          // used to appear only inside a member's recent training history, so
-          // a member with nothing logged gave the coach no date at all.
-          `\n\nTODAY'S DATE (the athlete's local date): ${localDateAnchor((profile?.timezone as string | null) || "UTC").todayLine}.` +
           // The blocks the coach may change + how it proposes changes
           editBlocksContext +
           editPromptAddendum +
-          // The athlete's notes for their coach + the note-card behavior
-          coachNotesContext +
-          // What to do with MEMBER PROFILE (it holds facts only)
-          (memberProfileBlock ? MEMBER_PROFILE_RULES : "") +
+          // What to do with THEIR PROFILE (it holds facts only)
+          (has("profile") ? MEMBER_PROFILE_RULES : "") +
           // What to do with their saved requests (the list holds facts only)
-          (coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "") +
+          (has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "") +
           // What to do with THE ATHLETE'S EVALUATION (the text holds only what they were shown)
-          (coachLetterContext ? EVALUATION_RULES_COACH : "") +
+          (has("evaluation") ? EVALUATION_RULES_COACH : "") +
           // What to do with their program days, logged activities and competition history (each holds facts only)
-          (programDaysContext ? PROGRAM_DAYS_RULES : "") +
-          (activityContext || editBlocksContext.includes("RECENT OUTSIDE TRAINING:") ? ACTIVITY_RULES_COACH : "") +
-          (competitionContext ? COMPETITION_RULES : "") +
+          (has("position") ? PROGRAM_DAYS_RULES : "") +
+          (has("outside") || editBlocksContext.includes("RECENT OUTSIDE TRAINING:") ? ACTIVITY_RULES_COACH : "") +
+          (has("competition") ? COMPETITION_RULES : "") +
           // What to do with the Engine assessment, signals and curve (the text holds facts only)
           engineRules +
           // What to do with the Engine card (the card holds facts only)

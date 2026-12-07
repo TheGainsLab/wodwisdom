@@ -194,20 +194,10 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined):
     tier("TIER 3 — GOALS & SCHEDULE", t3);
 }
 
-/** The heading the text is given under, where a reader's prompt is made of
- *  headed blocks (the chat, the briefing, the test rig). */
-export const MEMBER_PROFILE_HEADING = "MEMBER PROFILE (what this member has saved in their profile, in the order the intake asks it):";
-
-/** The headed block: the heading, then the text. "" when there is no profile row. */
-export function buildMemberProfileBlock(profile: MemberProfileRow | null | undefined): string {
-  const text = memberProfileText(profile);
-  return text ? `\n\n${MEMBER_PROFILE_HEADING}\n${text}` : "";
-}
-
 /** What the chat coach is to do with the profile. This used to be written
  *  into the profile text itself, so readers with no chat were given it too. */
 export const MEMBER_PROFILE_RULES =
-  "\n\nUSING THE MEMBER PROFILE: answer \"what do you have on file\" from MEMBER PROFILE; what they tell you in this chat is newer than any line in it. " +
+  "\n\nUSING THEIR PROFILE: answer \"what do you have on file\" from THEIR PROFILE; what they tell you in this chat is newer than any line in it. " +
   "Personalize advice when relevant: suggest appropriate weights, scaling options, and progressions based on their current abilities.";
 
 /** The same for the workout briefing, which has no conversation. */

@@ -57,6 +57,7 @@ export const HOW_TO_READ_THE_FILE = [
   `- A lift with no max on file gets no weight and no percentage: set rpe 8 and the note "${EFFORT_NOTE}"`,
   "- No conditioning benchmark on file: prescribe by effort. Do not invent a pace.",
   "- The session length is the whole session, warm-up to cool-down.",
+  "- Their competition history, when it is there, is real results. Read it with their profile as evidence of what they do well and what they do not. Set no weight and no pace from its power figures.",
 ].join("\n");
 
 /** The member's file and how to read it, as every writer is sent them. */

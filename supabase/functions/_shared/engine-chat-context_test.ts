@@ -159,5 +159,5 @@ Deno.test("the Engine blocks call Engine machines 'machines', never the member's
     if (ctx.includes(gone)) throw new Error(`engine-chat-context.ts still says "${gone}"`);
   }
   if (analytics.includes("Sessions by equipment")) throw new Error("engine-analytics.ts still says Sessions by equipment");
-  if (!ctx.includes("NOT the list of equipment they own, which is the Equipment checklist in MEMBER PROFILE")) throw new Error("the machines line does not point at the checklist");
+  if (!ctx.includes("NOT the list of equipment they own, which is the Equipment checklist in THEIR PROFILE")) throw new Error("the machines line does not point at the checklist");
 });

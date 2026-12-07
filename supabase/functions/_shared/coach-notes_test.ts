@@ -32,8 +32,13 @@ Deno.test("one saved-requests text for every AI: facts only, the instructions ar
   const read = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
   // The writers' file, the coach, the briefing and the Engine all use the one text.
   assert(read("./member-record-text.ts").includes('savedRequestsText(activeNotes(notes, "programming", now, at))'));
-  assert(read("../chat/index.ts").includes('(coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "")'));
-  assert(read("../workout-review/index.ts").includes("requests ? requests + SAVED_REQUESTS_RULES_COACH"));
+  assert(read("./member-record-text.ts").includes('savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true })'));
+  assert(read("../chat/index.ts").includes('(has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "")'));
+  assert(read("../workout-review/index.ts").includes('(has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "")'));
+  // The coach is shown a request a written week has used, and told it was used; a builder's text never says so.
+  const usedNote = note({ id: "u", text: "easy shoulders", consumed_programming_at: "2026-11-20T00:00:00Z" });
+  assert(savedRequestsText([usedNote], { markUsed: true }).endsWith("(for the next week written; asked 2026-11-12; used in a written week)"));
+  assert(!savedRequestsText([usedNote]).includes("used in a written week"));
   assert(read("./run-resequence.ts").includes("${coachNotes.text}\\n${SAVED_REQUESTS_RULES_ENGINE}"));
   assert(!read("./coach-notes.ts").includes("formatCoachNotes"));
 });

@@ -2,7 +2,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { failedSections, loadMemberRecord, LOGGED_SETS_DAYS, MEMBER_PROFILE_COLUMNS, recordForJob } from "./member-record.ts";
 import { TRAINING_WINDOW_DAYS } from "./training-summary.ts";
 import { writerPayloadFromRecord } from "./build-writer-payload.ts";
-import { memberTextFromRecord } from "./member-record-text.ts";
+import { BUILDER_SECTIONS, COACH_SECTIONS, memberTextFromRecord, sectionsText } from "./member-record-text.ts";
 import { PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
@@ -139,6 +139,30 @@ Deno.test("the file is written from the record alone: writing it reads nothing",
   // A logged program day is in the file once: by program day, with the athlete's note, and not again by date.
   assert(file.text.includes('"felt heavy"'));
   assertEquals(file.text.split("felt heavy").length - 1, 1);
+});
+
+Deno.test("every reader is given the same section in the same words: the coach and the builders differ only in which sections they read", async () => {
+  const { supa } = db(full);
+  const record = await loadMemberRecord(supa, "u", settings);
+  const builder = memberTextFromRecord(record);
+  const coach = memberTextFromRecord(record, { reader: "coach", engine: "ENGINE ATHLETE CONTEXT: x" });
+  const of = (f: typeof builder, k: string) => f.sections.find((s) => s.key === k);
+  // The same heading and the same words, whoever reads (saved requests apart: the coach's list is longer).
+  for (const k of ["profile", "position", "program", "did", "logged", "outside", "add_ons", "today"]) {
+    assertEquals(of(coach, k), of(builder, k), k);
+  }
+  assert(of(builder, "today")!.title === "TODAY'S DATE (the athlete's local date)");
+  // A builder's text has no evaluation and no Engine section; the coach's has the Engine text it was handed.
+  assert(!(BUILDER_SECTIONS as readonly string[]).includes("evaluation") && !(BUILDER_SECTIONS as readonly string[]).includes("engine"));
+  assert(!builder.text.includes("=== THEIR ENGINE ==="));
+  assert(sectionsText(coach, COACH_SECTIONS).includes("=== THEIR ENGINE ===\nENGINE ATHLETE CONTEXT: x"));
+  assertEquals(builder.text, sectionsText(builder, BUILDER_SECTIONS));
+  // Both are told their competition history when there is one.
+  for (const list of [BUILDER_SECTIONS, COACH_SECTIONS]) assert((list as readonly string[]).includes("competition"));
+  // The day open on the member's screen is marked for the chat alone.
+  const dayId = record.sections.program.data.days[0].id;
+  assert(of(memberTextFromRecord(record, { reader: "coach", openWorkoutId: dayId }), "position")!.text.includes("(the day open on their screen now)"));
+  assert(!of(builder, "position")!.text.includes("open on their screen"));
 });
 
 Deno.test("the record's profile read covers every column the profile block reads", () => {

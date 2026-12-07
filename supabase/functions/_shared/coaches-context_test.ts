@@ -126,7 +126,8 @@ Deno.test("every chat searches the same library sections and reads the evaluatio
   assert(!chat.includes('engineCoachingMode\n        ? ["engine", "journal"]'));
   assert(chat.includes('const filterCategories = questionType === "methodology"'));
   assert(chat.includes('if (scopedChat && questionType === "meta") questionType = "personal_programming";'));
-  assert(chat.includes("coachLetterContext = renderSavedEvaluationForCoach(R.evaluations.data.shown);"));
+  assert(read("./member-record-text.ts").includes("renderSavedEvaluationForCoach(r.evaluations.data.shown)"));
+  assert(chat.includes(': k === "evaluation" ? userTier !== "free_trial"'));
   assert(!chat.includes("coach_states"), "chat still reads the stored coach state");
   for (const gone of ["renderCoachStateForChat", '"adjustment-rules"', '"no-program"', "No profile on file.", "Honor the coaching plan"]) {
     assert(!chat.includes(gone), `chat still has ${gone}`);
@@ -143,11 +144,11 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   assert(!wr.includes('from("athlete_profiles")'), "the briefing reads the profile table for itself");
   assert(!wr.includes("loadArchiveCutoff"), "the briefing reads the archive date a second time");
   // One profile block, the chat's (2026-12-04): the briefing no longer builds its own.
-  assert(wr.includes('buildMemberProfileBlock(athleteRow as MemberProfileRow | null)'));
+  assert(wr.includes('const file = memberTextFromRecord(record, { reader: "coach", engine: conditioning.text.trim() });'));
+  assert(wr.includes("sectionsText(file, COACH_SECTIONS)"));
   for (const gone of ["formatAthleteProfile", "buildProfileOnFileBlock"]) assert(!wr.includes(gone), `the briefing still has ${gone}`);
-  assert(wr.includes('savedRequestsBlock(R.saved_requests.data, "coach", view.position ?'));
-  assert(wr.includes("hideArchivedPrograms: true"));
-  assert(wr.includes("renderSavedEvaluationForCoach(R.evaluations.data.shown)"));
+  for (const own of ["savedRequestsBlock(", "recentHistoryFromRows(", "renderSavedEvaluationForCoach(", "buildMemberProfileBlock("]) assert(!wr.includes(own), `the briefing still writes a section itself: ${own}`);
+  assert(read("./member-record-text.ts").includes("hideArchivedPrograms: true"));
   assert(!wr.includes("coach_states"), "the briefing still reads the stored coach state");
   for (const gone of ["renderCoachStateForChat", "plan-grounding", "THE ATHLETE'S CURRENT COACHING PLAN", "serves a ranked priority, say so"]) {
     assert(!wr.includes(gone), `the briefing still has ${gone}`);
@@ -164,7 +165,7 @@ Deno.test("the avoid list: the coach warns once and makes the change the athlete
   // One rule (2026-12-01) for the profile, the member's own saved requests and their equipment.
   // Two separate checks since 2026-12-04, each tied to its own source.
   assert(chat.includes("There are two separate checks. Make each on its own, and never give one as the reason for the other."));
-  assert(chat.includes("EQUIPMENT: find what the request needs in the Equipment checklist in MEMBER PROFILE. Only an item marked NO is missing."));
+  assert(chat.includes("EQUIPMENT: find what the request needs in the Equipment checklist in THEIR PROFILE. Only an item marked NO is missing."));
   assert(chat.includes("THINGS TO AVOID: their injury note, or one of their own saved requests, speaks against it."));
   assert(chat.includes("If either check finds something, say once, in one sentence, what is on file, then make the change they asked for."));
   assert(chat.includes("Do not refuse, do not ask them to justify it, and do not repeat it."));
@@ -265,17 +266,18 @@ Deno.test("weeks not written yet: the athlete's own request is kept for as long 
   assert(chat.includes("const keepIt = !!request;"));
   assert(!chat.includes("nextWeekIsWritten"));
   // The coach reads this-month notes for the month the athlete is in.
-  assert(chat.includes('savedRequestsBlock(R.saved_requests.data, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null)'));
+  assert(read("./member-record-text.ts").includes('input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now)'));
 });
 
 Deno.test("the coach always knows today's date and which days are trained; it is never told which day they are 'on'", () => {
   const chat = read("../chat/index.ts");
-  assert(chat.includes("TODAY'S DATE (the athlete's local date): ${localDateAnchor((profile?.timezone as string | null) || \"UTC\").todayLine}."));
+  const text = read("./member-record-text.ts");
+  assert(text.includes(`{ key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today }`));
   // The facts (block-edit.ts programDaysFacts), and the rule that goes with them.
-  assert(chat.includes("programDaysContext = `\\n\\n${view.facts}\\n`"));
+  assert(text.includes('{ key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained }'));
   assert(chat.includes("NEVER state a 'current day' or 'next session' as a fact."));
   const athlete = chat.slice(chat.indexOf("const systemAthlete ="), chat.indexOf("COACH_SCOPE;"));
-  assert(athlete.includes("programDaysContext +"));
+  assert(athlete.includes("sectionsText(file, read)") && athlete.includes('(has("position") ? PROGRAM_DAYS_RULES : "")'));
   // Both guesses are gone: the "AI PROGRAM ... Current" block and the training-week line.
   for (const gone of ["AI PROGRAM:", "aiProgramContext", "Progress: ${completedDays}", "Current: Week", "positionLine", "WHERE THEY ARE IN THE PROGRAM", "trainingWeek", "DAYS A CHANGE CAN REACH"]) {
     assert(!chat.includes(gone), `chat still has "${gone}"`);
@@ -410,13 +412,13 @@ Deno.test("the chat, the briefing and the rehearsal read the member record once 
   for (const from of [
     "const profileSection = R.profile;",
     "editViewFromRecord(record, openWorkoutId)",
-    "programTextFromRecord(record)",
-    "recentHistoryFromRows(R.recent_training.data, { hideArchivedPrograms: true })",
     "outsideTrainingFromRows(R.outside_training.data.activities, R.outside_training.data.benchmarks)",
-    "recurringNotes(R.saved_requests.data)",
-    "R.competition_linked.data",
-    "R.evaluations.data.shown",
+    "memberTextFromRecord(record, {",
   ]) assert(chat.includes(from), from);
+  // The sections themselves are written in one place, from the record alone.
+  const text = read("./member-record-text.ts");
+  for (const from of ["programContextFromRows({", "recentHistoryFromRows(r.recent_training.data,", "recurringNotes(notes)", "r.competition_linked.data", "r.evaluations.data.shown"]) assert(text.includes(from), from);
+  for (const own of ["programTextFromRecord(", "recentHistoryFromRows(", "savedRequestsBlock(", "renderSavedEvaluationForCoach(", "buildActivityChatContext(", "buildCompetitionContext("]) assert(!chat.includes(own), `the chat still writes a section itself: ${own}`);
   // The helpers that each read a part of the member for themselves are gone from all three.
   const gone = ["loadMemberProfile(", "loadMemberAccount(", "loadMemberEngine(", "pullProgram(", "loadCoachNotes(", "buildCoachNotesBlock(", "fetchOutsideTraining(",
     "loadEditView(", "buildBlockEditContext(", "fetchAndFormatRecentHistory(", "fetchAndFormatProgramContext(", "reassembleV3WorkoutText(", "pullShownEvaluation(", "fetchTier4Bundle(", "loadArchiveCutoff", "loadTrainedDayLogs("];

@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/profile-on-file_test.ts --no-check --allow-env --allow-read
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { buildMemberProfileBlock, flattenIntake, MEMBER_PROFILE_BLOCK_COLUMNS, MEMBER_PROFILE_HEADING, MEMBER_PROFILE_RULES, MEMBER_PROFILE_RULES_BRIEFING, memberProfileText, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
+import { flattenIntake, MEMBER_PROFILE_BLOCK_COLUMNS, MEMBER_PROFILE_RULES, MEMBER_PROFILE_RULES_BRIEFING, memberProfileText, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
 import { memberTextFromRecord } from "./member-record-text.ts";
 
 const FULL = {
@@ -52,9 +52,10 @@ Deno.test("every chat builds the block: chat selects its columns and puts it in 
   for (const col of PROFILE_ON_FILE_COLUMNS) assert(selected.includes(col), `the member record does not read ${col}`);
   assertEquals(new Set(selected).size, selected.length); // no column named twice
   for (const col of MEMBER_PROFILE_BLOCK_COLUMNS) assert(selected.includes(col), `the member record does not read ${col}`);
-  assert(chat.includes("memberProfileBlock = buildMemberProfileBlock(athleteProfile);"));
-  // One string for general, program-day and Engine-day chat: the block is in it, unconditionally.
-  assert(/const systemAthlete =\n\s*memberProfileBlock \+/.test(chat));
+  // One string for general, program-day and Engine-day chat: the member's text, from the one function, is in it unconditionally.
+  assert(chat.includes('const file = memberTextFromRecord(record, {\n      reader: "coach",'));
+  assert(/const systemAthlete =\n\s*"\\n\\n" \+ sectionsText\(file, read\) \+/.test(chat));
+  assert(!chat.includes("buildMemberProfileBlock"));
   for (const col of ["session_length_minutes", "height", "equipment", "coaching_intake", "coaching_intake_raw"]) {
     assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
   }
@@ -70,10 +71,10 @@ const MEMBER = {
 };
 
 Deno.test("the member profile block is laid out as the intake is: Tier 1, Tier 2, Tier 3, in that order", () => {
-  const b = buildMemberProfileBlock(MEMBER);
-  assert(b.startsWith("\n\nMEMBER PROFILE"));
+  const b = memberProfileText(MEMBER);
+  assert(b.startsWith("TIER 1 — BASICS"));
   const t1 = b.indexOf("TIER 1 — BASICS"), t2 = b.indexOf("TIER 2 — YOUR NUMBERS"), t3 = b.indexOf("TIER 3 — GOALS & SCHEDULE");
-  assert(t1 > 0 && t2 > t1 && t3 > t2);
+  assert(t1 === 0 && t2 > t1 && t3 > t2);
   const tier1 = b.slice(t1, t2), tier2 = b.slice(t2, t3), tier3 = b.slice(t3);
   assert(tier1.includes("- Age: 35 · Gender: male"));
   assert(/- Height: \d+ (in|cm) · Bodyweight: \d+ (lbs|kg) · Units: (lbs|kg)/.test(tier1));
@@ -88,15 +89,15 @@ Deno.test("the member profile block is laid out as the intake is: Tier 1, Tier 2
 });
 
 Deno.test("the member profile block says each fact once", () => {
-  const b = buildMemberProfileBlock(MEMBER);
+  const b = memberProfileText(MEMBER);
   for (const label of ["Bodyweight:", "Units:", "1RM lifts:", "Injury note", "Equipment checklist", "Goal (whole", "Barbell & Plates:", "Rower:"]) {
     assertEquals(b.split(label).length - 1, 1, label);
   }
 });
 
 Deno.test("the member profile block: an empty profile says what is not set, and no row is no block", () => {
-  assertEquals(buildMemberProfileBlock(null), "");
-  const b = buildMemberProfileBlock({ units: null, equipment: {}, skills: { muscle_ups: "none" } });
+  assertEquals(memberProfileText(null), "");
+  const b = memberProfileText({ units: null, equipment: {}, skills: { muscle_ups: "none" } });
   assert(b.includes("- Age: not set · Gender: not set"));
   assert(b.includes("- 1RM lifts: none saved"));
   assert(b.includes('- Skills marked "none" (all 1): muscle ups'));
@@ -117,7 +118,7 @@ Deno.test("the chat carries one profile block: the two older ones and the JSON e
 });
 
 Deno.test("the equipment checklist gives every item its own line and its own answer", () => {
-  const b = buildMemberProfileBlock(MEMBER);
+  const b = memberProfileText(MEMBER);
   assert(b.includes("    Rower: NO\n"));
   assert(b.includes("    Climbing Rope: NO\n"));
   assert(b.includes("    Barbell & Plates: YES\n"));
@@ -128,21 +129,25 @@ Deno.test("the equipment checklist gives every item its own line and its own ans
 Deno.test("one profile text for every AI: the coach's block and the writers' file section are the same lines", () => {
   const text = memberProfileText(MEMBER);
   assert(text.startsWith("TIER 1"));
-  assertEquals(buildMemberProfileBlock(MEMBER), `\n\n${MEMBER_PROFILE_HEADING}\n${text}`);
+  // One heading, in the one function; the chat and the briefing read it there.
+  for (const f of ["./profile-on-file.ts", "../chat/index.ts", "../workout-review/index.ts"]) {
+    const src = Deno.readTextFileSync(new URL(f, import.meta.url));
+    assert(!src.includes("MEMBER PROFILE") && !src.includes("buildMemberProfileBlock"), f);
+  }
   assertEquals(memberProfileText(null), "");
   const file = Deno.readTextFileSync(new URL("./member-record-text.ts", import.meta.url));
-  assert(file.includes("text: memberProfileText(profile as MemberProfileRow | null)"));
+  assert(file.includes('title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: memberProfileText(profile as MemberProfileRow | null)'));
   for (const gone of ["numbersSection", "filledPairs", "THEIR NUMBERS"]) assert(!file.includes(gone), gone);
   assert(typeof memberTextFromRecord === "function");
 });
 
 Deno.test("the profile text is facts only: what to do with it is said in the instructions, not in the text", () => {
-  const block = buildMemberProfileBlock(MEMBER);
+  const block = memberProfileText(MEMBER);
   for (const told of ["in this chat", "what do you have on file", "Personalize", "suggest appropriate"]) assert(!block.includes(told), told);
   assert(MEMBER_PROFILE_RULES.includes("what do you have on file") && MEMBER_PROFILE_RULES.includes("Personalize advice"));
   assert(MEMBER_PROFILE_RULES_BRIEFING.includes("Personalize advice") && !MEMBER_PROFILE_RULES_BRIEFING.includes("in this chat"));
   const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
-  assert(chat.includes('(memberProfileBlock ? MEMBER_PROFILE_RULES : "") +'));
+  assert(chat.includes('(has("profile") ? MEMBER_PROFILE_RULES : "") +'));
   const wr = Deno.readTextFileSync(new URL("../workout-review/index.ts", import.meta.url));
   assert(wr.includes("MEMBER_PROFILE_RULES_BRIEFING"));
 });

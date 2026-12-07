@@ -19,19 +19,28 @@
  *   logged             what else they logged, this month and last
  *   outside            training they logged outside the program
  *   add_ons            the Engine, two days a week
+ *   competition        their official competition history, when linked
+ *   evaluation         the evaluation they were last shown (coach only)
+ *   engine             their Engine, written by the Engine's own writers (coach only)
+ *   today              today's date where they are
  *   library            for a writer: the metcon samples and articles
- * Not in it: the evaluation and the month in review. Those are written for
- * the member to read.
  *
- * Read by: the planner, the metcon composer, the week writer and the day
- * writer, each with the same reading lines (writer-rules.ts). The coach and
- * the briefing still put their own text together from the record and are next.
+ * Read by every AI that is told about a member (founder, 2026-12-07): the
+ * planner, the metcon composer, the week writer and the day writer read
+ * BUILDER_SECTIONS, each with the same reading lines (writer-rules.ts); the
+ * chat and the briefing read COACH_SECTIONS. One section is written one way
+ * and has one heading, whoever reads it. Three things differ by reader, on
+ * purpose: the coach is shown a saved request a written week has already
+ * used (marked as used), the day open on the member's screen is marked for
+ * the chat, and the evaluation and the Engine sections are the coach's only.
  *
  * It reads nothing from the database and saves nothing.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
-import { activeNotes, type CoachNote, type NoteReaderPosition, savedRequestsText } from "./coach-notes.ts";
+import { activeNotes, type CoachNote, type NoteReaderPosition, recurringNotes, savedRequestsText } from "./coach-notes.ts";
+import { competitionHistoryText } from "./competition-text.ts";
+import { renderSavedEvaluationForCoach } from "./evaluation.ts";
 import { trainedDayLogs } from "./day-trained.ts";
 import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
@@ -39,7 +48,7 @@ import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-
 import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
-import { recentHistoryFromRows } from "./training-history.ts";
+import { localDateAnchor, recentHistoryFromRows } from "./training-history.ts";
 import { programContextFromRows } from "./training-program.ts";
 import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow } from "./v3-workout-prose.ts";
 
@@ -52,9 +61,33 @@ export interface MemberTextSection { key: string; title: string; text: string }
 export interface MemberText {
   /** The sections that have something in them, in reading order. */
   sections: MemberTextSection[];
-  /** The whole file as one text. */
+  /** What a program builder reads (BUILDER_SECTIONS), as one text. */
   text: string;
   position: ProgramPosition | null;
+}
+
+/** The sections a program builder reads. */
+export const BUILDER_SECTIONS = ["profile", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "today", "library"] as const;
+/** The sections the chat and the briefing read. The chat leaves some out by
+ *  what the member pays for; that is access, and is decided there. */
+export const COACH_SECTIONS = ["profile", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "today"] as const;
+
+/** Pure: the named sections of a member's text, in reading order, as one text. */
+export function sectionsText(file: MemberText, keys: readonly string[]): string {
+  return assembleMemberText(file.sections.filter((s) => keys.includes(s.key)));
+}
+
+export interface MemberTextInput {
+  /** The metcon samples and articles, already read ("" to leave them out). */
+  library?: string;
+  /** Who reads the saved requests: a builder is given those still to be acted
+   *  on; the coach is given every one in force, a used one marked as used. */
+  reader?: "builder" | "coach";
+  /** The program day open on the member's screen, marked among their days. */
+  openWorkoutId?: string | null;
+  /** Their Engine, as the Engine's own writers wrote it ("" when none). */
+  engine?: string;
+  now?: Date;
 }
 
 export interface MemberTextOptions {
@@ -96,6 +129,17 @@ export function addOnsSection(p: NumbersRow | null): string {
  */
 export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
   return savedRequestsText(activeNotes(notes, "programming", now, at));
+}
+
+/** Pure: the saved requests as the COACH is given them: every one in force,
+ *  a next-week request a written week has used marked as used, then any
+ *  request they have made again and again. */
+export function savedRequestsForCoach(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
+  const lines = savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true });
+  const recurring = recurringNotes(notes);
+  return lines + (recurring.length > 0
+    ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (${r.times} weeks)`).join("; ")} — a standing preference.`
+    : "");
 }
 
 /** Pure: put the sections together. Empty sections are left out. */
@@ -167,8 +211,9 @@ function from(what: string, parts: Array<Section<unknown>>, write: () => string)
  * database. `library` is the metcon samples and articles, already read ("" to
  * leave them out).
  */
-export function memberTextFromRecord(record: MemberRecord, library = ""): MemberText {
+export function memberTextFromRecord(record: MemberRecord, input: MemberTextInput = {}): MemberText {
   const r = record.sections;
+  const now = input.now ?? new Date();
   const profile = (r.profile.data ?? null) as NumbersRow | null;
   const { program, days } = r.program.data;
 
@@ -179,11 +224,12 @@ export function memberTextFromRecord(record: MemberRecord, library = ""): Member
   const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks);
   const view = r.program.status === "failed" || r.trained.status === "failed"
     ? null
-    : editViewFromRows(program?.id ?? null, days, trainedLogs);
+    : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null);
   const position = view?.position ?? null;
 
+  const at = position ? { programId: position.programId, month: position.month } : null;
   const saved = from("their saved requests", [r.saved_requests], () =>
-    savedRequestsSection(r.saved_requests.data, position ? { programId: position.programId, month: position.month } : null));
+    input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now) : savedRequestsSection(r.saved_requests.data, at, now));
 
   const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");
 
@@ -222,6 +268,14 @@ export function memberTextFromRecord(record: MemberRecord, library = ""): Member
   const outside = from("their outside training", [r.outside_training], () =>
     buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
 
+  const competition = from("their competition history", [r.competition_linked], () =>
+    r.competition_linked.data ? competitionHistoryText(r.competition_linked.data) : "");
+
+  const evaluation = from("their evaluation", [r.evaluations], () => renderSavedEvaluationForCoach(r.evaluations.data.shown));
+
+  // Today where they are: the zone their logs were read in.
+  const today = `${localDateAnchor(r.recent_training.data?.timezone || "UTC").todayLine}.`;
+
   const sections: MemberTextSection[] = [
     // The one profile text (profile-on-file.ts memberProfileText): the same
     // words the coach and the briefing read. Until 2026-12-06 the file wrote
@@ -235,9 +289,16 @@ export function memberTextFromRecord(record: MemberRecord, library = ""): Member
     { key: "logged", title: did.trim() ? "WHAT ELSE THEY LOGGED (this month and last)" : "WHAT THEY LOGGED (this month and last)", text: logged },
     { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside },
     { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile) },
-    { key: "library", title: "METCON SAMPLES AND ARTICLES", text: library },
+    { key: "competition", title: "THEIR COMPETITION HISTORY", text: competition },
+    { key: "evaluation", title: "THEIR EVALUATION", text: evaluation },
+    { key: "engine", title: "THEIR ENGINE", text: input.engine ?? "" },
+    { key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today },
+    { key: "library", title: "METCON SAMPLES AND ARTICLES", text: input.library ?? "" },
   ].filter((s) => s.text.trim() !== "");
-  return { sections, text: assembleMemberText(sections), position };
+  const file: MemberText = { sections, text: "", position };
+  // A member with nothing but today's date has no text for a builder.
+  file.text = sections.some((s) => s.key !== "today") ? sectionsText(file, BUILDER_SECTIONS) : "";
+  return file;
 }
 
 /** The member's record, read with what the file needs to turn it into text. */
@@ -256,5 +317,5 @@ export async function loadMemberText(supa: SupabaseClient, userId: string, opts:
       })
       : Promise.resolve(""),
   ]);
-  return memberTextFromRecord(record, library);
+  return memberTextFromRecord(record, { library });
 }

@@ -66,7 +66,7 @@ import {
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
 import { pullArchivedAt, pullEvaluations } from "../_shared/member-record.ts";
-import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
+import { memberProfileText, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
@@ -438,7 +438,8 @@ Deno.serve(async (req) => {
       if (profileRead.status === "failed") {
         return json({ error: "the member's profile could not be read; nothing was run", detail: profileRead.error ?? null }, 503);
       }
-      const profile = buildMemberProfileBlock(profileRead.data as MemberProfileRow | null).trim();
+      const profileText = memberProfileText(profileRead.data as MemberProfileRow | null);
+      const profile = profileText ? `THEIR PROFILE (what they have saved, in the order the intake asks it):\n${profileText}` : "";
 
       if (step === "compare") {
         if (typeof body.a !== "string" || typeof body.b !== "string") return json({ error: 'compare needs "a" and "b"' }, 400);

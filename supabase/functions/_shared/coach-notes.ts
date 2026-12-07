@@ -72,10 +72,12 @@ export function activeNotes(
  * and the program writers. Facts only; what an AI is to do with them is in
  * that AI's instructions (SAVED_REQUESTS_RULES_*). "" when there are none.
  */
-export function savedRequestsText(notes: CoachNote[]): string {
+export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean } = {}): string {
   const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
+  // For the coach, which is shown a request after a week was written with it.
+  const used = (n: CoachNote) => opts.markUsed && n.horizon === "next_week" && n.consumed_programming_at ? "; used in a written week" : "";
   return notes
-    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)})`)
+    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)}${used(n)})`)
     .join("\n");
 }
 

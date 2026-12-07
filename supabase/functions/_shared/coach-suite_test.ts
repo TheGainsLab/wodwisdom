@@ -72,7 +72,7 @@ Deno.test("the rehearsal's member and judge are shown the profile text the coach
   assert(!/\.from\(\s*["']athlete_profiles["']\s*\)/.test(rig), "the dry run still reads the profile table for itself");
   const read = rig.indexOf("const record = await loadRecordForText(supa, userId);\n      const profileRead = record.sections.profile;");
   const failed = rig.indexOf('profileRead.status === "failed"');
-  const text = rig.indexOf('const profile = buildMemberProfileBlock(profileRead.data as MemberProfileRow | null).trim();');
+  const text = rig.indexOf('const profileText = memberProfileText(profileRead.data as MemberProfileRow | null);');
   assert(read > 0 && failed > read && text > failed);
   assert(rig.slice(failed, text).includes("503"), "a failed read does not stop the step");
   assert(rig.indexOf("await askJson(") > text || rig.lastIndexOf("await askJson(") > text);

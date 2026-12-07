@@ -219,9 +219,9 @@ Deno.test("every field the card can carry is copied from the coach's proposal on
 
 // ── The card no longer carries its own copy of the profile (2026-12-04) ────
 
-Deno.test("the card's tool points at MEMBER PROFILE and repeats none of the member's values", () => {
+Deno.test("the card's tool points at THEIR PROFILE and repeats none of the member's values", () => {
   const d = buildProposeProfileUpdateTool().description;
-  assert(d.includes("What their profile holds now is in MEMBER PROFILE, whole"));
+  assert(d.includes("What their profile holds now is in THEIR PROFILE, whole"));
   for (const gone of ["Their profile now", "UNTICKED", "days_per_week=", "lifts=", "skills="]) assert(!d.includes(gone), gone);
 });
 
