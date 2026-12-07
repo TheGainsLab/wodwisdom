@@ -785,7 +785,11 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string): Pr
     // coach's analytics are worked out from all of them.
     supa.from("engine_workout_sessions").select(ENGINE_SESSION_COLUMNS).eq("user_id", userId).eq("completed", true)
       .order("date", { ascending: false }).order("created_at", { ascending: false }),
-    rowsOf(supa, "engine_time_trials", userId, { order: "date", limit: 500 }),
+    // Newest first, and on one date the one saved last first: which machine is
+    // the member's primary one is decided by this order.
+    supa.from("engine_time_trials").select("*").eq("user_id", userId)
+      .order("date", { ascending: false }).order("created_at", { ascending: false }).limit(500)
+      .then((res) => (must(res, "engine_time_trials") ?? []) as Rows),
     rowsOf(supa, "engine_user_performance_metrics", userId, { order: "day_type", limit: 500 }),
     rowsOf(supa, "engine_user_modality_preferences", userId, { order: "user_id", limit: 50 }),
     pullEngineAssessments(supa, userId),
