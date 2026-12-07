@@ -1,11 +1,10 @@
 /**
- * Unit tests for the three diffs (Step 4 — "what changed in training / belief /
- * decisions"). Run: deno test supabase/functions/_shared/three-diffs_test.ts --no-check
+ * Unit tests for the two diffs ("what changed in training / belief"). The
+ * third, over coach states, went with the coach state (2026-12-06). Run: deno test supabase/functions/_shared/three-diffs_test.ts --no-check
  */
 
 import { assert, assertEquals } from "jsr:@std/assert";
 import { type TrainingSummary, trainingSummaryDiff } from "./training-summary.ts";
-import { type CoachStateContent, coachStateDiff } from "./coach-state.ts";
 import { athleteModelDiff } from "./athlete-model.ts";
 import type { Capability, Normative } from "./athlete-model.ts";
 
@@ -38,31 +37,6 @@ Deno.test("trainingSummaryDiff: prev null → everything is a change", () => {
   assertEquals(d.lift_changes.length, 1);
   assertEquals(d.lift_changes[0].from_est_1rm, null);
   assertEquals(d.new_movements, ["back_squat"]);
-});
-
-// ── CoachState diff ────────────────────────────────────────────────
-function cs(priorities: Array<{ focus: string; rank: number }>, recovery: string, emphasis: string): CoachStateContent {
-  return {
-    coach_state_builder_version: "v1.4", headline: "h", summary: "s",
-    // deno-lint-ignore no-explicit-any
-    priorities: priorities.map((p) => ({ focus: p.focus, rank: p.rank, confidence: "high", reasons: ["supports_stated_goal"], evidence: [], athlete_facing_rationale: "r", recommended_action: "a" })) as any,
-    maintain: [], deprioritize: [],
-    // deno-lint-ignore no-explicit-any
-    recovery_posture: { stance: recovery, confidence: "high", reasons: ["masters_age"] } as any,
-    // deno-lint-ignore no-explicit-any
-    strength_emphasis: { value: emphasis, confidence: "high", reasons: ["oly_imbalance"] } as any,
-  };
-}
-
-Deno.test("coachStateDiff: priority add/remove/rerank + posture + emphasis changes", () => {
-  const prev = cs([{ focus: "midline", rank: 1 }, { focus: "powerlifting_strength", rank: 2 }], "conservative", "absolute_strength");
-  const next = cs([{ focus: "gymnastics_pressing", rank: 1 }, { focus: "midline", rank: 2 }], "standard", "technical");
-  const d = coachStateDiff(prev, next);
-  assertEquals(d.priorities_added, ["gymnastics_pressing"]);
-  assertEquals(d.priorities_removed, ["powerlifting_strength"]);
-  assert(d.rank_changes.some((c) => c.focus === "midline" && c.from === 1 && c.to === 2));
-  assertEquals(d.recovery_change, { from: "conservative", to: "standard" });
-  assertEquals(d.strength_emphasis_change, { from: "absolute_strength", to: "technical" });
 });
 
 // ── Athlete Model diff ─────────────────────────────────────────────

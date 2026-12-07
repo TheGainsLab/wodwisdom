@@ -16,14 +16,13 @@
  * is the same for every member and is still read here directly.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { conditioningStateFromRows, type ConditioningRows } from "./conditioning-state.ts";
-import { basisFromRows, refreshAssessmentInBackground, storedAssessmentFromRows } from "./engine-assessment.ts";
+import { coachConditioning, refreshAssessmentInBackground } from "./engine-assessment.ts";
 import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { describeEngineDay } from "./engine-day-text.ts";
 import { resetCutoff } from "./engine-reset.ts";
 import { restartAtFor } from "./engine-restart.ts";
-import { screenTargetsBlock } from "./engine-screen-targets.ts";
+import { SCREEN_TARGETS_RULES, screenTargetsBlock } from "./engine-screen-targets.ts";
 import type { EngineDetailRows, ProfileRow } from "./member-record.ts";
 import { formatDate, localDateAnchor, relativeDayMarker } from "./training-history.ts";
 
@@ -49,6 +48,8 @@ export interface EngineMemberReads {
   scopedOverride(seq: number): Promise<{ engine_workout_id: string | null; reason: string | null } | null>;
   /** The rewrites in force at these positions. */
   overridesAt(positions: number[]): Promise<Array<{ sequence_position: number; engine_workout_id: string | null; reason: string | null }>>;
+  /** The days the sequencer wrote for this member, by id. A day not among them is absent. */
+  sequencedDays(ids: string[]): Array<Record<string, unknown> & { id: string }>;
   /** What their Engine has been so far: access, resets, and the programs they have trained on. */
   programFacts(): Promise<EngineProgramFacts>;
   /** The last 14 completed sessions on this program, newest first. */
@@ -61,6 +62,8 @@ export interface EngineMemberReads {
   modalities90(): Promise<Array<{ modality: string | null }>>;
   /** The stored assessment, the signals, the analytics and the curve. */
   conditioning(): Promise<string>;
+  /** What the coach does with that text: for the coach's instructions. "" when there is no text. */
+  conditioningRules(): string;
 }
 
 /**
@@ -70,6 +73,7 @@ export interface EngineMemberReads {
  * missing or out of date (the chat starts the background rewrite with it).
  */
 export function recordReads(
+  userId: string,
   profile: ProfileRow | null,
   engine: EngineDetailRows,
   programVersion: string,
@@ -87,6 +91,10 @@ export function recordReads(
       const want = new Set(positions);
       return Promise.resolve(overrides.filter((o) => want.has(o.sequence_position as number))
         .map((o) => pick<{ sequence_position: number; engine_workout_id: string | null; reason: string | null }>(o, ["sequence_position", "engine_workout_id", "reason"])));
+    },
+    sequencedDays(ids) {
+      const want = new Set(ids);
+      return (engine.sequencedDays as Array<Row & { id: string }>).filter((d) => want.has(d.id));
     },
     programFacts() {
       const p = (profile ?? {}) as Row;
@@ -125,21 +133,12 @@ export function recordReads(
         .map((s) => ({ modality: (s.modality ?? null) as string | null })));
     },
     conditioning() {
-      const latestTrialAt = (engine.timeTrials as Row[]).map((t) => t.created_at as string | null).filter((v): v is string => !!v)
-        .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-      const now = basisFromRows((profile ?? {}) as { engine_program_version?: string | null; engine_goal?: string | null; engine_reset_at?: unknown }, engine.sessions.length, latestTrialAt);
-      const { text, due } = storedAssessmentFromRows((engine.assessments[0] ?? null) as { assessment?: unknown; basis?: unknown } | null, now);
-      const signals = conditioningStateFromRows({
-        metrics: engine.pacing as unknown as ConditioningRows["metrics"],
-        // The record holds time trials newest first; the signals read them oldest first.
-        timeTrials: [...(engine.timeTrials as unknown as ConditioningRows["timeTrials"])].reverse(),
-        sessions: engine.sessions as unknown as ConditioningRows["sessions"],
-        profile: profile as ConditioningRows["profile"],
-        curves,
-      }, { underAssessment: !!text });
-      if (due && signals) onAssessmentDue();
-      if (!signals) return Promise.resolve("");
-      return Promise.resolve(text ? `\n\n${text}${signals}` : signals);
+      const { text, due } = coachConditioning({ userId, profile, engine }, curves, { history: true });
+      if (due) onAssessmentDue();
+      return Promise.resolve(text);
+    },
+    conditioningRules() {
+      return coachConditioning({ userId, profile, engine }, curves, { history: true }).rules;
     },
   };
 }
@@ -148,8 +147,28 @@ export function recordReads(
  *  the background assessment rewrite when it is due. */
 export async function recordReadsForChat(supa: SupabaseClient, userId: string, profile: ProfileRow | null, engine: EngineDetailRows, programVersion: string, opts: { refresh?: boolean } = {}): Promise<EngineMemberReads> {
   const curves = await loadCurves(supa).catch(() => ({} as PdCurves));
-  return recordReads(profile, engine, programVersion, curves, () => { if (opts.refresh !== false) refreshAssessmentInBackground(supa, userId); });
+  return recordReads(userId, profile, engine, programVersion, curves, () => { if (opts.refresh !== false) refreshAssessmentInBackground(supa, { userId, profile, engine }); });
 }
+
+/** What the coach does with the Engine card (buildEngineAthleteCard). It goes
+ *  in the coach's instructions; the card holds only the member's Engine facts. */
+export const ENGINE_CARD_RULES =
+  "\n\nUSING THE ATHLETE'S ENGINE INFORMATION: Use it to ground Engine questions — trends, readiness, baselines, summaries and insights on recent sessions. " +
+  "Exact pacing targets for a specific training day are computed on that day's screen; for \"what's my target today\" questions, give your best read from " +
+  "the baselines and trends, and point the athlete to the training day page for the precise number. " +
+  "When they ask which program they're on, the answer is the selected program named in the heading — never tell them they're \"on Year of the Engine\" unless that is the selected program. " +
+  "Connect your coaching to their stated goal where it's relevant. " +
+  "For machine-specific answers, use the machine the athlete names; if they don't name one, anchor to their usual machine, or where they train on several prefer the most recent selection, and say which machine you're assuming. " +
+  "HOW A TARGET PACE IS WORKED OUT: explain this when they ask where a target comes from or say it feels wrong; the exact number is worked out on the day's screen, so explain the method and never contradict the screen.";
+
+/** What the Coach does with ENGINE PROGRAM CONTEXT, the day open on the member's screen (the text holds facts only). */
+export const ENGINE_DAY_RULES =
+  "\n\nUSING THE ENGINE PROGRAM CONTEXT: You are coaching this athlete through today's Engine session. Ground advice in today's day type and coaching intent, the recent training patterns, and the time trial baselines when relevant. " +
+  "Where ATHLETE'S ACTUAL POSITION is given: if day position comes up, state plainly the day they are ON and the day they are VIEWING. NEVER assert the viewed day as the athlete's position, and never invent an explanation for the difference. " +
+  "Where the session was PERSONALIZED by the AI sequencer: coach THAT session; never reference or reconstruct the replaced catalogue workout. " +
+  "Where a machine is chosen for today's session: tailor pacing and warm-up advice to THAT machine — do not hedge across machines. " +
+  "HOW A TARGET PACE IS WORKED OUT: explain this when they ask where a target comes from or say it feels wrong; the exact number is worked out on the day's screen, so explain the method and never contradict the screen. " +
+  SCREEN_TARGETS_RULES;
 
 /** How many days ahead the coach is shown, with what each session is. */
 export const ENGINE_DAYS_AHEAD = 10;
@@ -173,9 +192,8 @@ export async function upcomingDaysBlock(supa: SupabaseClient, reads: EngineMembe
     reads.overridesAt(days.map((d) => d.program_sequence_order)),
   ]);
   const ovIds = overrides.map((o) => o.engine_workout_id).filter((v): v is string => !!v);
-  const { data: rewritten } = ovIds.length > 0
-    ? await supa.from("engine_workouts").select(DAY_COLS).in("id", ovIds)
-    : { data: [] as unknown[] };
+  // The days the sequencer wrote for them are in the member record.
+  const rewritten = reads.sequencedDays(ovIds);
   type Day = CatalogEngineDay & { id: string };
   const byDayNumber = new Map(((catalog ?? []) as unknown as Day[]).map((w) => [w.day_number, w]));
   const byId = new Map(((rewritten ?? []) as unknown as Day[]).map((w) => [w.id, w]));
@@ -235,7 +253,7 @@ export async function programFactsBlock(supa: SupabaseClient, reads: EngineMembe
   if (facts.resetAt) lines.push(`- Their Engine was reset on ${day(facts.resetAt)} (their access had ended): they began again from Day 1 with a new time trial, and their targets and conditioning curve use only what they have logged since. Sessions before it are still in the history.`);
   if (facts.restartAt) lines.push(`- They restarted this program on ${day(facts.restartAt)}.`);
   lines.push(
-    "\nHOW A TARGET PACE IS WORKED OUT (explain this when they ask where a target comes from or say it feels wrong; the exact number is worked out on the day's screen, so explain the method and never contradict the screen):",
+    "\nHOW A TARGET PACE IS WORKED OUT (the exact number is worked out on the day's screen):",
     facts.targetsFromCurve
       ? "- Target = their current time-trial pace on that machine and unit, scaled to the length of the effort (what a balanced athlete holds for a bout that long), then to the share of effort the day asks for, then by their own conditioning curve at that effort (above the curve there, the target is raised; below it, eased). It is never set below about 97% of what they have recently delivered on that day type and machine."
       : "- Target = their current time-trial pace on that machine and unit × the day's intensity (the middle of the pace range shown for the work, so 85–105% means 95%) × their rolling ratio for that day type on that machine (the average of their last five actual ÷ target, listed under ENGINE CONDITIONING SIGNALS). Beating targets on a day type raises the next target for it; falling short eases it. On a day the AI sequencer personalized, the rolling ratio is not applied.",
@@ -326,11 +344,8 @@ export async function buildEngineCoachingContext(
     // whole context silently comes back empty. Override rows are fetched by id —
     // they ARE those 'gen:' rows.
     overrideWorkoutId
-      ? supa
-        .from("engine_workouts")
-        .select(WORKOUT_COLS)
-        .eq("id", overrideWorkoutId)
-        .maybeSingle()
+      // The day the sequencer wrote for them is in the member record.
+      ? Promise.resolve({ data: reads.sequencedDays([overrideWorkoutId])[0] ?? null })
       : supa
         .from("engine_workouts")
         .select(WORKOUT_COLS)
@@ -370,8 +385,7 @@ export async function buildEngineCoachingContext(
     const direction = athleteCurrentDay > scopedSeq ? " behind" : " ahead of";
     parts.push(
       `ATHLETE'S ACTUAL POSITION: Day ${athleteCurrentDay} — NOT this page. The athlete is browsing a day${direction} where they are in the program (a normal app feature). ` +
-        `If day position comes up, state plainly: they are ON Day ${athleteCurrentDay} and currently VIEWING Day ${scopedSeq}. ` +
-        `NEVER assert this viewed day as the athlete's position, and never invent an explanation for the difference.`,
+        `They are ON Day ${athleteCurrentDay} and currently VIEWING Day ${scopedSeq}.`,
     );
   } else if (athleteCurrentDay != null) {
     parts.push(`This is the athlete's current day (their program position and this page agree).`);
@@ -383,7 +397,7 @@ export async function buildEngineCoachingContext(
       ? scopedOverride.reason.trim()
       : null;
     parts.push(
-      `This session was PERSONALIZED by the AI sequencer — it replaces the original catalogue day, and it is what the athlete's training-day page shows. Coach THIS session; never reference or reconstruct the replaced catalogue workout.${reason ? ` Why the sequencer chose it: ${reason}` : ""}`,
+      `This session was PERSONALIZED by the AI sequencer — it replaces the original catalogue day, and it is what the athlete's training-day page shows.${reason ? ` Why the sequencer chose it: ${reason}` : ""}`,
     );
   }
   if (dayTypeRow?.name) parts.push(`Day type: ${dayTypeRow.name}`);
@@ -414,8 +428,7 @@ export async function buildEngineCoachingContext(
   if (selectedModality) {
     const modLabel = selectedModality.replace(/_/g, " ");
     parts.push(
-      `\nMACHINE CHOSEN FOR TODAY'S ENGINE SESSION: ${modLabel}${selectedUnits ? ` (measured in ${selectedUnits})` : ""}. ` +
-        `Tailor pacing and warm-up advice to THIS machine — do not hedge across machines.`,
+      `\nMACHINE CHOSEN FOR TODAY'S ENGINE SESSION: ${modLabel}${selectedUnits ? ` (measured in ${selectedUnits})` : ""}.`,
     );
   }
 
@@ -426,7 +439,7 @@ export async function buildEngineCoachingContext(
     parts.push(targetsBlock);
   } else if (selectedModality) {
     parts.push(
-      `\nNo computed target pace is available for this exchange. If asked about pacing, reason from this modality's time-trial baseline scaled DOWN to today's intended intensity (never prescribe baseline pace for sub-maximal work), and tell the athlete the app shows their exact personalized target on the training day screen. EXCEPTION: if CURRENT TIME TRIAL BASELINES lists no baseline for this modality, there is NO personal target yet — say that first, and tell them to do the 10-minute time trial on this machine (Day 1, or re-do a time-trial day from the dashboard) or to pace today by feel at the day's intended effort. Never point an athlete to a target that is not there.`,
+      `\nNo computed target pace is available for this exchange.`,
     );
   }
 
@@ -470,10 +483,6 @@ export async function buildEngineCoachingContext(
       parts.push(`- ${bits.join(" — ")}`);
     }
   }
-
-  parts.push(
-    "\nYou are coaching this athlete through today's Engine session. Ground advice in today's day type and coaching intent, the recent training patterns, and the time trial baselines when relevant.",
-  );
 
   try {
     parts.push(await programFactsBlock(supa, reads, programVersion, athleteCurrentDay));
@@ -575,9 +584,8 @@ export async function buildEngineAthleteCard(
     ]);
     const typeByDay = new Map((ws ?? []).map((w) => [w.day_number as number, w.day_type as string]));
     const ovIds = (ovs ?? []).map((o) => o.engine_workout_id as string).filter(Boolean);
-    const { data: ovWs } = ovIds.length > 0
-      ? await supa.from("engine_workouts").select("id, day_type").in("id", ovIds)
-      : { data: [] as { id: string; day_type: string }[] };
+    // The days the sequencer wrote for them are in the member record.
+    const ovWs = reads.sequencedDays(ovIds);
     const ovTypeById = new Map((ovWs ?? []).map((w) => [w.id as string, w.day_type as string]));
     const ovTypeByPos = new Map<number, string>();
     for (const o of ovs ?? []) {
@@ -606,11 +614,11 @@ export async function buildEngineAthleteCard(
   ];
   if (programName !== "Year of the Engine") {
     parts.push(
-      `"Year of the Engine" is the PRODUCT they subscribe to; "${programName}" is the catalog program they selected inside it. When they ask which program they're on, the answer is "${programName}" — never tell them they're "on Year of the Engine".`,
+      `"Year of the Engine" is the PRODUCT they subscribe to; "${programName}" is the catalog program they selected inside it.`,
     );
   }
   if (engineGoal) {
-    parts.push(`Stated goal: "${engineGoal}" — connect your coaching to what they're chasing where it's relevant.`);
+    parts.push(`Stated goal: "${engineGoal}"`);
   }
   if (currentDay) {
     // Athlete-facing label is the sequence number; the catalog number is
@@ -648,12 +656,11 @@ export async function buildEngineAthleteCard(
       .map(([m, n]) => `${m.replace(/_/g, " ")} (${n} session${n === 1 ? "" : "s"})`)
       .join(", ");
     parts.push(
-      `Engine machines they have trained on (last 90 days; these are the machines chosen for Engine sessions, NOT the list of equipment they own, which is the Equipment checklist in MEMBER PROFILE): ${dist}.${usualModality ? ` Most recent selection: ${usualModality}.` : ""} ` +
-        `For machine-specific answers, use the machine the athlete names; if they don't name one, prefer the most recent selection and say which machine you're assuming.`,
+      `Engine machines they have trained on (last 90 days; these are the machines chosen for Engine sessions, NOT the list of equipment they own, which is the Equipment checklist in THEIR PROFILE): ${dist}.${usualModality ? ` Most recent selection: ${usualModality}.` : ""}`,
     );
   } else if (usualModality) {
     parts.push(
-      `Usual Engine machine: ${usualModality}${pref?.primary_unit ? ` (measured in ${pref.primary_unit})` : ""}. Anchor machine-specific answers to THIS machine unless the athlete names a different one.`,
+      `Usual Engine machine: ${usualModality}${pref?.primary_unit ? ` (measured in ${pref.primary_unit})` : ""}.`,
     );
   }
   if (timeTrials && timeTrials.length > 0) {
@@ -677,8 +684,5 @@ export async function buildEngineAthleteCard(
   } catch (err) {
     console.error("[chat] buildConditioningState (athlete card) failed:", err);
   }
-  parts.push(
-    "Use this to ground Engine questions — trends, readiness, baselines, summaries and insights on recent sessions. Exact pacing targets for a specific training day are computed on that day's screen; for \"what's my target today\" questions, give your best read from the baselines and trends, and point the athlete to the training day page for the precise number.",
-  );
   return parts.join("\n");
 }

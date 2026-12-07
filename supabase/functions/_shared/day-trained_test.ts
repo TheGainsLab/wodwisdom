@@ -1,7 +1,8 @@
 // deno test supabase/functions/_shared/day-trained_test.ts --no-check --allow-env
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { loadTrainedDayLogs, trainedDayLogs } from "./day-trained.ts";
-import { loadProgramEvidence, summarizeEvidence } from "./program-evidence.ts";
+import { evidenceFromRecord, summarizeEvidence } from "./program-evidence.ts";
+import { recordOf } from "./fixtures/record-of.ts";
 import { loadMonthFillStates, pickMonthToFill } from "./weekly-fill.ts";
 import { memorySupa } from "./fixtures/memory-supa.ts";
 
@@ -30,7 +31,7 @@ Deno.test("a day with two logs is represented by the completed one", () => {
 function program(day3HasBlock: boolean) {
   const pw = (id: string, week: number, day: number, status: string) =>
     ({ id, program_id: "P", month_number: 1, week_num: week, day_num: day, status });
-  return memorySupa({
+  const tables = {
     program_workouts: [pw("d1", 1, 1, "written"), pw("d2", 1, 2, "written"), pw("d3", 1, 3, "written"), pw("o1", 2, 1, "outline"), pw("o2", 2, 2, "outline"), pw("o3", 2, 3, "outline")],
     workout_logs: [
       { id: "l1", user_id: "U", source_type: "program", source_id: "d1", status: "completed", workout_date: "2026-11-16" },
@@ -47,13 +48,14 @@ function program(day3HasBlock: boolean) {
     ],
     program_month_skeletons: [{ program_id: "P", month_number: 1, created_at: "2026-11-15T00:00:00Z", last_fill_error: null, last_fill_attempt_at: null }],
     program_jobs: [],
-  });
+  };
+  return { ...memorySupa(tables), record: recordOf(tables) };
 }
 const NOW = new Date("2026-11-19T12:00:00Z"); // day 4 of the month: the clock has not opened week 2
 
 Deno.test("an in-progress day is reported to the writer as done, with the blocks that were saved — not as NOT DONE", async () => {
-  const { supa } = program(true);
-  const days = await loadProgramEvidence(supa, "U", "P", 2, 1);
+  const { record } = program(true);
+  const days = evidenceFromRecord(record, 2, 1);
   assertEquals(days.map((d) => `${d.day}:${d.status}`), ["1:logged", "2:logged", "3:logged"]);
   const day2 = days.find((d) => d.day === 2)!;
   assertEquals(day2.blocks.length, 1);
@@ -65,9 +67,9 @@ Deno.test("an in-progress day is reported to the writer as done, with the blocks
 
 Deno.test("opening a week and reading what was trained agree: the days that open week 2 are exactly the days the writer is told were done", async () => {
   for (const day3HasBlock of [true, false]) {
-    const { supa } = program(day3HasBlock);
+    const { supa, record } = program(day3HasBlock);
     const pick = pickMonthToFill(await loadMonthFillStates(supa, "P", "U"), NOW);
-    const evidence = await loadProgramEvidence(supa, "U", "P", 2, 1);
+    const evidence = evidenceFromRecord(record, 2, 1);
     const allDone = evidence.every((d) => d.status === "logged");
     assertEquals(pick.action === "fill", allDone, `day 3 saved a block: ${day3HasBlock}`);
     assertEquals(allDone, day3HasBlock);

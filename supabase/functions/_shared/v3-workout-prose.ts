@@ -8,8 +8,6 @@
 // Format mirrors workout-review's inline v3 fallback so coaching prose is
 // consistent across surfaces.
 
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { pullDayBlocks } from "./member-record.ts";
 
 const BLOCK_DISPLAY: Record<string, string> = {
   "warm-up": "Warm-up",
@@ -49,10 +47,13 @@ export interface MovementRow {
 /** Every column formatMovement reads. ONE list, used by every query here: the
  *  day chat's query used to leave out cal_scheme, max_effort and
  *  distance_scheme, so a "21-15-9 cal" or "max effort" line read wrong. */
+// ONE list each (2026-12-07): every column any AI reader uses, the coach's
+// text and the program writers' alike. The member record reads the program's
+// blocks and movements with these and nothing else reads them for an AI.
 export const MOVEMENT_COLUMNS =
-  "block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, sort_order";
+  "block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, counts_toward, sort_order";
 export const BLOCK_COLUMNS =
-  "id, program_workout_id, block_type, block_label, block_scheme, time_cap_seconds, stimulus_note, block_intent, sort_order";
+  "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, stimulus_note, block_intent, block_notes, cardio_modality, expected_benchmark, sort_order";
 
 /** Varying scheme → "21-15-9"; uniform → "3×250"; null when unusable. */
 function schemeLabel(scheme: number[] | null | undefined): string | null {
@@ -153,19 +154,6 @@ export function formatBlock(b: BlockRow, movements: MovementRow[]): string {
   return lines.join("\n");
 }
 
-/**
- * Build a prose representation of a v3 program day from its structured rows.
- * Returns null when the workout has no v3 blocks (caller should fall back to
- * program_workouts.workout_text for v1/v2).
- */
-export async function reassembleV3WorkoutText(
-  supa: SupabaseClient,
-  workoutId: string,
-): Promise<string | null> {
-  const days = await reassembleV3Days(supa, [workoutId]);
-  return days.get(workoutId) ?? null;
-}
-
 /** Pure: each day's text from its saved blocks and their movements (both in
  *  sort order). Days with no v3 blocks are absent. */
 export function v3DaysFromRows(blocks: BlockRow[], movements: MovementRow[]): Map<string, string> {
@@ -187,17 +175,3 @@ export function v3DaysFromRows(blocks: BlockRow[], movements: MovementRow[]): Ma
   return out;
 }
 
-/** The same, for many days. The rows are read by member-record.ts; a read
- *  that fails reads as no days. */
-export async function reassembleV3Days(
-  supa: SupabaseClient,
-  workoutIds: string[],
-): Promise<Map<string, string>> {
-  if (workoutIds.length === 0) return new Map();
-  try {
-    const rows = await pullDayBlocks(supa, workoutIds, BLOCK_COLUMNS, MOVEMENT_COLUMNS);
-    return v3DaysFromRows(rows.blocks as BlockRow[], rows.movements as MovementRow[]);
-  } catch {
-    return new Map();
-  }
-}

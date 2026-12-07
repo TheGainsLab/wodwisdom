@@ -1,18 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { addOnsSection, assembleMemberFile, filledPairs, numbersSection, savedRequestsSection } from "./member-file.ts";
-
-Deno.test("filledPairs lists only what holds a value", () => {
-  assertEquals(filledPairs({ back_squat: 225, deadlift: null, bench_press: 0, snatch: "" }), "back squat 225");
-  assertEquals(filledPairs(null), "");
-});
-
-Deno.test("the numbers are given as entered, in the member's units, and say when nothing is entered", () => {
-  const text = numbersSection({ units: "kg", gender: "female", age: 34, lifts: { back_squat: 90 }, skills: {}, conditioning: null });
-  assert(text.includes("1-rep max in kg: back squat 90"));
-  assert(text.includes("Skills, as they rated them: none rated"));
-  assert(text.includes("Conditioning benchmarks: none entered"));
-  assertEquals(numbersSection(null), "");
-});
+import { addOnsSection, assembleMemberText, savedRequestsSection } from "./member-record-text.ts";
 
 Deno.test("add-ons are stated only when the member is on them", () => {
   assertEquals(addOnsSection({ days_per_week: 4 }), "");
@@ -21,7 +8,7 @@ Deno.test("add-ons are stated only when the member is on them", () => {
 });
 
 Deno.test("empty sections are left out of the file", () => {
-  const text = assembleMemberFile([
+  const text = assembleMemberText([
     { key: "a", title: "A", text: "one" },
     { key: "b", title: "B", text: "  " },
     { key: "c", title: "C", text: "three" },
@@ -30,13 +17,13 @@ Deno.test("empty sections are left out of the file", () => {
 });
 
 Deno.test("the file is not given the evaluation or the month in review", async () => {
-  const src = await Deno.readTextFile(new URL("./member-file.ts", import.meta.url));
+  const src = await Deno.readTextFile(new URL("./member-record-text.ts", import.meta.url));
   const code = src.split("\n").filter((l) => !l.trim().startsWith("*") && !l.trim().startsWith("//") && !l.trim().startsWith("/*")).join("\n");
   for (const table of ["profile_evaluations", "training_evaluations", "coach_state"]) assert(!code.includes(table), table);
 });
 
 Deno.test("the file saves nothing", async () => {
-  const src = await Deno.readTextFile(new URL("./member-file.ts", import.meta.url));
+  const src = await Deno.readTextFile(new URL("./member-record-text.ts", import.meta.url));
   for (const write of [".insert(", ".update(", ".upsert(", ".delete("]) assert(!src.includes(write), write);
 });
 
@@ -67,4 +54,4 @@ Deno.test("saved requests in the file are the ones still in force: a used one-we
   assert(src.includes('activeNotes(notes, "programming", now, at)'));
   assert(!src.includes("buildCoachNotesBlock"));
 });
-function await0(): string { return Deno.readTextFileSync(new URL("./member-file.ts", import.meta.url)); }
+function await0(): string { return Deno.readTextFileSync(new URL("./member-record-text.ts", import.meta.url)); }

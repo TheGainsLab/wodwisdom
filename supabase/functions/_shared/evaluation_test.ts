@@ -2,7 +2,6 @@ import { assert, assertEquals } from "jsr:@std/assert";
 
 Deno.env.set("ANTHROPIC_API_KEY", "test-key");
 const ev = await import("./evaluation.ts");
-const { renderEvaluationForCoach } = await import("./coach-state.ts");
 const { writeMonthReview } = await import("./month-review.ts");
 
 // deno-lint-ignore no-explicit-any
@@ -36,16 +35,17 @@ function stubClaude(replies: Array<Record<string, unknown>>, toolName: string) {
   return { sent, restore: () => { globalThis.fetch = original; } };
 }
 
-Deno.test("a coach is shown the saved evaluation as the same text it was shown from the coach state", () => {
-  const coachState: Any = {
-    headline: FIVE.headline_takeaway,
-    summary: FIVE.detailed_analysis,
-    maintain: FIVE.strengths.map((s) => ({ athlete_facing_rationale: s })),
-    priorities: FIVE.weaknesses_and_priorities.map((w, i) => ({ rank: i + 1, athlete_facing_rationale: w, recommended_action: FIVE.recommendations[i] })),
-  };
+// The text is pinned word for word. It used to be checked against what the
+// coach state's renderer produced; that renderer is gone (2026-12-06) and
+// this is what it produced.
+Deno.test("a coach is shown the saved evaluation as the same text as before, word for word", () => {
   const fromSaved = ev.renderSavedEvaluationForCoach({ structured: FIVE, analysis: ev.evaluationAsText(FIVE), created_at: "2026-12-01T00:00:00Z" });
-  assertEquals(fromSaved, renderEvaluationForCoach(coachState));
-  assert(fromSaved.includes("NOT the plan their program follows"));
+  assertEquals(fromSaved, "\n\nTHE ATHLETE'S EVALUATION (the text they were shown on their profile):\nHeadline: Your pressing is the clearest gap.\nStrengths:\n  - Your squat is strong for your bodyweight.\nWeaknesses it named:\n  - Your bench press is light for your bodyweight.\n  - Your 5k fades against your mile.\nAnalysis: You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up.\nWhat it recommended:\n  - Your pressing needs steady heavy work.\n  - Your aerobic base needs longer efforts.");
+  // What to do with it is the coach's instructions, not the member's information.
+  assert(!fromSaved.includes("ASSESSMENT") && ev.EVALUATION_RULES_COACH.includes("ASSESSMENT of where they stand, NOT the plan their program follows"));
+  for (const gone of ["Priorities (ranked)", "ADJUSTMENT RULES", "re-litigate", "Recovery stance", "Strength emphasis", "Deliberately set aside", "work WITHIN this plan", "profile bans"]) {
+    assert(!fromSaved.includes(gone), `still says "${gone}"`);
+  }
 });
 
 Deno.test("no saved evaluation shows a coach nothing; one saved before the five parts existed shows its text", () => {

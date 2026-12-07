@@ -13,6 +13,7 @@ import { computeMetconPower, type MetconBlockInput } from "../_shared/metcon-wor
 import { computeCardioPower } from "../_shared/cardio-power.ts";
 import { UNCOUNTED_BLOCK_TYPES_FILTER } from "../_shared/day-block-count.ts";
 import { insertLogEntries } from "../_shared/log-counts-toward.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -247,12 +248,13 @@ Deno.serve(async (req) => {
         : null;
 
     // Athlete profile — body mass for cardio power, reused by the metcon pass.
-    const { data: apRow } = await supa
-      .from("athlete_profiles")
-      .select("bodyweight, units, gender")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    const apr = apRow as { bodyweight?: number; units?: string; gender?: string } | null;
+    // From the member record. A read that fails must not stop the block being
+    // saved: it is saved without its power numbers, and the miss is logged.
+    const profileRead = await loadMemberProfile(supa, user.id);
+    if (profileRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "save-workout-block", user: user.id, log_id: logId, effect: "saved without power numbers", error: profileRead.error ?? null }));
+    }
+    const apr = profileRead.data as { bodyweight?: number; units?: string; gender?: string } | null;
 
     // Cardio power is pure arithmetic (machine watts × time) — computed inline,
     // not via the async metcon pass. Null for non-cardio blocks.

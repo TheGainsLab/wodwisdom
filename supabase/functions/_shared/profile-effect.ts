@@ -22,6 +22,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { checkEntitlement } from "./entitlements.ts";
 
 import { describeEffect, type AppliedChange, type EffectFacts } from "./profile-effect-text.ts";
+import { pullProfileRow } from "./member-record.ts";
 export { describeEffect, type AppliedChange, type EffectFacts };
 
 export async function loadEffectFacts(supa: SupabaseClient, userId: string): Promise<EffectFacts> {
@@ -29,8 +30,7 @@ export async function loadEffectFacts(supa: SupabaseClient, userId: string): Pro
     checkEntitlement(supa, userId, "programming").catch(() => false),
     checkEntitlement(supa, userId, "engine").catch(() => false),
   ]);
-  const { data: ap } = await supa.from("athlete_profiles")
-    .select("engine_program_version, engine_ai_sequencing").eq("user_id", userId).maybeSingle();
+  const ap = await pullProfileRow(supa, userId);
   let program: EffectFacts["program"] = null;
   const { data: prog } = await supa.from("programs")
     .select("id, weekly_mode").eq("user_id", userId).eq("source", "generated").is("archived_at", null)

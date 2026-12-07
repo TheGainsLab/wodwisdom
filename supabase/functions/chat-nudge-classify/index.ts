@@ -3,6 +3,7 @@ import { MODELS } from "../_shared/model-profiles.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import { getTierStatus } from "../_shared/tier-status.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -168,14 +169,15 @@ Deno.serve(async (req) => {
     const isPaid = isAdmin || features.has("ai_chat") || features.has("engine") || features.has("programming");
     if (isPaid) return SKIP_NUDGE(cors);
 
-    // Pull all profile fields needed for tier status (T1 + T2 + T3). We only
-    // nudge based on T1 and T2, but getTierStatus needs the full picture to
-    // know nextTier correctly.
-    const { data: athleteProfile } = await supa
-      .from("athlete_profiles")
-      .select("lifts, skills, conditioning, equipment, bodyweight, units, age, height, gender, days_per_week, session_length_minutes, gym_type, years_training, injuries_constraints, training_split, athletic_reviewed_at")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    // The profile comes from the member record (2026-12-06). A read that
+    // FAILED is not an empty profile: no nudge is shown and no AI call is
+    // made, rather than tell a member with a finished profile to fill it in.
+    const profileRead = await loadMemberProfile(supa, user.id);
+    if (profileRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "chat-nudge-classify", user: user.id, effect: "no nudge shown", error: profileRead.error ?? null }));
+      return SKIP_NUDGE(cors);
+    }
+    const athleteProfile = profileRead.data;
 
     const tierStatus = getTierStatus(athleteProfile);
 

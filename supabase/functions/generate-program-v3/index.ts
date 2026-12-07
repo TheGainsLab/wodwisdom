@@ -35,13 +35,13 @@ import {
   builtFromForWeekSave,
   builtFromOf,
   classifyNotesForReplan,
-  loadMonthStore,
+  monthStoreFromRecord,
   noteIdsToConsume,
   profileDrift,
   weeksToCarryForward,
   type MonthStore,
 } from "../_shared/weekly-fill.ts";
-import { priorWeeksForWeekJob } from "../_shared/written-weeks.ts";
+import { priorWeeksFromRecord } from "../_shared/written-weeks.ts";
 import { placeComposedMetcons, withoutComposedMetcons } from "../_shared/place-metcons.ts";
 import type { ComposedMetcon } from "../_shared/metcon-composer.ts";
 import { logGenerationAudit } from "../_shared/generation-audit-log.ts";
@@ -51,8 +51,7 @@ import {
   triggerDraftWorker,
 } from "../_shared/signature-draft-queue.ts";
 import { markNotesConsumed, noteIdsForTexts } from "../_shared/coach-notes.ts";
-import { isArchived, isProgramArchived, loadArchiveCutoff } from "../_shared/program-archive.ts";
-import { buildProgramEvidenceContext } from "../_shared/program-evidence.ts";
+import { isArchived, isProgramArchived } from "../_shared/program-archive.ts";
 import { type SkeletonOutput } from "../_shared/v3-output-schema.ts";
 import {
   type WriterOutput,
@@ -61,8 +60,8 @@ import {
 import { formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { clampLoadSanity, stripInternalMarkers, enforceNoLabelOnCoachedBlocks } from "../_shared/programmatic-fixes.ts";
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
-import { buildMemberFile, memberFileFromRecord } from "../_shared/member-file.ts";
-import { failedSections, loadMemberRecord, type MemberRecord, recordForJob } from "../_shared/member-record.ts";
+import { memberTextFromRecord } from "../_shared/member-record-text.ts";
+import { failedSections, loadMemberRecord, type MemberRecord, pullArchivedAt, recordForJob } from "../_shared/member-record.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-block-benchmark.ts";
 // Engine core — the extracted generation pipeline. This function now CONSUMES the
@@ -95,12 +94,13 @@ const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const FUNCTION_NAME = "generate-program-v3";
 
 /** The member's file, as every writer in this build is sent it
- *  (member-file.ts): written from the record this job read at its first
+ *  (member-record-text.ts): written from the record this job read at its first
  *  stage, so every stage sees the same member. A build never writes for a
- *  member whose file came out empty: the stage fails. A job started before
- *  the record was kept on the job has none, and reads the file as before. */
-async function memberFileFor(supa: SupabaseClient, job: ProgramJobRow, rs: ResumeState): Promise<string> {
-  const file = rs.memberRecord ? memberFileFromRecord(rs.memberRecord) : await buildMemberFile(supa, job.user_id);
+ *  member whose file came out empty: the stage fails. There is no other
+ *  way to read a member here (2026-12-06). */
+function memberFileFor(rs: ResumeState): string {
+  if (!rs.memberRecord) throw new Error("the job holds no member record");
+  const file = memberTextFromRecord(rs.memberRecord);
   if (!file.text.trim()) throw new Error("the member's file came back empty");
   return file.text;
 }
@@ -363,7 +363,7 @@ async function stageSkeleton(
   // The planner also reads the Theoretical Template article (founder,
   // 2026-11-27). "" when the library cannot be read: the build goes on.
   const plannerArticles = await loadArticleBlock(supa, PLANNER_ARTICLES);
-  const intentDocument = plannerDocument(await memberFileFor(supa, job, rs), rs.payload!, plannerArticles);
+  const intentDocument = plannerDocument(memberFileFor(rs), rs.payload!, plannerArticles);
 
   // WEEK JOB (PR 4): the month's skeleton already exists. Load it; if the
   // athlete's notes touch what the skeleton owns (which lifts, how much
@@ -372,7 +372,8 @@ async function stageSkeleton(
   // this week from the (possibly new) skeleton.
   if (rs.weeklyFill) {
     const weekNum = rs.weeklyFill.weekNum;
-    const store: MonthStore | null = await loadMonthStore(supa, rs.continuation.programId!, rs.continuation.monthNumber);
+    if (!rs.memberRecord) throw new Error("the job holds no member record");
+    const store: MonthStore | null = monthStoreFromRecord(rs.memberRecord, rs.continuation.monthNumber);
     if (!store) throw new Error(`[generate-program-v3] week job: no stored skeleton for program ${rs.continuation.programId} month ${rs.continuation.monthNumber}`);
     const notes = rs.payload?.training_context.coach_notes ?? [];
     // Two triggers for a re-plan: notes that touch what the skeleton owns,
@@ -390,14 +391,14 @@ async function stageSkeleton(
     let replan: { failed: boolean; notesNeededIt: boolean } = { failed: false, notesNeededIt: false };
     if (verdict === "replan") {
       const reasons = [
-        ...(drift.length ? [`The athlete's PROFILE CHANGED since this skeleton was built: ${drift.join("; ")}. The remaining weeks must match the CURRENT profile (days per week above all).`] : []),
+        ...(drift.length ? [`The athlete's PROFILE CHANGED since this skeleton was built: ${drift.join("; ")}.`] : []),
         ...(notes.length ? [`The athlete's notes: ${notes.map((n) => `"${n}"`).join("; ")}.`] : []),
       ].join(" ");
       const replanDoc =
         intentDocument +
         `\n\nRE-PLAN (weekly Programming): this month's skeleton is below. Weeks 1-${weekNum - 1} are WRITTEN and ` +
         `already trained — reproduce them EXACTLY as given (same days, block types, lifts, schemes, focus). Rewrite weeks ` +
-        `${weekNum}-4 so the following is honoured while the month's arc still holds. ${reasons}` +
+        `${weekNum}-4 so the following is honoured while the month's arc still holds. Where the profile changed, the remaining weeks must match the CURRENT profile (days per week above all). ${reasons}` +
         `\nCURRENT SKELETON:\n${JSON.stringify(store.skeleton)}`;
       try {
         const fresh = await generateSkeletonWithAudits(tdi, PACK, undefined, replanDoc);
@@ -450,10 +451,9 @@ async function stageSkeleton(
     }
     // The prior weeks the fill progresses from are the program AS IT STANDS
     // NOW — the current rows, edits by the athlete or the coach included —
-    // not the copy stored when each week was first written (2026-11-23). The
-    // stored copy is the fallback when the rows cannot be read.
-    const prior = await priorWeeksForWeekJob(supa, rs.continuation.programId!, rs.continuation.monthNumber, weekNum, store.written_weeks);
-    console.log(`[generate-program-v3] week ${weekNum}: ${prior.weeks.length} prior week(s) from ${prior.source === "rows" ? "the current program rows" : "the stored copy (rows unreadable)"}`);
+    // from the member record this job read (2026-12-07).
+    const prior = { weeks: priorWeeksFromRecord(rs.memberRecord, rs.continuation.monthNumber, weekNum) };
+    console.log(`[generate-program-v3] week ${weekNum}: ${prior.weeks.length} prior week(s) from the member record`);
     return {
       next: "metcons",
       resumeState: { ...rs, memberRecord, skeleton, weeks: [], priorWrittenWeeks: prior.weeks, replan, composedMetcons: store.composed_metcons ?? [] },
@@ -536,20 +536,9 @@ async function stageMetcons(
     loadExampleBlock(supa),
     loadArticleBlock(supa, COMPOSER_ARTICLES),
   ]);
-  // Last month's metcons, so none is served again. Read from where each
-  // month's composed pieces are stored; "" lines when there is no last month
-  // or it cannot be read.
-  let previousCycleMetcons: string[] = [];
-  if (rs.continuation.programId && rs.continuation.monthNumber > 1) {
-    try {
-      const last = await loadMonthStore(supa, rs.continuation.programId, rs.continuation.monthNumber - 1);
-      previousCycleMetcons = (last?.composed_metcons ?? []).map(describeComposedPiece);
-    } catch (e) {
-      console.warn("[generate-program-v3] last month's metcons could not be read (continuing without):", e instanceof Error ? e.message : String(e));
-    }
-  }
-  const memberFile = await memberFileFor(supa, job, rs);
-  const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons, memberFile });
+  // Last month's metcons are in the member's file.
+  const memberFile = memberFileFor(rs);
+  const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, memberFile });
   const auditOpts = {
     slots,
     engineActive: payload.engine_training != null,
@@ -604,7 +593,6 @@ async function stageMetcons(
       // which (founder, 2026-11-26).
       ...(retried ? { first_pass_violations: firstPassViolations, first_pass_count: firstPassViolations.length, after_retry_count: audit.violations.length } : {}),
       ...(repairs.length ? { repairs } : {}),
-      last_month_pieces: previousCycleMetcons.length,
     },
   });
   console.log(`[generate-program-v3] composed ${output.metcons.length} metcons for ${slots.length} slots`);
@@ -625,18 +613,10 @@ async function stageFillWeek(
   const skeleton = rs.skeleton!;
   const priorWeeks = rs.weeklyFill ? (rs.priorWrittenWeeks ?? []) : (rs.weeks ?? []);
   const weekMetcons = (rs.composedMetcons ?? []).filter((m) => m.week_num === weekNum);
-  // What the athlete actually did in the prior weeks of THIS program (weekly
-  // model, PR 1): lifted loads, results, skipped blocks with reasons, days
-  // not done, layoffs. "" when nothing is logged yet — which is every week
-  // under monthly generation, so today's prompt is byte-identical. The
-  // weekly cron is where this pays off.
-  const evidence = await buildProgramEvidenceContext(
-    supa, job.user_id, rs.continuation.programId ?? null, weekNum, rs.continuation.monthNumber,
-  );
   // On a send-back the week writer is told, first, what could not be saved.
   const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten) : "";
-  const context = [sentBack, evidence].filter(Boolean).join("\n\n");
-  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, await memberFileFor(supa, job, rs));
+  // What the athlete actually did on their program days is in their file.
+  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, sentBack, PACK, weekMetcons, memberFileFor(rs));
   // Render every header from scheme_format + rows BEFORE audits/benchmarks —
   // downstream stages read block_scheme text and must see the final strings.
   renderWeekSchemesInPlace(wk);
@@ -1202,7 +1182,7 @@ Deno.serve(async (req) => {
       // fresh evaluation just before calling here, and the payload builder
       // refuses to read an old one either way.
       if (!isServiceCall) {
-        const archiveCutoff = await loadArchiveCutoff(supa, userId);
+        const archiveCutoff = await pullArchivedAt(supa, userId);
         if (archiveCutoff) {
           const { data: freshEval } = await supa
             .from("profile_evaluations")

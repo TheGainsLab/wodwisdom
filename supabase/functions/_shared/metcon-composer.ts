@@ -134,13 +134,11 @@ export interface MetconComposerOutput {
 /** Everything the composer is given: the complete list, one object. */
 export interface MetconComposerInputs {
   slots: MetconSlot[];
-  /** The member's file (member-file.ts): everything the composer is told
+  /** The member's file (member-record-text.ts): everything the composer is told
    *  about the member, the same text every other writer reads. */
   member_file: string;
   /** The unit every weight is given in. */
   units?: "lbs" | "kg";
-  /** Last month's metcons, one line each. */
-  previous_cycle_metcons: string[];
   /** The metcons already written this month, one line each. */
   already_composed_this_month?: string[];
   /** The movement list: spellings to use. Guidance, not a fence. */
@@ -369,7 +367,7 @@ export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
   // Who the month is written for: their file, and how to read it. The same
   // text the week writer, the rewriter and the change writer are sent.
   parts.push(memberFileBlock(inputs.member_file));
-  parts.push(`Give every weight in ${unit}. What they have asked the coach to keep, in their file, applies to these metcons: honour each request inside the slot's time domain.`);
+  parts.push(`Their weights are in ${unit}.`);
   if (inputs.engine_training) {
     const et = inputs.engine_training;
     const z = (m: Record<string, number>) =>
@@ -392,12 +390,6 @@ export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
   // Guidance, not a fence (founder, 2026-11-26): the composer names movements
   // itself and uses these spellings when a movement is on the list.
   parts.push(`MOVEMENT LIST (the movements we use in metcons, and how each is spelled. Your guide: use these spellings when a movement is on it; you may use a movement that is not):\n${inputs.vocabulary.join(" · ")}`);
-  parts.push(
-    `LAST MONTH'S METCONS (do not serve any of these again):\n` +
-      (inputs.previous_cycle_metcons.length
-        ? inputs.previous_cycle_metcons.map((m) => `  - ${m}`).join("\n")
-        : "  (none: this is the first month)"),
-  );
   parts.push(
     `THIS MONTH SO FAR (already written; the rules for the month count these together with what you write now):\n` +
       ((inputs.already_composed_this_month ?? []).length

@@ -28,7 +28,7 @@ export const WRITER_RULE_ON_BARBELL =
 export const EFFORT_NOTE = "No max on file for this lift: choose a weight you could do for 2 more reps.";
 
 /**
- * How EVERY writer reads the member's file (member-file.ts): the planner's
+ * How EVERY writer reads the member's file (member-record-text.ts): the planner's
  * week writer, the metcon composer, the rewriter and the change writer are
  * all sent these same lines (founder, 2026-12-01: "Why would anyone get
  * something that we're removing?").
@@ -53,10 +53,11 @@ export const HOW_TO_READ_THE_FILE = [
   "=== HOW TO READ THE MEMBER'S FILE ===",
   "- It is everything the member has told us and everything they have done. Read all of it. Add no injury, limit or restriction they did not state.",
   "- Their injury note and sign-up answers are in their own words. Write around what they said.",
-  "- Equipment they have unticked is not used.",
+  "- Equipment marked NO on their checklist is not used.",
   `- A lift with no max on file gets no weight and no percentage: set rpe 8 and the note "${EFFORT_NOTE}"`,
   "- No conditioning benchmark on file: prescribe by effort. Do not invent a pace.",
   "- The session length is the whole session, warm-up to cool-down.",
+  "- Their competition history, when it is there, is real results. Read it with their profile as evidence of what they do well and what they do not. Set no weight and no pace from its power figures.",
 ].join("\n");
 
 /** The member's file and how to read it, as every writer is sent them. */

@@ -71,16 +71,6 @@ export function returnerStillHasTheButton(subscriptionStartedAtMs: number | null
   return nowMs - subscriptionStartedAtMs < RETURNER_BUILD_WAIT_DAYS * MS_PER_DAY;
 }
 
-/** The athlete's cut-off, or null. A read error reads as "no cut-off". */
-export async function loadArchiveCutoff(supa: SupabaseClient, userId: string): Promise<string | null> {
-  const { data } = await supa
-    .from("athlete_profiles")
-    .select("programs_archived_at")
-    .eq("user_id", userId)
-    .maybeSingle();
-  return archiveCutoff((data as { programs_archived_at?: unknown } | null)?.programs_archived_at);
-}
-
 /** Is this program archived? A program that does not exist is not. */
 export async function isProgramArchived(supa: SupabaseClient, programId: string | null | undefined): Promise<boolean> {
   if (!programId) return false;

@@ -15,7 +15,6 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { pullCoachNotes } from "./member-record.ts";
 
 export const NOTE_TTL_DAYS = 21;
 export type NoteProduct = "engine" | "programming";
@@ -67,27 +66,38 @@ export function activeNotes(
   });
 }
 
-/** Pure: the prompt block for a product. "" when there is nothing. */
-export function formatCoachNotes(notes: CoachNote[], audience: NoteAudience): string {
-  if (notes.length === 0) return "";
-  const lines = notes.map((n) => {
-    const when = n.horizon === "until_removed" ? "standing" : n.horizon === "this_month" ? "for this month" : "for the next week";
-    const date = n.created_at.slice(0, 10);
-    return `  - "${n.text.replace(/\s+/g, " ").trim()}" (${when}, written ${date})`;
-  });
-  const rule = audience === "coach"
-    // Who reads them depends on the athlete (2026-11-24, see note-readers.ts):
-    // the Engine reads notes only through AI Sequencing.
-    ? `AI Programming reads these the next time it writes a week. The Engine reads them ONLY when this athlete's ` +
-      `AI SEQUENCING is ON (see that line), when it picks their next block, from their second Engine month; with it ` +
-      `OFF the Engine's sessions follow a fixed order and it does not read them. Answer questions about them ` +
-      `from this list; never claim one was applied before the next generation.`
-    : `Honour each within this program's structure: shape intensity, emphasis and ${audience === "engine" ? "day-type" : "movement"} ` +
-      `choice toward it. A note never changes the day count, never overrides an injury or constraint, and never ` +
-      `reaches outside what the athlete is ready for. Where a note conflicts with the program's intent, lean ` +
-      `toward the note for this week only.`;
-  return `ATHLETE'S NOTES FOR THEIR COACH (what they asked for, in their words):\n${lines.join("\n")}\n${rule}\n`;
+/**
+ * Pure: the member's saved requests as plain lines, one per request. The one
+ * text every AI is given (2026-12-06): the coach, the briefing, the Engine
+ * and the program writers. Facts only; what an AI is to do with them is in
+ * that AI's instructions (SAVED_REQUESTS_RULES_*). "" when there are none.
+ */
+export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean } = {}): string {
+  const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
+  // For the coach, which is shown a request after a week was written with it.
+  const used = (n: CoachNote) => opts.markUsed && n.horizon === "next_week" && n.consumed_programming_at ? "; used in a written week" : "";
+  return notes
+    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)}${used(n)})`)
+    .join("\n");
 }
+
+export const SAVED_REQUESTS_HEADING = "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force):";
+
+/** The coach's instruction for the saved requests. Who reads them depends on
+ *  the athlete (2026-11-24, see note-readers.ts): the Engine reads them only
+ *  through AI Sequencing. */
+export const SAVED_REQUESTS_RULES_COACH =
+  `\n\nUSING WHAT THEY HAVE ASKED THE COACH TO KEEP: AI Programming reads these the next time it writes a week. The Engine reads them ONLY when this athlete's ` +
+  `AI SEQUENCING is ON (see that line), when it picks their next block, from their second Engine month; with it ` +
+  `OFF the Engine's sessions follow a fixed order and it does not read them. Answer questions about them ` +
+  `from that list; never claim one was applied before the next generation.`;
+
+/** The Engine sequencer's instruction for the saved requests. */
+export const SAVED_REQUESTS_RULES_ENGINE =
+  `Honour each request within this program's structure: shape intensity, emphasis and day-type ` +
+  `choice toward it. A request never changes the day count, never overrides an injury or constraint, and never ` +
+  `reaches outside what the athlete is ready for. Where a request conflicts with the program's intent, lean ` +
+  `toward the request for this week only.`;
 
 function norm(t: string): string {
   return t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
@@ -107,33 +117,17 @@ export function recurringNotes(notes: CoachNote[], minTimes = 3): Array<{ text: 
   return [...groups.values()].filter((g) => g.dates.size >= minTimes).map((g) => ({ text: g.text, times: g.dates.size }));
 }
 
-/** Every note the athlete has, newest first (the reader filters). The rows
- *  are read by member-record.ts; a read that fails reads as none. */
-export async function loadCoachNotes(supa: SupabaseClient, userId: string, limit = 60): Promise<CoachNote[]> {
-  try {
-    return await pullCoachNotes(supa, userId, limit);
-  } catch {
-    return [];
-  }
-}
-
-/** Active notes for an audience, formatted; "" when none. Best-effort. */
-export async function buildCoachNotesBlock(
-  supa: SupabaseClient,
-  userId: string,
+/** Pure: the requests in force for an audience, under the one heading ("" when
+ *  none), and their ids. */
+export function savedRequestsBlock(
+  notes: CoachNote[],
   audience: NoteAudience,
   at?: NoteReaderPosition | null,
-  /** The member's notes, when the caller has already started reading them
-   *  (one read per message, 2026-12-04). Not given: read here. */
-  notesRead?: Promise<CoachNote[]>,
-): Promise<{ text: string; ids: string[] }> {
-  try {
-    const active = activeNotes(await (notesRead ?? loadCoachNotes(supa, userId)), audience, new Date(), at);
-    return { text: formatCoachNotes(active, audience), ids: active.map((n) => n.id) };
-  } catch (e) {
-    console.warn(`[coach-notes] load failed for ${userId}:`, e instanceof Error ? e.message : String(e));
-    return { text: "", ids: [] };
-  }
+  now: Date = new Date(),
+): { text: string; ids: string[] } {
+  const active = activeNotes(notes, audience, now, at);
+  const lines = savedRequestsText(active);
+  return { text: lines ? `${SAVED_REQUESTS_HEADING}\n${lines}` : "", ids: active.map((n) => n.id) };
 }
 
 /** Spend 'next_week' notes for a product after it has written with them. */

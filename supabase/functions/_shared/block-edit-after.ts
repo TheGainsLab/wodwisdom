@@ -11,6 +11,7 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { BlockPrescription } from "./v2-output-schema.ts";
+import { loadMemberProfile, type ProfileRow, type Section } from "./member-record.ts";
 import { refreshMetconBenchmark } from "./block-edit.ts";
 import { enqueueSignatureDraftForBlock, formatEnqueueStats, triggerDraftWorker } from "./signature-draft-queue.ts";
 
@@ -19,15 +20,25 @@ export function refreshChangedMetconsInBackground(
   userId: string,
   changed: Array<{ block_id: string; block: BlockPrescription }>,
   origin: string,
+  /** The member's profile, when the caller has already read it for this
+   *  request (the chat has). Not given: read here, from the member record. */
+  profile?: Section<ProfileRow | null>,
 ): void {
   const metcons = changed.filter((c) => c.block.block_type === "metcon");
   if (metcons.length === 0) return;
   const work = (async () => {
     try {
-      const { data: prof } = await supa.from("athlete_profiles").select("gender").eq("user_id", userId).maybeSingle();
+      // A read that failed: the prediction is left empty rather than worked
+      // out for the wrong gender (a missing gender defaults to men's).
+      const read = profile ?? await loadMemberProfile(supa, userId);
+      const prof = read.data;
+      const profileFailed = read.status === "failed";
+      if (profileFailed) {
+        console.error(JSON.stringify({ tag: "profile_read_failed", fn: origin, user: userId, effect: "finish-time prediction not refreshed", error: read.error ?? null }));
+      }
       let enqueued = 0;
       for (const c of metcons) {
-        await refreshMetconBenchmark(supa, c.block_id, c.block, (prof as { gender?: string | null } | null)?.gender ?? null);
+        if (!profileFailed) await refreshMetconBenchmark(supa, c.block_id, c.block, (prof as { gender?: string | null } | null)?.gender ?? null);
         const stats = await enqueueSignatureDraftForBlock(supa, c.block, origin);
         console.log(`[${origin}] signature enqueue: ${formatEnqueueStats(stats)}`);
         enqueued += stats.enqueued;

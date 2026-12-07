@@ -31,14 +31,15 @@ import {
   type MovementPrescription,
 } from "./v2-output-schema.ts";
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
-import { buildRecentLoadLine, fetchOutsideTraining, type OutsideTraining } from "./athlete-activities.ts";
+import { buildRecentLoadLine, type OutsideTraining } from "./athlete-activities.ts";
 import { computeBlockBenchmark } from "./compute-block-benchmark.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
 import { normalizeGender } from "./metcon-workcalc.ts";
 import { isArchived } from "./program-archive.ts";
 import { storedCountsToward } from "./counts-toward.ts";
-import { loadTrainedDayLogs } from "./day-trained.ts";
-import { pullProgram } from "./member-record.ts";
+import { trainedDayLogs } from "./day-trained.ts";
+import { type MemberRecord, pullDayBlocks } from "./member-record.ts";
+import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
 // ---------------------------------------------------------------------------
 // Day blocks — what the coach may reference
@@ -199,27 +200,16 @@ export function editViewFromRows(
   return { days, position, facts: programDaysFacts(all, trained, openWorkoutId) };
 }
 
-/** The rows are read by member-record.ts; a program that cannot be read
- *  reads as no program. */
-export async function loadEditView(
-  supa: SupabaseClient,
-  userId: string,
-  openWorkoutId?: string | null,
-  /** The program, when the caller has already started reading it: one read
-   *  of the program per message (2026-12-04). Not given: read here. */
-  programRead?: Promise<Awaited<ReturnType<typeof pullProgram>>>,
-): Promise<{ days: ChangeDay[]; position: ProgramPosition | null; facts: string }> {
-  let rows: Awaited<ReturnType<typeof pullProgram>>;
-  try {
-    rows = await (programRead ?? pullProgram(supa, userId));
-  } catch {
-    return { days: [], position: null, facts: "" };
-  }
-  if (!rows.program) return { days: [], position: null, facts: "" };
-  const all = rows.days as OpenDayRow[];
-  const written = all.filter((r) => r.status !== "outline");
-  const trained = await loadTrainedDayLogs(supa, userId, written.map((r) => r.id));
-  return editViewFromRows(rows.program.id, all, trained, openWorkoutId);
+/** Pure: the same, from the member record. `openWorkoutId` is the day open
+ *  on the member's screen, when there is one. */
+export function editViewFromRecord(record: MemberRecord, openWorkoutId?: string | null): { days: ChangeDay[]; position: ProgramPosition | null; facts: string } {
+  const r = record.sections;
+  return editViewFromRows(
+    r.program.data.program?.id ?? null,
+    r.program.data.days as OpenDayRow[],
+    trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks),
+    openWorkoutId,
+  );
 }
 
 /**
@@ -293,15 +283,13 @@ export async function loadDaysBlocks(
 ): Promise<Map<string, Array<{ id: string; original: BlockPrescription }>>> {
   const out = new Map<string, Array<{ id: string; original: BlockPrescription }>>();
   if (workoutIds.length === 0) return out;
-  const { data: blocks, error } = await supa
-    .from("program_blocks_v2").select(`${BLOCK_COLS}, stimulus_note, sort_order`).in("program_workout_id", workoutIds).order("sort_order");
-  if (error) throw new Error(`reading the days' blocks failed: ${error.message}`);
+  // Read now, by the member record's reader, with its one column list: a
+  // change is written from the day as it stands at this moment.
+  const read = await pullDayBlocks(supa, workoutIds, BLOCK_COLUMNS, MOVEMENT_COLUMNS);
   // deno-lint-ignore no-explicit-any
-  const rows = (blocks ?? []) as any[];
+  const rows = read.blocks as any[];
   if (rows.length === 0) return out;
-  const { data: movementRows, error: mvErr } = await supa
-    .from("program_movements_v2").select(`block_id, ${MOVEMENT_COLS}, counts_toward`).in("block_id", rows.map((b) => b.id)).order("sort_order");
-  if (mvErr) throw new Error(`reading the days' movements failed: ${mvErr.message}`);
+  const movementRows = read.movements;
   // deno-lint-ignore no-explicit-any
   const byBlock = new Map<string, any[]>();
   // deno-lint-ignore no-explicit-any
@@ -393,18 +381,15 @@ export interface BlockEditContext {
   recentOutsideTraining: string | null;
 }
 
-export async function buildBlockEditContext(
-  supa: SupabaseClient,
-  userId: string,
-  /** The member's profile row, already read (the member record's profile
-   *  section). It is not read here: one read of the profile per message
-   *  (2026-12-04; this function used to make its own, with its own columns). */
+/** Pure: what a change must respect that the member profile block does not
+ *  say, from the profile row and their outside training (both from the
+ *  member record). */
+export function blockEditContextOf(
   profile: Record<string, unknown> | null,
-  /** Their outside training, when the caller has already started reading it
-   *  (one read per message). Not given: read here. */
-  outsideRead?: Promise<OutsideTraining | null>,
-): Promise<BlockEditContext> {
-  const recentLoad = await (outsideRead ?? fetchOutsideTraining(supa, userId)).then(buildRecentLoadLine).catch(() => null);
+  outside: OutsideTraining | null,
+): BlockEditContext {
+  let recentLoad: string | null = null;
+  try { recentLoad = buildRecentLoadLine(outside); } catch { recentLoad = null; }
   const prof = (profile ?? {}) as EditProfileRow;
   const units = (prof.units === "kg" ? "kg" : "lbs") as "lbs" | "kg";
   const avoidance = computeMergedAvoidance(prof);

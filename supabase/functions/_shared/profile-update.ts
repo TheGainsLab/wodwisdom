@@ -126,7 +126,7 @@ const EQUIPMENT_KEY_GUIDE = "Keys: " +
   ALL_EQUIPMENT_KEYS.map((k) => `${k} = ${EQUIPMENT_LABELS[k]}`).join("; ") + ".";
 
 /** The card's tool. It no longer repeats the member's current values: they
- *  are in the MEMBER PROFILE block, said once (2026-12-04; this description
+ *  are in the THEIR PROFILE section, said once (2026-12-04; this description
  *  used to carry a second copy of the profile, with equipment written as
  *  "unticked, everything else counts as owned"). */
 export function buildProposeProfileUpdateTool() {
@@ -135,7 +135,7 @@ export function buildProposeProfileUpdateTool() {
     description:
       "Propose a durable update to the athlete's profile (a 1-rep max, a skill rating, a conditioning benchmark, bodyweight, training days per week, minutes per session, " +
       "equipment they have or don't have), or show them their goal box or injury note to edit themselves. Renders as an Apply / Not now card — nothing changes unless the athlete taps Apply. " +
-      "What their profile holds now is in MEMBER PROFILE, whole: read every current value there (the goal, the injury note, the equipment checklist, their numbers) before you propose a change to it.",
+      "What their profile holds now is in THEIR PROFILE, whole: read every current value there (the goal, the injury note, the equipment checklist, their numbers) before you propose a change to it.",
     input_schema: {
       type: "object",
       properties: {

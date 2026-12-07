@@ -1,0 +1,321 @@
+/**
+ * member-record-text — the member record as words: the member's text,
+ * section by section, each section under one name and written one way.
+ * It is part of the member record (member-record.ts reads the database;
+ * this turns what was read into text). It sits in its own file only because
+ * the section writers import the record's types.
+ *
+ * Founder, 2026-11-30: "All of the writers and rewriter should see
+ * everything every time." and "There should be no difference in what the
+ * different writers see."
+ *
+ * The sections:
+ *   profile            the whole profile, with the member's own words
+ *   saved_requests     what they have asked the coach to keep, still in force
+ *   position           which days of their program are trained, and which are not
+ *   program            the month's plan and every week written
+ *   last_month_metcons the metcons of the month before
+ *   did                what they did on their written program days
+ *   logged             what else they logged, this month and last
+ *   outside            training they logged outside the program
+ *   add_ons            the Engine, two days a week
+ *   competition        their official competition history, when linked
+ *   evaluation         the evaluation they were last shown (coach only)
+ *   engine             their Engine, written by the Engine's own writers (coach only)
+ *   today              today's date where they are
+ *   library            for a writer: the metcon samples and articles
+ *
+ * Read by every AI that is told about a member (founder, 2026-12-07): the
+ * planner, the metcon composer, the week writer and the day writer read
+ * BUILDER_SECTIONS, each with the same reading lines (writer-rules.ts); the
+ * chat and the briefing read COACH_SECTIONS. One section is written one way
+ * and has one heading, whoever reads it. Three things differ by reader, on
+ * purpose: the coach is shown a saved request a written week has already
+ * used (marked as used), the day open on the member's screen is marked for
+ * the chat, and the evaluation and the Engine sections are the coach's only.
+ *
+ * It reads nothing from the database and saves nothing.
+ */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
+import { activeNotes, type CoachNote, type NoteReaderPosition, recurringNotes, savedRequestsText } from "./coach-notes.ts";
+import { competitionHistoryText } from "./competition-text.ts";
+import { renderSavedEvaluationForCoach } from "./evaluation.ts";
+import { trainedDayLogs } from "./day-trained.ts";
+import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
+import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
+import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
+import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
+import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
+import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
+import { localDateAnchor, recentHistoryFromRows } from "./training-history.ts";
+import { programContextFromRows } from "./training-program.ts";
+import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow } from "./v3-workout-prose.ts";
+
+/** This month and last: what "numbers and notes in full" is read over. */
+export const MEMBER_TEXT_LOG_DAYS = 62;
+/** Enough for two months of blocks, one line each. */
+export const MEMBER_TEXT_LOG_LINES = 600;
+
+export interface MemberTextSection { key: string; title: string; text: string }
+export interface MemberText {
+  /** The sections that have something in them, in reading order. */
+  sections: MemberTextSection[];
+  /** What a program builder reads (BUILDER_SECTIONS), as one text. */
+  text: string;
+  position: ProgramPosition | null;
+}
+
+/** The sections a program builder reads. */
+export const BUILDER_SECTIONS = ["profile", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "today", "library"] as const;
+/** The sections the chat and the briefing read. The chat leaves some out by
+ *  what the member pays for; that is access, and is decided there. */
+export const COACH_SECTIONS = ["profile", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "today"] as const;
+
+/** Pure: the named sections of a member's text, in reading order, as one text. */
+export function sectionsText(file: MemberText, keys: readonly string[]): string {
+  return assembleMemberText(file.sections.filter((s) => keys.includes(s.key)));
+}
+
+export interface MemberTextInput {
+  /** The metcon samples and articles, already read ("" to leave them out). */
+  library?: string;
+  /** Who reads the saved requests: a builder is given those still to be acted
+   *  on; the coach is given every one in force, a used one marked as used. */
+  reader?: "builder" | "coach";
+  /** The program day open on the member's screen, marked among their days. */
+  openWorkoutId?: string | null;
+  /** Their Engine, as the Engine's own writers wrote it ("" when none). */
+  engine?: string;
+  now?: Date;
+}
+
+export interface MemberTextOptions {
+  /** Add the metcon samples and articles (a writer reads them; the coach does not). */
+  library?: boolean;
+}
+
+type NumbersRow = OnFileProfile & {
+  lifts?: Record<string, unknown> | null;
+  skills?: Record<string, unknown> | null;
+  conditioning?: Record<string, unknown> | null;
+  gender?: string | null;
+  age?: number | null;
+  engine_current_day?: number | null;
+};
+
+/** Pure: the add-ons a member is on, as plain facts. */
+export function addOnsSection(p: NumbersRow | null): string {
+  if (!p) return "";
+  const lines: string[] = [];
+  if (p.engine_program_version) {
+    lines.push(`They also train the Engine (conditioning program "${p.engine_program_version}"${p.engine_current_day != null ? `, on day ${p.engine_current_day}` : ""}). Its sessions are in what they logged.`);
+  }
+  if (p.days_per_week === 2) lines.push("They train two days a week.");
+  return lines.map((l) => `- ${l}`).join("\n");
+}
+
+/**
+ * Pure: the member's saved requests that are STILL IN FORCE, as plain lines.
+ *
+ * In force is the build's rule (coach-notes.ts activeNotes, "programming"): a
+ * next-week request a written week has already used is left out; a this-month
+ * request counts only in its own program month; a standing one always counts.
+ *
+ * The coach is shown every request, used or not, so it can answer "did you
+ * get my note?". A writer shown the same list could write a second week from
+ * a request meant for one. The lines themselves are the one text every AI is
+ * given (coach-notes.ts savedRequestsText).
+ */
+export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
+  return savedRequestsText(activeNotes(notes, "programming", now, at));
+}
+
+/** Pure: the saved requests as the COACH is given them: every one in force,
+ *  a next-week request a written week has used marked as used, then any
+ *  request they have made again and again. */
+export function savedRequestsForCoach(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
+  const lines = savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true });
+  const recurring = recurringNotes(notes);
+  return lines + (recurring.length > 0
+    ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (${r.times} weeks)`).join("; ")} — a standing preference.`
+    : "");
+}
+
+/** Pure: put the sections together. Empty sections are left out. */
+export function assembleMemberText(sections: MemberTextSection[]): string {
+  return sections
+    .filter((s) => s.text.trim() !== "")
+    .map((s) => `=== ${s.title} ===\n${s.text.trim()}`)
+    .join("\n\n");
+}
+
+/** What a section that could not be read says in the file: said to be unread,
+ *  never silently missing. */
+function unread(what: string): string {
+  return `(${what} could not be read just now)`;
+}
+
+/** Run a loader for something that is not the member's data (the library). */
+async function read(what: string, load: () => Promise<string>): Promise<string> {
+  try {
+    return (await load()) ?? "";
+  } catch (e) {
+    console.warn(`[member-record-text] ${what} could not be read:`, e instanceof Error ? e.message : String(e));
+    return unread(what);
+  }
+}
+
+type DayRow = { id: string; week_num: number; day_num: number; month_number?: number | null; status?: string | null };
+
+/** Pure: the metcon blocks of one month as they were written, one line each. */
+export function writtenMetconsFromRows(days: DayRow[], month: number, blocks: BlockRow[], movements: MovementRow[]): string {
+  const inMonth = days.filter((d) => (d.month_number ?? 1) === month && d.status !== "outline");
+  if (inMonth.length === 0) return "";
+  const dayOf = new Map(inMonth.map((d) => [d.id, d]));
+  const movesOf = new Map<string, MovementRow[]>();
+  for (const m of movements) movesOf.set(m.block_id, [...(movesOf.get(m.block_id) ?? []), m]);
+  return blocks
+    .filter((b) => b.block_type === "metcon" && b.program_workout_id != null && dayOf.has(b.program_workout_id))
+    .sort((a, b) => {
+      const x = dayOf.get(a.program_workout_id!)!, y = dayOf.get(b.program_workout_id!)!;
+      return x.week_num - y.week_num || x.day_num - y.day_num;
+    })
+    .map((b) => {
+      const d = dayOf.get(b.program_workout_id!)!;
+      const moves = [...(movesOf.get(b.id) ?? [])].sort((x, y) => x.sort_order - y.sort_order).map((m) => m.movement).join(", ");
+      return `- Week ${d.week_num} Day ${d.day_num}: ${b.block_scheme ? `${b.block_scheme} — ` : ""}${moves}`;
+    })
+    .join("\n");
+}
+
+/** One section of the file from one or more sections of the record: the
+ *  unread line when any of them failed, else what `write` makes of them. */
+function from(what: string, parts: Array<Section<unknown>>, write: () => string): string {
+  const failed = parts.find((p) => p.status === "failed");
+  if (failed) {
+    console.warn(`[member-record-text] ${what} could not be read:`, failed.error ?? "read failed");
+    return unread(what);
+  }
+  try {
+    return write() ?? "";
+  } catch (e) {
+    console.warn(`[member-record-text] ${what} could not be read:`, e instanceof Error ? e.message : String(e));
+    return unread(what);
+  }
+}
+
+/**
+ * Pure: the member's file from the member's record (member-record.ts). The
+ * record is the only thing read here: nothing in this function touches the
+ * database. `library` is the metcon samples and articles, already read ("" to
+ * leave them out).
+ */
+export function memberTextFromRecord(record: MemberRecord, input: MemberTextInput = {}): MemberText {
+  const r = record.sections;
+  const now = input.now ?? new Date();
+  const profile = (r.profile.data ?? null) as NumbersRow | null;
+  const { program, days } = r.program.data;
+
+  // Their program days: from the program's days and the logs that make them
+  // trained. Facts only (block-edit.ts programDaysFacts): which days are
+  // trained, and on what date, and which are not. Nothing says which day
+  // they are "on" (founder, 2026-12-03).
+  const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks);
+  const view = r.program.status === "failed" || r.trained.status === "failed"
+    ? null
+    : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null);
+  const position = view?.position ?? null;
+
+  const at = position ? { programId: position.programId, month: position.month } : null;
+  const saved = from("their saved requests", [r.saved_requests], () =>
+    input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now) : savedRequestsSection(r.saved_requests.data, at, now));
+
+  const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");
+
+  const month = currentMonthOf(days);
+  const planOf = (m: number) => r.month_plans.data.find((p) => p.month_number === m) ?? null;
+  const programText = from("their program", [r.program, r.month_plans, r.day_blocks], () =>
+    programContextFromRows({
+      program,
+      days,
+      skeleton: planOf(month)?.skeleton ?? null,
+      blocks: r.day_blocks.data.blocks as BlockRow[],
+      movements: r.day_blocks.data.movements as MovementRow[],
+    }));
+
+  const lastMetcons = from("last month's metcons", [r.program, r.month_plans, r.day_blocks], () => {
+    if (!position || position.month <= 1) return "";
+    const composed = ((planOf(position.month - 1)?.composed_metcons ?? []) as ComposedMetcon[]).map(describeComposedPiece);
+    if (composed.length) return composed.map((l) => `- ${l}`).join("\n");
+    // A month built before composed pieces were stored: read the metcons as written.
+    return writtenMetconsFromRows(days, position.month - 1, r.day_blocks.data.blocks as BlockRow[], r.day_blocks.data.movements as MovementRow[]);
+  });
+
+  // What they did on the written days of the latest month, by program day:
+  // weights, notes, skips, days not done. Those days are then left out of the
+  // dated log below, so each logged day is in the file once.
+  let didDayIds: string[] = [];
+  const did = from("what they did on their program days", [r.program, r.trained], () => {
+    const e = writtenDaysEvidence(record, month);
+    didDayIds = e.dayIds;
+    return e.text;
+  });
+
+  const logged = from("what they logged", [r.recent_training], () =>
+    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_TEXT_LOG_DAYS, maxLines: MEMBER_TEXT_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutDayIds: didDayIds }));
+
+  const outside = from("their outside training", [r.outside_training], () =>
+    buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
+
+  const competition = from("their competition history", [r.competition_linked], () =>
+    r.competition_linked.data ? competitionHistoryText(r.competition_linked.data) : "");
+
+  const evaluation = from("their evaluation", [r.evaluations], () => renderSavedEvaluationForCoach(r.evaluations.data.shown));
+
+  // Today where they are: the zone their logs were read in.
+  const today = `${localDateAnchor(r.recent_training.data?.timezone || "UTC").todayLine}.`;
+
+  const sections: MemberTextSection[] = [
+    // The one profile text (profile-on-file.ts memberProfileText): the same
+    // words the coach and the briefing read. Until 2026-12-06 the file wrote
+    // the profile its own, older way, in two sections.
+    { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: memberProfileText(profile as MemberProfileRow | null) },
+    { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
+    { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
+    { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
+    { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
+    { key: "did", title: EVIDENCE_HEADING, text: did },
+    { key: "logged", title: did.trim() ? "WHAT ELSE THEY LOGGED (this month and last)" : "WHAT THEY LOGGED (this month and last)", text: logged },
+    { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside },
+    { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile) },
+    { key: "competition", title: "THEIR COMPETITION HISTORY", text: competition },
+    { key: "evaluation", title: "THEIR EVALUATION", text: evaluation },
+    { key: "engine", title: "THEIR ENGINE", text: input.engine ?? "" },
+    { key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today },
+    { key: "library", title: "METCON SAMPLES AND ARTICLES", text: input.library ?? "" },
+  ].filter((s) => s.text.trim() !== "");
+  const file: MemberText = { sections, text: "", position };
+  // A member with nothing but today's date has no text for a builder.
+  file.text = sections.some((s) => s.key !== "today") ? sectionsText(file, BUILDER_SECTIONS) : "";
+  return file;
+}
+
+/** The member's record, read with what the file needs to turn it into text. */
+export function loadRecordForText(supa: SupabaseClient, userId: string): Promise<MemberRecord> {
+  return loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
+}
+
+/** Read the member's record and write their file from it. */
+export async function loadMemberText(supa: SupabaseClient, userId: string, opts: MemberTextOptions = {}): Promise<MemberText> {
+  const [record, library] = await Promise.all([
+    loadRecordForText(supa, userId),
+    opts.library
+      ? read("the metcon samples and articles", async () => {
+        const [examples, articles] = await Promise.all([loadExampleBlock(supa), loadArticleBlock(supa, COMPOSER_ARTICLES)]);
+        return [examples, articles].filter(Boolean).join("\n\n");
+      })
+      : Promise.resolve(""),
+  ]);
+  return memberTextFromRecord(record, { library });
+}

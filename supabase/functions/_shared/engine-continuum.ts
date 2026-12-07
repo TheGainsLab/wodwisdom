@@ -544,13 +544,18 @@ export function bandPosition(m: number | null, state: NodeState): BandPosition |
  */
 export const FLAG_MEANINGS: Record<string, string> = {
   AEROBIC_SIDE_BEHIND_SPRINT:
-    "short all-out efforts sit well above the curve relative to the time trial. The flag carries its own reading in brackets: a trial that is flat or falling means the aerobic side is the gap; a trial that is rising means a fast athlete whose level is catching up, not an aerobic problem.",
+    "short all-out efforts sit well above the curve relative to the time trial. The brackets after the flag give how the trial has moved: a trial that is flat or falling means the aerobic side is the gap; a trial that is rising means a fast athlete whose level is catching up, not an aerobic problem.",
   GLYCOLYTIC_BELOW_BALANCED: "short hard work (about 30 seconds) is the gap.",
-  TRIAL_LOW: "the athlete held trial pace for longer than a balanced athlete would, so the time-trial baseline understates them and targets may be too easy. A retest is justified.",
-  "TRIAL_STALE:<machine|unit>": "that machine's time trial is over 40 days old and the machine is still being trained on. Targets may no longer fit. A retest is justified.",
+  TRIAL_LOW: "the athlete held trial pace for longer than a balanced athlete would, so the time-trial baseline understates them and targets may be too easy.",
+  "TRIAL_STALE:<machine|unit>": "that machine's time trial is over 40 days old and the machine is still being trained on. Targets may no longer fit.",
   "UNCALIBRATED:<machine|unit>": "the athlete trains on that machine, in that unit, and has NO time trial on it. Its targets are not personal yet. A time trial on it fixes this.",
   AWAITING_RIGHT_ANCHOR: "the athlete retested recently, so the readings for the shortest efforts are provisional until their next all-out short session.",
 };
+
+/** What a reader does about the flags (their meanings are FLAG_MEANINGS; the curve text carries only the flags and how the trial moved). */
+export const FLAG_RULES =
+  "AEROBIC_SIDE_BEHIND_SPRINT with one trial so far: read it again after the next retest. With a flat or falling trial: bias toward 4–20 min work, consider an early retest. " +
+  "TRIAL_LOW and TRIAL_STALE: a retest is justified.";
 
 /** The flag meanings as prompt lines. */
 export function flagGuide(): string {
@@ -558,18 +563,25 @@ export function flagGuide(): string {
 }
 
 /**
- * How a COACH talking to the athlete reads the curve block. Appended to the
- * curve wherever the chat coach (or the workout review) is shown it.
+ * What the words in the curve block mean. Shown under the curve wherever a
+ * coach (the chat, the briefing) is given it. Meanings only: what the coach
+ * does with them is CURVE_RULES_COACH, in the coach's instructions.
  */
-export const CURVE_GUIDE_FOR_COACH = [
-  "HOW TO READ THE CURVE ABOVE (this is for you: never say \"M\", \"n\", a state word or a flag name to the athlete; say what it means in plain words):",
+export const CURVE_KEY = [
+  "WHAT THE WORDS IN THE CURVE MEAN:",
   "  - state \"measured\": an all-out effort proved it. \"floor\": only sub-maximal work has landed in that range, so the athlete can do AT LEAST this; it is not a weakness. \"blank\": nothing has landed there; it is unknown, not a weakness.",
-  "  - n: how much evidence there is. A small n is one or two sessions: say it tentatively or not at all.",
-  "  - position (measured ranges only): \"ahead\", \"balanced\", \"slightly behind\" or \"behind\", worked out by the app from fixed lines. Use these words for where a range stands and do not re-judge the number yourself. \"slightly behind\" is a mild gap and never a strength; \"balanced\" is neither a gap nor a standout strength. A range shown as \"—\" is not measured and has no position.",
+  "  - n: how much evidence there is. A small n is one or two sessions.",
+  "  - position (measured ranges only): \"ahead\", \"balanced\", \"slightly behind\" or \"behind\", worked out by the app from fixed lines. \"slightly behind\" is a mild gap and never a strength; \"balanced\" is neither a gap nor a standout strength. A range shown as \"—\" is not measured and has no position.",
   "  - Flags (\"Flags: none\" means none apply):",
   flagGuide(),
-  "  Each machine and unit is its own ruler: never compare a pace on one with a pace on another.",
+  "  Each machine and unit is its own ruler.",
 ].join("\n");
+
+/** What a coach talking to the athlete does with the curve. */
+export const CURVE_RULES_COACH =
+  "\n\nUSING THE ATHLETE CONDITIONING CURVE: The curve and the meanings under it are for you: never say \"M\", \"n\", a state word or a flag name to the athlete; " +
+  "say what it means in plain words. A small n: say it tentatively or not at all. Use the position words for where a range stands and do not re-judge the " +
+  "number yourself. Never compare a pace on one machine or unit with a pace on another. " + FLAG_RULES;
 
 /** Effort-duration bands, short on the right as on the chart. */
 export const REGIONS: Array<[number, number | null, string]> = [
@@ -671,10 +683,10 @@ export function qualifyFlag(flag: string, trials: TrialInput[]): string {
   const latest = [...trials].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   if (!latest) return flag;
   const sameMachine = trials.filter((t) => t.modality === latest.modality && (t.units ?? "") === (latest.units ?? "")).sort((a, b) => (a.date < b.date ? -1 : 1));
-  if (sameMachine.length < 2) return `${flag} (one trial so far — read it again after the next retest)`;
+  if (sameMachine.length < 2) return `${flag} (one trial so far)`;
   const prev = sameMachine[sameMachine.length - 2];
   const pct = (latest.pace / prev.pace - 1) * 100;
   const days = daysBetween(prev.date, latest.date);
-  if (pct > 3) return `${flag} (trial RISING: ${pct >= 0 ? "+" : ""}${pct.toFixed(0)}% in ${days} days — a fast-twitch athlete whose level is catching up; not an aerobic deficit)`;
-  return `${flag} (trial ${pct < -3 ? "FALLING" : "FLAT"}: ${pct >= 0 ? "+" : ""}${pct.toFixed(0)}% in ${days} days — the aerobic side is the gap; bias toward 4–20 min work, consider an early retest)`;
+  if (pct > 3) return `${flag} (trial RISING: ${pct >= 0 ? "+" : ""}${pct.toFixed(0)}% in ${days} days)`;
+  return `${flag} (trial ${pct < -3 ? "FALLING" : "FLAT"}: ${pct >= 0 ? "+" : ""}${pct.toFixed(0)}% in ${days} days)`;
 }

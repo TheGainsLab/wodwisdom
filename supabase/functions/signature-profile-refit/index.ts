@@ -35,6 +35,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
 import {
   type EvidenceObservation,
   convertEvidenceToZ,
@@ -159,12 +160,16 @@ async function ingestOpenHistory(
   supa: SupabaseClient,
   userId: string,
 ): Promise<{ upserted: number; skipped: number } | { error: string }> {
-  const { data: ap } = await supa
-    .from("athlete_profiles")
-    .select("competition_athlete_id")
-    .eq("user_id", userId)
-    .maybeSingle();
-  const competitorId = (ap as { competition_athlete_id: string | null } | null)
+  // Which competition athlete the member is linked to comes from the member
+  // record (2026-12-06). A read that FAILED is not "not linked": it is
+  // reported and logged as its own thing, and the refit goes on from the
+  // results already stored.
+  const profileRead = await loadMemberProfile(supa, userId);
+  if (profileRead.status === "failed") {
+    console.error(JSON.stringify({ tag: "profile_read_failed", fn: "signature-profile-refit", user: userId, effect: "competition results not pulled in", error: profileRead.error ?? null }));
+    return { error: "PROFILE_UNAVAILABLE" };
+  }
+  const competitorId = (profileRead.data as { competition_athlete_id?: string | null } | null)
     ?.competition_athlete_id;
   if (!competitorId) return { error: "NOT_LINKED" };
 
@@ -253,205 +258,10 @@ async function ingestOpenHistory(
   return { upserted: rows.length, skipped };
 }
 
-// ---------------------------------------------------------------- intake
-
-interface IntakeStandard {
-  axes: Record<string, number>;
-  noise_var: number;
-  lower_is_better?: boolean;
-  men: { p50: number; p95: number };
-  women: { p50: number; p95: number };
-}
-
-interface IntakeStandards {
-  lifts: Record<string, IntakeStandard>;
-  conditioning: Record<string, IntakeStandard>;
-  skill_gates: Record<string, string>;
-  pct_clamp: [number, number];
-}
-
-/** "7:45" | "7.45"? no — mm:ss or raw seconds (number|string) → seconds */
-function parseTimeSeconds(v: unknown): number | null {
-  if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
-  if (typeof v !== "string") return null;
-  const t = v.trim();
-  const mmss = t.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-  if (mmss) {
-    const [, a, b, c] = mmss;
-    return c !== undefined
-      ? Number(a) * 3600 + Number(b) * 60 + Number(c)
-      : Number(a) * 60 + Number(b);
-  }
-  const n = Number(t);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-function anchorsPct(
-  value: number,
-  std: IntakeStandard,
-  gender: "men" | "women",
-  clamp: [number, number],
-): number {
-  const { p50, p95 } = std[gender];
-  const span = p95 - p50;
-  if (span === 0) return 50;
-  const pct = 50 + 45 * ((value - p50) / span);
-  return Math.min(clamp[1], Math.max(clamp[0], pct));
-}
-
-/**
- * DORMANT — NO CALL PATH (founder ruling, 2026-11-03): the Signature is
- * built from performance data (Open, future metcon results); the Profile
- * is the athlete's self-reported intake. They stay COMPLETELY DISCONNECTED
- * until the integration is designed properly. This function and the
- * intake_standards_v1 params row are kept as the starting point for that
- * work. Open design questions recorded in the design doc: anchor-scale
- * calibration against the real RX Open field (linked-user regression);
- * correlated anchor error (shared per-source bias term, not independent
- * rows); the arbitration rule between direct-but-scale-uncertain
- * declarations and blended-but-validated performance inference; and the
- * reference-population framing of self-reported numbers.
- *
- * Original design: declared intake → ledger evidence + gate possession
- * (build item 2, 2026-11-03). Lifts enter as bodyweight-ratio percentiles against the
- * editorial anchors (near-pure strength/oly vectors — the per-athlete
- * oly-vs-powerlifting split the Open provably cannot make); conditioning
- * times enter with the transference discount as widened noise; the skills
- * checklist sets gate switches (none → lacks, any level → has).
- * Idempotent via source_ref='intake:<key>'. Editorial standards are a
- * params row, replaced per-metric as platform regressions gain power.
- */
-async function ingestIntake(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<{ upserted: number; gates_set: number; skipped: number } | { error: string }> {
-  const { data: stdRow } = await supa
-    .from("signature_model_params")
-    .select("params")
-    .eq("key", "intake_standards_v1")
-    .maybeSingle();
-  if (!stdRow) return { error: "NO_STANDARDS" };
-  const std = stdRow.params as IntakeStandards;
-
-  const { data: prof } = await supa
-    .from("athlete_profiles")
-    .select("lifts, conditioning, skills, bodyweight, gender, units")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (!prof) return { error: "NO_PROFILE" };
-  const row = prof as {
-    lifts: Record<string, unknown> | null;
-    conditioning: Record<string, unknown> | null;
-    skills: Record<string, unknown> | null;
-    bodyweight: number | null;
-    gender: string | null;
-    units: string | null;
-  };
-  const g = row.gender?.toLowerCase();
-  const gender: "men" | "women" | null = g === "men" || g === "male"
-    ? "men"
-    : g === "women" || g === "female"
-    ? "women"
-    : null;
-  if (!gender) return { error: "NO_GENDER" }; // anchors are gendered; no guessing
-
-  const today = new Date().toISOString().slice(0, 10);
-  const rows: Record<string, unknown>[] = [];
-  let skipped = 0;
-
-  // --- lifts: bodyweight ratios (units cancel: lift and bw share units)
-  const bw = typeof row.bodyweight === "number" && row.bodyweight > 0 ? row.bodyweight : null;
-  for (const [key, cfg] of Object.entries(std.lifts)) {
-    const raw = (row.lifts ?? {})[key];
-    const lift = typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
-    if (lift === null || bw === null) {
-      skipped++;
-      continue;
-    }
-    const pct = anchorsPct(lift / bw, cfg, gender, std.pct_clamp);
-    rows.push({
-      user_id: userId,
-      workout_hash: `intake_${key}`,
-      score_raw: { metric: key, value: lift, bodyweight: bw, units: row.units ?? null },
-      percentile: pct,
-      discrimination: cfg.axes,
-      obs_noise_var: cfg.noise_var,
-      source: "intake_declaration",
-      cohort: "open_rx_general",
-      performed_at: today,
-      source_ref: `intake:${key}`,
-    });
-  }
-
-  // --- conditioning: times vs anchors, faster = higher
-  for (const [key, cfg] of Object.entries(std.conditioning)) {
-    const secs = parseTimeSeconds((row.conditioning ?? {})[key]);
-    if (secs === null) {
-      skipped++;
-      continue;
-    }
-    const value = cfg.lower_is_better ? -secs : secs;
-    const anchors = {
-      ...cfg,
-      men: cfg.lower_is_better ? { p50: -cfg.men.p50, p95: -cfg.men.p95 } : cfg.men,
-      women: cfg.lower_is_better ? { p50: -cfg.women.p50, p95: -cfg.women.p95 } : cfg.women,
-    };
-    const pct = anchorsPct(value, anchors as IntakeStandard, gender, std.pct_clamp);
-    rows.push({
-      user_id: userId,
-      workout_hash: `intake_${key}`,
-      score_raw: { metric: key, seconds: secs },
-      percentile: pct,
-      discrimination: cfg.axes,
-      obs_noise_var: cfg.noise_var,
-      source: "intake_declaration",
-      cohort: "open_rx_general",
-      performed_at: today,
-      source_ref: `intake:${key}`,
-    });
-  }
-
-  if (rows.length > 0) {
-    const { error } = await supa
-      .from("signature_evidence")
-      .upsert(rows, { onConflict: "user_id,source_ref" });
-    if (error) return { error: error.message };
-  }
-
-  // --- skills checklist → gate switches (declared facts, full weight)
-  const skills = (row.skills ?? {}) as Record<string, unknown>;
-  const level = (k: string): string | null => {
-    const v = skills[k];
-    return typeof v === "string" ? v : null;
-  };
-  const gateRows: Record<string, unknown>[] = [];
-  for (const [skillKey, movement] of Object.entries(std.skill_gates)) {
-    let lvl: string | null;
-    if (skillKey === "pull_ups_any") {
-      const ls = ["strict_pull_ups", "kipping_pull_ups", "butterfly_pull_ups"].map(level);
-      lvl = ls.some((l) => l && l !== "none") ? "intermediate" : ls.every((l) => l === null) ? null : "none";
-    } else {
-      lvl = level(skillKey);
-    }
-    if (lvl === null) continue; // unanswered = unknown, write nothing
-    gateRows.push({
-      user_id: userId,
-      movement,
-      status: lvl === "none" ? "lacks" : "has",
-      source: "intake_declaration",
-      observed_at: today,
-      updated_at: new Date().toISOString(),
-    });
-  }
-  if (gateRows.length > 0) {
-    const { error } = await supa
-      .from("athlete_gate_possession")
-      .upsert(gateRows, { onConflict: "user_id,movement" });
-    if (error) return { error: error.message };
-  }
-
-  return { upserted: rows.length, gates_set: gateRows.length, skipped };
-}
+// Feeding the member's typed-in profile into the signature (ingestIntake)
+// was removed 2026-12-06: nothing called it (founder ruling 2026-11-03: the
+// signature is built from performance data only). When that link is designed,
+// it starts from the member record. The old code is in the git history.
 
 Deno.serve(async (req) => {
   const cors = getCorsHeaders(req);

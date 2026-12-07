@@ -19,7 +19,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
-import { loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { pullArchivedAt } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -123,7 +123,7 @@ Deno.serve(async (req) => {
     // Keyed by user + month NUMBER: for someone with an archived program,
     // only the evaluation written since the archive is this month's — the
     // archived program's month record survives (2026-11-21).
-    const archiveCutoff = await loadArchiveCutoff(supa, targetUserId);
+    const archiveCutoff = await pullArchivedAt(supa, targetUserId);
     let evalDel = supa.from("profile_evaluations").delete()
       .eq("user_id", targetUserId).eq("month_number", month);
     if (archiveCutoff) evalDel = evalDel.gt("created_at", archiveCutoff);

@@ -1,47 +1,44 @@
 // deno test supabase/functions/_shared/program-evidence_month_test.ts --no-check --allow-env
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { buildProgramEvidenceContext, loadProgramEvidence } from "./program-evidence.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { evidenceFromRecord, writtenDaysEvidence } from "./program-evidence.ts";
+import { recordOf } from "./fixtures/record-of.ts";
 import { buildComposerUserMessage } from "./metcon-composer.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
 
-/** Records the filters put on the program_workouts lookup; returns no days. */
-function recordingSupa() {
-  const filters: Record<string, unknown> = {};
-  const chain: Any = {
-    select() { return chain; },
-    eq(c: string, v: unknown) { filters["eq:" + c] = v; return chain; },
-    lt(c: string, v: unknown) { filters["lt:" + c] = v; return chain; },
-    then(res: Any) { return Promise.resolve({ data: [], error: null }).then(res); },
-  };
-  return { filters, supa: { from: (_t: string) => chain } as Any };
-}
-
-Deno.test("progress evidence is read from the CURRENT month only", async () => {
-  const { filters, supa } = recordingSupa();
-  await loadProgramEvidence(supa, "u", "prog", 3, 2);
-  assertEquals(filters, { "eq:program_id": "prog", "eq:month_number": 2, "lt:week_num": 3 });
+const pw = (id: string, month: number, week: number, day: number) => ({ id, month_number: month, week_num: week, day_num: day, status: "written" });
+const RECORD = recordOf({
+  program_workouts: [pw("m1w1", 1, 1, 1), pw("m2w1", 2, 1, 1), pw("m2w2", 2, 2, 1), pw("m2w3", 2, 3, 1)],
+  workout_logs: [{ id: "old", source_id: "m1w1", status: "completed", workout_date: "2026-10-20" }, { id: "new", source_id: "m2w1", status: "completed", workout_date: "2026-11-20" }],
+  workout_log_blocks: [{ id: "bo", log_id: "old", block_label: "Strength" }, { id: "bn", log_id: "new", block_label: "Strength" }],
 });
 
-Deno.test("the month is passed through from the week being written", async () => {
-  const { filters, supa } = recordingSupa();
-  assertEquals(await buildProgramEvidenceContext(supa, "u", "prog", 2, 4), "");
-  assertEquals(filters["eq:month_number"], 4);
-  // Week 1 has nothing before it in its month: no lookup at all.
-  const second = recordingSupa();
-  await buildProgramEvidenceContext(second.supa, "u", "prog", 1, 4);
-  assertEquals(second.filters, {});
+Deno.test("progress evidence is read from the CURRENT month only", () => {
+  // Week 3 of month 2: weeks 1 and 2 of month 2, and nothing of month 1.
+  assertEquals(evidenceFromRecord(RECORD, 3, 2).map((d) => `${d.week}:${d.status}:${d.date}`), ["1:logged:2026-11-20", "2:not_done:null"]);
+});
+
+Deno.test("the member's file is given the written days of ONE month, and nothing when none is logged", () => {
+  const e = writtenDaysEvidence(RECORD, 2);
+  assert(e.text.includes("W1D1 (2026-11-20)"), e.text);
+  assertEquals(e.text.includes("2026-10-20"), false);
+  assertEquals(e.text.includes("WHAT THE ATHLETE ACTUALLY DID"), false); // the heading is the section's title
+  assert(e.dayIds.length > 0);
+  // Untrained days are not listed here: the file says which days are trained in its own section.
+  assertEquals(e.text.includes("NOT DONE"), false);
+  assertEquals(e.text.includes("not done"), false);
+  assertEquals(writtenDaysEvidence(RECORD, 4), { text: "", dayIds: [] });
 });
 
 const COMPOSER_BASE: Any = {
-  slots: [], member_file: "=== THEIR NUMBERS ===\n- Lifts: back squat 120", vocabulary: [], previous_cycle_metcons: [],
+  slots: [], member_file: "=== THEIR NUMBERS ===\n- Lifts: back squat 120", vocabulary: [],
   examples: "", articles: "", engine_training: null,
 };
 
 Deno.test("conditioning is sized in the athlete's own unit: a kilo athlete is given every weight in kg", () => {
   const kg = buildComposerUserMessage({ ...COMPOSER_BASE, units: "kg" });
-  assertEquals(kg.includes("Give every weight in kg"), true);
+  assertEquals(kg.includes("Their weights are in kg."), true);
   const lbs = buildComposerUserMessage({ ...COMPOSER_BASE, units: "lbs" });
-  assertEquals(lbs.includes("Give every weight in lbs"), true);
-  assertEquals(buildComposerUserMessage(COMPOSER_BASE).includes("Give every weight in lbs"), true); // unset stays lbs
+  assertEquals(lbs.includes("Their weights are in lbs."), true);
+  assertEquals(buildComposerUserMessage(COMPOSER_BASE).includes("Their weights are in lbs."), true); // unset stays lbs
 });

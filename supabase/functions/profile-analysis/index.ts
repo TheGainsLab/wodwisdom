@@ -23,106 +23,22 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { buildConditioningState } from "../_shared/conditioning-state.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { getTierStatus } from "../_shared/tier-status.ts";
 import { evaluationForRun } from "../_shared/evaluation-run.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
+import { profileSnapshotOf } from "../_shared/evaluation-snapshot.ts";
 import { writeMonthReview } from "../_shared/month-review.ts";
 import { ALERT_EMAIL, buildEvalCompletedAlert, sendViaResend } from "../_shared/checkout-emails.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
-interface ProfileData {
-  lifts?: Record<string, number> | null;
-  skills?: Record<string, string> | null;
-  conditioning?: Record<string, string | number> | null;
-  bodyweight?: number | null;
-  units?: string | null;
-  age?: number | null;
-  height?: number | null;
-  gender?: string | null;
-  equipment?: Record<string, boolean> | null;
-  goal?: string | null;
-  self_perception_level?: string | null;
-  days_per_week?: number | null;
-  session_length_minutes?: number | null;
-  injuries_constraints?: string | null;
-  /** Tier 4 link — when set, the payload fetches a competition history bundle. */
-  competition_athlete_id?: string | null;
-}
-
-interface ClaudeContentBlock {
-  type?: string;
-  name?: string;
-  input?: unknown;
-  text?: string;
-}
-
-interface ClaudeResponse {
-  content?: ClaudeContentBlock[];
-  stop_reason?: string;
-  usage?: { input_tokens?: number; output_tokens?: number };
-}
-
-/**
- * Diff the current profile against the most-recent prior evaluation's snapshot —
- * lift/skill/conditioning changes since last eval. Returns "" when there's no
- * prior eval or nothing changed. Lets the evaluator acknowledge progress /
- * regression instead of treating every cycle as a cold read.
- */
-function buildComparisonContext(
-  previousEval: { profile_snapshot: ProfileData; created_at: string } | null,
-  currentProfile: ProfileData,
-): string {
-  if (!previousEval) return "";
-
-  const prev = previousEval.profile_snapshot;
-  const changes: string[] = [];
-  const u = currentProfile.units === "kg" ? "kg" : "lbs";
-  const date = new Date(previousEval.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-
-  if (currentProfile.lifts && prev.lifts) {
-    for (const [key, val] of Object.entries(currentProfile.lifts)) {
-      const prevVal = prev.lifts[key];
-      if (prevVal && val > 0 && prevVal > 0 && val !== prevVal) {
-        const diff = val - prevVal;
-        changes.push(`${key.replace(/_/g, " ")}: ${prevVal} → ${val} ${u} (${diff > 0 ? "+" : ""}${diff})`);
-      }
-    }
-  }
-
-  if (currentProfile.skills && prev.skills) {
-    const levelOrder: Record<string, number> = { none: 0, beginner: 1, intermediate: 2, advanced: 3 };
-    for (const [key, val] of Object.entries(currentProfile.skills)) {
-      const prevVal = prev.skills[key];
-      if (prevVal && val !== prevVal) {
-        const direction = (levelOrder[val] || 0) > (levelOrder[prevVal] || 0) ? "↑" : "↓";
-        changes.push(`${key.replace(/_/g, " ")}: ${prevVal} → ${val} ${direction}`);
-      }
-    }
-  }
-
-  if (currentProfile.conditioning && prev.conditioning) {
-    for (const [key, val] of Object.entries(currentProfile.conditioning)) {
-      const prevVal = prev.conditioning?.[key];
-      if (prevVal != null && val != null && String(val) !== String(prevVal)) {
-        changes.push(`${key.replace(/_/g, " ")}: ${prevVal} → ${val}`);
-      }
-    }
-  }
-
-  if (changes.length === 0) return "";
-
-  return `CHANGES SINCE LAST EVALUATION (${date}):\n${changes.join("\n")}`;
-}
-
 /** Background task: does the heavy work and writes result back to the evaluation row. */
 async function runAnalysis(
   evalId: string,
   userId: string,
   monthNumber: number,
-  profileData: ProfileData,
   creditConsumed = false,
   notifyAdmin = false,
 ): Promise<void> {
@@ -188,6 +104,8 @@ async function runAnalysis(
     // A failure must not cost a free user their only evaluation — hand the
     // consumed credit back so a retry is possible.
     if (creditConsumed) {
+      // A named exception to "the member record is the only reader of the
+      // profile": this reads one billing counter to write it back plus one.
       const { data: ap } = await supa
         .from("athlete_profiles")
         .select("eval_credits_remaining")
@@ -284,11 +202,21 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { data: athleteProfile } = await supa
-      .from("athlete_profiles")
-      .select("lifts, skills, conditioning, equipment, bodyweight, units, age, height, gender, goal, self_perception_level, days_per_week, session_length_minutes, injuries_constraints, competition_athlete_id, athletic_reviewed_at")
-      .eq("user_id", userId)
-      .maybeSingle();
+    // The profile comes from the member record (2026-12-06). A read that
+    // FAILED is not an empty profile: stop here, before any credit is taken,
+    // rather than tell a member with a finished profile to finish it (or, for
+    // a scheduled month, save an evaluation beside an empty profile copy).
+    // A scheduled month that stops here is started again by the daily
+    // reconciler (reconcile-programming-months).
+    const profileRead = await loadMemberProfile(supa, userId);
+    if (profileRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "profile-analysis", user: userId, effect: "evaluation not started", error: profileRead.error ?? null }));
+      return new Response(
+        JSON.stringify({ error: "PROFILE_UNAVAILABLE", message: "We couldn't load your profile. Please try again." }),
+        { status: 503, headers: { ...cors, "Content-Type": "application/json" } }
+      );
+    }
+    const athleteProfile = profileRead.data;
 
     // Tier-completeness gate is a USER-onboarding guard (don't run a first eval
     // on an unfinished profile). Service calls (continuation + v1→v3 migration)
@@ -309,8 +237,6 @@ Deno.serve(async (req) => {
         { status: 400, headers: { ...cors, "Content-Type": "application/json" } }
       );
     }
-
-    const profileData: ProfileData = athleteProfile || {};
 
     const monthNumber: number = body?.month_number ?? 1;
     const programId: string | null = body?.program_id ?? null;
@@ -365,24 +291,9 @@ Deno.serve(async (req) => {
       // Only person-initiated evals alert the founder / enter the follow-up
       // window — service regenerations and continuations stay out of the funnel.
       initiated_by: isServiceCall ? "service" : "user",
-      profile_snapshot: {
-        lifts: profileData.lifts || {},
-        skills: profileData.skills || {},
-        conditioning: profileData.conditioning || {},
-        equipment: profileData.equipment || {},
-        bodyweight: profileData.bodyweight ?? null,
-        units: profileData.units || "lbs",
-        age: profileData.age ?? null,
-        height: profileData.height ?? null,
-        gender: profileData.gender ?? null,
-        goal: profileData.goal ?? null,
-        self_perception_level: profileData.self_perception_level ?? null,
-        days_per_week: profileData.days_per_week ?? null,
-        session_length_minutes: profileData.session_length_minutes ?? null,
-        injuries_constraints: profileData.injuries_constraints ?? null,
-        competition_athlete_id: profileData.competition_athlete_id ?? null,
-      },
+      profile_snapshot: profileSnapshotOf(athleteProfile),
     };
+
     if (programId) evalRow.program_id = programId;
 
     const { data: savedEval, error: insertErr } = await supa
@@ -403,7 +314,7 @@ Deno.serve(async (req) => {
     // request alive for the return below and the task continues after.
     // deno-lint-ignore no-explicit-any
     (globalThis as any).EdgeRuntime?.waitUntil?.(
-      runAnalysis(savedEval.id, userId, monthNumber, profileData, creditConsumed, !isServiceCall && !isContinuation)
+      runAnalysis(savedEval.id, userId, monthNumber, creditConsumed, !isServiceCall && !isContinuation)
     );
 
     return new Response(

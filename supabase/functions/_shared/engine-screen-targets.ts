@@ -45,26 +45,31 @@ export function screenTargetsKey(lines: string[]): string {
  * The targets section of the Engine day dossier. Returns "" when the page sent
  * neither rows nor an average (the caller then says no target is available).
  */
+/** What the Coach does with the day's targets (the targets text holds facts only). */
+export const SCREEN_TARGETS_RULES =
+  `THE SCREEN IS THE AUTHORITY. Where TODAY'S TARGETS, EXACTLY AS SHOWN ON THE ATHLETE'S SCREEN are given: when you give pacing, give THOSE numbers, part by part, exactly as written. ` +
+  `Never blend them into one pace for the session, never round one into another, and never give a number that is not in those lines. ` +
+  `A part marked "Max Effort": say it is all-out. A part shown as a percentage or "—": say it has no computed target and do not invent one. ` +
+  `If the athlete tells you their screen shows something different from those lines, their screen is right: say so plainly and coach to what they see. ` +
+  `You may explain where targets come from (their time-trial baseline scaled to each part's intended intensity, adjusted by recent performance). ` +
+  `Do not derive pacing from the raw time-trial baseline. ` +
+  `Where only TODAY'S AVERAGE TARGET is given: tell the athlete to pace each part by the target shown beside it on their screen, and use the average only to describe the session's overall level. ` +
+  `Never present it as the pace for a specific interval. If the athlete quotes a number from their screen, that number is right. ` +
+  `Where no computed target pace is available: if asked about pacing, reason from the machine's time-trial baseline scaled DOWN to today's intended intensity (never prescribe baseline pace for sub-maximal work), and tell the athlete the app shows their exact personalized target on the training day screen. EXCEPTION: if CURRENT TIME TRIAL BASELINES lists no baseline for the machine, there is NO personal target yet — say that first, and tell them to do the 10-minute time trial on this machine (Day 1, or re-do a time-trial day from the dashboard) or to pace today by feel at the day's intended effort. Never point an athlete to a target that is not there.`;
+
 export function screenTargetsBlock(lines: string[], averagePace: number | null, units: string | null): string {
   if (lines.length > 0) {
     return (
       `\nTODAY'S TARGETS, EXACTLY AS SHOWN ON THE ATHLETE'S SCREEN (the "Workout Details" section of this day, one line per part, in order):\n` +
       lines.map((l) => `  ${l}`).join("\n") +
-      `\nTHE SCREEN IS THE AUTHORITY. When you give pacing, give THESE numbers, part by part, exactly as written. ` +
-      `Parts differ on purpose: never blend them into one pace for the session, never round one into another, and never give a number that is not in the lines above. ` +
-      `A part marked "Max Effort" has no number: say it is all-out. A part shown as a percentage or "—" has no computed target on the screen: say so and do not invent one. ` +
-      `If the athlete tells you their screen shows something different from these lines, their screen is right: say so plainly and coach to what they see. ` +
-      `You may explain where targets come from (their time-trial baseline scaled to each part's intended intensity, adjusted by recent performance). ` +
-      `Do not derive pacing from the raw time-trial baseline.`
+      `\nParts differ on purpose. A part marked "Max Effort" has no number. A part shown as a percentage or "—" has no computed target on the screen.`
     );
   }
   if (averagePace != null) {
     const unit = units ? ` ${units}/min` : " per minute";
     return (
       `\nTODAY'S AVERAGE TARGET: ${Number(averagePace.toFixed(2))}${unit}, averaged across all of today's work. ` +
-      `This is NOT a number on the athlete's screen. Their screen ("Workout Details" on this day) shows a target for each part of the session, and parts can differ from this average. ` +
-      `THE SCREEN IS THE AUTHORITY: tell the athlete to pace each part by the target shown beside it on their screen, and use this average only to describe the session's overall level. ` +
-      `Never present it as the pace for a specific interval. If the athlete quotes a number from their screen, that number is right.`
+      `This is NOT a number on the athlete's screen. Their screen ("Workout Details" on this day) shows a target for each part of the session, and parts can differ from this average.`
     );
   }
   return "";

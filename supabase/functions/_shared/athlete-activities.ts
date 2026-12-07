@@ -16,8 +16,7 @@
  * context, not calibration data.
  */
 
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { pullOutsideTraining } from "./member-record.ts";
+import type { OutsideTrainingRows, RecentTrainingRows } from "./member-record.ts";
 
 export interface ActivityRow {
   date: string;
@@ -85,21 +84,6 @@ export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: Benchma
   };
 }
 
-/** Fetch the full outside-training picture for one athlete. The rows are read
- *  by member-record.ts; a read that fails reads as nothing logged. */
-export async function fetchOutsideTraining(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<OutsideTraining | null> {
-  let rows: Awaited<ReturnType<typeof pullOutsideTraining>>;
-  try {
-    rows = await pullOutsideTraining(supa, userId);
-  } catch {
-    rows = { activities: [], benchmarks: [] };
-  }
-  return outsideTrainingFromRows(rows.activities, rows.benchmarks);
-}
-
 function fmtActivity(r: ActivityRow): string {
   const bits: string[] = [r.date];
   const label = r.workout_type && r.workout_type !== "other"
@@ -146,7 +130,7 @@ export function buildActivityChatContext(ot: OutsideTraining | null): string {
       .map(([t, n]) => `${n} ${t.replace(/_/g, " ")}`)
       .join(", ");
     parts.push(
-      `Totals (exact — cite these for "how many" questions): ${ot.total_count} activities since ${ot.first_date} — ${mix}. ` +
+      `Totals (exact): ${ot.total_count} activities since ${ot.first_date} — ${mix}. ` +
         `Last 30 days: ${ot.last30.count} activities, ~${Math.round(ot.last30.minutes / 6) / 10} hrs.`,
     );
     parts.push(`Recent (newest first; full history is on the athlete's Training Log calendar):`);
@@ -156,12 +140,15 @@ export function buildActivityChatContext(ot: OutsideTraining | null): string {
     parts.push("Benchmarks on file (observed test results — the profile's declared numbers still drive programming):");
     parts.push(...benchmarkLines(ot.benchmarks));
   }
-  parts.push(
-    "This work is context for coaching and load — it does NOT change Engine pacing targets. " +
-      "For per-activity details older than the recent list, point the athlete to their Training Log calendar.",
-  );
+  parts.push("This work does NOT change Engine pacing targets.");
   return parts.join("\n");
 }
+
+/** What the Coach does with LOGGED ACTIVITIES and RECENT OUTSIDE TRAINING (the text holds facts only). */
+export const ACTIVITY_RULES_COACH =
+  "\n\nUSING THE LOGGED ACTIVITIES: They are context for coaching and load. Cite the exact totals for \"how many\" questions. " +
+  "For per-activity details older than the recent list, point the athlete to their Training Log calendar. " +
+  "Where RECENT OUTSIDE TRAINING is given, account for that load.";
 
 /** AI-Edit line: compact last-7-days load so a "make this easier, I rode hard
  *  yesterday" request is grounded. Null when nothing in the window. */
@@ -173,7 +160,7 @@ export function buildRecentLoadLine(ot: OutsideTraining | null): string | null {
   const items = week.map((r) =>
     `${r.date}: ${r.workout_type && r.workout_type !== "other" ? r.workout_type : (r.activity_type ?? "activity")}${r.duration_minutes != null ? ` ${r.duration_minutes}min` : ""}${r.score ? ` ${r.score}` : ""}${r.rpe != null ? ` RPE${r.rpe}` : ""}`,
   );
-  return `Outside training last 7 days (account for this load): ${items.join("; ")}`;
+  return `Outside training last 7 days: ${items.join("; ")}`;
 }
 
 /** Facts-only slice for the Athlete Model's outside_training section. */
@@ -192,46 +179,25 @@ export interface OutsideTrainingFacts {
  * (roll-your-own athletes). Injected into the resequence prompt so weekly
  * day-type/intensity choices respect the athlete's whole recovery budget.
  * ADVISORY ONLY — the sequencer still cannot change program length, day
- * count, or pinned time trials. Returns "" when there's nothing to report
- * (single-product, nothing logged → prompt unchanged).
+ * count, or pinned time trials. What the sequencer does with it is in the
+ * sequencer's own instructions; this text holds only what was trained. Returns "" when there's nothing to report
+ * (single-product, nothing logged → prompt unchanged). From the member record:
+ * what they logged and their outside activities.
  */
-export async function buildOtherTrainingLoadBlock(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<string> {
-  const cutoff = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
-
-  const [{ data: entries }, { data: blocks }, { data: acts }] = await Promise.all([
-    supa
-      .from("workout_log_entries")
-      .select("movement, weight, weight_unit, rpe, sets, reps, workout_logs!inner(user_id, workout_date)")
-      .eq("workout_logs.user_id", userId)
-      .gte("workout_logs.workout_date", cutoff),
-    // Block-level effort — the one RPE signal per block post logging-fidelity
-    // (per-set entry rpe is null on new logs; old logs still carry it, so
-    // both sources feed the per-day max below).
-    supa
-      .from("workout_log_blocks")
-      .select("rpe, workout_logs!inner(user_id, workout_date)")
-      .eq("workout_logs.user_id", userId)
-      .gte("workout_logs.workout_date", cutoff)
-      .not("rpe", "is", null),
-    supa
-      .from("athlete_activities")
-      .select("date, workout_type, activity_type, duration_minutes, calories, score, rpe, parsed")
-      .eq("user_id", userId)
-      .gte("date", cutoff)
-      .order("date", { ascending: false })
-      .limit(30),
-  ]);
+export function otherTrainingLoadFromRecord(recent: RecentTrainingRows, outside: OutsideTrainingRows, now: Date = new Date()): string {
+  const cutoff = new Date(now.getTime() - 14 * 864e5).toISOString().slice(0, 10);
+  const dateByLog = new Map(recent.logs.filter((l) => l.workout_date >= cutoff).map((l) => [l.id, l.workout_date]));
+  const entries = recent.entries.filter((e) => dateByLog.has(e.log_id));
+  // Block-level effort — the one RPE signal per block post logging-fidelity
+  // (per-set entry rpe is null on new logs; old logs still carry it, so
+  // both sources feed the per-day max below).
+  const blocks = recent.blocks.filter((b) => dateByLog.has(b.log_id) && b.rpe != null);
+  const acts = outside.activities.filter((a) => a.date >= cutoff).slice(0, 30);
 
   // Program strength: group by date; surface the heaviest movements per day.
   const byDate = new Map<string, Array<{ movement: string; weight: number | null; rpe: number | null }>>();
-  for (const raw of entries ?? []) {
-    const r = raw as Record<string, unknown>;
-    const wl = r.workout_logs as { workout_date?: string } | Array<{ workout_date?: string }> | null;
-    const date = Array.isArray(wl) ? (wl[0]?.workout_date ?? "") : (wl?.workout_date ?? "");
-    if (!date) continue;
+  for (const r of entries) {
+    const date = dateByLog.get(r.log_id)!;
     if (!byDate.has(date)) byDate.set(date, []);
     byDate.get(date)!.push({
       movement: String(r.movement ?? ""),
@@ -241,12 +207,10 @@ export async function buildOtherTrainingLoadBlock(
   }
   // Per-day max of block-level RPE (merged with legacy per-set values below).
   const blockRpeByDate = new Map<string, number>();
-  for (const raw of blocks ?? []) {
-    const r = raw as Record<string, unknown>;
-    const wl = r.workout_logs as { workout_date?: string } | Array<{ workout_date?: string }> | null;
-    const date = Array.isArray(wl) ? (wl[0]?.workout_date ?? "") : (wl?.workout_date ?? "");
+  for (const r of blocks) {
+    const date = dateByLog.get(r.log_id)!;
     const rpe = (r.rpe as number | null) ?? null;
-    if (!date || rpe == null) continue;
+    if (rpe == null) continue;
     blockRpeByDate.set(date, Math.max(blockRpeByDate.get(date) ?? 0, rpe));
     if (!byDate.has(date)) byDate.set(date, []);
   }
@@ -267,7 +231,7 @@ export async function buildOtherTrainingLoadBlock(
       return `- ${date}: program session${top.length ? ` — ${top.join(", ")}` : ""}${maxRpe > 0 ? ` (top RPE ${maxRpe})` : ""}`;
     });
 
-  const activityLines = ((acts ?? []) as Array<{ date: string; workout_type: string | null; activity_type: string | null; duration_minutes: number | null; calories: number | null; score: string | null; rpe: number | null; parsed: Record<string, unknown> | null }>)
+  const activityLines = (acts as unknown as Array<{ date: string; workout_type: string | null; activity_type: string | null; duration_minutes: number | null; calories: number | null; score: string | null; rpe: number | null; parsed: Record<string, unknown> | null }>)
     .map((a) => {
       const summary = (a.parsed?.summary as string | undefined) ?? null;
       const label = a.workout_type && a.workout_type !== "other"
@@ -288,13 +252,6 @@ export async function buildOtherTrainingLoadBlock(
     parts.push("Athlete-logged activities:");
     parts.push(...activityLines);
   }
-  parts.push(
-    "This work competes for the same recovery budget as the conditioning you are sequencing. " +
-      "Weigh it in your intensity and day-type choices — e.g. avoid stacking maximal lower-body " +
-      "anaerobic work right after heavy squat/deadlift days, and be conservative when the recent " +
-      "combined load is high. Do NOT reduce the number of days or insert rest days — day count is fixed; " +
-      "you express judgment through day-type selection and intensity within the envelopes.",
-  );
   return parts.join("\n");
 }
 

@@ -65,8 +65,8 @@ import {
   proseProblems,
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
-import { pullEvaluations } from "../_shared/member-record.ts";
-import { loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { pullArchivedAt, pullEvaluations } from "../_shared/member-record.ts";
+import { memberProfileText, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
@@ -85,15 +85,16 @@ import { timeDomainTable, weekAsText } from "../_shared/metcon-dry-run-text.ts";
 import { pieceAsText, placeComposedMetcons, withoutComposedMetcons } from "../_shared/place-metcons.ts";
 import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-metcons.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
-import { loadMonthStore } from "../_shared/weekly-fill.ts";
+import { monthStoreFromRecord } from "../_shared/weekly-fill.ts";
+import { priorWeeksFromRecord } from "../_shared/written-weeks.ts";
 
-import { loadDaysBlocks, loadEditView, sameWork } from "../_shared/block-edit.ts";
+import { editViewFromRecord, loadDaysBlocks, sameWork } from "../_shared/block-edit.ts";
 import { blockFormProblems, formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
-import { buildCoachNotesBlock } from "../_shared/coach-notes.ts";
-import { loadTrainedDayLogs } from "../_shared/day-trained.ts";
-import { buildMemberFile } from "../_shared/member-file.ts";
-import { fetchAndFormatProgramContext } from "../_shared/training-program.ts";
+import { savedRequestsBlock } from "../_shared/coach-notes.ts";
+import { trainedDayLogs } from "../_shared/day-trained.ts";
+import { loadMemberText, loadRecordForText, memberTextFromRecord } from "../_shared/member-record-text.ts";
+import { programTextFromRecord } from "../_shared/training-program.ts";
 import {
   askJson, buildCompareMessage, buildJudgeMessage, buildMemberMessage, COMPARE_SYSTEM,
   JUDGE_MODELS, JUDGE_SYSTEM, MEMBER_MODEL, MEMBER_SYSTEM, type Turn,
@@ -131,7 +132,7 @@ interface BuildInputs {
  * avoid list removed that morning was still in two members' stored inputs).
  */
 async function loadBuildInputs(supa: SupabaseClient, userId: string): Promise<BuildInputs | null> {
-  const view = await loadEditView(supa, userId);
+  const view = editViewFromRecord(await loadRecordForText(supa, userId));
   if (!view.position) return null;
   const { programId, month } = view.position;
   // The same options a build passes, plus readOnly.
@@ -268,14 +269,29 @@ Deno.serve(async (req) => {
   // ── The member file, as every AI is to read it (stage 1a, 2026-12-01) ──
   //   POST { user_id, step: "member_file", library?: true }
   //     → { sections: [{ key, title, characters }], characters, text }
-  // Reads only. See _shared/member-file.ts.
+  // Reads only. See _shared/member-record-text.ts.
   if (step === "member_file") {
     try {
-      const file = await buildMemberFile(supa, userId, { library: body.library === true });
+      const file = await loadMemberText(supa, userId, { library: body.library === true });
+      // "week": N also shows what a week job writing week N of "month" (the
+      // current month when not given) would be sent besides the file: the
+      // earlier weeks as they stand and what was logged against them. No AI.
+      let weekJob: unknown = undefined;
+      if (Number.isInteger(body.week)) {
+        const record = await loadRecordForText(supa, userId);
+        const month = Number.isInteger(body.month) ? body.month : (editViewFromRecord(record).position?.month ?? 1);
+        weekJob = {
+          month,
+          week: body.week,
+          prior_weeks: priorWeeksFromRecord(record, month, body.week),
+          month_plan_stored: !!monthStoreFromRecord(record, month),
+        };
+      }
       return json({
         sections: file.sections.map((x) => ({ key: x.key, title: x.title, characters: x.text.length })),
         characters: file.text.length,
         text: file.text,
+        ...(weekJob ? { week_job: weekJob } : {}),
         saved: "nothing",
       });
     } catch (e) {
@@ -294,7 +310,7 @@ Deno.serve(async (req) => {
     const started = Date.now();
     const seconds = () => Math.round((Date.now() - started) / 1000);
     try {
-      const onFile = await pullEvaluations(supa, userId, await loadArchiveCutoff(supa, userId));
+      const onFile = await pullEvaluations(supa, userId, await pullArchivedAt(supa, userId));
       let sentBackFor: string[] = [];
       if (step === "evaluation") {
         // Exactly what the evaluation is given: tier 1, tier 2 and the
@@ -343,15 +359,18 @@ Deno.serve(async (req) => {
     try {
       const request = typeof body.request === "string" ? body.request.trim() : "";
       if (!request || typeof body.week !== "number" || typeof body.day !== "number") return json({ error: 'day needs "week", "day" and "request"' }, 400);
-      const view = await loadEditView(supa, userId);
+      // The member record, read once: the program's days, which are trained,
+      // and the member's file all come from it.
+      const record = await loadRecordForText(supa, userId);
+      const view = editViewFromRecord(record);
       if (!view.position) return json({ error: "this member has no program" }, 404);
-      const { data: rows } = await supa.from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", view.position.programId);
-      const dayRow = ((rows ?? []) as Array<{ id: string; week_num: number; day_num: number; month_number: number | null; status: string | null }>)
+      const rows = record.sections.program.data.days;
+      const dayRow = (rows as Array<{ id: string; week_num: number; day_num: number; month_number?: number | null; status?: string | null }>)
         .find((r) => (r.month_number ?? 1) === view.position!.month && r.week_num === body.week && r.day_num === body.day && r.status !== "outline");
       if (!dayRow) return json({ error: "that day is not written in this member's current month" }, 404);
       const [payload, file, blocksByDay] = await Promise.all([
         loadDayWriterPayload(supa, userId, { programId: view.position.programId, month: view.position.month }, { readOnly: true }),
-        buildMemberFile(supa, userId),
+        Promise.resolve(memberTextFromRecord(record)),
         loadDaysBlocks(supa, [dayRow.id]),
       ]);
       const stored = blocksByDay.get(dayRow.id) ?? [];
@@ -408,11 +427,19 @@ Deno.serve(async (req) => {
         // deno-lint-ignore no-explicit-any
         .filter((t: any) => (t?.role === "member" || t?.role === "coach") && typeof t?.text === "string");
       const situation = typeof body.situation === "string" ? body.situation : "";
-      const { data: profile } = await supa
-        .from("athlete_profiles")
-        .select("lifts, skills, conditioning, bodyweight, units, gender, age, days_per_week, goal, injuries_constraints, session_length_minutes, height, equipment, coaching_intake_raw")
-        .eq("user_id", userId)
-        .maybeSingle();
+      // The member's profile, as the coach is shown it: read from the member
+      // record and written out by the one function the chat uses (2026-12-06).
+      // It used to be a database row read here, so the rehearsal's member and
+      // judge saw the profile in a different form from the coach they check.
+      // A read that FAILED stops the step: a rehearsal on an empty profile
+      // would mislead.
+      const record = await loadRecordForText(supa, userId);
+      const profileRead = record.sections.profile;
+      if (profileRead.status === "failed") {
+        return json({ error: "the member's profile could not be read; nothing was run", detail: profileRead.error ?? null }, 503);
+      }
+      const profileText = memberProfileText(profileRead.data as MemberProfileRow | null);
+      const profile = profileText ? `THEIR PROFILE (what they have saved, in the order the intake asks it):\n${profileText}` : "";
 
       if (step === "compare") {
         if (typeof body.a !== "string" || typeof body.b !== "string") return json({ error: 'compare needs "a" and "b"' }, 400);
@@ -421,21 +448,19 @@ Deno.serve(async (req) => {
       }
 
       if (!situation.trim()) return json({ error: `${step} needs "situation"` }, 400);
-      const [program, view] = await Promise.all([fetchAndFormatProgramContext(supa, userId), loadEditView(supa, userId)]);
+      // Their program, which days are trained and their saved requests: all
+      // from the member record, in the words the coach is given.
+      const program = programTextFromRecord(record);
+      const view = editViewFromRecord(record);
       // Which days are trained and which are not: facts, as the coach is given them.
       const position = view.facts;
-      // What the coach can see and the program text does not say: the member's
-      // saved requests, and which days of this month are already trained.
       let savedRequests = "", trained = "";
       if (view.position) {
         const p = view.position;
-        savedRequests = (await buildCoachNotesBlock(supa, userId, "coach", { programId: p.programId, month: p.month })).text;
-        const { data: rows } = await supa
-          .from("program_workouts").select("id, week_num, day_num, month_number, status").eq("program_id", p.programId);
-        const days = ((rows ?? []) as Array<{ id: string; week_num: number; day_num: number; month_number: number | null; status: string | null }>)
-          .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline");
-        const done = await loadTrainedDayLogs(supa, userId, days.map((d) => d.id));
-        trained = days.filter((d) => done.has(d.id))
+        savedRequests = savedRequestsBlock(record.sections.saved_requests.data, "coach", { programId: p.programId, month: p.month }).text;
+        const done = trainedDayLogs(record.sections.trained.data.logs, record.sections.trained.data.logIdsWithBlocks);
+        trained = record.sections.program.data.days
+          .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline" && done.has(r.id))
           .sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num)
           .map((d) => `Week ${d.week_num} Day ${d.day_num}`).join(", ");
       }
@@ -490,7 +515,7 @@ Deno.serve(async (req) => {
     if (step === "plan") {
       // As a build does: the member's file, where each lift stands, the
       // skill ratings, and the planner's article.
-      const file = await buildMemberFile(supa, userId);
+      const file = await loadMemberText(supa, userId);
       const doc = plannerDocument(file.text, build.payload, await loadArticleBlock(supa, PLANNER_ARTICLES));
       // ONE planner call per request. A build makes the first call and, on a
       // miss, sends the plan back; both do not fit in a single web request
@@ -537,7 +562,7 @@ Deno.serve(async (req) => {
       const sentBack = sb && Array.isArray(sb.problems) && sb.problems.length > 0 && sb.as_written
         ? formSendBack(sb.problems, withoutComposedMetcons(sb.as_written, composedDaysForSendBack))
         : "";
-      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, (await buildMemberFile(supa, userId)).text);
+      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, (await loadMemberText(supa, userId)).text);
       // What the week writer itself returned for a metcon (its form offers none).
       const writerWroteMetcon = (wk.days ?? []).filter((d) => (d.blocks ?? []).some((b) => b.block_type === "metcon")).map((d) => d.day_num);
       placeComposedMetcons(wk, pieces, (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null);
@@ -571,13 +596,8 @@ Deno.serve(async (req) => {
     const priorPieces: ComposedMetcon[] = Array.isArray(body.prior_pieces) ? body.prior_pieces : [];
     const slots = deriveMetconSlots(skeleton);
     const [examples, articles] = await Promise.all([loadExampleBlock(supa), loadArticleBlock(supa, COMPOSER_ARTICLES)]);
-    let previousCycleMetcons: string[] = [];
-    if (build.programId && build.monthNumber > 1) {
-      const last = await loadMonthStore(supa, build.programId, build.monthNumber - 1).catch(() => null);
-      previousCycleMetcons = (last?.composed_metcons ?? []).map(describeComposedPiece);
-    }
     const composed = await composeMetconsForSlots({
-      inputs: buildComposerInputs(build.payload, build.tdi, { examples, articles, previousCycleMetcons, memberFile: (await buildMemberFile(supa, userId)).text }),
+      inputs: buildComposerInputs(build.payload, build.tdi, { examples, articles, memberFile: (await loadMemberText(supa, userId)).text }),
       slots: slots.filter((s) => s.week_num === week),
       priorSlots: slots.filter((s) => s.week_num < week),
       priorPieces: priorPieces.filter((p) => p.week_num < week),
@@ -586,7 +606,7 @@ Deno.serve(async (req) => {
     });
     return json({
       dry_run: true, saved: "nothing", from, week,
-      examples_loaded: examples !== "", articles_loaded: articles !== "", last_month_pieces: previousCycleMetcons.length,
+      examples_loaded: examples !== "", articles_loaded: articles !== "",
       sent_back: composed.retried,
       first_pass_violations: composed.firstPassViolations,
       violations: composed.violations,

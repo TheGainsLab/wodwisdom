@@ -31,6 +31,7 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import { hasCompetitionLogAccess } from "../_shared/athletedata-access.ts";
 import { computeWork } from "../_shared/work-calc.ts";
 import type { Gender } from "../_shared/compute-benchmarks.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -180,12 +181,13 @@ Deno.serve(async (req) => {
     if (performedAt > todayISO) return json({ error: "PERFORMED_AT_IN_FUTURE" }, 400);
 
     // Athlete profile — body mass + gender for the power compute.
-    const { data: ap } = await supa
-      .from("athlete_profiles")
-      .select("bodyweight, units, gender")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    const apr = ap as { bodyweight?: number; units?: string; gender?: string } | null;
+    // From the member record. A read that fails must not stop the score being
+    // saved: it is saved without its power numbers, and the miss is logged.
+    const profileRead = await loadMemberProfile(supa, user.id);
+    if (profileRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "log-throwback", user: user.id, effect: "saved without power numbers", error: profileRead.error ?? null }));
+    }
+    const apr = profileRead.data as { bodyweight?: number; units?: string; gender?: string } | null;
     const bodyMassKg = toKg(apr?.bodyweight, apr?.units);
     const gender = normalizeGender(apr?.gender);
 

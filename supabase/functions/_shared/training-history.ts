@@ -456,7 +456,7 @@ function formatEngineSession(session: EngineSessionRow): string {
 }
 
 /** What fetchAndFormatRecentHistory is asked for. */
-export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean }
+export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Program days whose logs are given elsewhere and are left out here. */ withoutDayIds?: string[] }
 
 /**
  * Pure: the member's recent training as the coach reads it, from the rows
@@ -486,6 +486,10 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
   const engineSessions = inWindow ? rows.engineSessions.filter((e) => e.date >= cutoffStr) : rows.engineSessions;
   if (options?.hideArchivedPrograms && logs && logs.length > 0) {
     logs = withoutArchivedDays(logs, new Set(rows.archivedDayIds));
+  }
+  if (options?.withoutDayIds?.length && logs) {
+    const given = new Set(options.withoutDayIds);
+    logs = logs.filter((l) => !(l.source_id && given.has(l.source_id)));
   }
   const blocks = rows.blocks;
   const entries = rows.entries;

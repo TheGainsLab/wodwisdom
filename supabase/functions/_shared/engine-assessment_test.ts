@@ -3,9 +3,10 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   ASSESSMENT_FOCUSES, type AssessmentBasis, assessmentIsCurrent, ENGINE_ASSESSMENT_BUILDER_VERSION, ENGINE_ASSESSMENT_SYSTEM, ENGINE_ASSESSMENT_TOOL,
-  ensureEngineAssessment, parseEngineAssessment, previousReadBlock, renderEngineAssessment, REWRITE_AFTER_SESSIONS, storedAssessmentForCoach, STRENGTH_FOCUSES,
+  ensureEngineAssessment, parseEngineAssessment, previousReadBlock, renderEngineAssessment, REWRITE_AFTER_SESSIONS, STRENGTH_FOCUSES,
+  ASSESSMENT_RULES_COACH, basisOf, coachConditioning, storedOf,
 } from "./engine-assessment.ts";
-import { formatConditioningState, SIGNALS_HEADER_RAW, SIGNALS_HEADER_UNDER_ASSESSMENT } from "./conditioning-state.ts";
+import { formatConditioningState, SIGNALS_HEADER, SIGNALS_RULES_RAW, SIGNALS_RULES_UNDER_ASSESSMENT } from "./conditioning-state.ts";
 import { REGIONS } from "./engine-continuum.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -56,7 +57,8 @@ Deno.test("an answer that cannot be used is refused, not patched into something 
 Deno.test("what a coach is given: the read, and the instruction to work from it", () => {
   const text = renderEngineAssessment(parseEngineAssessment(GOOD)!);
   assert(text.startsWith("ENGINE ASSESSMENT"));
-  assert(text.includes("do not re-derive a different read from the raw numbers"));
+  assert(!text.includes("do not re-derive"), "the block holds the read only");
+  assert(ASSESSMENT_RULES_COACH.includes("work from it; do not re-derive a different read from the raw numbers"));
   assert(text.includes("1. 4–10 min — This is where your metcons live. Action: More sustained efforts of four to ten minutes."));
   assert(text.includes("Retest: echo bike"));
   assert(text.includes("Confidence: medium. Not yet known: Nothing has landed in the 1–2 minute range yet."));
@@ -80,14 +82,15 @@ Deno.test("the dry run still stores nothing; storing happens in one place", asyn
   const fn = await Deno.readTextFile(new URL("../engine-assessment/index.ts", import.meta.url));
   for (const write of [".insert(", ".update(", ".upsert(", ".delete(", ".rpc("]) assert(!fn.includes(write), `the function must not write directly: found ${write}`);
   assert(fn.includes("dry_run: true, stored: false"));
-  assert(fn.includes('buildEngineAssessmentInputs(supa, userId, { curve: "fresh_unsaved" })'));
+  assert(fn.includes('buildEngineAssessmentInputs(supa, await memberOf(userId), { curve: "fresh_unsaved" })'));
   assert(fn.includes('params.get("mode") ?? "dry_run"'));
   const shared = await Deno.readTextFile(new URL("./engine-assessment.ts", import.meta.url));
   // Append-only: one insert, never an update or delete of a stored read.
   assertEquals(shared.split(".insert(").length - 1, 1);
   for (const write of [".update(", ".upsert(", ".delete("]) assert(!shared.includes(write), `a stored read is never changed: found ${write}`);
   const cs = await Deno.readTextFile(new URL("./conditioning-state.ts", import.meta.url));
-  assert(cs.includes('write: curveMode === "fresh"'));
+  assert(cs.includes("write: opts.write"));
+  assert(shared.includes('write: (opts.curve ?? "fresh") === "fresh"'));
   assert(cs.includes("{ write: opts.write !== false }"));
 });
 
@@ -108,11 +111,12 @@ Deno.test("a stored read is reused until its basis moves on", () => {
   assert(!assessmentIsCurrent(null, BASIS));
 });
 
-Deno.test("a rewrite is shown the previous read and told to keep it unless the facts changed", () => {
+Deno.test("a rewrite is shown the previous read; its instructions say to keep it unless the facts changed", () => {
   const prev = { assessment: parseEngineAssessment(GOOD)!, basis: BASIS, created_at: "2026-11-10T09:00:00Z" };
   const block = previousReadBlock(prev, { ...BASIS, sessions: 25, latest_trial_at: "2026-11-20T10:00:00Z" });
   assert(block.startsWith("YOUR PREVIOUS READ (written 2026-11-10; 5 sessions logged since. A new time trial has been logged since.)"));
-  assert(block.includes("keep it unless the facts above have changed enough to change it"));
+  assert(!block.includes("keep it unless"), "the previous read holds the read only");
+  assert(ENGINE_ASSESSMENT_SYSTEM.includes("UNLESS the facts now in front of you have changed enough to change it"));
   assert(block.includes(prev.assessment.headline));
   assert(ENGINE_ASSESSMENT_SYSTEM.includes("WHEN YOU ARE SHOWN YOUR PREVIOUS READ"));
   assert(ENGINE_ASSESSMENT_SYSTEM.includes("Do not reword for its own sake and do not reorder priorities that are still equally supported"));
@@ -125,18 +129,19 @@ Deno.test("the coach, the workout review, the sequencer and session completion a
   // read the member through the member record (2026-12-04).
   const blocks = await read("./engine-chat-context.ts");
   assertEquals(blocks.split("await reads.conditioning()").length - 1, 2);
-  assert(blocks.includes("storedAssessmentFromRows("), "the record's reads put the stored assessment first");
-  assert(chat.includes("recordReadsForChat(supa, userId, record.profile.data, record.engine_detail.data"));
+  assert(blocks.includes("coachConditioning({ userId, profile, engine }"), "the record's reads put the stored assessment first");
+  assert((await read("./engine-assessment.ts")).includes("text: stored.text ? `\\n\\n${stored.text}${signals.text}` : signals.text"));
+  assert(chat.includes("recordReadsForChat(supa, userId, profile.data, detail.data"));
   assert(!chat.includes("buildConditioningState(") && !blocks.includes("buildConditioningState("), "the chat must not read the numbers without the assessment");
   const review = await read("../workout-review/index.ts");
-  assert(review.includes("conditioningForCoach(supa, user.id)"));
+  assert(review.includes("conditioningForCoach(supa, engineMemberOf(record), { history: false })"));
   assert(!review.includes("buildConditioningState("));
   const seq = await read("./run-resequence.ts");
-  assert(seq.includes("await ensureEngineAssessment(supa, userId)"));
+  assert(seq.includes("await ensureEngineAssessment(supa, member)"));
   assert(seq.includes("assessmentText +\n    `${diagnosis}"));
   assert(seq.includes("Never write a \"reason\" that contradicts"));
   const done = await read("../engine-continuum-backfill/index.ts");
-  assert(done.includes("if (body.dry_run !== true) refreshAssessmentInBackground(supa, userId);"));
+  assert(done.includes("if (body.dry_run !== true) refreshAssessmentInBackground(supa, await pullEngineMember(supa, userId));"));
 });
 
 Deno.test("with a stored read the numbers are presented as its detail, not as something to re-read", () => {
@@ -144,53 +149,52 @@ Deno.test("with a stored read the numbers are presented as its detail, not as so
   // deno-lint-ignore no-explicit-any
   const raw = formatConditioningState(inputs as any);
   // deno-lint-ignore no-explicit-any
-  const under = formatConditioningState(inputs as any, { underAssessment: true });
-  assert(raw.startsWith(SIGNALS_HEADER_RAW) && raw.includes("judge each system's state"));
-  assert(under.startsWith(SIGNALS_HEADER_UNDER_ASSESSMENT));
-  assert(!under.includes("interpret yourself") && !under.includes("judge each system's state"));
-  assert(under.includes("The overall read of these numbers is the ENGINE ASSESSMENT above."));
+  // The numbers are the same text either way: what to do with them is the reader's instructions.
+  assert(raw.startsWith(SIGNALS_HEADER + "\n"));
+  for (const told of ["interpret", "judge each system's state", "do not infer it", "The overall read of these numbers"]) assert(!raw.includes(told), `the signals still say "${told}"`);
+  assert(SIGNALS_RULES_RAW.includes("judge each system's state") && SIGNALS_RULES_RAW.includes("do not infer it"));
+  assert(SIGNALS_RULES_UNDER_ASSESSMENT.includes("do not form a different overall read from them") && !SIGNALS_RULES_UNDER_ASSESSMENT.includes("judge each system's state"));
+  assert(ENGINE_ASSESSMENT_SYSTEM.includes("judge each system's state"), "the assessment's own instructions carry it");
 });
 
-// A fake database: enough of the query builder for the reads and the one insert.
-function fakeSupa(tables: Record<string, unknown[]>, opts: { count?: number } = {}) {
-  const inserted: Array<{ table: string; row: unknown }> = [];
-  const from = (table: string) => {
-    const result = () => ({ data: (tables[table] ?? [])[0] ?? null, error: null, count: opts.count ?? 0 });
-    // deno-lint-ignore no-explicit-any
-    const q: any = {
-      select: () => q, eq: () => q, order: () => q, limit: () => q,
-      maybeSingle: () => Promise.resolve(result()),
-      insert: (row: unknown) => { inserted.push({ table, row }); return Promise.resolve({ error: null }); },
-      then: (ok: (v: unknown) => unknown) => Promise.resolve(result()).then(ok),
-    };
-    return q;
+// A member's Engine facts as the member record holds them. `sessions` is how
+// many completed sessions they have.
+function member(profile: Record<string, unknown> | null, o: { sessions?: number; trials?: Any[]; assessments?: Any[] } = {}) {
+  return {
+    userId: "u", profile,
+    engine: {
+      sessions: Array.from({ length: o.sessions ?? 0 }, (_, i) => ({ id: `s${i}`, date: "2026-11-05", created_at: "2026-11-05T10:00:00Z", day_type: "endurance", modality: "row", units: "cal" })),
+      timeTrials: o.trials ?? [], pacing: [], preferences: [], assessments: o.assessments ?? [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [],
+    },
   };
-  return { supa: { from } as unknown as Parameters<typeof storedAssessmentForCoach>[0], inserted };
 }
+// A database that must not be asked anything.
+const noDb = { from: (t: string) => { throw new Error(`read ${t}`); } } as Any;
 
-Deno.test("the coach is given the stored read without waiting, and told when a rewrite is due", async () => {
+Deno.test("the coach is given the stored read without waiting, and told when a rewrite is due", () => {
   const profile = { engine_program_version: "p1", engine_goal: "row faster", engine_reset_at: null };
-  const trial = { created_at: "2026-11-01T10:00:00Z" };
+  const trials = [{ created_at: "2026-11-01T10:00:00Z" }];
   const row = { assessment: GOOD, basis: BASIS, created_at: "2026-11-10T09:00:00Z" };
-  const current = await storedAssessmentForCoach(fakeSupa({ athlete_profiles: [profile], engine_time_trials: [trial], engine_assessments: [row] }, { count: 22 }).supa, "u");
-  assert(current.text.startsWith("ENGINE ASSESSMENT (the standing read"));
+  const current = coachConditioning(member(profile, { sessions: 22, trials, assessments: [row] }), {}, { history: false });
+  assertEquals(current.text.split("\n")[2], "ENGINE ASSESSMENT (the standing read of this athlete's conditioning):");
   assertEquals(current.due, false);
-  const stale = await storedAssessmentForCoach(fakeSupa({ athlete_profiles: [profile], engine_time_trials: [trial], engine_assessments: [row] }, { count: 25 }).supa, "u");
-  assert(stale.text.startsWith("ENGINE ASSESSMENT"), "an out-of-date read is still used until the new one is written");
+  assert(current.rules.startsWith("\n\nUSING THE ENGINE ASSESSMENT: ") && current.rules.includes("work from it; do not re-derive a different read from the raw numbers"));
+  assert(current.rules.includes("USING THE ENGINE CONDITIONING SIGNALS: They are the detail behind the ENGINE ASSESSMENT"));
+  const stale = coachConditioning(member(profile, { sessions: 25, trials, assessments: [row] }), {}, { history: false });
+  assert(stale.text.startsWith("\n\nENGINE ASSESSMENT"), "an out-of-date read is still used until the new one is written");
   assertEquals(stale.due, true);
-  const none = await storedAssessmentForCoach(fakeSupa({ athlete_profiles: [profile], engine_time_trials: [trial] }, { count: 3 }).supa, "u");
-  assertEquals(none, { text: "", due: true });
-  const notEngine = await storedAssessmentForCoach(fakeSupa({ athlete_profiles: [{ engine_program_version: null }] }).supa, "u");
-  assertEquals(notEngine, { text: "", due: false });
+  const none = coachConditioning(member(profile, { sessions: 3, trials }), {}, { history: false });
+  assert(none.text.startsWith(SIGNALS_HEADER) && none.due === true);
+  assertEquals(none.rules, SIGNALS_RULES_RAW);
+  assertEquals(coachConditioning(member({ engine_program_version: null }), {}, { history: false }), { text: "", due: false, rules: "" });
+  assertEquals(basisOf(member({ engine_program_version: null })), null);
+  assertEquals(storedOf(member(profile, { assessments: [row] }))?.created_at, "2026-11-10T09:00:00Z");
 });
 
-Deno.test("a current stored read is returned as is: no AI call, nothing written", async () => {
-  const f = fakeSupa({
-    athlete_profiles: [{ engine_program_version: "p1", engine_goal: "row faster", engine_reset_at: null }],
-    engine_time_trials: [{ created_at: "2026-11-01T10:00:00Z" }],
-    engine_assessments: [{ assessment: GOOD, basis: BASIS, created_at: "2026-11-10T09:00:00Z" }],
-  }, { count: 21 });
-  const e = await ensureEngineAssessment(f.supa, "u");
+Deno.test("a current stored read is returned as is: no AI call, nothing read, nothing written", async () => {
+  const m = member({ engine_program_version: "p1", engine_goal: "row faster", engine_reset_at: null }, {
+    sessions: 21, trials: [{ created_at: "2026-11-01T10:00:00Z" }], assessments: [{ assessment: GOOD, basis: BASIS, created_at: "2026-11-10T09:00:00Z" }],
+  });
+  const e = await ensureEngineAssessment(noDb, m);
   assertEquals(e?.source, "stored");
-  assertEquals(f.inserted.length, 0);
 });

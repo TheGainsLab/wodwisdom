@@ -102,7 +102,7 @@ Deno.test("the week writer's form offers no metcon when the week's metcons are a
   assert(types(buildEmitWeekTool(5, "lbs", 60)).includes("metcon"));
   const pipeline = read("./engine/pipeline.ts");
   assert(pipeline.includes("{ metconsAlreadyWritten: hasComposed }"));
-  assert(pipeline.includes("THE WEEK'S METCONS ARE ALREADY WRITTEN (do not write a metcon block; write the rest of each day around its metcon)"));
+  assert(pipeline.includes("THE WEEK'S METCONS ARE ALREADY WRITTEN (below). Each is put into its day for you exactly as shown. Do NOT write a metcon block"));
   assert(pipeline.includes("composedMetcons!.map(pieceAsText)"));
 });
 

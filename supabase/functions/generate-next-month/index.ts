@@ -16,7 +16,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { isArchived, loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { isArchived } from "../_shared/program-archive.ts";
+import { pullArchivedAt } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -349,7 +350,7 @@ Deno.serve(async (req) => {
         // program reuses month numbers their archived program already has.
         // Only rows written since the archive are this attempt's to remove —
         // the archived program's month records must survive (2026-11-21).
-        const archiveCutoff = await loadArchiveCutoff(supa, userId);
+        const archiveCutoff = await pullArchivedAt(supa, userId);
         let trainingDel = supa.from("training_evaluations").delete().eq("user_id", userId).eq("month_number", targetMonth);
         let nutritionDel = supa.from("nutrition_evaluations").delete().eq("user_id", userId).eq("month_number", targetMonth);
         if (archiveCutoff) {

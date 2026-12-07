@@ -27,6 +27,7 @@ import {
   summarizeCurve,
   type TrialInput,
 } from "./engine-continuum.ts";
+import { type EngineMember, pullProfileRow } from "./member-record.ts";
 
 export type PdCurves = Record<string, PdCurvePoint[]>;
 
@@ -78,9 +79,6 @@ export async function loadCurves(supa: SupabaseClient): Promise<PdCurves> {
   return out;
 }
 
-const SESSION_SEL =
-  "id, user_id, date, day_type, modality, units, actual_pace, target_pace, workout_data, program_version, program_day, sequence_position, created_at, " +
-  "continuum_r, continuum_effort_s, continuum_bout_s, continuum_sustain, continuum_evidence";
 /** The program_type every catalogue day is stored under; variant programs map onto its day numbers. */
 export const CATALOG_PROGRAM = "main_5day";
 const CATALOG_SEL = "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
@@ -99,46 +97,39 @@ const CATALOG_SEL = "id, program_type, day_number, day_type, phase, month, block
  */
 export async function computeAthleteContinuum(
   supa: SupabaseClient,
-  userId: string,
+  member: EngineMember,
   curves: PdCurves,
   opts: { write: boolean },
 ): Promise<AthleteContinuum | null> {
-  const [sessRes, trialRes, ovRes, profRes] = await Promise.all([
-    supa.from("engine_workout_sessions").select(SESSION_SEL).eq("user_id", userId).eq("completed", true).order("date").order("created_at"),
-    supa.from("engine_time_trials").select("modality, units, calculated_rpm, date, created_at").eq("user_id", userId).not("calculated_rpm", "is", null),
-    // Archived rows INCLUDED: this is the one reader that reconstructs what a
-    // past session prescribed (see overrideForSession).
-    supa.from("engine_user_day_overrides").select("sequence_position, program_version, engine_workout_id, created_at, archived_at").eq("user_id", userId),
-    supa.from("athlete_profiles").select("user_id, engine_program_version, engine_curve, engine_reset_at").eq("user_id", userId).maybeSingle(),
-  ]);
-  for (const [name, res] of [["sessions", sessRes], ["time_trials", trialRes], ["overrides", ovRes], ["profile", profRes]] as const) {
-    if (res.error) throw new Error(`[engine-continuum-io] ${name} read failed for ${userId}: ${res.error.message}`);
-  }
-  const profile = profRes.data as { engine_program_version?: string | null; engine_curve?: StoredCurve | null; engine_reset_at?: unknown } | null;
+  // The member's own rows come from the member record. Only the catalogue is read here.
+  const userId = member.userId;
+  const profile = member.profile as { engine_program_version?: string | null; engine_curve?: StoredCurve | null; engine_reset_at?: unknown } | null;
   const resetAt = resetCutoff(profile?.engine_reset_at);
-  const sessions = sinceReset((sessRes.data ?? []) as unknown as SessionRow[], resetAt);
+  // The record holds sessions newest first; the replay reads them oldest first.
+  const all = [...member.engine.sessions].reverse().map((r) => ({ ...r, user_id: userId })) as unknown as SessionRow[];
+  const sessions = sinceReset(all, resetAt);
   if (sessions.length === 0) return null;
 
-  const trials: TrialInput[] = sinceReset((trialRes.data ?? []) as Array<{ modality: string; units: string | null; calculated_rpm: number; date: string; created_at: string | null }>, resetAt)
+  // Oldest first, as every reader of the trials takes them (the record holds them newest first).
+  const trialRows = [...(member.engine.timeTrials as unknown as Array<{ modality: string; units: string | null; calculated_rpm: number | null; date: string; created_at: string | null }>)]
+    .reverse().filter((t) => t.calculated_rpm != null);
+  const trials: TrialInput[] = sinceReset(trialRows, resetAt)
     .map((t) => ({ modality: t.modality, units: t.units, pace: Number(t.calculated_rpm), date: t.date }));
 
   // Prescriptions: the sequenced day that was LIVE at that position when the
   // session was logged wins; else the catalog day for the session's program.
   // Matched by time, not by position alone (2026-11-21): a day archived by an
   // Engine reset still explains its session, and a day written later at the
-  // same position is never attributed to an old session. One batched read per kind.
-  const overrides = (ovRes.data ?? []) as OverrideRecord[];
+  // same position is never attributed to an old session.
+  const overrides = [...member.engine.dayOverrides, ...member.engine.dayOverridesRetired] as unknown as OverrideRecord[];
   const fallbackVersion = profile?.engine_program_version ?? "main_5day";
   const overrideBySession = new Map<string, string>();
-  const overrideIds = new Set<string>();
   const catalogDays = new Set<number>();
   for (const s of sessions) {
     const version = s.program_version ?? fallbackVersion;
     const ov = overrideForSession({ program_version: version, sequence_position: s.sequence_position, created_at: s.created_at }, overrides)?.engine_workout_id;
-    if (ov) {
-      overrideBySession.set(s.id, ov);
-      overrideIds.add(ov);
-    } else if (s.program_day != null) catalogDays.add(s.program_day);
+    if (ov) overrideBySession.set(s.id, ov);
+    else if (s.program_day != null) catalogDays.add(s.program_day);
   }
   // Catalogue content lives under CATALOG_PROGRAM for EVERY program: a variant
   // program's mapping points at main_5day day numbers (fixed 2026-11-17 —
@@ -149,10 +140,7 @@ export async function computeAthleteContinuum(
     for (const w of (data ?? []) as Array<CatalogEngineDay & { id: string }>) catalogByDay.set(w.day_number, w);
   }
   const catalogById = new Map<string, CatalogEngineDay>();
-  if (overrideIds.size) {
-    const { data } = await supa.from("engine_workouts").select(CATALOG_SEL).in("id", [...overrideIds]);
-    for (const w of (data ?? []) as Array<CatalogEngineDay & { id: string }>) catalogById.set(w.id, w);
-  }
+  for (const w of member.engine.sequencedDays as unknown as Array<CatalogEngineDay & { id: string }>) catalogById.set(w.id, w);
 
   const inputs: Array<ContinuumSessionInput & { id: string }> = sessions.map((s) => {
     const ov = overrideBySession.get(s.id);
@@ -242,8 +230,8 @@ function sameCurve(a: EngineCurve, b: EngineCurve): boolean {
 
 /** True when the stored curve is current: same module version and no completed session newer than it. */
 export async function curveIsFresh(supa: SupabaseClient, userId: string): Promise<boolean> {
-  const [{ data: prof }, { data: latest }] = await Promise.all([
-    supa.from("athlete_profiles").select("engine_curve").eq("user_id", userId).maybeSingle(),
+  const [prof, { data: latest }] = await Promise.all([
+    pullProfileRow(supa, userId),
     supa.from("engine_workout_sessions").select("created_at").eq("user_id", userId).eq("completed", true).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const curve = (prof as { engine_curve?: StoredCurve | null } | null)?.engine_curve;

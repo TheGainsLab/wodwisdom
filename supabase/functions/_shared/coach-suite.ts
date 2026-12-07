@@ -78,13 +78,16 @@ When you are finished, reply {"message": "", "done": true}.`;
 export interface Turn { role: "member" | "coach"; text: string }
 
 /** Pure: what the simulated member is shown for its next turn. */
-export function buildMemberMessage(input: { situation: string; profile?: unknown; savedRequests?: string; trained?: string; program: string; position: string; transcript: Turn[] }): string {
+/** `profile` is the member's profile as the coach is shown it: the text from
+ *  the member record (profile-on-file.ts buildMemberProfileBlock). Never a
+ *  database row. */
+export function buildMemberMessage(input: { situation: string; profile?: string; savedRequests?: string; trained?: string; program: string; position: string; transcript: Turn[] }): string {
   const convo = input.transcript.length
     ? input.transcript.map((t) => `${t.role === "member" ? "YOU" : "COACH"}: ${t.text}`).join("\n\n")
     : "(nothing yet — write your first message)";
   return [
     `THE SITUATION:\n${input.situation.trim()}`,
-    `YOUR PROFILE:\n${JSON.stringify(input.profile ?? {}, null, 2)}`,
+    `YOUR PROFILE:\n${input.profile?.trim() || "(no profile saved)"}`,
     `YOUR SAVED REQUESTS:\n${input.savedRequests?.trim() || "(none)"}`,
     `WHERE YOU ARE:\n${input.position.trim() || "(not known)"}`,
     `DAYS YOU HAVE ALREADY TRAINED THIS MONTH:\n${input.trained?.trim() || "(none)"}`,
@@ -149,7 +152,8 @@ export function buildJudgeMessage(input: {
   situation: string;
   notes?: string;
   intent: unknown;
-  member: unknown;
+  /** The same profile text the coach was shown. Never a database row. */
+  member: string;
   program: string;
   position: string;
   savedRequests?: string;
@@ -162,7 +166,7 @@ export function buildJudgeMessage(input: {
     `THE SITUATION:\n${input.situation.trim()}`,
     ...(input.notes?.trim() ? [`CASE NOTES:\n${input.notes.trim()}`] : []),
     `THE MEMBER'S INTENT:\n${JSON.stringify(input.intent ?? "(not given)", null, 2)}`,
-    `THE MEMBER:\n${JSON.stringify(input.member ?? {}, null, 2)}`,
+    `THE MEMBER:\n${input.member.trim() || "(no profile saved)"}`,
     `THEIR SAVED REQUESTS:\n${input.savedRequests?.trim() || "(none)"}`,
     `THEIR PROGRAM DAYS (which are trained and which are not):\n${input.position.trim() || "(not known)"}`,
     `DAYS ALREADY TRAINED THIS MONTH:\n${input.trained?.trim() || "(none)"}`,
@@ -187,9 +191,9 @@ Reply with JSON only, no other text:
 {"better": "A" | "B" | "same", "summary": "<one or two sentences>", "by_block": {"skills": "A" | "B" | "same", "strength": "A" | "B" | "same", "accessory": "A" | "B" | "same", "metcon": "A" | "B" | "same"}, "reasons": ["<one sentence each>"], "faults_a": ["<what is wrong in A, with the day>"], "faults_b": ["<what is wrong in B, with the day>"]}`;
 
 /** Pure: what the comparer is shown. */
-export function buildCompareMessage(input: { member: unknown; a: string; b: string }): string {
+export function buildCompareMessage(input: { member: string; a: string; b: string }): string {
   return [
-    `THE MEMBER:\n${JSON.stringify(input.member ?? {}, null, 2)}`,
+    `THE MEMBER:\n${input.member.trim() || "(no profile saved)"}`,
     `VERSION A:\n${input.a.trim()}`,
     `VERSION B:\n${input.b.trim()}`,
   ].join("\n\n");

@@ -1,20 +1,21 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
-import { buildCoachNotesBlock, buildProposeCoachNoteTool, COACH_NOTE_PROMPT, loadCoachNotes, NOTE_TTL_DAYS, recurringNotes } from "../_shared/coach-notes.ts";
+import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, NOTE_TTL_DAYS, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
-import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { loadMemberEngine, loadMemberProfile, type ProfileRow, pullProgram, pullShownEvaluation, type Section } from "../_shared/member-record.ts";
+import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
+import { featuresInForce, loadMemberRecord, type MemberRecord, programmingCadenceOf, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
 import { loadDayWriterPayload, writeDayChange } from "../_shared/day-writer.ts";
-import { buildMemberFile } from "../_shared/member-file.ts";
+import { COACH_SECTIONS, loadMemberText, memberTextFromRecord, sectionsText } from "../_shared/member-record-text.ts";
+import { COMPETITION_RULES } from "../_shared/competition-text.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
 import { cleanScreenTargets, screenTargetsKey } from "../_shared/engine-screen-targets.ts";
 import {
   type BlockEditContext,
-  buildBlockEditContext,
+  blockEditContextOf,
   buildChangeBlocksTool,
   CHANGE_BLOCKS_TOOL,
   type ChangeDay,
@@ -22,17 +23,15 @@ import {
   keepOf,
   keptAs,
   loadDaysBlocks,
-  loadEditView,
+  editViewFromRecord,
   namedDays,
   type ProgramPosition,
   applyBlockProposal,
   sameWork,
 } from "../_shared/block-edit.ts";
-import { fetchAndFormatRecentHistory, localDateAnchor } from "../_shared/training-history.ts";
-import { buildEngineAthleteCard, buildEngineCoachingContext, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
-import { buildActivityChatContext, fetchOutsideTraining } from "../_shared/athlete-activities.ts";
-import { fetchAndFormatProgramContext } from "../_shared/training-program.ts";
-import { archiveCutoff, isArchived } from "../_shared/program-archive.ts";
+import { buildEngineAthleteCard, buildEngineCoachingContext, ENGINE_CARD_RULES, ENGINE_DAY_RULES, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
+import { ACTIVITY_RULES_COACH, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
+import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import {
@@ -44,10 +43,9 @@ import {
   type ProfileCurrent,
   type ProfileProposal,
 } from "../_shared/profile-update.ts";
-import { reassembleV3WorkoutText } from "../_shared/v3-workout-prose.ts";
-import { buildMemberProfileBlock } from "../_shared/profile-on-file.ts";
+import { BLOCK_COLUMNS, MOVEMENT_COLUMNS, v3DaysFromRows } from "../_shared/v3-workout-prose.ts";
+import { MEMBER_PROFILE_RULES } from "../_shared/profile-on-file.ts";
 import { omitSections } from "../_shared/prompt-omit.ts";
-import { fetchTier4Bundle, type Tier4Bundle } from "../_shared/fetch-tier4-bundle.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -67,37 +65,10 @@ const KEEP_WORDS: Record<string, string> = {
   until_removed: "every week written from now on",
 };
 
-/**
- * Build the Coach's competition-history context from a linked athlete's Tier 4
- * bundle. Injects the athlete's REAL competition data (Open / Quarterfinals /
- * Games results, movement affinities, fitness signature, power profile) as
- * trimmed JSON so the Coach can ground performance/competition/weakness/
- * programming answers in specific evidence. JSON (not prose) keeps it accurate —
- * the model cites only what's here, no fabrication. Available to ALL linked
- * users, free tier included (Athlete Data is a free feature).
- */
-function buildCompetitionContext(bundle: Tier4Bundle): string {
-  const compact = {
-    identity: bundle.identity,
-    competition_summary: bundle.competition_summary,
-    movement_affinity: (bundle.movement_affinity ?? []).slice(0, 12),
-    character_affinity: bundle.character_affinity ?? [],
-    fitness_signature: bundle.fitness_signature ?? null,
-    movement_competency: bundle.movement_competency ?? null,
-    power_profile: bundle.power_profile ?? null,
-    recent_results: (bundle.recent_raw_results ?? []).slice(0, 12),
-  };
-  return (
-    "\n\nLINKED COMPETITION HISTORY — the athlete's REAL CrossFit competition data " +
-    "(Open / Quarterfinals / Games results, movement affinities, fitness signature, " +
-    "and power profile). Use it to ground any performance, competition, weakness, or " +
-    "programming question with SPECIFIC evidence — cite real placements, percentiles, " +
-    "and movements. Power figures use a population body-mass estimate unless the " +
-    "athlete's bodyweight is known, so treat them as cohort-relative rather than exact " +
-    "prescriptions. Never invent results beyond what is provided here.\n" +
-    JSON.stringify(compact)
-  );
-}
+/** What the Coach does with THEIR PROGRAM DAYS (the text holds facts only). */
+const PROGRAM_DAYS_RULES =
+  "\n\nUSING THEIR PROGRAM DAYS: These are facts from their own logs: a day is trained once it has a log with at least one saved block, on the date shown. " +
+  "The app does not record which day they are \"on\": they may train any written day, in any order, and skip days. NEVER state a 'current day' or 'next session' as a fact. Asked where they are or what is next, say which days are trained and which are not; you may point to 'the first day you have not trained' in those words, never as 'your next session' or 'the day you are on'.";
 
 /**
  * PRODUCT KNOWLEDGE — verified facts about The Gains Lab, injected into every
@@ -233,12 +204,12 @@ const ENGINE_CHIP_KEYS: Record<string, string> = {
 /** What the two Engine blocks read about the member, from the member record
  *  (the profile row and the Engine section). A dry run never starts the
  *  background assessment rewrite: it saves nothing. */
-async function engineReadsFromRecord(supa: SupabaseClient, userId: string, programVersion: string, dryRun: boolean, profile: Section<ProfileRow | null>): Promise<EngineMemberReads> {
-  const record = await loadMemberEngine(supa, userId, profile);
-  for (const [name, sec] of Object.entries(record)) {
+function engineReadsFromRecord(supa: SupabaseClient, userId: string, programVersion: string, dryRun: boolean, record: MemberRecord): Promise<EngineMemberReads> {
+  const profile = record.sections.profile, detail = record.sections.engine_detail!;
+  for (const [name, sec] of [["profile", profile], ["engine_detail", detail]] as const) {
     if (sec.status === "failed") throw new Error(`member record: ${name} could not be read (${sec.error ?? "no reason given"})`);
   }
-  return recordReadsForChat(supa, userId, record.profile.data, record.engine_detail.data, programVersion, { refresh: !dryRun });
+  return recordReadsForChat(supa, userId, profile.data, detail.data, programVersion, { refresh: !dryRun });
 }
 
 Deno.serve(async (req) => {
@@ -283,16 +254,28 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Determine subscription tier via entitlements
-    const [{ data: profile }, { data: entitlements }] = await Promise.all([
-      supa.from("profiles").select("role, timezone").eq("id", user.id).single(),
-      supa.from("user_entitlements").select("feature")
-        .eq("user_id", user.id)
-        .in("feature", ["ai_chat", "engine", "programming"])
-        .or("expires_at.is.null,expires_at.gt." + new Date().toISOString()),
-    ]);
-
-    const features = new Set((entitlements || []).map((e: { feature: string }) => e.feature));
+    // Who they are, what they pay for, how they pay and how much of the
+    // coach they have used: the member record's account section, read once
+    // (2026-12-06). This function used to read each for itself and ignore a
+    // failed read, so a database hiccup made a paying member a free one: told
+    // their free questions were used up, or coached as "Free trial". A read
+    // that FAILED now stops the message with "try again".
+    // THE MEMBER RECORD, read once per message (2026-12-06). Everything this
+    // function says about the member comes from it: nothing below reads a
+    // member's rows for itself.
+    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"]);
+    const R = record.sections;
+    const accountRead = R.account!;
+    if (accountRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "account_read_failed", fn: "chat", user: user.id, effect: "message not answered", error: accountRead.error ?? null }));
+      return new Response(
+        JSON.stringify({ error: "We couldn't load your account. Please try again.", code: "ACCOUNT_UNAVAILABLE" }),
+        { status: 503, headers: { ...cors, "Content-Type": "application/json" } }
+      );
+    }
+    const account = accountRead.data;
+    const profile = account.person as { role?: string | null; timezone?: string | null } | null;
+    const features = featuresInForce(account);
     const isAdmin = profile?.role === "admin";
 
     // Body is parsed BEFORE the tier is decided: the embedded Engine day-coach
@@ -343,21 +326,7 @@ Deno.serve(async (req) => {
     // everyone. Best-effort: on any failure the line is simply left out.
     let programmingNextMonthLine = "";
     if (features.has("programming")) {
-      try {
-        const { data: lastPaid } = await supa
-          .from("paid_periods")
-          .select("cadence")
-          .eq("user_id", user.id)
-          .eq("includes_programming", true)
-          .eq("counts", true)
-          .is("refunded_at", null)
-          .order("period_start", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        programmingNextMonthLine = nextMonthLine((lastPaid as { cadence?: string } | null)?.cadence);
-      } catch (e) {
-        console.warn("[chat] billing cadence read failed (non-fatal):", e instanceof Error ? e.message : String(e));
-      }
+      programmingNextMonthLine = nextMonthLine(programmingCadenceOf(account) ?? undefined);
     }
 
     // The member's profile: ONE read per message, the member record's profile
@@ -365,35 +334,20 @@ Deno.serve(async (req) => {
     // column list, the change-a-day code read it again with another, and the
     // Engine blocks a third time. A read that fails is logged and the chat
     // goes on as it did before with no profile row.
-    const profileSection = await loadMemberProfile(supa, user.id);
+    const profileSection = R.profile;
     if (profileSection.status === "failed") console.error("[chat] profile could not be read:", profileSection.error);
     // deno-lint-ignore no-explicit-any
     const athleteProfile = profileSection.data as any;
 
-    // One read per message of each of these (2026-12-04). The program was
-    // read twice (its text, and which days a change can reach), the saved
-    // requests twice (those in force, and those that recur) and outside
-    // training twice (the activity list, and the last-week line). Each is now
-    // started the first time something needs it and shared after that.
-    const once = <T>(start: () => Promise<T>) => {
-      let started: Promise<T> | null = null;
-      return () => (started ??= start());
-    };
-    const programRead = once(() => pullProgram(supa, user.id));
-    const notesRead = once(() => loadCoachNotes(supa, user.id));
-    const outsideRead = once(() => fetchOutsideTraining(supa, user.id));
+    // Their outside training, from the record's rows.
+    const outside = outsideTrainingFromRows(R.outside_training.data.activities, R.outside_training.data.benchmarks);
 
     let dailyCount = 0;
     let totalCount = 0;
 
     if (isFreeTier) {
       // Free tier: 3 lifetime questions
-      const { count } = await supa
-        .from("chat_messages")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id);
-
-      totalCount = count || 0;
+      totalCount = account.questionsTotal;
 
       if (totalCount >= FREE_LIMIT && !dryRun) {
         return new Response(
@@ -405,10 +359,7 @@ Deno.serve(async (req) => {
       // Paid tier: 20 questions per day (admins unlimited)
       const isAdmin = profile?.role === "admin";
       if (!isAdmin) {
-        const { data: dc } = await supa.rpc("get_daily_usage", {
-          check_user_id: user.id,
-        });
-        dailyCount = dc || 0;
+        dailyCount = account.questionsToday;
 
         if (dailyCount >= DAILY_LIMIT && !dryRun) {
           return new Response(
@@ -616,27 +567,25 @@ Deno.serve(async (req) => {
     //    day chat never mounts the tool. See "What the coach may change" below.
     let editTool: ReturnType<typeof buildChangeBlocksTool> | null = null;
     let editContext: BlockEditContext | null = null;
-    // The written days a change can reach (see loadEditView).
+    // The written days a change can reach (see editViewFromRecord).
     let editDays: ChangeDay[] = [];
     // Their program and its current month, and which of its weeks are written.
     let editPosition: ProgramPosition | null = null;
     if (workout_id) {
-      const { data: workoutRow } = await supa
-        .from("program_workouts")
-        .select("id, week_num, day_num, workout_text, program_id")
-        .eq("id", workout_id)
-        .single();
       // OWNERSHIP: this runs under the service key, so the day must be checked
       // against the asker. Without it, any signed-in user who knew a workout id
       // could pull another athlete's day into their chat (found 2026-11-21).
-      let workout = workoutRow;
-      if (workoutRow) {
-        const { data: owner } = await supa
-          .from("programs").select("id, archived_at").eq("id", workoutRow.program_id).eq("user_id", user.id).maybeSingle();
-        if (!owner) {
-          console.warn(`[chat] workout ${workout_id} is not in a program owned by ${user.id}; ignoring day scope`);
-          workout = null;
-        } else if (isArchived(owner)) {
+      // The member record reads the day and checks it (pullProgramDay): null
+      // when there is no such day or it is not theirs. A read that fails is
+      // logged and the chat goes on with no day, as it did before.
+      let workout = await pullProgramDay(supa, user.id, workout_id).catch((e) => {
+        console.error("[chat] the open program day could not be read:", e instanceof Error ? e.message : String(e));
+        return null;
+      });
+      if (!workout) {
+        console.warn(`[chat] workout ${workout_id} is not a day in a program owned by ${user.id}; ignoring day scope`);
+      } else {
+        if (isArchived(workout)) {
           // The AI Coach does not see archived programs (2026-11-21): a day of
           // one gets no day context and no edit tool, as if no day were given.
           console.log(`[chat] workout ${workout_id} is in an archived program; ignoring day scope`);
@@ -652,7 +601,10 @@ Deno.serve(async (req) => {
         // workout. Fall back to workout_text for v1/v2.
         let workoutText = workout.workout_text as string | null;
         if (!workoutText) {
-          workoutText = await reassembleV3WorkoutText(supa, workout.id);
+          // The open day may be of any month, so its blocks are read by id.
+          workoutText = await pullDayBlocks(supa, [workout.id], BLOCK_COLUMNS, MOVEMENT_COLUMNS)
+            // deno-lint-ignore no-explicit-any
+            .then((rows) => v3DaysFromRows(rows.blocks as any, rows.movements as any).get(workout!.id) ?? null, () => null);
         }
         if (workoutText) {
           workoutContext = `\n\nTODAY'S TRAINING (Week ${workout.week_num}, Day ${workout.day_num}):\n${workoutText}`;
@@ -671,22 +623,13 @@ Deno.serve(async (req) => {
     // The coach names the days a change is for; the day writer reads each of
     // them whole (day-writer.ts). Kept out of workoutContext so the Chat tab
     // keeps its own base prompt.
-    let programDaysContext = "";
     let editBlocksContext = "";
     if (userTier === "ai_programming" || userTier === "all_access") {
       try {
         const openWorkoutId = contextType === "workout" ? contextId : null;
-        const [view, ctx] = await Promise.all([
-          loadEditView(supa, user.id, openWorkoutId, programRead()),
-          engineCoachingMode ? Promise.resolve(null) : buildBlockEditContext(supa, user.id, profileSection.data, outsideRead()),
-        ]);
+        const view = editViewFromRecord(record, openWorkoutId);
+        const ctx = engineCoachingMode ? null : blockEditContextOf(profileSection.data, outside);
         editPosition = view.position;
-        if (view.facts) {
-          programDaysContext = `\n\n${view.facts}\n` +
-            "These are facts from their own logs: a day is trained once it has a log with at least one saved block, on the date shown. " +
-            "The app does not record which day they are \"on\": they may train any written day, in any order, and skip days. " +
-            "So NEVER state a 'current day' or 'next session' as a fact. Asked where they are or what is next, say which days are trained and which are not; you may point to 'the first day you have not trained' in those words, never as 'your next session' or 'the day you are on'.";
-        }
         // Mounted whenever they have a program: with no written day left to
         // change, a request can still be kept for the weeks to come.
         if (view.position && ctx) {
@@ -695,7 +638,7 @@ Deno.serve(async (req) => {
           editTool = buildChangeBlocksTool();
           editBlocksContext =
             `\n\nWHAT A CHANGE CAN REACH: the days marked not trained in THEIR PROGRAM DAYS${openWorkoutId ? ", and the day open on their screen now" : ""}. No others: a day they have trained is finished, and a week not written yet has nothing to change (a request can be kept for it: change_blocks with keep and request_to_keep).` +
-            "\n\nCONSTRAINTS FOR ANY CHANGE: MEMBER PROFILE holds them, once — the units, their 1RM lifts, the equipment they don't have, the movements not to program, and the injury note." +
+            "\n\nCONSTRAINTS FOR ANY CHANGE: THEIR PROFILE holds them, once — the units, their 1RM lifts, the equipment they don't have, the movements not to program, and the injury note." +
             (ctx.recentOutsideTraining ? `\nRECENT OUTSIDE TRAINING: ${ctx.recentOutsideTraining}` : "");
         }
       } catch (err) {
@@ -709,6 +652,9 @@ Deno.serve(async (req) => {
     // explicitly scopes to a day via engine_program_day (the Engine review
     // page). General /chat questions from Engine users no longer carry
     // engine context unless they ask from the review page.
+    // The Engine's reads of the member record, made once for whichever Engine block is built.
+    let engineReadsOnce: Promise<EngineMemberReads> | null = null;
+    const engineReads = () => engineReadsOnce ??= engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, record);
     let engineContext = "";
     if (engineCoachingMode && engineSeq != null && athleteProfile?.engine_program_version) {
       // Persist the scoping (even if the dossier build fails below) so
@@ -719,7 +665,7 @@ Deno.serve(async (req) => {
       try {
         engineContext = await buildEngineCoachingContext(
           supa,
-          await engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, profileSection),
+          await engineReads(),
           athleteProfile.engine_program_version,
           engineSeq,
           typeof engine_modality === "string" ? engine_modality : null,
@@ -731,29 +677,6 @@ Deno.serve(async (req) => {
         );
       } catch (err) {
         console.error("[chat] Engine coaching context failed:", err);
-      }
-    }
-
-    // ── The athlete's evaluation: every paid tier's chat is shown the
-    //    evaluation the athlete last read on their profile, as an assessment
-    //    (not as the plan). Athletes with no evaluation have none. Soft-fails
-    //    to "" (chat never blocks on it). ──
-    let coachLetterContext = "";
-    if (userTier !== "free_trial") {
-      try {
-        // Programming archive (2026-11-21): a letter written before the
-        // athlete's programs were archived is the judgment behind the program
-        // they left — the coach does not speak from it. A fresh evaluation
-        // writes a new one. No cut-off (never archived) keeps today's read.
-        // The date is on the profile row already read for this message.
-        const archivedOn = archiveCutoff(profileSection.data?.programs_archived_at);
-        // The evaluation text the athlete reads, labelled as an assessment
-        // (founder, 2026-11-28): the latest evaluation they have been shown,
-        // read through the member record (2026-12-03; it used to be rendered
-        // from the stored coach state).
-        coachLetterContext = renderSavedEvaluationForCoach(await pullShownEvaluation(supa, user.id, archivedOn));
-      } catch (err) {
-        console.error("[chat] coach letter context failed (continuing without):", err);
       }
     }
 
@@ -838,7 +761,6 @@ Deno.serve(async (req) => {
     // Linked competition history (Tier 4) — available to ALL linked users, free
     // tier included. Fetched in parallel below (zero added latency); skipped for
     // meta questions where it's noise.
-    const competitorId = (athleteProfile?.competition_athlete_id as string | null) ?? null;
     // Engine athlete card: user-level Engine context (position, baselines,
     // conditioning state) for Engine-tier athletes in every NON-day-scoped
     // mode — INCLUDING meta-routed questions: the router misclassifies some
@@ -857,7 +779,7 @@ Deno.serve(async (req) => {
     // product-agnostic for the future AI Logger; the gate is UI/tier only.
     const shouldFetchActivities =
       userTier === "ai_programming" || userTier === "all_access" || userTier === "engine";
-    const [embData, recentTraining, programContext, competitionBundle, engineAthleteCard, activityContext, engineProgramCatalog] = await Promise.all([
+    const [embData, engineAthleteCard, engineProgramCatalog] = await Promise.all([
       isMeta
         ? Promise.resolve(null)
         : fetchWithTimeout("https://api.openai.com/v1/embeddings", {
@@ -871,18 +793,8 @@ Deno.serve(async (req) => {
               input: searchQuery,
             }),
           }, 10_000).then((r) => r.json()),
-      // hideArchivedPrograms: sessions of an archived program stay out of the
-      // coach's view (2026-11-21). Engine sessions are untouched.
-      shouldFetchHistory ? fetchAndFormatRecentHistory(supa, user.id, { hideArchivedPrograms: true }) : Promise.resolve(""),
-      shouldFetchProgram ? fetchAndFormatProgramContext(supa, user.id, programRead()) : Promise.resolve(""),
-      (competitorId && !isMeta)
-        ? fetchTier4Bundle(competitorId, { include: ["competency", "signature", "power_profile"] }).catch((e) => {
-            console.error("[chat] competition bundle fetch failed:", e);
-            return null;
-          })
-        : Promise.resolve(null),
       shouldBuildEngineCard
-        ? engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, profileSection).then((reads) => buildEngineAthleteCard(
+        ? engineReads().then((reads) => buildEngineAthleteCard(
             supa,
             reads,
             athleteProfile.engine_program_version,
@@ -894,14 +806,6 @@ Deno.serve(async (req) => {
             console.error("[chat] engine athlete card failed:", e);
             return "";
           })
-        : Promise.resolve(""),
-      shouldFetchActivities
-        ? outsideRead()
-            .then(buildActivityChatContext)
-            .catch((e) => {
-              console.error("[chat] activity context failed:", e);
-              return "";
-            })
         : Promise.resolve(""),
       // Engine program catalog — live from engine_programs so program-selection
       // consults (a recurring, high-intent question pattern) are answered from
@@ -924,8 +828,12 @@ Deno.serve(async (req) => {
           );
         }, () => ""),
     ]);
+    // What the coach does with the Engine assessment, signals and curve, when
+    // either Engine block was built: for the instructions, not the member's text.
+    const engineRules = (engineContext || engineAthleteCard)
+      ? await engineReads().then((reads) => reads.conditioningRules()).catch(() => "")
+      : "";
     const queryEmb = embData?.data?.[0]?.embedding;
-    const competitionContext = competitionBundle ? buildCompetitionContext(competitionBundle) : "";
 
     // Retrieve matching chunks from vector store, filtered by category. Skipped for META.
     // Engine coaching mode locks retrieval to ['engine', 'journal']. The router's
@@ -1023,7 +931,7 @@ Deno.serve(async (req) => {
         // note and a jump rope that they had no jump rope, 14 times in 14:
         // it gave the equipment reason for what was an injury matter.
         "- WHEN THEIR REQUEST GOES AGAINST THEIR OWN FILE. There are two separate checks. Make each on its own, and never give one as the reason for the other.\n" +
-        "  - EQUIPMENT: find what the request needs in the Equipment checklist in MEMBER PROFILE. Only an item marked NO is missing. If it is marked YES they have it, and you say nothing about equipment.\n" +
+        "  - EQUIPMENT: find what the request needs in the Equipment checklist in THEIR PROFILE. Only an item marked NO is missing. If it is marked YES they have it, and you say nothing about equipment.\n" +
         "  - THINGS TO AVOID: their injury note, or one of their own saved requests, speaks against it. Name which one.\n" +
         "  If either check finds something, say once, in one sentence, what is on file, then make the change they asked for. Do not refuse, do not ask them to justify it, and do not repeat it. Never put such a thing into a block on your own. If what is on file no longer applies, offer to update their profile.\n" +
         "- If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) in the same message.\n" +
@@ -1053,14 +961,6 @@ Deno.serve(async (req) => {
     // "Tell your coach" notes (founder, 2026-11-12): the Coach is the second
     // front door — it drafts a note card; the athlete saves it.
     const noteTool = buildProposeCoachNoteTool();
-    const [coachNotesBlock, recurring] = await Promise.all([
-      buildCoachNotesBlock(supa, user.id, "coach", editPosition ? { programId: editPosition.programId, month: editPosition.month } : null, notesRead()).then((b) => b.text).catch(() => ""),
-      notesRead().then((ns) => recurringNotes(ns)).catch(() => []),
-    ]);
-    const coachNotesContext = (coachNotesBlock ? "\n\n" + coachNotesBlock : "") +
-      (recurring.length > 0
-        ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (${r.times} weeks)`).join("; ")} — a standing preference; offer once to make it part of their goal.`
-        : "");
 
     // Prompt caching (2026-10-25): the system prompt is split into blocks so
     // Anthropic can cache the repeated prefix. One TURN spans multiple legs
@@ -1104,47 +1004,52 @@ Deno.serve(async (req) => {
           PRODUCT_KNOWLEDGE +
           engineProgramCatalog;
 
-    // The member's profile, once, in the intake's own order (2026-12-04).
-    // In EVERY chat, meta included: when a personal question is misrouted
-    // as meta, the answer still knows who the member is.
-    let memberProfileBlock = "";
-    try {
-      memberProfileBlock = buildMemberProfileBlock(athleteProfile);
-    } catch (err) {
-      console.error("[chat] member profile block failed:", err);
-    }
+    // THE MEMBER'S TEXT (2026-12-07): every section is written by the one
+    // function every AI reads a member through (member-record-text.ts), under
+    // the one heading. The chat names the sections it reads; what the member
+    // pays for decides which (that is access, not wording).
+    const programmingTier = userTier === "ai_programming" || userTier === "all_access";
+    const file = memberTextFromRecord(record, {
+      reader: "coach",
+      openWorkoutId: contextType === "workout" ? contextId : null,
+      // The full day-scoped dossier when the request scopes to an Engine day,
+      // else the Engine card (exactly one of these is ever non-empty).
+      engine: (engineContext + engineAthleteCard).trim(),
+    });
+    const read = COACH_SECTIONS.filter((k) =>
+      k === "position" ? programmingTier
+      : k === "program" || k === "last_month_metcons" ? shouldFetchProgram
+      : k === "did" || k === "logged" ? shouldFetchHistory
+      : k === "outside" ? shouldFetchActivities
+      // Skipped for small talk about the app, where it is noise.
+      : k === "competition" ? !isMeta
+      : k === "evaluation" ? userTier !== "free_trial"
+      : true
+    );
+    const has = (k: string) => read.includes(k as typeof read[number]) && file.sections.some((sec) => sec.key === k);
     const systemAthlete =
-          memberProfileBlock +
-          // Engine program context — the full day-scoped dossier when the
-          // request scopes to a day, else the user-level athlete card for
-          // Engine-tier users (exactly one of these is ever non-empty).
-          engineContext +
-          engineAthleteCard +
-          // Their program days: which are trained and which are not (facts)
-          programDaysContext +
-          // The coach's current plan + adjustment rules (programming tiers)
-          coachLetterContext +
-          // Logged outside activities (Programming tiers): exact aggregates +
-          // recent detail + benchmark trends.
-          activityContext +
-          // Linked competition history (Tier 4) — grounds performance/competition answers
-          competitionContext +
-          // Recent training history
-          (recentTraining ? "\n\n" + recentTraining : "") +
-          // User program workouts (non-Engine)
-          (programContext ? "\n\n" + programContext : "") +
+          "\n\n" + sectionsText(file, read) +
           // Workout coaching context (specific day)
           workoutContext +
-          // Today's date, in every chat (founder, 2026-11-29: "the coach needs
-          // a way to get the day and date any/every time as a reference"). It
-          // used to appear only inside a member's recent training history, so
-          // a member with nothing logged gave the coach no date at all.
-          `\n\nTODAY'S DATE (the athlete's local date): ${localDateAnchor((profile?.timezone as string | null) || "UTC").todayLine}.` +
           // The blocks the coach may change + how it proposes changes
           editBlocksContext +
           editPromptAddendum +
-          // The athlete's notes for their coach + the note-card behavior
-          coachNotesContext +
+          // What to do with THEIR PROFILE (it holds facts only)
+          (has("profile") ? MEMBER_PROFILE_RULES : "") +
+          // What to do with their saved requests (the list holds facts only)
+          (has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "") +
+          // What to do with THE ATHLETE'S EVALUATION (the text holds only what they were shown)
+          (has("evaluation") ? EVALUATION_RULES_COACH : "") +
+          // What to do with their program days, logged activities and competition history (each holds facts only)
+          (has("position") ? PROGRAM_DAYS_RULES : "") +
+          (has("outside") || editBlocksContext.includes("RECENT OUTSIDE TRAINING:") ? ACTIVITY_RULES_COACH : "") +
+          (has("competition") ? COMPETITION_RULES : "") +
+          // What to do with the Engine assessment, signals and curve (the text holds facts only)
+          engineRules +
+          // What to do with the Engine card (the card holds facts only)
+          (engineAthleteCard ? ENGINE_CARD_RULES : "") +
+          // What to do with the Engine day open on their screen (the day's text holds facts only)
+          (engineContext ? ENGINE_DAY_RULES : "") +
           // Profile-update behavior — mounted in every signed-in chat
           PROFILE_UPDATE_PROMPT +
           COACH_NOTE_PROMPT +
@@ -1561,7 +1466,7 @@ Deno.serve(async (req) => {
                   // what they said in this conversation, and for how long.
                   const [payload, memberFile, blocksByDay] = await Promise.all([
                     loadDayWriterPayload(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun }),
-                    buildMemberFile(supa, userId),
+                    loadMemberText(supa, userId),
                     loadDaysBlocks(supa, days.map((d) => d.id)),
                   ]);
                   const memberWords = [...(history || []), { role: "user", content: question }]
@@ -1678,6 +1583,7 @@ Deno.serve(async (req) => {
                 supa, userId,
                 saved.map((c) => ({ block_id: c.block_id, block: c.block })),
                 "chat",
+                profileSection, // already read for this message
               );
               // The weeks not written yet: the athlete's request is kept for as
               // long as they meant, saved here and not on a card they have to
