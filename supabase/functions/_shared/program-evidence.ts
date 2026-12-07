@@ -110,8 +110,8 @@ export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, month
   if (days.length === 0) return [];
   const logByDay = trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks);
   const bySort = (a: { sort_order?: number | null }, b: { sort_order?: number | null }) => (a.sort_order ?? 0) - (b.sort_order ?? 0);
-  const blocks = [...(r.recent_training.data.blocks as unknown as Array<B & { sort_order?: number | null }>)].sort(bySort);
-  const entries = [...(r.recent_training.data.entries as unknown as Array<E & { sort_order?: number | null }>)].sort(bySort);
+  const blocks = [...(r.trained.data.blocks as unknown as Array<B & { sort_order?: number | null }>)].sort(bySort);
+  const entries = [...(r.trained.data.entries as unknown as Array<E & { sort_order?: number | null }>)].sort(bySort);
 
   type B = { id: string; log_id: string; block_type: string | null; block_label: string | null; score: string | null; time_domain: string | null; rpe: number | null; notes: string | null };
   type E = { log_id: string; block_id: string | null; block_label: string | null; movement: string; sets: number | null; reps: number | null; reps_completed: number | null; weight: number | null; weight_unit: string | null; prescribed_weight: number | null; prescribed_reps: number | null; rpe: number | null; completed: boolean | null; skip_reason: string | null };

@@ -17,7 +17,7 @@ export function recordOf(t: {
     sections: {
       program: sec({ program: { id: "P", name: "P" }, days: t.program_workouts ?? [] }),
       day_blocks: sec({ blocks: t.program_blocks_v2 ?? [], movements: t.program_movements_v2 ?? [] }),
-      trained: sec({ logs, logIdsWithBlocks: [...new Set(logBlocks.map((b) => b.log_id))] }),
+      trained: sec({ logs, logIdsWithBlocks: [...new Set(logBlocks.map((b) => b.log_id))], blocks: logBlocks, entries: t.workout_log_entries ?? [] }),
       recent_training: sec({ timezone: "UTC", days: 62, logs, blocks: logBlocks, entries: t.workout_log_entries ?? [], engineSessions: [], archivedDayIds: [] }),
       month_plans: sec(t.program_month_skeletons ?? []),
     },

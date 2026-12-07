@@ -156,17 +156,49 @@ export async function pullProgram(supa: SupabaseClient, userId: string): Promise
   return { program, days: days ?? [] };
 }
 
+/** The saved blocks and sets of the given logs, with the one column list
+ *  each that any AI reader uses. Read ten logs at a time: one read returns at
+ *  most 1,000 rows, and two months of a member who logs every set comes close
+ *  to that (2026-12-06). */
+export async function pullLogDetail(supa: SupabaseClient, logIds: string[]): Promise<{ blocks: WorkoutLogBlockRow[]; entries: WorkoutLogEntryRow[] }> {
+  const LOGS_PER_READ = 10;
+  const groups: string[][] = [];
+  for (let i = 0; i < logIds.length; i += LOGS_PER_READ) groups.push(logIds.slice(i, i + LOGS_PER_READ));
+  const read = await Promise.all(groups.map((ids) => Promise.all([
+    supa
+      .from("workout_log_blocks")
+      .select("id, log_id, block_type, block_label, block_text, score, time_domain, rx, rpe, capped, capped_reps, notes, sort_order")
+      .in("log_id", ids),
+    supa
+      .from("workout_log_entries")
+      .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason, prescribed_weight, prescribed_reps")
+      .in("log_id", ids),
+  ])));
+  let blocks: WorkoutLogBlockRow[] = [];
+  let entries: WorkoutLogEntryRow[] = [];
+  for (const [blocksRes, entriesRes] of read) {
+    blocks = blocks.concat((must(blocksRes, "workout_log_blocks") ?? []) as WorkoutLogBlockRow[]);
+    entries = entries.concat((must(entriesRes, "workout_log_entries") ?? []) as WorkoutLogEntryRow[]);
+  }
+  return { blocks, entries };
+}
+
 export interface TrainedRows {
   /** The in-progress and completed logs that point at the given days. */
   logs: DayLog[];
   /** The ids of those logs that have at least one saved block. */
   logIdsWithBlocks: string[];
+  /** The saved blocks and sets of the logs of `detailDayIds` (the current
+   *  month and the one before): what was done on each trained day, however
+   *  long ago it was logged. */
+  blocks: WorkoutLogBlockRow[];
+  entries: WorkoutLogEntryRow[];
 }
 
 /** The logs that can make these program days "trained" (day-trained.ts has
  *  the rule). */
-export async function pullTrainedRows(supa: SupabaseClient, userId: string, workoutIds: string[]): Promise<TrainedRows> {
-  if (workoutIds.length === 0) return { logs: [], logIdsWithBlocks: [] };
+export async function pullTrainedRows(supa: SupabaseClient, userId: string, workoutIds: string[], detailDayIds: string[] = []): Promise<TrainedRows> {
+  if (workoutIds.length === 0) return { logs: [], logIdsWithBlocks: [], blocks: [], entries: [] };
   const logs = (must(
     await supa
       .from("workout_logs")
@@ -177,12 +209,14 @@ export async function pullTrainedRows(supa: SupabaseClient, userId: string, work
       .in("source_id", workoutIds),
     "workout_logs",
   ) ?? []) as DayLog[];
-  if (logs.length === 0) return { logs: [], logIdsWithBlocks: [] };
+  if (logs.length === 0) return { logs: [], logIdsWithBlocks: [], blocks: [], entries: [] };
   const blocks = (must(
     await supa.from("workout_log_blocks").select("log_id").in("log_id", logs.map((l) => l.id)),
     "workout_log_blocks",
   ) ?? []) as Array<{ log_id: string }>;
-  return { logs, logIdsWithBlocks: blocks.map((b) => b.log_id) };
+  const wanted = new Set(detailDayIds);
+  const detail = await pullLogDetail(supa, logs.filter((l) => wanted.has(l.source_id)).map((l) => l.id));
+  return { logs, logIdsWithBlocks: blocks.map((b) => b.log_id), ...detail };
 }
 
 /** One month's stored plan, as program_month_skeletons holds it. */
@@ -296,25 +330,7 @@ export async function pullRecentTraining(supa: SupabaseClient, userId: string, d
   let blocks: WorkoutLogBlockRow[] = [];
   let entries: WorkoutLogEntryRow[] = [];
   const logIds = logs.map((l) => l.id);
-  // Read ten logs at a time: one read returns at most 1,000 rows, and two
-  // months of a member who logs every set comes close to that (2026-12-06).
-  const LOGS_PER_READ = 10;
-  const groups: string[][] = [];
-  for (let i = 0; i < logIds.length; i += LOGS_PER_READ) groups.push(logIds.slice(i, i + LOGS_PER_READ));
-  const read = await Promise.all(groups.map((ids) => Promise.all([
-    supa
-      .from("workout_log_blocks")
-      .select("id, log_id, block_type, block_label, block_text, score, time_domain, rx, rpe, capped, capped_reps, notes, sort_order")
-      .in("log_id", ids),
-    supa
-      .from("workout_log_entries")
-      .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason, prescribed_weight, prescribed_reps")
-      .in("log_id", ids),
-  ])));
-  for (const [blocksRes, entriesRes] of read) {
-    blocks = blocks.concat((must(blocksRes, "workout_log_blocks") ?? []) as WorkoutLogBlockRow[]);
-    entries = entries.concat((must(entriesRes, "workout_log_entries") ?? []) as WorkoutLogEntryRow[]);
-  }
+  ({ blocks, entries } = await pullLogDetail(supa, logIds));
   return { timezone, days, logs, blocks, entries, engineSessions, archivedDayIds };
 }
 
@@ -1050,10 +1066,10 @@ export async function loadMemberRecord(
     return m === month || m === month - 1;
   });
   const [trained, month_plans, day_blocks] = await Promise.all([
-    section<TrainedRows>({ logs: [], logIdsWithBlocks: [] }, (v) => v.logs.length === 0, () =>
+    section<TrainedRows>({ logs: [], logIdsWithBlocks: [], blocks: [], entries: [] }, (v) => v.logs.length === 0, () =>
       program.status === "failed"
         ? Promise.reject(new Error("the program could not be read"))
-        : pullTrainedRows(supa, userId, written.map((d) => d.id))),
+        : pullTrainedRows(supa, userId, written.map((d) => d.id), inTwoMonths.map((d) => d.id))),
     section<MonthPlanRow[]>([], (v) => v.length === 0, () =>
       program.status === "failed"
         ? Promise.reject(new Error("the program could not be read"))
