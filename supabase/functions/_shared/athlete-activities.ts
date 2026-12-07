@@ -16,8 +16,7 @@
  * context, not calibration data.
  */
 
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { pullOutsideTraining } from "./member-record.ts";
+import type { OutsideTrainingRows, RecentTrainingRows } from "./member-record.ts";
 
 export interface ActivityRow {
   date: string;
@@ -178,45 +177,23 @@ export interface OutsideTrainingFacts {
  * day-type/intensity choices respect the athlete's whole recovery budget.
  * ADVISORY ONLY — the sequencer still cannot change program length, day
  * count, or pinned time trials. Returns "" when there's nothing to report
- * (single-product, nothing logged → prompt unchanged).
+ * (single-product, nothing logged → prompt unchanged). From the member record:
+ * what they logged and their outside activities.
  */
-export async function buildOtherTrainingLoadBlock(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<string> {
-  const cutoff = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
-
-  const [{ data: entries }, { data: blocks }, { data: acts }] = await Promise.all([
-    supa
-      .from("workout_log_entries")
-      .select("movement, weight, weight_unit, rpe, sets, reps, workout_logs!inner(user_id, workout_date)")
-      .eq("workout_logs.user_id", userId)
-      .gte("workout_logs.workout_date", cutoff),
-    // Block-level effort — the one RPE signal per block post logging-fidelity
-    // (per-set entry rpe is null on new logs; old logs still carry it, so
-    // both sources feed the per-day max below).
-    supa
-      .from("workout_log_blocks")
-      .select("rpe, workout_logs!inner(user_id, workout_date)")
-      .eq("workout_logs.user_id", userId)
-      .gte("workout_logs.workout_date", cutoff)
-      .not("rpe", "is", null),
-    supa
-      .from("athlete_activities")
-      .select("date, workout_type, activity_type, duration_minutes, calories, score, rpe, parsed")
-      .eq("user_id", userId)
-      .gte("date", cutoff)
-      .order("date", { ascending: false })
-      .limit(30),
-  ]);
+export function otherTrainingLoadFromRecord(recent: RecentTrainingRows, outside: OutsideTrainingRows, now: Date = new Date()): string {
+  const cutoff = new Date(now.getTime() - 14 * 864e5).toISOString().slice(0, 10);
+  const dateByLog = new Map(recent.logs.filter((l) => l.workout_date >= cutoff).map((l) => [l.id, l.workout_date]));
+  const entries = recent.entries.filter((e) => dateByLog.has(e.log_id));
+  // Block-level effort — the one RPE signal per block post logging-fidelity
+  // (per-set entry rpe is null on new logs; old logs still carry it, so
+  // both sources feed the per-day max below).
+  const blocks = recent.blocks.filter((b) => dateByLog.has(b.log_id) && b.rpe != null);
+  const acts = outside.activities.filter((a) => a.date >= cutoff).slice(0, 30);
 
   // Program strength: group by date; surface the heaviest movements per day.
   const byDate = new Map<string, Array<{ movement: string; weight: number | null; rpe: number | null }>>();
-  for (const raw of entries ?? []) {
-    const r = raw as Record<string, unknown>;
-    const wl = r.workout_logs as { workout_date?: string } | Array<{ workout_date?: string }> | null;
-    const date = Array.isArray(wl) ? (wl[0]?.workout_date ?? "") : (wl?.workout_date ?? "");
-    if (!date) continue;
+  for (const r of entries) {
+    const date = dateByLog.get(r.log_id)!;
     if (!byDate.has(date)) byDate.set(date, []);
     byDate.get(date)!.push({
       movement: String(r.movement ?? ""),
@@ -226,12 +203,10 @@ export async function buildOtherTrainingLoadBlock(
   }
   // Per-day max of block-level RPE (merged with legacy per-set values below).
   const blockRpeByDate = new Map<string, number>();
-  for (const raw of blocks ?? []) {
-    const r = raw as Record<string, unknown>;
-    const wl = r.workout_logs as { workout_date?: string } | Array<{ workout_date?: string }> | null;
-    const date = Array.isArray(wl) ? (wl[0]?.workout_date ?? "") : (wl?.workout_date ?? "");
+  for (const r of blocks) {
+    const date = dateByLog.get(r.log_id)!;
     const rpe = (r.rpe as number | null) ?? null;
-    if (!date || rpe == null) continue;
+    if (rpe == null) continue;
     blockRpeByDate.set(date, Math.max(blockRpeByDate.get(date) ?? 0, rpe));
     if (!byDate.has(date)) byDate.set(date, []);
   }
@@ -252,7 +227,7 @@ export async function buildOtherTrainingLoadBlock(
       return `- ${date}: program session${top.length ? ` — ${top.join(", ")}` : ""}${maxRpe > 0 ? ` (top RPE ${maxRpe})` : ""}`;
     });
 
-  const activityLines = ((acts ?? []) as Array<{ date: string; workout_type: string | null; activity_type: string | null; duration_minutes: number | null; calories: number | null; score: string | null; rpe: number | null; parsed: Record<string, unknown> | null }>)
+  const activityLines = (acts as unknown as Array<{ date: string; workout_type: string | null; activity_type: string | null; duration_minutes: number | null; calories: number | null; score: string | null; rpe: number | null; parsed: Record<string, unknown> | null }>)
     .map((a) => {
       const summary = (a.parsed?.summary as string | undefined) ?? null;
       const label = a.workout_type && a.workout_type !== "other"

@@ -6,8 +6,9 @@
 // reported "skipped", an assessment came back empty, and the day's targets
 // fell through to the 5-day program at day 1. A failed read is now an error.
 // A member who really has no profile, or no program, is treated as before.
-import { assert, assertEquals, assertRejects } from "jsr:@std/assert";
-import { currentBasis, buildEngineAssessmentInputs } from "./engine-assessment.ts";
+import { assert, assertEquals, assertRejects, assertThrows } from "jsr:@std/assert";
+import { basisOf, buildEngineAssessmentInputs } from "./engine-assessment.ts";
+import { engineMemberOf, loadMemberRecord } from "./member-record.ts";
 import { curveIsFresh } from "./engine-continuum-io.ts";
 import { loadEffectFacts } from "./profile-effect.ts";
 import { runResequence } from "./run-resequence.ts";
@@ -40,17 +41,20 @@ function fake(profile: Record<string, unknown> | null | "fails") {
 }
 
 Deno.test("a failed profile read is an error for every Engine reader, not 'no program'", async () => {
-  await assertRejects(() => currentBasis(fake("fails").supa, "u"), Error, "athlete_profiles");
-  await assertRejects(() => buildEngineAssessmentInputs(fake("fails").supa, "u"), Error, "athlete_profiles");
+  // The assessment and the sequencer read the member record: one that could
+  // not be read stops them.
+  const unread = await loadMemberRecord(fake("fails").supa, "u", { blockColumns: "id", movementColumns: "block_id" }, ["engine_detail"]);
+  assertThrows(() => engineMemberOf(unread), Error, "could not be read: profile");
   await assertRejects(() => curveIsFresh(fake("fails").supa, "u"), Error, "athlete_profiles");
   await assertRejects(() => loadEffectFacts(fake("fails").supa, "u"), Error, "athlete_profiles");
-  await assertRejects(() => runResequence(fake("fails").supa, "u", { dryRun: true }), Error, "athlete_profiles");
+  await assertRejects(() => runResequence(fake("fails").supa, "u", { dryRun: true }), Error, "could not be read: profile");
 });
 
 Deno.test("a member with no profile, or no Engine program, is treated as before", async () => {
   for (const profile of [null, { engine_program_version: null }]) {
-    assertEquals(await currentBasis(fake(profile).supa, "u"), null);
-    assertEquals(await buildEngineAssessmentInputs(fake(profile).supa, "u"), "");
+    const member = engineMemberOf(await loadMemberRecord(fake(profile).supa, "u", { blockColumns: "id", movementColumns: "block_id" }, ["engine_detail"]));
+    assertEquals(basisOf(member), null);
+    assertEquals(await buildEngineAssessmentInputs(fake(profile).supa, member), "");
     assertEquals(await curveIsFresh(fake(profile).supa, "u"), false);
   }
   // The resequencer also reads a blank program as none chosen.
@@ -62,13 +66,14 @@ Deno.test("a member with no profile, or no Engine program, is treated as before"
 });
 
 Deno.test("the Engine readers name no profile columns of their own", () => {
-  const files = [
-    "./engine-assessment.ts", "./engine-continuum-io.ts", "./conditioning-state.ts", "./run-resequence.ts",
-    "./profile-effect.ts", "../engine-day-targets/index.ts",
+  const files: Array<[string, string]> = [
+    // The assessment, the conditioning text and the sequencer are handed the member's facts from the record.
+    ["./engine-assessment.ts", "member: EngineMember"], ["./conditioning-state.ts", "member: EngineMember"], ["./run-resequence.ts", "loadMemberRecord("],
+    ["./engine-continuum-io.ts", "pullProfileRow("], ["./profile-effect.ts", "pullProfileRow("], ["../engine-day-targets/index.ts", "pullProfileRow("],
   ];
-  for (const f of files) {
+  for (const [f, how] of files) {
     const src = Deno.readTextFileSync(new URL(f, import.meta.url));
-    assert(src.includes("pullProfileRow("), `${f} does not read the member record`);
+    assert(src.includes(how), `${f} does not read the member record`);
     const selects = [...src.matchAll(/\.from\(\s*["']athlete_profiles["']\s*\)\s*\.\s*select\(/g)];
     assertEquals(selects.length, 0, `${f} still reads the profile table for itself`);
   }

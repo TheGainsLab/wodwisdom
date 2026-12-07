@@ -33,6 +33,7 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import { requireCronKey } from "../_shared/cron-auth.ts";
 import { computeAthleteContinuum, curveIsFresh, loadCurves, type PdCurves } from "../_shared/engine-continuum-io.ts";
 import { formatCurveForPrompt } from "../_shared/engine-continuum.ts";
+import { pullEngineMember } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -40,7 +41,8 @@ const CRON_KEY = Deno.env.get("LIFECYCLE_CRON_KEY");
 
 /** One athlete: compute (write unless dry run) and return the inspectable summary. */
 async function computeAthlete(supa: SupabaseClient, userId: string, curves: PdCurves, opts: { write: boolean }) {
-  const r = await computeAthleteContinuum(supa, userId, curves, opts);
+  // The member's Engine facts, read through the member record's own readers.
+  const r = await computeAthleteContinuum(supa, await pullEngineMember(supa, userId), curves, opts);
   if (!r) return { user_id: userId, sessions: 0, skipped: "no sessions" };
   return {
     user_id: userId,
@@ -139,7 +141,8 @@ Deno.serve(async (req) => {
     // A completed session can make the stored assessment due (five sessions, a
     // new time trial). Write it now, in the background, so it is ready before
     // the member next talks to the coach.
-    if (body.dry_run !== true) refreshAssessmentInBackground(supa, userId);
+    // Read again: the curve and the sessions were just written.
+    if (body.dry_run !== true) refreshAssessmentInBackground(supa, await pullEngineMember(supa, userId));
     return json(result);
   } catch (e) {
     console.error("[engine-continuum-backfill]", e);

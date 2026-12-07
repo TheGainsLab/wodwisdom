@@ -16,8 +16,7 @@
  * is the same for every member and is still read here directly.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { conditioningStateFromRows, type ConditioningRows } from "./conditioning-state.ts";
-import { basisFromRows, refreshAssessmentInBackground, storedAssessmentFromRows } from "./engine-assessment.ts";
+import { coachConditioning, refreshAssessmentInBackground } from "./engine-assessment.ts";
 import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { describeEngineDay } from "./engine-day-text.ts";
@@ -70,6 +69,7 @@ export interface EngineMemberReads {
  * missing or out of date (the chat starts the background rewrite with it).
  */
 export function recordReads(
+  userId: string,
   profile: ProfileRow | null,
   engine: EngineDetailRows,
   programVersion: string,
@@ -125,21 +125,9 @@ export function recordReads(
         .map((s) => ({ modality: (s.modality ?? null) as string | null })));
     },
     conditioning() {
-      const latestTrialAt = (engine.timeTrials as Row[]).map((t) => t.created_at as string | null).filter((v): v is string => !!v)
-        .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-      const now = basisFromRows((profile ?? {}) as { engine_program_version?: string | null; engine_goal?: string | null; engine_reset_at?: unknown }, engine.sessions.length, latestTrialAt);
-      const { text, due } = storedAssessmentFromRows((engine.assessments[0] ?? null) as { assessment?: unknown; basis?: unknown } | null, now);
-      const signals = conditioningStateFromRows({
-        metrics: engine.pacing as unknown as ConditioningRows["metrics"],
-        // The record holds time trials newest first; the signals read them oldest first.
-        timeTrials: [...(engine.timeTrials as unknown as ConditioningRows["timeTrials"])].reverse(),
-        sessions: engine.sessions as unknown as ConditioningRows["sessions"],
-        profile: profile as ConditioningRows["profile"],
-        curves,
-      }, { underAssessment: !!text });
-      if (due && signals) onAssessmentDue();
-      if (!signals) return Promise.resolve("");
-      return Promise.resolve(text ? `\n\n${text}${signals}` : signals);
+      const { text, due } = coachConditioning({ userId, profile, engine }, curves, { history: true });
+      if (due) onAssessmentDue();
+      return Promise.resolve(text);
     },
   };
 }
@@ -148,7 +136,7 @@ export function recordReads(
  *  the background assessment rewrite when it is due. */
 export async function recordReadsForChat(supa: SupabaseClient, userId: string, profile: ProfileRow | null, engine: EngineDetailRows, programVersion: string, opts: { refresh?: boolean } = {}): Promise<EngineMemberReads> {
   const curves = await loadCurves(supa).catch(() => ({} as PdCurves));
-  return recordReads(profile, engine, programVersion, curves, () => { if (opts.refresh !== false) refreshAssessmentInBackground(supa, userId); });
+  return recordReads(userId, profile, engine, programVersion, curves, () => { if (opts.refresh !== false) refreshAssessmentInBackground(supa, { userId, profile, engine }); });
 }
 
 /** How many days ahead the coach is shown, with what each session is. */

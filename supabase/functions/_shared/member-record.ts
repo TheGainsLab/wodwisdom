@@ -114,7 +114,7 @@ export async function pullCoachNotes(supa: SupabaseClient, userId: string, limit
   return (data ?? []) as CoachNote[];
 }
 
-export interface ProgramHeader { id: string; name: string; program_version?: string | null }
+export interface ProgramHeader { id: string; name: string; program_version?: string | null; committed?: boolean | null }
 export interface ProgramDayRow {
   id: string;
   week_num: number;
@@ -123,6 +123,8 @@ export interface ProgramDayRow {
   sort_order: number;
   status?: string | null;
   month_number?: number | null;
+  day_type?: string | null;
+  classified_archetype?: string | null;
 }
 export interface ProgramRows {
   /** The member's newest program that is not archived, or null. */
@@ -136,7 +138,7 @@ export async function pullProgram(supa: SupabaseClient, userId: string): Promise
   const program = must(
     await supa
       .from("programs")
-      .select("id, name, program_version")
+      .select("id, name, program_version, committed")
       .eq("user_id", userId)
       .is("archived_at", null)
       .order("created_at", { ascending: false })
@@ -148,7 +150,7 @@ export async function pullProgram(supa: SupabaseClient, userId: string): Promise
   const days = must(
     await supa
       .from("program_workouts")
-      .select("id, week_num, day_num, workout_text, sort_order, status, month_number")
+      .select("id, week_num, day_num, workout_text, sort_order, status, month_number, day_type, classified_archetype")
       .eq("program_id", program.id)
       .order("sort_order"),
     "program_workouts",
@@ -752,15 +754,31 @@ async function rowsOf(
 
 /** The Engine in full: every completed session, every time trial, the pacing
  *  history per day type and machine, the machine and unit preferences, the
- *  saved assessments, and the days the sequencer rewrote that are still in
- *  force. Nothing is cut at a reset: engine_reset_at is on the profile section
+ *  saved assessments, the days the sequencer rewrote that are still in force,
+ *  the ones an Engine reset retired, and what each of those days prescribes.
+ *  Nothing is cut at a reset: engine_reset_at is on the profile section
  *  and the reader applies it. */
-export interface EngineDetailRows { sessions: Rows; timeTrials: Rows; pacing: Rows; preferences: Rows; assessments: Rows; dayOverrides: Rows }
+export interface EngineDetailRows {
+  sessions: Rows; timeTrials: Rows; pacing: Rows; preferences: Rows; assessments: Rows;
+  /** The sequencer's days still in force. */
+  dayOverrides: Rows;
+  /** The sequencer's days an Engine reset retired: they still explain the sessions trained on them. */
+  dayOverridesRetired: Rows;
+  /** What each of the sequencer's days (in force or retired) prescribes. */
+  sequencedDays: Rows;
+}
 /** What is read of a completed Engine session. */
 export const ENGINE_SESSION_COLUMNS =
-  "id, date, created_at, program_version, sequence_position, program_day_number, day_type, modality, units, actual_pace, target_pace, total_output, " +
+  "id, date, created_at, program_version, sequence_position, program_day_number, program_day, day_type, modality, units, actual_pace, target_pace, total_output, " +
   "performance_ratio, perceived_exertion, average_heart_rate, peak_heart_rate, workout_data, " +
-  "continuum_effort_s, continuum_sustain, continuum_evidence";
+  "continuum_r, continuum_effort_s, continuum_bout_s, continuum_sustain, continuum_evidence";
+/** What is read of a day the sequencer wrote. */
+export const SEQUENCED_DAY_COLUMNS =
+  "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
+/** The member's saved Engine assessments, newest first. */
+export function pullEngineAssessments(supa: SupabaseClient, userId: string): Promise<Rows> {
+  return rowsOf(supa, "engine_assessments", userId, { order: "created_at", limit: 5 });
+}
 export async function pullEngineDetail(supa: SupabaseClient, userId: string): Promise<EngineDetailRows> {
   const [sessionsRes, timeTrials, pacing, preferences, assessments, overridesRes] = await Promise.all([
     // Every completed session, newest first: the Analytics page and the
@@ -770,16 +788,39 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string): Pr
     rowsOf(supa, "engine_time_trials", userId, { order: "date", limit: 500 }),
     rowsOf(supa, "engine_user_performance_metrics", userId, { order: "day_type", limit: 500 }),
     rowsOf(supa, "engine_user_modality_preferences", userId, { order: "user_id", limit: 50 }),
-    rowsOf(supa, "engine_assessments", userId, { order: "created_at", limit: 5 }),
-    // Days retired by an Engine reset are history and are not read (2026-11-21).
-    supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, reason")
-      .eq("user_id", userId).is("archived_at", null).order("sequence_position"),
+    pullEngineAssessments(supa, userId),
+    supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, reason, created_at, archived_at")
+      .eq("user_id", userId).order("sequence_position"),
   ]);
+  const overrides = (must(overridesRes, "engine_user_day_overrides") ?? []) as Rows;
+  const dayIds = [...new Set(overrides.map((o) => o.engine_workout_id).filter((id): id is string => typeof id === "string" && id !== ""))];
+  const DAYS_PER_READ = 100;
+  const groups: string[][] = [];
+  for (let i = 0; i < dayIds.length; i += DAYS_PER_READ) groups.push(dayIds.slice(i, i + DAYS_PER_READ));
+  const dayReads = await Promise.all(groups.map((ids) => supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).in("id", ids)));
   return {
     sessions: (must(sessionsRes, "engine_workout_sessions") ?? []) as unknown as Rows,
     timeTrials, pacing, preferences, assessments,
-    dayOverrides: (must(overridesRes, "engine_user_day_overrides") ?? []) as Rows,
+    dayOverrides: overrides.filter((o) => o.archived_at == null),
+    dayOverridesRetired: overrides.filter((o) => o.archived_at != null),
+    sequencedDays: dayReads.flatMap((r) => (must(r, "engine_workouts") ?? []) as unknown as Rows),
   };
+}
+
+/** A member's Engine facts: their profile row and the Engine in full. */
+export interface EngineMember { userId: string; profile: ProfileRow | null; engine: EngineDetailRows }
+/** The Engine facts in a member record that was read with "engine_detail". */
+export function engineMemberOf(record: MemberRecord): EngineMember {
+  const detail = record.sections.engine_detail;
+  if (!detail) throw new Error("the member record was read without engine_detail");
+  const failed = [["profile", record.sections.profile], ["engine_detail", detail]].filter(([, s]) => (s as Section<unknown>).status === "failed").map(([k]) => k);
+  if (failed.length) throw new Error(`the member record could not be read: ${failed.join(", ")}`);
+  return { userId: record.userId, profile: record.sections.profile.data, engine: detail.data };
+}
+/** The same two sections of the member record, read alone. */
+export async function pullEngineMember(supa: SupabaseClient, userId: string): Promise<EngineMember> {
+  const [profile, engine] = await Promise.all([pullProfileRow(supa, userId), pullEngineDetail(supa, userId)]);
+  return { userId, profile, engine };
 }
 
 /** The profile section alone: the member's one profile row, read once.
@@ -788,7 +829,7 @@ export function loadMemberProfile(supa: SupabaseClient, userId: string): Promise
   return section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
 }
 
-const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], assessments: [], dayOverrides: [] };
+const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], assessments: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [] };
 const engineDetailIsEmpty = (v: EngineDetailRows) =>
   v.sessions.length === 0 && v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.assessments.length === 0 && v.dayOverrides.length === 0;
 

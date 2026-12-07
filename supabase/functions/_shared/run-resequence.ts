@@ -20,19 +20,20 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callClaude } from "./call-claude.ts";
 import { MODELS } from "./model-profiles.ts";
-import { buildSequencerConditioning } from "./conditioning-state.ts";
+import { sequencerConditioning } from "./conditioning-state.ts";
+import { loadCurves } from "./engine-continuum-io.ts";
 import { ensureEngineAssessment, renderEngineAssessment } from "./engine-assessment.ts";
 import { formatReaches } from "./engine-continuum-reaches.ts";
-import { buildOtherTrainingLoadBlock } from "./athlete-activities.ts";
-import { loadUpcomingProgrammingWeek } from "./programming-week.ts";
-import { buildCoachNotesBlock, markNotesConsumed, SAVED_REQUESTS_RULES_ENGINE } from "./coach-notes.ts";
-import { checkEntitlement } from "./entitlements.ts";
+import { otherTrainingLoadFromRecord } from "./athlete-activities.ts";
+import { upcomingProgrammingWeekFromRecord } from "./programming-week.ts";
+import { markNotesConsumed, SAVED_REQUESTS_RULES_ENGINE, savedRequestsBlock } from "./coach-notes.ts";
 import { goalForPrompt } from "./goal-text.ts";
 import { restartAtFor, sinceRestart } from "./engine-restart.ts";
 import { formatDayTypeCatalogue, loadDayTypeCatalogue } from "./engine-catalogue.ts";
 import { parseProposal, type ProposedDay, validateProposal } from "./engine-sequence.ts";
 import { computeReadyDayTypes, missingPrerequisites, sequencerGate, thinDataNote, typeCapsForBlock, validateWeekRules, type WeekRuleDay } from "./engine-readiness.ts";
-import { pullProfileRow } from "./member-record.ts";
+import { engineMemberOf, failedSections, featuresInForce, loadMemberRecord } from "./member-record.ts";
+import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
 
 const SYSTEM_PROMPT =
@@ -160,9 +161,15 @@ export async function runResequence(
   // 3) Program + cadence. The athlete's program defines the position space:
   // specialty programs curate NON-consecutive catalog days via engine_program_mapping,
   // so "the next N positions" must come from the mapping, not currentDay+i.
-  // From the member record: a read that fails stops here (it used to read as
-  // "no Engine program chosen", and the run was reported as skipped).
-  const prof = await pullProfileRow(supa, userId);
+  // The member record, read once: every fact about the member below comes
+  // from it. Only the Engine's catalogue is read besides.
+  const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"]);
+  const R = record.sections;
+  const unread = failedSections(record);
+  if (unread.length) throw new Error(`the member record could not be read: ${unread.join(", ")}`);
+  const member = engineMemberOf(record);
+  const engine = member.engine;
+  const prof = R.profile.data;
   // No program chosen (never set up, or reset): nothing to sequence. This used
   // to fall back to main_5day and generate for an athlete with no program.
   if (typeof prof?.engine_program_version !== "string" || prof.engine_program_version.trim() === "") {
@@ -170,7 +177,8 @@ export async function runResequence(
     return { status: "skipped", reason: "no Engine program chosen" };
   }
   // ACCESS: never spend a generation on someone who can no longer train it.
-  if (!(await checkEntitlement(supa, userId, "engine"))) {
+  const account = R.account!.data;
+  if ((account.person as { role?: string | null } | null)?.role !== "admin" && !featuresInForce(account).has("engine")) {
     console.log(`[run-resequence] user=${userId} skip: no Engine access`);
     return { status: "skipped", reason: "no Engine access" };
   }
@@ -194,12 +202,9 @@ export async function runResequence(
   // which days come next. Curated programs (hyrox/vo2) map NON-monotonic
   // catalog days, so "next" must be walked in program_sequence_order, never
   // by catalog day number.
-  const { data: doneRowsAll } = await supa
-    .from("engine_workout_sessions")
-    .select("program_day_number, sequence_position, created_at")
-    .eq("user_id", userId).eq("completed", true).eq("program_version", version)
-    .not("program_day_number", "is", null);
-  const doneRows = sinceRestart(doneRowsAll ?? [], restartAt);
+  const doneRowsAll = (engine.sessions as Array<{ program_version: string | null; program_day_number: number | null; sequence_position: number | null; created_at: string }>)
+    .filter((r) => r.program_version === version && r.program_day_number != null);
+  const doneRows = sinceRestart(doneRowsAll, restartAt);
   const completedDays = new Set<number>((doneRows ?? []).map((r) => r.program_day_number as number));
   const highestCompleted = completedDays.size ? Math.max(...completedDays) : 0;
   const currentDay = highestCompleted + 1;
@@ -292,13 +297,8 @@ export async function runResequence(
 
   // 4b) Completed sessions per type, all modalities together — feeds the
   // readiness pool and the informational thin-data note (never the gate).
-  const { data: doneTypeRows } = await supa
-    .from("engine_workout_sessions")
-    .select("day_type")
-    .eq("user_id", userId)
-    .eq("completed", true);
   const completedByType: Record<string, number> = {};
-  for (const r of (doneTypeRows ?? []) as Array<{ day_type: string | null }>) {
+  for (const r of engine.sessions as Array<{ day_type: string | null }>) {
     if (r.day_type) completedByType[r.day_type] = (completedByType[r.day_type] ?? 0) + 1;
   }
   const monthOneTypes = mapping.filter((m) => m.month === 1).map((m) => typeByDay.get(m.day) ?? "").filter(Boolean);
@@ -308,7 +308,7 @@ export async function runResequence(
   // 4c) Diagnosis + catalogue rows. The catalogue TEXT is formatted later,
   // after the readiness pool is known.
   const [conditioning, catalogueRows] = await Promise.all([
-    buildSequencerConditioning(supa, userId, { daysPerWeek: maxDays }),
+    loadCurves(supa).then((curves) => sequencerConditioning(supa, member, curves, { daysPerWeek: maxDays })),
     loadDayTypeCatalogue(supa),
   ]);
   const diagnosis = conditioning.text;
@@ -403,25 +403,21 @@ export async function runResequence(
   const previousOrigin: string[] = [];
   if (maxCompletedSeq > 0) {
     const positions = Array.from({ length: Math.min(maxDays, maxCompletedSeq) }, (_, i) => maxCompletedSeq - i).reverse();
-    const { data: prevOvs } = await supa
-      .from("engine_user_day_overrides")
-      .select("sequence_position, engine_workout_id")
-      .eq("user_id", userId).eq("program_version", version)
-      .is("archived_at", null) // days retired by an Engine reset belong to an earlier pass (2026-11-21)
-      .in("sequence_position", positions);
-    const ovByPos = new Map((prevOvs ?? []).map((o) => [o.sequence_position as number, o.engine_workout_id as string]));
+    // Days retired by an Engine reset belong to an earlier pass (2026-11-21): only those in force.
+    const prevOvs = engine.dayOverrides.filter((o) => o.program_version === version && positions.includes(o.sequence_position as number));
+    const ovByPos = new Map(prevOvs.map((o) => [o.sequence_position as number, o.engine_workout_id as string]));
     const catalogDayByPos = new Map(mapping.filter((m) => positions.includes(m.seq) && !ovByPos.has(m.seq)).map((m) => [m.seq, m.day]));
     const SEL = "id, program_type, day_number, day_type, block_1_params, block_2_params, block_3_params, block_4_params";
-    const [{ data: ovDays }, { data: catDays }] = await Promise.all([
-      ovByPos.size ? supa.from("engine_workouts").select(SEL).in("id", [...ovByPos.values()]) : Promise.resolve({ data: [] }),
-      // catalogue content is stored under main_5day for every program (variants map onto its day numbers)
-      catalogDayByPos.size ? supa.from("engine_workouts").select(SEL).eq("program_type", "main_5day").in("day_number", [...catalogDayByPos.values()]) : Promise.resolve({ data: [] }),
-    ]);
+    const ovDays = engine.sequencedDays;
+    // catalogue content is stored under main_5day for every program (variants map onto its day numbers)
+    const { data: catDays } = catalogDayByPos.size
+      ? await supa.from("engine_workouts").select(SEL).eq("program_type", "main_5day").in("day_number", [...catalogDayByPos.values()])
+      : { data: [] };
     type W = { id: string; day_number: number; day_type: string; block_1_params: unknown; block_2_params: unknown; block_3_params: unknown; block_4_params: unknown };
     for (const pos of positions) {
       const ovId = ovByPos.get(pos);
       const w = ovId
-        ? ((ovDays ?? []) as W[]).find((d) => d.id === ovId)
+        ? (ovDays as unknown as W[]).find((d) => d.id === ovId)
         : ((catDays ?? []) as W[]).find((d) => d.day_number === catalogDayByPos.get(pos));
       if (!w) continue;
       const blocks = [w.block_1_params, w.block_2_params, w.block_3_params, w.block_4_params]
@@ -459,23 +455,17 @@ export async function runResequence(
 
   // Gap #5 v1: the athlete's NON-Engine training load (program strength for
   // dual-product users, logged activities for roll-your-own athletes) —
-  // advisory context for intensity/day-type judgment. Best-effort; "" when
-  // there is nothing to report, leaving the prompt unchanged.
-  const otherLoad = await buildOtherTrainingLoadBlock(supa, userId).catch((err) => {
-    console.warn(`[run-resequence] other-load fetch failed for ${userId}:`, err);
-    return "";
-  });
+  // advisory context for intensity/day-type judgment. "" when there is
+  // nothing to report, leaving the prompt unchanged.
+  const otherLoad = otherTrainingLoadFromRecord(R.recent_training.data, R.outside_training.data);
   // All Access (founder, 2026-11-12): the athlete's NEXT UNLOGGED week of AI
   // Programming, as load to balance this block against as a whole. "" for
-  // Engine-only athletes. Best-effort, never blocks generation.
-  const programmingWeek = await loadUpcomingProgrammingWeek(supa, userId).catch((err) => {
-    console.warn(`[run-resequence] programming-week fetch failed for ${userId}:`, err);
-    return "";
-  });
+  // Engine-only athletes.
+  const programmingWeek = upcomingProgrammingWeekFromRecord(R.program.data, R.trained.data);
   // "Tell your coach" notes (founder, 2026-11-12): what the athlete asked
   // for, in their words. Shapes type choice, dose and intensity within the
   // readiness pool; never the day count. Spent after this block is applied.
-  const coachNotes = await buildCoachNotesBlock(supa, userId, "engine");
+  const coachNotes = savedRequestsBlock(R.saved_requests.data, "engine");
 
   // The catalogue the model sees is pre-filtered to the availability pool —
   // it cannot propose a day-type it was never shown (the validator enforces
@@ -489,7 +479,7 @@ export async function runResequence(
 
   // The standing read the chat coach also works from (written now if it is
   // missing or out of date). Without one the sequencer works as it did.
-  const ensured = await ensureEngineAssessment(supa, userId);
+  const ensured = await ensureEngineAssessment(supa, member);
   const assessmentText = ensured ? `${renderEngineAssessment(ensured.assessment)}\n\n` : "";
   console.log(`[run-resequence] user=${userId} assessment=${ensured ? ensured.source : "none"}`);
 

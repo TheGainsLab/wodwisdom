@@ -15,7 +15,7 @@
  * are tested; loadUpcomingProgrammingWeek does the I/O.
  */
 
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { ProgramRows, TrainedRows } from "./member-record.ts";
 
 export interface ProgramDayRow {
   id: string;
@@ -80,37 +80,15 @@ export function formatUpcomingProgrammingWeek(days: ProgramDaySummary[]): string
 }
 
 /** The athlete's next unlogged Programming week, summarised; "" when they
- *  have no committed program or nothing left in it. Best-effort. */
-export async function loadUpcomingProgrammingWeek(supa: SupabaseClient, userId: string): Promise<string> {
-  const { data: prog } = await supa
-    .from("programs")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("committed", true)
-    .is("archived_at", null) // an archived program has no upcoming week (2026-11-21)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (!prog?.id) return "";
-
+ *  have no committed program or nothing left in it. From the member record:
+ *  their program, its written days and the logs that make a day trained. */
+export function upcomingProgrammingWeekFromRecord(program: ProgramRows, trained: TrainedRows): string {
+  if (!program.program?.id || program.program.committed !== true) return "";
   // Written days only — an outline week (weekly Programming, not yet
   // filled) has nothing to show the Engine; better no block than blanks.
-  const { data: days } = await supa
-    .from("program_workouts")
-    .select("id, week_num, day_num, day_type, classified_archetype, workout_text")
-    .eq("program_id", prog.id)
-    .neq("status", "outline");
-  const rows = (days ?? []) as ProgramDayRow[];
+  const rows = program.days.filter((d) => d.status !== "outline") as unknown as ProgramDayRow[];
   if (rows.length === 0) return "";
-
-  const { data: logs } = await supa
-    .from("workout_logs")
-    .select("source_id")
-    .eq("user_id", userId)
-    .eq("source_type", "program")
-    .eq("status", "completed")
-    .in("source_id", rows.map((r) => r.id));
-  const logged = new Set<string>((logs ?? []).map((l) => l.source_id as string).filter(Boolean));
+  const logged = new Set<string>(trained.logs.filter((l) => l.status === "completed").map((l) => l.source_id).filter(Boolean));
 
   const week = pickNextWeek(rows, logged);
   if (!week) return "";

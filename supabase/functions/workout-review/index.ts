@@ -5,7 +5,7 @@ import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shar
 import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { EVALUATION_RULES_COACH, renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
-import { featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
+import { engineMemberOf, featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
 import { buildMemberProfileBlock, MEMBER_PROFILE_RULES_BRIEFING, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { SAVED_REQUESTS_RULES_COACH, savedRequestsBlock } from "../_shared/coach-notes.ts";
 import { editViewFromRecord } from "../_shared/block-edit.ts";
@@ -769,7 +769,7 @@ Deno.serve(async (req) => {
     // THE MEMBER RECORD, read once (2026-12-06). Everything the briefing says
     // about the member comes from it: the profile, what they logged, the
     // evaluation they were shown, their saved requests and their account.
-    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account"]);
+    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"]);
     const R = record.sections;
     if (R.profile.status === "failed") console.error("[workout-review] profile could not be read:", R.profile.error);
     const athleteRow = R.profile.data;
@@ -787,7 +787,7 @@ Deno.serve(async (req) => {
     const coachNotesText = requests ? requests + SAVED_REQUESTS_RULES_COACH : "";
     // Soft-fail: a review without conditioning context beats no review —
     // but log loudly (buildConditioningState now throws on fetch errors).
-    const conditioningState = await conditioningForCoach(supa, user.id).catch((err) => {
+    const conditioningState = await conditioningForCoach(supa, engineMemberOf(record), { history: false }).catch((err) => {
       console.error(JSON.stringify({ tag: "conditioning_state_failed", at: "workout-review", error: err instanceof Error ? err.message : String(err) }));
       return "";
     });

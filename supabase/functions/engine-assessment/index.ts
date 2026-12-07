@@ -13,7 +13,9 @@
  */
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { assessmentIsCurrent, buildEngineAssessmentInputs, currentBasis, ensureEngineAssessment, ENGINE_ASSESSMENT_BUILDER_VERSION, loadStoredAssessment, renderEngineAssessment, writeEngineAssessment } from "../_shared/engine-assessment.ts";
+import { assessmentIsCurrent, basisOf, buildEngineAssessmentInputs, ensureEngineAssessment, ENGINE_ASSESSMENT_BUILDER_VERSION, renderEngineAssessment, storedOf, writeEngineAssessment } from "../_shared/engine-assessment.ts";
+import { engineMemberOf, loadMemberRecord } from "../_shared/member-record.ts";
+import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -53,15 +55,19 @@ Deno.serve(async (req) => {
   // is missing or out of date (what the coach and the sequencer do on their
   // own). Default: a dry run that stores nothing.
   const mode = params.get("mode") ?? "dry_run";
+  // The member record, read once for each member: the assessment's facts come from it.
+  const memberOf = async (userId: string) =>
+    engineMemberOf(await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["engine_detail"]));
   if (mode === "read" || mode === "store") {
     const out = await Promise.all(userIds.map(async (userId) => {
       try {
         if (mode === "store") {
-          const e = await ensureEngineAssessment(supa, userId);
+          const e = await ensureEngineAssessment(supa, await memberOf(userId));
           if (!e) return { user_id: userId, skipped: "no Engine program or data, or no read could be written" };
           return { user_id: userId, source: e.source, created_at: e.created_at, assessment: e.assessment, rendered: renderEngineAssessment(e.assessment) };
         }
-        const [stored, now] = await Promise.all([loadStoredAssessment(supa, userId), currentBasis(supa, userId)]);
+        const member = await memberOf(userId);
+        const [stored, now] = [storedOf(member), basisOf(member)];
         if (!stored) return { user_id: userId, stored: false, has_engine_program: !!now };
         return { user_id: userId, stored: true, current: !!now && assessmentIsCurrent(stored.basis, now), created_at: stored.created_at, basis: stored.basis, basis_now: now, assessment: stored.assessment, rendered: renderEngineAssessment(stored.assessment) };
       } catch (e) {
@@ -74,7 +80,7 @@ Deno.serve(async (req) => {
   const results = await Promise.all(userIds.map(async (userId) => {
     try {
       // Dry run: the curve is computed fresh and NOT stored.
-      const facts = await buildEngineAssessmentInputs(supa, userId, { curve: "fresh_unsaved" });
+      const facts = await buildEngineAssessmentInputs(supa, await memberOf(userId), { curve: "fresh_unsaved" });
       if (!facts) return { user_id: userId, skipped: "no Engine program or no Engine data" };
       const assessment = await writeEngineAssessment(facts);
       if (!assessment) return { user_id: userId, failed: "the AI gave no usable answer", ...(withFacts ? { facts } : {}) };

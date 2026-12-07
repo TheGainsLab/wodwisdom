@@ -15,7 +15,6 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { pullCoachNotes } from "./member-record.ts";
 
 export const NOTE_TTL_DAYS = 21;
 export type NoteProduct = "engine" | "programming";
@@ -116,16 +115,6 @@ export function recurringNotes(notes: CoachNote[], minTimes = 3): Array<{ text: 
   return [...groups.values()].filter((g) => g.dates.size >= minTimes).map((g) => ({ text: g.text, times: g.dates.size }));
 }
 
-/** Every note the athlete has, newest first (the reader filters). The rows
- *  are read by member-record.ts; a read that fails reads as none. */
-export async function loadCoachNotes(supa: SupabaseClient, userId: string, limit = 60): Promise<CoachNote[]> {
-  try {
-    return await pullCoachNotes(supa, userId, limit);
-  } catch {
-    return [];
-  }
-}
-
 /** Pure: the requests in force for an audience, under the one heading ("" when
  *  none), and their ids. */
 export function savedRequestsBlock(
@@ -137,21 +126,6 @@ export function savedRequestsBlock(
   const active = activeNotes(notes, audience, now, at);
   const lines = savedRequestsText(active);
   return { text: lines ? `${SAVED_REQUESTS_HEADING}\n${lines}` : "", ids: active.map((n) => n.id) };
-}
-
-/** The same, reading the requests first. Used by the Engine sequencer. */
-export async function buildCoachNotesBlock(
-  supa: SupabaseClient,
-  userId: string,
-  audience: NoteAudience,
-  at?: NoteReaderPosition | null,
-): Promise<{ text: string; ids: string[] }> {
-  try {
-    return savedRequestsBlock(await loadCoachNotes(supa, userId), audience, at);
-  } catch (e) {
-    console.warn(`[coach-notes] load failed for ${userId}:`, e instanceof Error ? e.message : String(e));
-    return { text: "", ids: [] };
-  }
 }
 
 /** Spend 'next_week' notes for a product after it has written with them. */

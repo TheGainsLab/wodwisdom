@@ -24,10 +24,11 @@
  * sequencer are all given the stored read.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { buildConditioningState } from "./conditioning-state.ts";
+import { conditioningForAssessment, type ConditioningRows, conditioningStateFromRows } from "./conditioning-state.ts";
+import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
 import { flagGuide, REGIONS } from "./engine-continuum.ts";
 import { MODELS } from "./model-profiles.ts";
-import { pullProfileRow } from "./member-record.ts";
+import { type EngineMember, pullEngineAssessments } from "./member-record.ts";
 
 export const ENGINE_ASSESSMENT_BUILDER_VERSION = "v1.3";
 
@@ -161,19 +162,18 @@ export function parseEngineAssessment(input: unknown): EngineAssessment | null {
 }
 
 /** The facts the assessment is written from, as one text block, or "" when the
- *  athlete has no Engine data to read. */
-export async function buildEngineAssessmentInputs(supa: SupabaseClient, userId: string, opts: { curve?: "fresh" | "fresh_unsaved" } = {}): Promise<string> {
-  // From the member record: a read that fails stops here (it used to read as
-  // "no Engine program", and the assessment came back empty).
-  const prof = await pullProfileRow(supa, userId);
-  const p = (prof ?? {}) as { age?: number | null; engine_program_version?: string | null; engine_goal?: string | null; engine_current_day?: number | null; engine_ai_sequencing?: boolean | null };
+ *  athlete has no Engine data to read. The member's own facts come from the
+ *  member record; the program's name and the reference curves are the catalogue's. */
+export async function buildEngineAssessmentInputs(supa: SupabaseClient, member: EngineMember, opts: { curve?: "fresh" | "fresh_unsaved" } = {}): Promise<string> {
+  const p = (member.profile ?? {}) as { age?: number | null; engine_program_version?: string | null; engine_goal?: string | null; engine_current_day?: number | null; engine_ai_sequencing?: boolean | null };
   if (!p.engine_program_version) return "";
   const { data: program } = await supa.from("engine_programs").select("name, days_per_week").eq("id", p.engine_program_version).maybeSingle();
   const pr = (program ?? {}) as { name?: string | null; days_per_week?: number | null };
   // The curve is recomputed now, so a session or time trial from this morning
   // is in the facts (the stored copy can be a day behind). A dry run computes
   // it without storing it.
-  const conditioning = await buildConditioningState(supa, userId, { daysPerWeek: pr.days_per_week ?? null, curve: opts.curve ?? "fresh", forAssessment: true });
+  const curves = await loadCurves(supa);
+  const conditioning = await conditioningForAssessment(supa, member, curves, { daysPerWeek: pr.days_per_week ?? null, write: (opts.curve ?? "fresh") === "fresh" });
   if (!conditioning.trim()) return "";
   const header = [
     `ATHLETE: ${p.age ? `age ${p.age}` : "age not given"}.`,
@@ -268,15 +268,10 @@ export function assessmentIsCurrent(stored: AssessmentBasis | null | undefined, 
 }
 
 /** The athlete's basis as of now, or null when they have no Engine program. */
-export async function currentBasis(supa: SupabaseClient, userId: string): Promise<AssessmentBasis | null> {
-  const prof = await pullProfileRow(supa, userId);
-  const p = (prof ?? {}) as { engine_program_version?: string | null; engine_goal?: string | null; engine_reset_at?: unknown };
-  if (!p.engine_program_version) return null;
-  const [{ count }, { data: trial }] = await Promise.all([
-    supa.from("engine_workout_sessions").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("completed", true),
-    supa.from("engine_time_trials").select("created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
-  ]);
-  return basisFromRows(p, count ?? 0, (trial as { created_at?: string | null } | null)?.created_at ?? null);
+export function basisOf(member: EngineMember): AssessmentBasis | null {
+  const latestTrialAt = (member.engine.timeTrials as Array<Record<string, unknown>>).map((t) => t.created_at as string | null).filter((v): v is string => !!v)
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+  return basisFromRows((member.profile ?? {}) as { engine_program_version?: string | null; engine_goal?: string | null; engine_reset_at?: unknown }, member.engine.sessions.length, latestTrialAt);
 }
 
 /** The basis from rows already read: the profile's Engine settings, how many
@@ -297,7 +292,7 @@ export function basisFromRows(
   };
 }
 
-/** storedAssessmentForCoach from rows already read. `latest` is the newest
+/** The stored read as a prompt block and whether a rewrite is due, from rows already read. `latest` is the newest
  *  engine_assessments row, or null. */
 export function storedAssessmentFromRows(
   latest: { assessment?: unknown; basis?: unknown } | null,
@@ -309,20 +304,17 @@ export function storedAssessmentFromRows(
   return { text: stored ? renderEngineAssessment(stored.assessment) : "", due: !stored || !assessmentIsCurrent(stored.basis, now) };
 }
 
-/** The athlete's latest stored read, or null. Never throws (a missing table,
- *  before the migration, reads as "none"). */
-export async function loadStoredAssessment(supa: SupabaseClient, userId: string): Promise<StoredAssessment | null> {
-  try {
-    const { data, error } = await supa
-      .from("engine_assessments").select("assessment, basis, created_at").eq("user_id", userId)
-      .order("created_at", { ascending: false }).limit(1).maybeSingle();
-    if (error || !data) return null;
-    const assessment = parseEngineAssessment((data as { assessment: unknown }).assessment);
-    if (!assessment) return null;
-    return { assessment, basis: (data as { basis: AssessmentBasis }).basis, created_at: (data as { created_at: string }).created_at };
-  } catch {
-    return null;
-  }
+/** The read in a saved assessment row, or null when there is none or it cannot be used. */
+function storedFromRow(row: Record<string, unknown> | null | undefined): StoredAssessment | null {
+  if (!row) return null;
+  const assessment = parseEngineAssessment(row.assessment);
+  if (!assessment) return null;
+  return { assessment, basis: row.basis as AssessmentBasis, created_at: row.created_at as string };
+}
+
+/** The athlete's latest stored read, or null. */
+export function storedOf(member: EngineMember): StoredAssessment | null {
+  return storedFromRow(member.engine.assessments[0]);
 }
 
 /** What the AI is shown of its previous read on a rewrite. */
@@ -349,19 +341,20 @@ export interface EnsuredAssessment {
  * Returns null when they have no Engine program or data, or no read could be
  * written and none is stored. Never throws.
  */
-export async function ensureEngineAssessment(supa: SupabaseClient, userId: string): Promise<EnsuredAssessment | null> {
+export async function ensureEngineAssessment(supa: SupabaseClient, member: EngineMember): Promise<EnsuredAssessment | null> {
+  const userId = member.userId;
   try {
-    const now = await currentBasis(supa, userId);
+    const now = basisOf(member);
     if (!now) return null;
-    const stored = await loadStoredAssessment(supa, userId);
+    const stored = storedOf(member);
     if (stored && assessmentIsCurrent(stored.basis, now)) return { assessment: stored.assessment, created_at: stored.created_at, source: "stored" };
-    const facts = await buildEngineAssessmentInputs(supa, userId, { curve: "fresh" });
+    const facts = await buildEngineAssessmentInputs(supa, member, { curve: "fresh" });
     if (!facts) return stored ? { assessment: stored.assessment, created_at: stored.created_at, source: "stale" } : null;
     const written = await writeEngineAssessment(stored ? `${facts}\n\n${previousReadBlock(stored, now)}` : facts);
     if (!written) return stored ? { assessment: stored.assessment, created_at: stored.created_at, source: "stale" } : null;
     // Two requests can find it due at the same moment (a chat and a completed
     // session). If the other one has stored its read already, use that one.
-    const again = await loadStoredAssessment(supa, userId);
+    const again = storedFromRow((await pullEngineAssessments(supa, userId))[0]);
     if (again && again.created_at !== stored?.created_at && assessmentIsCurrent(again.basis, now)) return { assessment: again.assessment, created_at: again.created_at, source: "stored" };
     const created_at = new Date().toISOString();
     const { error } = await supa.from("engine_assessments").insert({ user_id: userId, assessment: written, basis: now, builder_version: ENGINE_ASSESSMENT_BUILDER_VERSION, created_at });
@@ -373,42 +366,41 @@ export async function ensureEngineAssessment(supa: SupabaseClient, userId: strin
   }
 }
 
-/**
- * For a reader that must not wait (the chat coach): the STORED read as a
- * prompt block, and whether a rewrite is due. Reads only. `text` is "" when
- * there is none; the caller then gives the coach what it gave before.
- */
-export async function storedAssessmentForCoach(supa: SupabaseClient, userId: string): Promise<{ text: string; due: boolean }> {
-  try {
-    const [stored, now] = await Promise.all([loadStoredAssessment(supa, userId), currentBasis(supa, userId)]);
-    if (!now) return { text: "", due: false };
-    return { text: stored ? renderEngineAssessment(stored.assessment) : "", due: !stored || !assessmentIsCurrent(stored.basis, now) };
-  } catch {
-    return { text: "", due: false };
-  }
-}
-
 /** Write the read in the background when it is due, without making the
  *  caller wait. Safe to call on every request: it does nothing unless due. */
-export function refreshAssessmentInBackground(supa: SupabaseClient, userId: string): void {
-  const work = ensureEngineAssessment(supa, userId).then(() => {}, () => {});
+export function refreshAssessmentInBackground(supa: SupabaseClient, member: EngineMember): void {
+  const work = ensureEngineAssessment(supa, member).then(() => {}, () => {});
   // deno-lint-ignore no-explicit-any
   const waitUntil = (globalThis as any).EdgeRuntime?.waitUntil as ((p: Promise<unknown>) => void) | undefined;
   if (waitUntil) waitUntil(work);
 }
 
 /**
- * What the chat coach and the workout review are given about an Engine
- * member's conditioning: the stored assessment first, then the numbers as the
- * detail behind it. With no stored assessment it is exactly what they were
- * given before. Never waits on the AI: a missing or out-of-date read is
- * written in the background for next time. Throws only what
- * buildConditioningState throws (its callers already catch).
+ * What the chat coach and the briefing are given about an Engine member's
+ * conditioning: the stored assessment first, then the numbers as the detail
+ * behind it. `due` says the stored assessment is missing or out of date.
+ * From the member's Engine facts and the reference curves; nothing is read.
+ * `history` adds the session-by-session history (the chat).
  */
-export async function conditioningForCoach(supa: SupabaseClient, userId: string): Promise<string> {
-  const { text, due } = await storedAssessmentForCoach(supa, userId);
-  const signals = await buildConditioningState(supa, userId, { underAssessment: !!text });
-  if (due && signals) refreshAssessmentInBackground(supa, userId);
-  if (!signals) return "";
-  return text ? `\n\n${text}${signals}` : signals;
+export function coachConditioning(member: EngineMember, curves: PdCurves, opts: { history: boolean }): { text: string; due: boolean } {
+  const stored = storedAssessmentFromRows((member.engine.assessments[0] ?? null) as { assessment?: unknown; basis?: unknown } | null, basisOf(member));
+  const signals = conditioningStateFromRows({
+    metrics: member.engine.pacing as unknown as ConditioningRows["metrics"],
+    // The record holds time trials newest first; the signals read them oldest first.
+    timeTrials: [...(member.engine.timeTrials as unknown as ConditioningRows["timeTrials"])].reverse(),
+    sessions: member.engine.sessions as unknown as ConditioningRows["sessions"],
+    profile: member.profile as ConditioningRows["profile"],
+    curves,
+  }, { underAssessment: !!stored.text, history: opts.history });
+  if (!signals) return { text: "", due: false };
+  return { text: stored.text ? `\n\n${stored.text}${signals}` : signals, due: stored.due };
+}
+
+/** coachConditioning for a reader that does not hold the reference curves
+ *  (the briefing): reads them, and starts the background rewrite of the
+ *  assessment when it is due. Never waits on the AI. */
+export async function conditioningForCoach(supa: SupabaseClient, member: EngineMember, opts: { history: boolean }): Promise<string> {
+  const { text, due } = coachConditioning(member, await loadCurves(supa), opts);
+  if (due) refreshAssessmentInBackground(supa, member);
+  return text;
 }

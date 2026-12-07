@@ -24,10 +24,10 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics, formatSessionHistory, HISTORY_SESSIONS_PER_GROUP, sessionHistory } from "./engine-analytics.ts";
-import { computeAthleteContinuum, loadCurves, type PdCurves, type StoredCurve } from "./engine-continuum-io.ts";
+import { computeAthleteContinuum, type PdCurves, type StoredCurve } from "./engine-continuum-io.ts";
 import { resetCutoff, sinceReset } from "./engine-reset.ts";
 import { CURVE_GUIDE_FOR_COACH, ECHO_BIKE_CAL_CURVE_V1, type EngineCurve, formatCurveForPrompt, type PdCurvePoint, type ReplayResult, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
-import { pullProfileRow } from "./member-record.ts";
+import type { EngineMember } from "./member-record.ts";
 
 // ─── Competency-graph metadata (taxonomy, not judgment) ──────────────────────
 
@@ -356,44 +356,39 @@ export interface ContinuumBlock {
 
 const EMPTY_CONTINUUM: ContinuumBlock = { text: "", primaryCurve: ECHO_BIKE_CAL_CURVE_V1, primaryMachine: null };
 
+/** The member's time trials that have a pace, as the stored-curve reader takes them. */
+function trialsWithPace(member: EngineMember): StoredCurveTrial[] {
+  return (member.engine.timeTrials as unknown as Array<{ modality: string; units: string | null; calculated_rpm: number | null; date: string; created_at?: string | null }>)
+    .filter((t) => t.calculated_rpm != null)
+    .map((t) => ({ modality: t.modality, units: t.units ?? null, calculated_rpm: Number(t.calculated_rpm), date: t.date, created_at: t.created_at ?? null }));
+}
+
 /**
  * The athlete's conditioning curve as the prompt block (band table, trials,
- * flags). `refresh: true` (the sequencer) recomputes the athlete's curve inline
- * first — a session logged this morning is folded in — and writes it, so the
- * admin page agrees; if that fails it falls back to the stored curve (logged
- * loudly), never to "". `refresh: false` (the Coach, latency-sensitive) reads
- * what the daily tick stored.
+ * flags), from the member's Engine facts. `refresh: true` (the sequencer, the
+ * assessment) recomputes the curve first, so a session logged this morning is
+ * folded in, and writes it unless `write` is false; if that fails it uses the
+ * stored curve (logged loudly), never "". `refresh: false` reads what is stored.
  */
-export async function buildContinuumBlock(supa: SupabaseClient, userId: string, opts: { refresh: boolean; write?: boolean; positions?: boolean }): Promise<ContinuumBlock> {
-  let curves: PdCurves | null = null;
+export async function continuumBlock(supa: SupabaseClient, member: EngineMember, curves: PdCurves, opts: { refresh: boolean; write?: boolean; positions?: boolean }): Promise<ContinuumBlock> {
   let refreshFailed = false;
   if (opts.refresh) {
     try {
-      curves = await loadCurves(supa);
       // write:false computes the same fresh curve and stores nothing (a dry run).
-      const r = await computeAthleteContinuum(supa, userId, curves, { write: opts.write !== false });
+      const r = await computeAthleteContinuum(supa, member, curves, { write: opts.write !== false });
       if (!r) return EMPTY_CONTINUUM;
       const primary = primaryMachine(r.trials, r.results.map((x) => `${x.modality}|${x.units ?? ""}`), curves);
       return { text: formatCurveForPrompt(r.curve, r.regions, r.trials, { positions: opts.positions }), ...primary };
     } catch (err) {
       refreshFailed = true;
-      console.error(JSON.stringify({ tag: "continuum_refresh_failed", user: userId, error: err instanceof Error ? err.message : String(err) }));
+      console.error(JSON.stringify({ tag: "continuum_refresh_failed", user: member.userId, error: err instanceof Error ? err.message : String(err) }));
     }
   }
-  // The stored curve (daily tick / admin button / a successful earlier refresh).
-  // The profile comes from the member record: a read that fails stops here
-  // (it used to read as "no stored curve").
-  const [prof, { data: sess }, { data: tts }, loaded] = await Promise.all([
-    pullProfileRow(supa, userId),
-    supa.from("engine_workout_sessions").select("date, modality, units, continuum_effort_s, continuum_sustain, continuum_evidence, created_at").eq("user_id", userId).eq("completed", true),
-    supa.from("engine_time_trials").select("modality, units, calculated_rpm, date, created_at").eq("user_id", userId).not("calculated_rpm", "is", null),
-    curves ? Promise.resolve(curves) : loadCurves(supa).catch(() => ({} as PdCurves)),
-  ]);
   return storedContinuumFromRows(
-    prof as StoredCurveProfile | null,
-    (sess ?? []) as StoredCurveSession[],
-    (tts ?? []) as StoredCurveTrial[],
-    loaded,
+    member.profile as StoredCurveProfile | null,
+    member.engine.sessions as unknown as StoredCurveSession[],
+    trialsWithPace(member),
+    curves,
     { positions: opts.positions, refreshFailed },
   );
 }
@@ -465,71 +460,30 @@ function primaryMachine(trials: TrialInput[], sessionMachines: string[], curves:
   return { primaryCurve: ECHO_BIKE_CAL_CURVE_V1, primaryMachine: null };
 }
 
-// ─── Fetch wrapper ───────────────────────────────────────────────────────────
+// ─── The assessment's facts ──────────────────────────────────────────────────
 
 /**
- * Fetches Engine performance metrics, time trials and recent session dates, then
- * formats the raw conditioning-signal block. Pure day_type-keyed — correct for
- * every program variant and reusable across AI features. "" for users with no data.
+ * What the Engine assessment is written from: the signals, the analytics and
+ * the curve recomputed now (stored unless `write` is false). Every member row
+ * comes from the member's Engine facts. "" for a member with no data.
  */
-export async function buildConditioningState(
+export async function conditioningForAssessment(
   supa: SupabaseClient,
-  userId: string,
-  opts?: { recentDays?: number; daysPerWeek?: number | null; curve?: "stored" | "fresh" | "fresh_unsaved"; forAssessment?: boolean; underAssessment?: boolean },
+  member: EngineMember,
+  curves: PdCurves,
+  opts: { daysPerWeek: number | null; write: boolean },
 ): Promise<string> {
-  // recentDays bounds the days-since / adherence windows only; the analytics
-  // block (below) and the session list use every completed session, as the
-  // athlete's Analytics page does.
-  const recentDays = opts?.recentDays ?? 90;
-
-  const [metricsRes, ttRes, sessRes] = await Promise.all([
-    supa
-      .from("engine_user_performance_metrics")
-      .select("day_type, modality, rolling_avg_ratio, rolling_count, last_5_ratios, learned_max_pace")
-      .eq("user_id", userId),
-    supa
-      .from("engine_time_trials")
-      .select("modality, units, calculated_rpm, date, is_current")
-      .eq("user_id", userId)
-      .order("date", { ascending: true }),
-    supa
-      .from("engine_workout_sessions")
-      .select("date, day_type, modality, units, actual_pace, target_pace, total_output, performance_ratio, perceived_exertion, average_heart_rate, peak_heart_rate, workout_data")
-      .eq("user_id", userId)
-      .eq("completed", true)
-      .order("date", { ascending: false }),
-  ]);
-
-  // LOUD on fetch failure — never an empty diagnosis. A schema drift on this
-  // exact query (a stale 4-window column name vs production's last_5_ratios)
-  // once blinded the sequencer's primary signal for every athlete, silently,
-  // because errors were swallowed into `data: null`. Throw; soft-fail
-  // consumers (chat, workout-review) catch at their call sites, hard
-  // consumers (resequence) surface it as a real error.
-  for (const [name, res] of [["performance_metrics", metricsRes], ["time_trials", ttRes], ["sessions", sessRes]] as const) {
-    if (res.error) {
-      throw new Error(`[conditioning-state] ${name} fetch failed: ${res.error.message}`);
-    }
-  }
-  const metrics = metricsRes.data;
-  const timeTrials = ttRes.data;
-  const sessions = sessRes.data;
-
   const head = signalsAndAnalytics(
-    (metrics as PerfMetricRow[]) ?? [], (timeTrials as TimeTrialRow[]) ?? [], (sessions as AnalyticsSession[]) ?? [],
-    { recentDays, daysPerWeek: opts?.daysPerWeek ?? null, underAssessment: opts?.underAssessment },
+    member.engine.pacing as unknown as PerfMetricRow[],
+    // The record holds time trials newest first; the signals read them oldest first.
+    [...(member.engine.timeTrials as unknown as TimeTrialRow[])].reverse(),
+    member.engine.sessions as unknown as AnalyticsSession[],
+    { recentDays: 90, daysPerWeek: opts.daysPerWeek },
   );
-  // The Coach reads the athlete's conditioning curve too (founder, 2026-11-17);
-  // the stored one — chat is latency-sensitive and the daily tick keeps it fresh.
-  // A caller that is not latency-sensitive (the Engine assessment) asks for
-  // the curve recomputed now, stored or not.
-  const curveMode = opts?.curve ?? "stored";
-  const continuum = await buildContinuumBlock(supa, userId, { refresh: curveMode !== "stored", write: curveMode === "fresh", positions: true });
-  // Every reader gets the position labels. A coach talking to the athlete also
-  // gets the guide to the curve and its flags; the assessment's own
-  // instructions carry it, so it is not repeated there.
-  const guide = continuum.text && !opts?.forAssessment ? "\n" + CURVE_GUIDE_FOR_COACH : "";
-  return head + (continuum.text ? "\n\n" + continuum.text + guide : "");
+  // Position labels, but not the coach's guide to the curve: the assessment's
+  // own instructions carry it.
+  const continuum = await continuumBlock(supa, member, curves, { refresh: true, write: opts.write, positions: true });
+  return head + (continuum.text ? "\n\n" + continuum.text : "");
 }
 
 /** The signals block and the analytics block, from rows already read.
@@ -571,9 +525,9 @@ export interface ConditioningRows {
  * What buildConditioningState returns for a coach reading the STORED curve,
  * from rows already read (the member record). No database read.
  */
-export function conditioningStateFromRows(rows: ConditioningRows, opts?: { recentDays?: number; daysPerWeek?: number | null; underAssessment?: boolean }): string {
+export function conditioningStateFromRows(rows: ConditioningRows, opts: { history: boolean; recentDays?: number; daysPerWeek?: number | null; underAssessment?: boolean }): string {
   const head = signalsAndAnalytics(rows.metrics, rows.timeTrials, rows.sessions, {
-    recentDays: opts?.recentDays ?? 90, daysPerWeek: opts?.daysPerWeek ?? null, underAssessment: opts?.underAssessment, history: true,
+    recentDays: opts.recentDays ?? 90, daysPerWeek: opts.daysPerWeek ?? null, underAssessment: opts.underAssessment, history: opts.history,
     currentProgram: (rows.profile as { engine_program_version?: string | null } | null)?.engine_program_version ?? null,
   });
   const continuum = storedContinuumFromRows(
@@ -590,21 +544,19 @@ export function conditioningStateFromRows(rows: ConditioningRows, opts?: { recen
  * What the SEQUENCER reads (Phase 1): the athlete's conditioning curve, then
  * days since the last session and adherence. Nothing else — the per-type ratio
  * table and the analytics dump are gone from its prompt. `text` is "" when the
- * athlete has no Engine data.
+ * athlete has no Engine data. Every member row comes from the member's Engine facts.
  */
-export async function buildSequencerConditioning(
+export async function sequencerConditioning(
   supa: SupabaseClient,
-  userId: string,
-  opts?: { recentDays?: number; daysPerWeek?: number | null },
+  member: EngineMember,
+  curves: PdCurves,
+  opts: { daysPerWeek: number | null; recentDays?: number },
 ): Promise<ContinuumBlock> {
-  const recentDays = opts?.recentDays ?? 90;
+  const recentDays = opts.recentDays ?? 90;
   const cutoff = new Date(Date.now() - recentDays * 86400000).toISOString().slice(0, 10);
-  const [continuum, sessRes] = await Promise.all([
-    buildContinuumBlock(supa, userId, { refresh: true }),
-    supa.from("engine_workout_sessions").select("date").eq("user_id", userId).eq("completed", true).gte("date", cutoff),
-  ]);
-  if (sessRes.error) throw new Error(`[conditioning-state] sessions fetch failed: ${sessRes.error.message}`);
-  const signals = formatSequencerSignals({ metrics: [], timeTrials: [], sessions: (sessRes.data ?? []) as SessionRow[], daysPerWeek: opts?.daysPerWeek ?? null });
+  const continuum = await continuumBlock(supa, member, curves, { refresh: true });
+  const recent = (member.engine.sessions as unknown as SessionRow[]).filter((x) => x.date >= cutoff);
+  const signals = formatSequencerSignals({ metrics: [], timeTrials: [], sessions: recent, daysPerWeek: opts.daysPerWeek });
   if (!continuum.text && !signals) return continuum;
   const text = [continuum.text, signals].filter(Boolean).join("\n");
   return { ...continuum, text };
