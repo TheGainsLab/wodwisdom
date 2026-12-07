@@ -46,6 +46,8 @@ Rules:
 - Explain how the blocks interact: does one block complement, compete with, or set up another?
 - Warmup and cooldown blocks do not need emphasis — they don't drive adaptation.
 - Use recent training to note fatigue or progression context.
+- WRITER'S DAY INTENT (when provided): anchor your Training Intent to this framing rather than re-deriving from the prescription.
+- Where the profile section says "No profile data": give general advice and suggest they add lifts/skills on their Profile for personalized scaling.
 - Be concise and practical. Athlete-focused voice.`;
 
 const METCON_PROMPT = `You are an expert CrossFit coach preparing an athlete for a conditioning workout. Coach ONLY the Metcon / Conditioning portion of the workout below. The day's other blocks may appear as FULL DAY context — factor their fatigue and interference (shared muscle groups, grip, spine load, sequencing) into your advice, but never coach or restate them.
@@ -122,6 +124,8 @@ OUTPUT RULES (these OVERRIDE any conflicting instruction above):
 - Each cue and each common_fault is ONE short line — a single actionable phrase, ~15 words max. No multi-sentence paragraphs, no rationale essays.
 - time_domain carries ONLY net-new strategy: expected duration for THIS athlete, the limiter, and pacing/RPE guidance. NEVER restate the scheme, sets, reps, %, rounds, or rest intervals — those are already shown to the athlete on the workout card. If you have nothing strategic to add beyond the prescription, keep time_domain to a single short sentence.
 - FULL DAY context (when provided) informs your advice — fatigue, interference, sequencing — but is never coached: no cues, faults, or strategy for other blocks, and mention another block only when it changes what you'd say about this one.
+- STRUCTURED PRESCRIPTION (when provided): treat its fields as authoritative over any numbers parsed from the prose in WORKOUT.
+- Where the profile section says "No profile data": give general advice and suggest they add lifts/skills on their Profile for personalized scaling.
 - THE ATHLETE'S EVALUATION (when provided) is the assessment they were shown on their profile. It is not the plan their program follows: do not say a block serves a ranked priority. Never propose changing the programmed session.
 - The athlete's goal, what they wrote about injuries, the movements they avoid, the equipment they do not have and their notes for their coach are in the profile section when they have entered them. Write your cues and scaling for THIS athlete: never cue around equipment they do not have, and respect what they said about an injury.`;
 
@@ -406,14 +410,14 @@ async function runReview(
       // rides in every call.
       let content = `${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}\n\nWORKOUT:\n${workoutSection}`;
       if (structured) {
-        content += `\n\nSTRUCTURED PRESCRIPTION (canonical typed prescription — treat these fields as authoritative over any numbers parsed from the prose above):\n${JSON.stringify(structured, null, 2)}`;
+        content += `\n\nSTRUCTURED PRESCRIPTION (canonical typed prescription):\n${JSON.stringify(structured, null, 2)}`;
       }
       // Whole-day sight for the per-block specialists (2026-08-12): each block
       // coach sees what surrounds its block — grip already taxed, squats
       // preceding the metcon — without the latency cost of one consolidated
       // call. Context only; the block prompts fence coaching to WORKOUT above.
       if (fullDay && fullDay !== workoutSection) {
-        content += `\n\nFULL DAY (context only — everything else the athlete does today; factor its fatigue and interference into your advice, but coach ONLY the block in WORKOUT above):\n${fullDay}`;
+        content += `\n\nFULL DAY (everything else the athlete does today):\n${fullDay}`;
       }
       return content;
     };
@@ -562,7 +566,7 @@ async function runReview(
     // The intent line is appended to the user content as a labeled hint
     // — Coach treats it as the writer's authoritative framing.
     const intentUserContent = v3DayIntent
-      ? `${buildUserContent(fullWorkoutText)}\n\nWRITER'S DAY INTENT (the structural reasoning behind this session — anchor your Training Intent to this framing rather than re-deriving from the prescription):\n${v3DayIntent}`
+      ? `${buildUserContent(fullWorkoutText)}\n\nWRITER'S DAY INTENT (the structural reasoning behind this session):\n${v3DayIntent}`
       : buildUserContent(fullWorkoutText);
     calls.push(
       callClaude(claudeOpts(INTENT_PROMPT + (coachPlanContext ? EVALUATION_RULES_COACH : "") + intentContext, intentUserContent, 384))
@@ -800,7 +804,7 @@ Deno.serve(async (req) => {
     // every skill including those marked "none", the equipment checklist
     // item by item, and the whole list of movements not to program. Then
     // the member's saved requests.
-    const NO_PROFILE = "ATHLETE PROFILE:\nNo profile data. Give general advice and suggest they add lifts/skills on their Profile for personalized scaling.";
+    const NO_PROFILE = "ATHLETE PROFILE:\nNo profile data.";
     const memberProfileBlock = (() => {
       try {
         // The profile text holds facts only; what the briefing is to do with

@@ -33,8 +33,8 @@ const COMPOSER_BASE: Any = {
 
 Deno.test("conditioning is sized in the athlete's own unit: a kilo athlete is given every weight in kg", () => {
   const kg = buildComposerUserMessage({ ...COMPOSER_BASE, units: "kg" });
-  assertEquals(kg.includes("Give every weight in kg"), true);
+  assertEquals(kg.includes("Their weights are in kg."), true);
   const lbs = buildComposerUserMessage({ ...COMPOSER_BASE, units: "lbs" });
-  assertEquals(lbs.includes("Give every weight in lbs"), true);
-  assertEquals(buildComposerUserMessage(COMPOSER_BASE).includes("Give every weight in lbs"), true); // unset stays lbs
+  assertEquals(lbs.includes("Their weights are in lbs."), true);
+  assertEquals(buildComposerUserMessage(COMPOSER_BASE).includes("Their weights are in lbs."), true); // unset stays lbs
 });

@@ -88,9 +88,7 @@ export function summarizeEvidence(days: EvidenceDay[], now: Date = new Date()): 
     layoff != null && layoff >= 7 ? `Last logged ${layoff} days ago.` : "",
   ].filter(Boolean).join(" ");
   return (
-    `WHAT THE ATHLETE ACTUALLY DID in this program so far (progress from what was LIFTED, not what was planned; ` +
-    `a day or block not done is not progressed from; the athlete's skip reasons are in their own words — read each one for what it says; ` +
-    `after a layoff of a week or more, ease back in):\n` +
+    `WHAT THE ATHLETE ACTUALLY DID in this program so far (what was lifted and logged; skip reasons are in the athlete's own words):\n` +
     lines.join("\n") + (footer ? `\n  ${footer}` : "") + "\n"
   );
 }

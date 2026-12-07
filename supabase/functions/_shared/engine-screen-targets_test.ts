@@ -1,7 +1,7 @@
 // What the AI Coach is told about today's Engine targets: the athlete's
 // screen, line by line, and that the screen is the authority.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { cleanScreenTargets, screenTargetsBlock, screenTargetsKey } from "./engine-screen-targets.ts";
+import { cleanScreenTargets, SCREEN_TARGETS_RULES, screenTargetsBlock, screenTargetsKey } from "./engine-screen-targets.ts";
 import { calculatePace, energySystemPaces, heartRate, machineUnit, workSeconds } from "./engine-analytics.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -12,9 +12,11 @@ Deno.test("the coach is given the screen's lines exactly, and told the screen is
   const block = screenTargetsBlock(LINES, 19, "cal");
   for (const l of LINES) assert(block.includes(`  ${l}`), l);
   assert(block.includes("EXACTLY AS SHOWN ON THE ATHLETE'S SCREEN"));
-  assert(block.includes("THE SCREEN IS THE AUTHORITY"));
-  assert(block.includes("never blend them into one pace"));
-  assert(block.includes("their screen is right"));
+  // The lines are facts; what the coach does with them is in its instructions.
+  assert(!block.includes("THE SCREEN IS THE AUTHORITY") && !block.includes("never"));
+  assert(SCREEN_TARGETS_RULES.includes("THE SCREEN IS THE AUTHORITY"));
+  assert(SCREEN_TARGETS_RULES.includes("Never blend them into one pace"));
+  assert(SCREEN_TARGETS_RULES.includes("their screen is right"));
   // The average is not mentioned at all when the screen's lines are there.
   assert(!block.includes("19"));
 });
@@ -38,8 +40,8 @@ Deno.test("an older copy of the app sends only an average: it is called an avera
   const block = screenTargetsBlock([], 18.456, "cal");
   assert(block.includes("AVERAGE TARGET: 18.46 cal/min"));
   assert(block.includes("This is NOT a number on the athlete's screen"));
-  assert(block.includes("THE SCREEN IS THE AUTHORITY"));
-  assert(block.includes("Never present it as the pace for a specific interval"));
+  assert(!block.includes("THE SCREEN IS THE AUTHORITY"));
+  assert(SCREEN_TARGETS_RULES.includes("Never present it as the pace for a specific interval"));
   assertEquals(screenTargetsBlock([], null, "cal"), "");
 });
 

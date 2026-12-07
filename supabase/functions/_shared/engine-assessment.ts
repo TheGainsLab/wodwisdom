@@ -26,7 +26,8 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { conditioningForAssessment, type ConditioningRows, conditioningStateFromRows, SIGNALS_RULES_RAW, SIGNALS_RULES_UNDER_ASSESSMENT } from "./conditioning-state.ts";
 import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
-import { CURVE_RULES_COACH, flagGuide, REGIONS } from "./engine-continuum.ts";
+import { SESSION_HISTORY_RULES } from "./engine-analytics.ts";
+import { CURVE_RULES_COACH, FLAG_RULES, flagGuide, REGIONS } from "./engine-continuum.ts";
 import { MODELS } from "./model-profiles.ts";
 import { type EngineMember, pullEngineAssessments } from "./member-record.ts";
 
@@ -70,6 +71,7 @@ YOU ARE GIVEN FACTS. They are computed by the app from the athlete's own session
   - ATHLETE CONDITIONING CURVE: seven bands of EFFORT DURATION, from 20–40 min on the left to ≤30 s on the right. M is this athlete against a balanced athlete at their own time-trial level: 1.0 = balanced, below = that band lags, above = that band is ahead of their trial. state: "measured" = a max effort proved it; "floor" = only sub-maximal days have landed there, so M is a lower bound, not a weakness; "blank" = nothing has landed there, which is an unknown, not a weakness. n = how much evidence. Efforts of 40 minutes or more are zone 2 and are not scored.
   - FLAGS on the curve, and what each means:
 ${flagGuide()}
+  - What to do about them: ${FLAG_RULES}
 
 POSITIONS ARE GIVEN, NOT YOURS TO DECIDE. The curve carries a "position" line: for each MEASURED band, where it stands against balanced, worked out by the app from fixed lines: "ahead", "balanced", "slightly behind" or "behind". A band shown as "—" is not measured and has no position.
   - "ahead": you may name it as a strength. Never a weakness.
@@ -399,7 +401,7 @@ export function coachConditioning(member: EngineMember, curves: PdCurves, opts: 
     curves,
   }, { history: opts.history });
   if (!signals.text) return { text: "", due: false, rules: "" };
-  const rules = (stored.text ? ASSESSMENT_RULES_COACH + SIGNALS_RULES_UNDER_ASSESSMENT : SIGNALS_RULES_RAW) + (signals.curve ? CURVE_RULES_COACH : "");
+  const rules = (stored.text ? ASSESSMENT_RULES_COACH + SIGNALS_RULES_UNDER_ASSESSMENT : SIGNALS_RULES_RAW) + (signals.curve ? CURVE_RULES_COACH : "") + (opts.history ? SESSION_HISTORY_RULES : "");
   return { text: stored.text ? `\n\n${stored.text}${signals.text}` : signals.text, due: stored.due, rules };
 }
 

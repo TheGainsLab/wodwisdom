@@ -1,6 +1,6 @@
 // deno test -A supabase/functions/_shared/engine-continuum_test.ts --no-check
 import { assert, assertAlmostEquals, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { applyRetest, balancedBout, BAND_POSITION_LINES, bandPosition, balancedCeiling, balancedPaceMultiple, C2_CAL_CURVE_V1, C2_METERS_CURVE_V1, comparablePace, type ContinuumSessionInput, ECHO_BIKE_CAL_CURVE_V1, formatCurveForPrompt, newCurve, replayCurve, sessionBout, sessionContinuum, summarizeCurve, type TrialInput, qualifyFlag } from "./engine-continuum.ts";
+import { applyRetest, CURVE_RULES_COACH, FLAG_MEANINGS, FLAG_RULES, balancedBout, BAND_POSITION_LINES, bandPosition, balancedCeiling, balancedPaceMultiple, C2_CAL_CURVE_V1, C2_METERS_CURVE_V1, comparablePace, type ContinuumSessionInput, ECHO_BIKE_CAL_CURVE_V1, formatCurveForPrompt, newCurve, replayCurve, sessionBout, sessionContinuum, summarizeCurve, type TrialInput, qualifyFlag } from "./engine-continuum.ts";
 
 const fixture = JSON.parse(await Deno.readTextFile(new URL("./fixtures/continuum_athlete.json", import.meta.url))) as {
   trials: TrialInput[];
@@ -222,7 +222,10 @@ Deno.test("prompt block: no trend row; the sprint flag carries its trial-trend q
   assert(text.includes("AEROBIC_SIDE_BEHIND_SPRINT (trial RISING: +14% in 31 days"), text);
   // flat trial → the other reading
   const flat = qualifyFlag("AEROBIC_SIDE_BEHIND_SPRINT", [{ modality: "echo_bike", units: "cal", pace: 16.0, date: "2026-09-14" }, { modality: "echo_bike", units: "cal", pace: 16.2, date: "2026-10-15" }]);
-  assert(flat.includes("FLAT") && flat.includes("aerobic side is the gap"), flat);
+  assert(flat.includes("FLAT") && !flat.includes("bias toward") && !flat.includes("the gap"), flat);
+  // What a flat trial means is in the flag meanings; what to do about it is in the instructions.
+  assert(FLAG_MEANINGS.AEROBIC_SIDE_BEHIND_SPRINT.includes("flat or falling means the aerobic side is the gap"));
+  assert(FLAG_RULES.includes("bias toward 4–20 min work") && CURVE_RULES_COACH.includes(FLAG_RULES));
   assertEquals(qualifyFlag("TRIAL_LOW", fixture.trials), "TRIAL_LOW");
 });
 

@@ -446,6 +446,13 @@ function earlierSummary(older: HistoryGroup["sessions"]): string {
  *  by one (the newest); older ones are summarised (founder, 2026-12-04). */
 export const HISTORY_SESSIONS_PER_GROUP = 12;
 
+/** What the Coach does with ENGINE SESSION HISTORY (the text holds facts only). */
+export const SESSION_HISTORY_RULES =
+  "\n\nUSING THE ENGINE SESSION HISTORY: Use it to answer how a day type is going: compare like with like, the same day type on the same machine. " +
+  "Where an entry gives the session exactly ('4 x 4:00 work, 4:00 rest between (work:rest 1:1)'): quote it, and quote that ratio, never one worked out yourself or remembered from the day type. " +
+  "Where it gives only totals: give the totals and do not work out a per-interval length or a ratio. " +
+  "Where a line ends 'and N earlier': compare the listed sessions against that summary to say whether they are improving.";
+
 /** The history as text for the coach. `perGroup` caps how many sessions of a
  *  group are listed (the newest); the rest are summarised. */
 export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity, opts: { currentProgram?: string | null } = {}): string {
@@ -453,10 +460,9 @@ export function formatSessionHistory(groups: HistoryGroup[], perGroup = Infinity
   const lines = [
     "\n\nENGINE SESSION HISTORY (My History on their Analytics page: each day type on each machine, session by session, newest first. " +
     "Each entry: the day number in their current program (sessions done on an earlier program carry none), date, total output, pace per minute, the target pace it was set against and the ratio to it where there was one, RPE and heart rate (average/peak) where logged, then what the session was: number of intervals, total work time and total rest time. " +
-    "Where it reads like '4 x 4:00 work, 4:00 rest between (work:rest 1:1)', that is the session exactly: quote it, and quote that ratio, never one worked out yourself or remembered from the day type. " +
-    "Where it gives only totals ('7 intervals, 21:00 work / 6:00 rest in total'), the intervals were not all alike: give the totals and do not work out a per-interval length or a ratio. " +
-    "Where a line ends 'and N earlier', those older sessions are summarised by their average and best pace: compare the listed sessions against it to say whether they are improving. " +
-    "Use it to answer how a day type is going: compare like with like, the same day type on the same machine.)",
+    "Where it reads like '4 x 4:00 work, 4:00 rest between (work:rest 1:1)', that is the session exactly. " +
+    "Where it gives only totals ('7 intervals, 21:00 work / 6:00 rest in total'), the intervals were not all alike. " +
+    "Where a line ends 'and N earlier', those older sessions are summarised by their average and best pace.)",
   ];
   for (const g of groups) {
     const shown = g.sessions.slice(0, perGroup);

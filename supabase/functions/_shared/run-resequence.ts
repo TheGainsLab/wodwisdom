@@ -84,7 +84,7 @@ const SYSTEM_PROMPT =
   `FLAGS. AEROBIC_SIDE_BEHIND_SPRINT: the athlete's short max efforts sit well above the curve relative to ` +
   `their trial — read it WITH the trial history: a low or stalled trial means the aerobic side is the gap ` +
   `(bias toward 4–20 min work; consider an early retest); a rising trial means a fast-twitch athlete whose ` +
-  `level is catching up. GLYCOLYTIC_BELOW_BALANCED: short hard work is the gap. TRIAL_LOW: they sustained ` +
+  `level is catching up; with one trial so far, read it again after the next retest. GLYCOLYTIC_BELOW_BALANCED: short hard work is the gap. TRIAL_LOW: they sustained ` +
   `longer than balanced at trial pace — the baseline is stale; place a retest early in the block (the one ` +
   `case that earns a self-made time trial; otherwise the scheduled monthly trial keeps calibration fresh and ` +
   `an extra one spends a training day). UNCALIBRATED:<machine>: no trial on that machine — do not prescribe ` +
@@ -117,6 +117,11 @@ const SYSTEM_PROMPT =
   `  * No type more often per block than its CAP below (its share of the curated month).\n` +
   `  * Over a month, draw on the full breadth of what is ready. A type marked NEVER DONE that the athlete ` +
   `is ready for should appear within the next two blocks — that is how the catalogue opens as they earn it.\n\n` +
+  `THE PROGRAM AND ITS PLAN. Bias your day-type choices toward the PROGRAM's intent. THE PROGRAM'S CURATED ` +
+  `PLAN FOR THESE SLOTS is a reference for what this month is for, not a lock; choose the types and the shape ` +
+  `that serve your judgment, within the variety rules. Where a scheduled time trial falls within the week, ` +
+  `sequence your days assuming a recalibration occurs; do not generate a time trial yourself unless the ` +
+  `signals clearly call for an extra one.\n\n` +
   `ENGINE ASSESSMENT: when one is given at the top of the input, it is the standing read of this athlete ` +
   `that their coach also works from. Choose days that serve its priorities, in their order, within every ` +
   `rule above (readiness, variety, caps and envelopes still bind). Never write a "reason" that contradicts ` +
@@ -351,9 +356,7 @@ export async function runResequence(
 
   // 5) Ask the AI to generate the non-pinned days of the block.
   const ttNote = ttPositions.length > 0
-    ? `Note: a scheduled time trial (re-baseline) falls within this week and is handled separately — ` +
-      `sequence your days assuming a recalibration occurs; do not generate a time trial yourself unless ` +
-      `the signals clearly call for an extra one.\n`
+    ? `Note: a scheduled time trial (re-baseline) falls within this week and is handled separately.\n`
     : "";
 
   // Goal/emphasis context: the program's stated purpose plus its OWN curated
@@ -364,8 +367,7 @@ export async function runResequence(
   // and may substitute the day-type when the data clearly warrants. Either way
   // the result still passes availability + envelope validation downstream.
   const programGoal = program?.name
-    ? `PROGRAM: ${program.name}${program.description ? ` — ${program.description}` : ""}\n` +
-      `Bias your day-type choices toward this program's intent.\n`
+    ? `PROGRAM: ${program.name}${program.description ? ` — ${program.description}` : ""}\n`
     : "";
 
   // Athlete context — pure enrichment. Either line absent leaves the prompt
@@ -388,9 +390,7 @@ export async function runResequence(
   // "defeats the purpose of the sequencer"). The sequencer chooses the day;
   // the variety rules keep the balance.
   const prescribedNote = prescribedSlots
-    ? `THE PROGRAM'S CURATED PLAN FOR THESE SLOTS (its intent and its balance of types — a reference ` +
-      `for what this month is for, not a lock; choose the types and the shape that serve your judgment, ` +
-      `within the variety rules):\n` +
+    ? `THE PROGRAM'S CURATED PLAN FOR THESE SLOTS (its intent and its balance of types):\n` +
       `${prescribedSlots}\n`
     : "";
 
@@ -443,7 +443,7 @@ export async function runResequence(
     }).join(" | ");
   const varietyNote =
     (previousBlock.length > 0
-      ? `PREVIOUS BLOCK — what the athlete actually trained last (do not repeat any of these prescriptions):\n` +
+      ? `PREVIOUS BLOCK — what the athlete actually trained last:\n` +
         previousBlock.map((d, i) => `  ${i + 1}. ${d.day_type} (${previousOrigin[i] ?? "curated"}): ${describeBlocks(d.blocks ?? [])}`).join("\n") + `\n`
       : "") +
     (typeCap.size > 0
@@ -452,7 +452,7 @@ export async function runResequence(
         `; any type not listed ≤1.\n`
       : "") +
     (neverDone.length > 0
-      ? `READY BUT NEVER DONE: ${neverDone.join(", ")} — introduce within the next two blocks.\n`
+      ? `READY BUT NEVER DONE: ${neverDone.join(", ")}\n`
       : "");
 
   // Gap #5 v1: the athlete's NON-Engine training load (program strength for

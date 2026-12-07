@@ -393,14 +393,14 @@ async function stageSkeleton(
     let replan: { failed: boolean; notesNeededIt: boolean } = { failed: false, notesNeededIt: false };
     if (verdict === "replan") {
       const reasons = [
-        ...(drift.length ? [`The athlete's PROFILE CHANGED since this skeleton was built: ${drift.join("; ")}. The remaining weeks must match the CURRENT profile (days per week above all).`] : []),
+        ...(drift.length ? [`The athlete's PROFILE CHANGED since this skeleton was built: ${drift.join("; ")}.`] : []),
         ...(notes.length ? [`The athlete's notes: ${notes.map((n) => `"${n}"`).join("; ")}.`] : []),
       ].join(" ");
       const replanDoc =
         intentDocument +
         `\n\nRE-PLAN (weekly Programming): this month's skeleton is below. Weeks 1-${weekNum - 1} are WRITTEN and ` +
         `already trained — reproduce them EXACTLY as given (same days, block types, lifts, schemes, focus). Rewrite weeks ` +
-        `${weekNum}-4 so the following is honoured while the month's arc still holds. ${reasons}` +
+        `${weekNum}-4 so the following is honoured while the month's arc still holds. Where the profile changed, the remaining weeks must match the CURRENT profile (days per week above all). ${reasons}` +
         `\nCURRENT SKELETON:\n${JSON.stringify(store.skeleton)}`;
       try {
         const fresh = await generateSkeletonWithAudits(tdi, PACK, undefined, replanDoc);

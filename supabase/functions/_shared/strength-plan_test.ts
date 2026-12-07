@@ -84,7 +84,7 @@ Deno.test("the planner is given the athlete's goal, every max, each lift's stand
     "  - back squat: 400",
     "No max entered for: push jerk",
     "The bars are ADVANCED standards: being under one is common.",
-    "These are facts for you to weigh, not a ranking; a lift at or over its bar is a strength:",
+    "A lift at or over its bar is a strength:",
     "— 24% under the bar",
     "  - snatch ÷ back squat: 0.59 against a bar of 0.60 (the bar is about 240 lbs) — at the bar",
   ]) assert(brief.includes(want), want);
@@ -256,7 +256,7 @@ Deno.test("what the accessory block supports reaches the composer, the stored bl
   assert(read("./save-program-v3.ts").includes("if (daySkel.accessory_focus) base.focus = daySkel.accessory_focus;"));
   const pipe = read("./engine/pipeline.ts");
   assert(pipe.includes("const liftsBlock = planNamesAccessory"));
-  assert(pipe.includes("ATHLETE'S LIFTS (for the ACCESSORY block: where each lift stands, to find the weak link the block should work)"));
+  assert(pipe.includes("ATHLETE'S LIFTS (for the ACCESSORY block: where each lift stands)"));
   const brief = buildLiftsBrief({ heading: "H", lifts: { deadlift: 500 } });
   assert(brief.startsWith("H\n"));
 });

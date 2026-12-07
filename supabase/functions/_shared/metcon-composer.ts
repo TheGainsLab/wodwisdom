@@ -369,7 +369,7 @@ export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
   // Who the month is written for: their file, and how to read it. The same
   // text the week writer, the rewriter and the change writer are sent.
   parts.push(memberFileBlock(inputs.member_file));
-  parts.push(`Give every weight in ${unit}. What they have asked the coach to keep, in their file, applies to these metcons: honour each request inside the slot's time domain.`);
+  parts.push(`Their weights are in ${unit}.`);
   if (inputs.engine_training) {
     const et = inputs.engine_training;
     const z = (m: Record<string, number>) =>
@@ -393,7 +393,7 @@ export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
   // itself and uses these spellings when a movement is on the list.
   parts.push(`MOVEMENT LIST (the movements we use in metcons, and how each is spelled. Your guide: use these spellings when a movement is on it; you may use a movement that is not):\n${inputs.vocabulary.join(" · ")}`);
   parts.push(
-    `LAST MONTH'S METCONS (do not serve any of these again):\n` +
+    `LAST MONTH'S METCONS:\n` +
       (inputs.previous_cycle_metcons.length
         ? inputs.previous_cycle_metcons.map((m) => `  - ${m}`).join("\n")
         : "  (none: this is the first month)"),

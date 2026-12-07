@@ -29,8 +29,8 @@ import {
   sameWork,
 } from "../_shared/block-edit.ts";
 import { localDateAnchor, recentHistoryFromRows } from "../_shared/training-history.ts";
-import { buildEngineAthleteCard, buildEngineCoachingContext, ENGINE_CARD_RULES, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
-import { buildActivityChatContext, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
+import { buildEngineAthleteCard, buildEngineCoachingContext, ENGINE_CARD_RULES, ENGINE_DAY_RULES, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
+import { ACTIVITY_RULES_COACH, buildActivityChatContext, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
 import { programTextFromRecord } from "../_shared/training-program.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
@@ -90,14 +90,22 @@ function buildCompetitionContext(bundle: Tier4Bundle): string {
   return (
     "\n\nLINKED COMPETITION HISTORY — the athlete's REAL CrossFit competition data " +
     "(Open / Quarterfinals / Games results, movement affinities, fitness signature, " +
-    "and power profile). Use it to ground any performance, competition, weakness, or " +
-    "programming question with SPECIFIC evidence — cite real placements, percentiles, " +
-    "and movements. Power figures use a population body-mass estimate unless the " +
-    "athlete's bodyweight is known, so treat them as cohort-relative rather than exact " +
-    "prescriptions. Never invent results beyond what is provided here.\n" +
+    "and power profile). Power figures use a population body-mass estimate unless the " +
+    "athlete's bodyweight is known.\n" +
     JSON.stringify(compact)
   );
 }
+
+/** What the Coach does with LINKED COMPETITION HISTORY (the text holds facts only). */
+const COMPETITION_RULES =
+  "\n\nUSING THE LINKED COMPETITION HISTORY: Use it to ground any performance, competition, weakness, or " +
+  "programming question with SPECIFIC evidence — cite real placements, percentiles, " +
+  "and movements. Treat the power figures as cohort-relative rather than exact " +
+  "prescriptions. Never invent results beyond what is provided there.";
+
+/** What the Coach does with THEIR PROGRAM DAYS (the text holds facts only). */
+const PROGRAM_DAYS_RULES =
+  "\n\nUSING THEIR PROGRAM DAYS: NEVER state a 'current day' or 'next session' as a fact. Asked where they are or what is next, say which days are trained and which are not; you may point to 'the first day you have not trained' in those words, never as 'your next session' or 'the day you are on'.";
 
 /**
  * PRODUCT KNOWLEDGE — verified facts about The Gains Lab, injected into every
@@ -663,8 +671,7 @@ Deno.serve(async (req) => {
         if (view.facts) {
           programDaysContext = `\n\n${view.facts}\n` +
             "These are facts from their own logs: a day is trained once it has a log with at least one saved block, on the date shown. " +
-            "The app does not record which day they are \"on\": they may train any written day, in any order, and skip days. " +
-            "So NEVER state a 'current day' or 'next session' as a fact. Asked where they are or what is next, say which days are trained and which are not; you may point to 'the first day you have not trained' in those words, never as 'your next session' or 'the day you are on'.";
+            "The app does not record which day they are \"on\": they may train any written day, in any order, and skip days.";
         }
         // Mounted whenever they have a program: with no written day left to
         // change, a request can still be kept for the weeks to come.
@@ -1032,7 +1039,7 @@ Deno.serve(async (req) => {
     const recurring = recurringNotes(R.saved_requests.data);
     const coachNotesContext = (coachNotesBlock ? "\n\n" + coachNotesBlock : "") +
       (recurring.length > 0
-        ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (${r.times} weeks)`).join("; ")} — a standing preference; offer once to make it part of their goal.`
+        ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (${r.times} weeks)`).join("; ")} — a standing preference.`
         : "");
 
     // Prompt caching (2026-10-25): the system prompt is split into blocks so
@@ -1124,10 +1131,16 @@ Deno.serve(async (req) => {
           (coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "") +
           // What to do with THE ATHLETE'S EVALUATION (the text holds only what they were shown)
           (coachLetterContext ? EVALUATION_RULES_COACH : "") +
+          // What to do with their program days, logged activities and competition history (each holds facts only)
+          (programDaysContext ? PROGRAM_DAYS_RULES : "") +
+          (activityContext || editBlocksContext.includes("RECENT OUTSIDE TRAINING:") ? ACTIVITY_RULES_COACH : "") +
+          (competitionContext ? COMPETITION_RULES : "") +
           // What to do with the Engine assessment, signals and curve (the text holds facts only)
           engineRules +
           // What to do with the Engine card (the card holds facts only)
           (engineAthleteCard ? ENGINE_CARD_RULES : "") +
+          // What to do with the Engine day open on their screen (the day's text holds facts only)
+          (engineContext ? ENGINE_DAY_RULES : "") +
           // Profile-update behavior — mounted in every signed-in chat
           PROFILE_UPDATE_PROMPT +
           COACH_NOTE_PROMPT +

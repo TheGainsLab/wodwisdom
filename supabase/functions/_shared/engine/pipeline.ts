@@ -363,7 +363,8 @@ export async function callWeekFill(
     priorWeeks.length > 0
       ? `- PROGRESS from the prior weeks below per the month_plan's arc (add load/volume, advance schemes) — do NOT copy them verbatim. ` +
         `When a WHAT THE ATHLETE ACTUALLY DID block is present above, it OUTRANKS the prior weeks as written: progress from the loads ` +
-        `that were lifted and the results that were logged; do not progress from a day or block that was not done.`
+        `that were lifted and the results that were logged, not from what was planned; do not progress from a day or block that was not done; ` +
+        `read each skip reason for what it says; after a layoff of a week or more, ease back in.`
       : `- This is week 1 — set the cycle's opening baseline.`,
     ...(memberFile
       ? ["- WHAT THEY HAVE ASKED THE COACH TO KEEP, in their file, applies to this week: honour each request inside the skeleton's day types, in the blocks you write (emphasis, volume and movement choice, never the day count)."]
@@ -373,12 +374,12 @@ export async function callWeekFill(
   // The week's metcons, as the member will read them. Context only: the
   // writer is shown them so the rest of each day fits, and writes none.
   const composedBlock = hasComposed
-    ? `THE WEEK'S METCONS ARE ALREADY WRITTEN (do not write a metcon block; write the rest of each day around its metcon):\n\n${composedMetcons!.map(pieceAsText).join("\n\n")}`
+    ? `THE WEEK'S METCONS ARE ALREADY WRITTEN:\n\n${composedMetcons!.map(pieceAsText).join("\n\n")}`
     : "";
   const thisWeekBlock = `THIS WEEK TO FILL (week ${weekNum} skeleton):\n${JSON.stringify(weekSkeleton, null, 2)}`;
   const arcBlock = `FULL 4-WEEK SKELETON (context — the whole arc + month_plan was already decided):\n${JSON.stringify(skeleton, null, 2)}`;
   const priorBlock = priorWeeks.length > 0
-    ? `ALREADY-GENERATED PRIOR WEEKS (progress from these):\n${JSON.stringify(priorWeeks, null, 2)}`
+    ? `ALREADY-GENERATED PRIOR WEEKS:\n${JSON.stringify(priorWeeks, null, 2)}`
     : "No prior weeks (this is week 1).";
   // The week-fill EXECUTES the skeleton — it must not reinterpret intent, so the
   // DECISION-data (athlete_model, competition, evals) is stripped from its payload.
@@ -407,7 +408,7 @@ export async function callWeekFill(
   const planNamesAccessory = (weekSkeleton?.days ?? []).some((d) => ((d as { accessory_focus?: string }).accessory_focus ?? "").trim() !== "");
   const liftsBlock = planNamesAccessory
     ? buildLiftsBrief({
-      heading: "ATHLETE'S LIFTS (for the ACCESSORY block: where each lift stands, to find the weak link the block should work)",
+      heading: "ATHLETE'S LIFTS (for the ACCESSORY block: where each lift stands)",
       lifts: payload.lifts,
       // deno-lint-ignore no-explicit-any
       normative: (payload.athlete_model as any)?.normative ?? null,

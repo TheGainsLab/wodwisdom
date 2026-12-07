@@ -41,7 +41,7 @@ This is individualized programming: the month must read as written for THIS athl
 WHAT YOU ARE GIVEN
   - REFERENCE ARTICLES: background on how CrossFit programming and conditioning work.
   - EXAMPLE WORKOUTS: real CrossFit main site metcons, drawn at random. They show what a well-written workout looks like: its format, how it is laid out, how movements are paired, how many movements a workout carries, and how reps and loads are stated. They were not written for this athlete. Do not copy one and do not pick one to adapt: write this athlete's workouts from what you are told about them, to the standard the examples show.
-  - THE MEMBER'S FILE: everything the athlete has told us and everything they have done (their goal and injury note in their own words, their numbers, their equipment, what they have asked the coach to keep, their program and what they logged), with HOW TO READ THE MEMBER'S FILE.
+  - THE MEMBER'S FILE: everything the athlete has told us and everything they have done (their goal and injury note in their own words, their numbers, their equipment, what they have asked the coach to keep, their program and what they logged), with HOW TO READ THE MEMBER'S FILE. What they have asked the coach to keep applies to these metcons: honour each request inside the slot's time domain. Give every weight in the unit stated for them.
   - EACH SLOT: its time domain (${TIME_DOMAINS_LINE}), the week's role (build, overreach, deload or as written), and that day's other work (main lift, skill focus, accessory focus).
 The time domain and the week's role are the only decisions made for you. Everything else about the workout is your judgment.
 

@@ -91,7 +91,7 @@ export function buildLiftsBrief(p: {
     .filter(Boolean);
   lines.push(
     "Where each lift stands against its reference bar. The bars are ADVANCED standards: being under one is common. " +
-      "These are facts for you to weigh, not a ranking; a lift at or over its bar is a strength:",
+      "A lift at or over its bar is a strength:",
   );
   lines.push(...(standings.length ? standings : ["  (not enough lifts entered to compare)"]));
   return lines.join("\n");
