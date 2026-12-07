@@ -522,20 +522,23 @@ export interface SavedEvaluation {
   created_at: string | null;
 }
 
+/** What a coach does with THE ATHLETE'S EVALUATION. It goes in the coach's
+ *  instructions; the evaluation text itself holds only what the member was shown. */
+export const EVALUATION_RULES_COACH =
+  "\n\nUSING THE ATHLETE'S EVALUATION: It is an ASSESSMENT of where they stand, " +
+  "NOT the plan their program follows: their program's lifts and skills are planned from their goal and their own numbers. " +
+  "Use it to answer questions about the evaluation; never present it as what their program is built around.";
+
 /**
  * The evaluation the member was shown, for a coach (the chats and the workout
- * review). Exactly what the member reads on their profile, labelled as an
- * assessment so a coach can answer "why does my evaluation say X" without
- * treating it as the plan. "" when there is none.
+ * review). Exactly what the member reads on their profile. "" when there is none.
  */
 export function renderSavedEvaluationForCoach(saved: SavedEvaluation | null): string {
   if (!saved) return "";
   const e = saved.structured;
   const list = (items: unknown) => (Array.isArray(items) ? items : []).filter((t) => typeof t === "string" && t.trim() !== "").map((t) => `  - ${(t as string).trim()}`);
   const lines: string[] = [
-    "\n\nTHE ATHLETE'S EVALUATION (the text they were shown on their profile. It is an ASSESSMENT of where they stand, " +
-      "NOT the plan their program follows: their program's lifts and skills are planned from their goal and their own numbers. " +
-      "Use it to answer questions about the evaluation; never present it as what their program is built around):",
+    "\n\nTHE ATHLETE'S EVALUATION (the text they were shown on their profile):",
   ];
   const body: string[] = [];
   if (e && typeof e === "object") {

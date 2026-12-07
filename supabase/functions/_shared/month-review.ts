@@ -15,7 +15,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { buildWriterPayload, type WriterPayload } from "./build-writer-payload.ts";
 import { generateMonthReview } from "./evaluation.ts";
-import { loadArchiveCutoff } from "./program-archive.ts";
+import { pullArchivedAt } from "./member-record.ts";
 
 export interface MonthReviewRequest {
   monthNumber: number;
@@ -73,7 +73,7 @@ export async function writeMonthReview(
   req: MonthReviewRequest,
   deps: Deps = REAL,
 ): Promise<MonthReviewOutcome> {
-  const archiveCutoff = await loadArchiveCutoff(supa, userId);
+  const archiveCutoff = await pullArchivedAt(supa, userId);
   if (req.onlyIfMissing) {
     const existing = await existingReview(supa, userId, req.monthNumber, archiveCutoff);
     if (existing) {

@@ -128,7 +128,6 @@ Deno.test("no new direct reads of the profile table: the list only shrinks", () 
     "nutrition-analysis/index.ts": 1, // nutrition stays as is until the nutrition product
     // Still to move.
     "_shared/profile-update.ts": 1,
-    "_shared/program-archive.ts": 1,
     "athlete-model-inspect/index.ts": 1,
     "contact-coach/index.ts": 1,
     "discuss-paper/index.ts": 1,

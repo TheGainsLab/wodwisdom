@@ -4,7 +4,7 @@ import { conditioningForCoach } from "../_shared/engine-assessment.ts";
 import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shared/rag.ts";
 import { callClaude } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
+import { EVALUATION_RULES_COACH, renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
 import { featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
 import { buildMemberProfileBlock, MEMBER_PROFILE_RULES_BRIEFING, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { SAVED_REQUESTS_RULES_COACH, savedRequestsBlock } from "../_shared/coach-notes.ts";
@@ -402,7 +402,7 @@ async function runReview(
       structured?: V3StructuredBlock,
       fullDay?: string,
     ): string => {
-      // coachPlanContext (the athlete's evaluation, labelled as an assessment)
+      // coachPlanContext (the athlete's evaluation, as they were shown it)
       // rides in every call.
       let content = `${profileStr}${coachPlanContext}\n\nRECENT TRAINING (last 14 days):\n${recentStr}${conditioningState}\n\nWORKOUT:\n${workoutSection}`;
       if (structured) {
@@ -565,7 +565,7 @@ async function runReview(
       ? `${buildUserContent(fullWorkoutText)}\n\nWRITER'S DAY INTENT (the structural reasoning behind this session — anchor your Training Intent to this framing rather than re-deriving from the prescription):\n${v3DayIntent}`
       : buildUserContent(fullWorkoutText);
     calls.push(
-      callClaude(claudeOpts(INTENT_PROMPT + intentContext, intentUserContent, 384))
+      callClaude(claudeOpts(INTENT_PROMPT + (coachPlanContext ? EVALUATION_RULES_COACH : "") + intentContext, intentUserContent, 384))
         .then((r): [string, string] => ["intent", r])
     );
 

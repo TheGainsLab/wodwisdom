@@ -51,7 +51,7 @@ import {
   triggerDraftWorker,
 } from "../_shared/signature-draft-queue.ts";
 import { markNotesConsumed, noteIdsForTexts } from "../_shared/coach-notes.ts";
-import { isArchived, isProgramArchived, loadArchiveCutoff } from "../_shared/program-archive.ts";
+import { isArchived, isProgramArchived } from "../_shared/program-archive.ts";
 import { programEvidenceText } from "../_shared/program-evidence.ts";
 import { type SkeletonOutput } from "../_shared/v3-output-schema.ts";
 import {
@@ -62,7 +62,7 @@ import { formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { clampLoadSanity, stripInternalMarkers, enforceNoLabelOnCoachedBlocks } from "../_shared/programmatic-fixes.ts";
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
 import { memberFileFromRecord } from "../_shared/member-file.ts";
-import { failedSections, loadMemberRecord, type MemberRecord, recordForJob } from "../_shared/member-record.ts";
+import { failedSections, loadMemberRecord, type MemberRecord, pullArchivedAt, recordForJob } from "../_shared/member-record.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-block-benchmark.ts";
 // Engine core — the extracted generation pipeline. This function now CONSUMES the
@@ -1198,7 +1198,7 @@ Deno.serve(async (req) => {
       // fresh evaluation just before calling here, and the payload builder
       // refuses to read an old one either way.
       if (!isServiceCall) {
-        const archiveCutoff = await loadArchiveCutoff(supa, userId);
+        const archiveCutoff = await pullArchivedAt(supa, userId);
         if (archiveCutoff) {
           const { data: freshEval } = await supa
             .from("profile_evaluations")

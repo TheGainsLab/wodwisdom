@@ -40,11 +40,12 @@ function stubClaude(replies: Array<Record<string, unknown>>, toolName: string) {
 // this is what it produced.
 Deno.test("a coach is shown the saved evaluation as the same text as before, word for word", () => {
   const fromSaved = ev.renderSavedEvaluationForCoach({ structured: FIVE, analysis: ev.evaluationAsText(FIVE), created_at: "2026-12-01T00:00:00Z" });
-  assertEquals(fromSaved, "\n\nTHE ATHLETE'S EVALUATION (the text they were shown on their profile. It is an ASSESSMENT of where they stand, NOT the plan their program follows: their program's lifts and skills are planned from their goal and their own numbers. Use it to answer questions about the evaluation; never present it as what their program is built around):\nHeadline: Your pressing is the clearest gap.\nStrengths:\n  - Your squat is strong for your bodyweight.\nWeaknesses it named:\n  - Your bench press is light for your bodyweight.\n  - Your 5k fades against your mile.\nAnalysis: You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up.\nWhat it recommended:\n  - Your pressing needs steady heavy work.\n  - Your aerobic base needs longer efforts.");
+  assertEquals(fromSaved, "\n\nTHE ATHLETE'S EVALUATION (the text they were shown on their profile):\nHeadline: Your pressing is the clearest gap.\nStrengths:\n  - Your squat is strong for your bodyweight.\nWeaknesses it named:\n  - Your bench press is light for your bodyweight.\n  - Your 5k fades against your mile.\nAnalysis: You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up. You are a strong squatter whose upper body has not kept up.\nWhat it recommended:\n  - Your pressing needs steady heavy work.\n  - Your aerobic base needs longer efforts.");
+  // What to do with it is the coach's instructions, not the member's information.
+  assert(!fromSaved.includes("ASSESSMENT") && ev.EVALUATION_RULES_COACH.includes("ASSESSMENT of where they stand, NOT the plan their program follows"));
   for (const gone of ["Priorities (ranked)", "ADJUSTMENT RULES", "re-litigate", "Recovery stance", "Strength emphasis", "Deliberately set aside", "work WITHIN this plan", "profile bans"]) {
     assert(!fromSaved.includes(gone), `still says "${gone}"`);
   }
-  assert(fromSaved.includes("NOT the plan their program follows"));
 });
 
 Deno.test("no saved evaluation shows a coach nothing; one saved before the five parts existed shows its text", () => {

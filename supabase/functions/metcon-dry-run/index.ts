@@ -65,9 +65,8 @@ import {
   proseProblems,
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
-import { pullEvaluations } from "../_shared/member-record.ts";
+import { pullArchivedAt, pullEvaluations } from "../_shared/member-record.ts";
 import { buildMemberProfileBlock, type MemberProfileRow } from "../_shared/profile-on-file.ts";
-import { loadArchiveCutoff } from "../_shared/program-archive.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
@@ -314,7 +313,7 @@ Deno.serve(async (req) => {
     const started = Date.now();
     const seconds = () => Math.round((Date.now() - started) / 1000);
     try {
-      const onFile = await pullEvaluations(supa, userId, await loadArchiveCutoff(supa, userId));
+      const onFile = await pullEvaluations(supa, userId, await pullArchivedAt(supa, userId));
       let sentBackFor: string[] = [];
       if (step === "evaluation") {
         // Exactly what the evaluation is given: tier 1, tier 2 and the

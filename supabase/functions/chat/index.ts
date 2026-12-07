@@ -3,7 +3,7 @@ import { MODELS } from "../_shared/model-profiles.ts";
 import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, NOTE_TTL_DAYS, recurringNotes, SAVED_REQUESTS_RULES_COACH, savedRequestsBlock } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
-import { renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
+import { EVALUATION_RULES_COACH, renderSavedEvaluationForCoach } from "../_shared/evaluation.ts";
 import { featuresInForce, loadMemberRecord, type MemberRecord, programmingCadenceOf, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
@@ -1114,6 +1114,8 @@ Deno.serve(async (req) => {
           (memberProfileBlock ? MEMBER_PROFILE_RULES : "") +
           // What to do with their saved requests (the list holds facts only)
           (coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "") +
+          // What to do with THE ATHLETE'S EVALUATION (the text holds only what they were shown)
+          (coachLetterContext ? EVALUATION_RULES_COACH : "") +
           // Profile-update behavior — mounted in every signed-in chat
           PROFILE_UPDATE_PROMPT +
           COACH_NOTE_PROMPT +

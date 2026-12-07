@@ -980,6 +980,11 @@ export interface MemberRecord {
 
 /** When the member's programs were last archived, or null: never. What was
  *  logged or evaluated before it is not read. */
+/** The date the member's earlier programs were archived, or null. */
+export async function pullArchivedAt(supa: SupabaseClient, userId: string): Promise<string | null> {
+  return archivedAtOf(await pullProfileRow(supa, userId));
+}
+
 export function archivedAtOf(profile: ProfileRow | null): string | null {
   const value = profile?.programs_archived_at;
   return typeof value === "string" && value.trim() !== "" && Number.isFinite(Date.parse(value)) ? value : null;

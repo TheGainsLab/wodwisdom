@@ -18,8 +18,7 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { type EvaluationIntake, evaluationAsText, generateEvaluation, intakeMark, loadEvaluationIntake } from "./evaluation.ts";
-import { pullLastEvaluationWithMark } from "./member-record.ts";
-import { loadArchiveCutoff } from "./program-archive.ts";
+import { pullArchivedAt, pullLastEvaluationWithMark } from "./member-record.ts";
 import type { EvaluationOutput } from "./v2-output-schema.ts";
 
 export interface EvaluationRun {
@@ -40,7 +39,7 @@ interface Deps {
 const REAL: Deps = {
   loadIntake: loadEvaluationIntake,
   generate: (intake) => generateEvaluation(intake),
-  last: async (supa, userId, exceptId) => pullLastEvaluationWithMark(supa, userId, await loadArchiveCutoff(supa, userId), exceptId),
+  last: async (supa, userId, exceptId) => pullLastEvaluationWithMark(supa, userId, await pullArchivedAt(supa, userId), exceptId),
 };
 
 export async function evaluationForRun(
