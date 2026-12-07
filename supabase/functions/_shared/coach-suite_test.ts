@@ -70,7 +70,7 @@ Deno.test("the simulated member can say a case does not apply to it", () => {
 Deno.test("the rehearsal's member and judge are shown the profile text the coach is shown, never a database row", () => {
   const rig = Deno.readTextFileSync(new URL("../metcon-dry-run/index.ts", import.meta.url));
   assert(!/\.from\(\s*["']athlete_profiles["']\s*\)/.test(rig), "the dry run still reads the profile table for itself");
-  const read = rig.indexOf("const record = await loadRecordForFile(supa, userId);\n      const profileRead = record.sections.profile;");
+  const read = rig.indexOf("const record = await loadRecordForText(supa, userId);\n      const profileRead = record.sections.profile;");
   const failed = rig.indexOf('profileRead.status === "failed"');
   const text = rig.indexOf('const profile = buildMemberProfileBlock(profileRead.data as MemberProfileRow | null).trim();');
   assert(read > 0 && failed > read && text > failed);

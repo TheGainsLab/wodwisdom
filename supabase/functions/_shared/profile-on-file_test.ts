@@ -1,7 +1,7 @@
 // deno test supabase/functions/_shared/profile-on-file_test.ts --no-check --allow-env --allow-read
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { buildMemberProfileBlock, flattenIntake, MEMBER_PROFILE_BLOCK_COLUMNS, MEMBER_PROFILE_HEADING, MEMBER_PROFILE_RULES, MEMBER_PROFILE_RULES_BRIEFING, memberProfileText, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
-import { memberFileFromRecord } from "./member-file.ts";
+import { memberTextFromRecord } from "./member-record-text.ts";
 
 const FULL = {
   days_per_week: 4,
@@ -130,10 +130,10 @@ Deno.test("one profile text for every AI: the coach's block and the writers' fil
   assert(text.startsWith("TIER 1"));
   assertEquals(buildMemberProfileBlock(MEMBER), `\n\n${MEMBER_PROFILE_HEADING}\n${text}`);
   assertEquals(memberProfileText(null), "");
-  const file = Deno.readTextFileSync(new URL("./member-file.ts", import.meta.url));
+  const file = Deno.readTextFileSync(new URL("./member-record-text.ts", import.meta.url));
   assert(file.includes("text: memberProfileText(profile as MemberProfileRow | null)"));
   for (const gone of ["numbersSection", "filledPairs", "THEIR NUMBERS"]) assert(!file.includes(gone), gone);
-  assert(typeof memberFileFromRecord === "function");
+  assert(typeof memberTextFromRecord === "function");
 });
 
 Deno.test("the profile text is facts only: what to do with it is said in the instructions, not in the text", () => {

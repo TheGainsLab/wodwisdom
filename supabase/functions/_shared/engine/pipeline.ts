@@ -313,7 +313,7 @@ export async function callWeekFill(
   // shown them so the rest of each day fits around its metcon. The caller
   // puts them into the week afterwards (place-metcons.ts).
   composedMetcons?: ComposedMetcon[],
-  // The member's file (member-file.ts): what the writer is told about the
+  // The member's file (member-record-text.ts): what the writer is told about the
   // member, the same text every other writer reads. Null for a gym class,
   // which is written for a cohort and has no member: the class payload is
   // then what it reads.

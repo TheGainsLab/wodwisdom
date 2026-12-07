@@ -2,7 +2,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { failedSections, loadMemberRecord, LOGGED_SETS_DAYS, MEMBER_PROFILE_COLUMNS, recordForJob } from "./member-record.ts";
 import { TRAINING_WINDOW_DAYS } from "./training-summary.ts";
 import { writerPayloadFromRecord } from "./build-writer-payload.ts";
-import { memberFileFromRecord } from "./member-file.ts";
+import { memberTextFromRecord } from "./member-record-text.ts";
 import { PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
@@ -87,7 +87,7 @@ Deno.test("a member with nothing saved has empty sections, not failed ones", asy
   const record = await loadMemberRecord(supa, "u", settings);
   assertEquals(failedSections(record), []);
   for (const [name, s] of Object.entries(record.sections)) assertEquals(s.status, "empty", name);
-  assertEquals(memberFileFromRecord(record).text, "");
+  assertEquals(memberTextFromRecord(record).text, "");
 });
 
 Deno.test("a section that cannot be read is marked failed, the rest is still returned, and the file says so", async () => {
@@ -96,7 +96,7 @@ Deno.test("a section that cannot be read is marked failed, the rest is still ret
   assertEquals(failedSections(record).sort(), ["outside_training", "saved_requests"]);
   assertEquals(record.sections.profile.status, "loaded");
   assert((record.sections.saved_requests.error ?? "").includes("connection lost"));
-  const file = memberFileFromRecord(record).text;
+  const file = memberTextFromRecord(record).text;
   assert(file.includes("(their saved requests could not be read just now)"));
   assert(file.includes("(their outside training could not be read just now)"));
   assert(file.includes("Back Squat"), "the program is still written out");
@@ -106,7 +106,7 @@ Deno.test("when the program cannot be read, what hangs off it is failed too, nev
   const { supa } = db({ ...full, programs: "fail" });
   const record = await loadMemberRecord(supa, "u", settings);
   for (const name of ["program", "trained", "month_plans", "day_blocks"] as const) assertEquals(record.sections[name].status, "failed", name);
-  const file = memberFileFromRecord(record);
+  const file = memberTextFromRecord(record);
   assertEquals(file.position, null);
   assert(file.text.includes("(their program could not be read just now)"));
 });
@@ -126,7 +126,7 @@ Deno.test("the file is written from the record alone: writing it reads nothing",
   const { supa, asked } = db(full);
   const record = await loadMemberRecord(supa, "u", settings);
   const before = asked.length;
-  const file = memberFileFromRecord(record);
+  const file = memberTextFromRecord(record);
   assertEquals(asked.length, before);
   for (const title of ["THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHICH DAYS THEY HAVE TRAINED", "THEIR PROGRAM", "WHAT THE ATHLETE ACTUALLY DID in this program so far", "TRAINING OUTSIDE THE PROGRAM"]) {
     assert(file.text.includes(`=== ${title}`), title);
@@ -151,7 +151,7 @@ Deno.test("the record's profile read covers every column the profile block reads
 Deno.test("the member's file and the loaders it was built from read the database only through the record", () => {
   // The record is the one reader. These files turn its rows into text and
   // hold no query of their own on a member's tables.
-  const noQuery = ["member-file.ts", "training-history.ts", "training-program.ts", "day-trained.ts", "v3-workout-prose.ts", "build-writer-payload.ts", "training-summary.ts"];
+  const noQuery = ["member-record-text.ts", "training-history.ts", "training-program.ts", "day-trained.ts", "v3-workout-prose.ts", "build-writer-payload.ts", "training-summary.ts"];
   for (const f of noQuery) {
     assertEquals((read(`./${f}`).match(/\.from\("/g) ?? []).length, 0, f);
   }
@@ -210,7 +210,7 @@ Deno.test("a program build reads the member once and every stage uses that recor
   assertEquals((gen.match(/memberFileFor\(rs\)/g) ?? []).length, 3);
   // No other way to read a member: a job with no record stops.
   assert(gen.includes('if (!rs.memberRecord) throw new Error("the job holds no member record");'));
-  assert(!gen.includes("buildMemberFile"));
+  assert(!gen.includes("loadMemberText"));
   // The first stage no longer reads the profile row or the saved requests for itself.
   const first = gen.slice(gen.indexOf("async function stagePayloadBuilding("), gen.indexOf("async function stageCoachState("));
   assertEquals((first.match(/\.from\("/g) ?? []).length, 0);
@@ -229,7 +229,7 @@ Deno.test("the copy of the record kept on a job writes the same file, without th
   const kept = JSON.parse(JSON.stringify(recordForJob(record)));
   assertEquals("all_results" in kept.sections.competition_linked.data, false);
   assertEquals(kept.sections.competition_linked.data.competency, { a: 1 });
-  assertEquals(memberFileFromRecord(kept).text, memberFileFromRecord(record).text);
+  assertEquals(memberTextFromRecord(kept).text, memberTextFromRecord(record).text);
   // The record itself is not changed by making the copy.
   assert("all_results" in (record.sections.competition_linked.data as Any));
 });

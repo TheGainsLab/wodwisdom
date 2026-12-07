@@ -10,14 +10,14 @@
  * the database holds.
  *
  * Why. The same member was read and packaged in several places: the bundle
- * (build-writer-payload.ts), the member's file (member-file.ts), the
+ * (build-writer-payload.ts), the member's file (then member-file.ts), the
  * planner's briefs, and the views the coach chat and the briefing built for
  * themselves. The profile row was read three times in one build and the
  * program's days three times in one file, and two packages could disagree
  * about the same member.
  *
- * Where this stands. This is the first step: the record exists, and the
- * member's file is made from it with the same text as before. The pulls
+ * Where this stands. The record exists, and the member's text is written
+ * from it in one place (member-record-text.ts), section by section. The pulls
  * below are the ONLY code that reads these tables; the older fetch-and-
  * format functions other callers still use (training-history.ts,
  * training-program.ts, block-edit.ts, athlete-activities.ts, coach-notes.ts,
@@ -25,7 +25,7 @@
  * for themselves. The bundle (build-writer-payload.ts) is made from the
  * record too, with the same content as before. A program build
  * (generate-program-v3) reads the record once, at its first stage, keeps it
- * on the job, and writes the bundle and the member's file from that copy.
+ * on the job, and writes the bundle and the member's text from that copy.
  *
  * Still to do: the windows. The same logs are read here four ways (62 days
  * for the file, 56 days for the training summary, the latest 200 for the

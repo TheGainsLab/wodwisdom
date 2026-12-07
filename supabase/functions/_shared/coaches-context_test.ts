@@ -284,7 +284,7 @@ Deno.test("the coach always knows today's date and which days are trained; it is
   assert(chat.includes("a week not written yet has nothing to change (a request can be kept for it: change_blocks with keep and request_to_keep)"));
   assert(!chat.includes("BLOCKS YOU CAN CHANGE"));
   // The member's file carries the same facts, from the same writer.
-  const file = read("./member-file.ts");
+  const file = read("./member-record-text.ts");
   assert(file.includes('const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");'));
   assert(!file.includes("positionLine"));
 });

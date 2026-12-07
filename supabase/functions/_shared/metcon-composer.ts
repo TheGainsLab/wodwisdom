@@ -134,7 +134,7 @@ export interface MetconComposerOutput {
 /** Everything the composer is given: the complete list, one object. */
 export interface MetconComposerInputs {
   slots: MetconSlot[];
-  /** The member's file (member-file.ts): everything the composer is told
+  /** The member's file (member-record-text.ts): everything the composer is told
    *  about the member, the same text every other writer reads. */
   member_file: string;
   /** The unit every weight is given in. */

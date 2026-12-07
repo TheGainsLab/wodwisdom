@@ -31,7 +31,7 @@ Deno.test("one saved-requests text for every AI: facts only, the instructions ar
   assert(SAVED_REQUESTS_RULES_ENGINE.includes("never changes the day count"));
   const read = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
   // The writers' file, the coach, the briefing and the Engine all use the one text.
-  assert(read("./member-file.ts").includes('savedRequestsText(activeNotes(notes, "programming", now, at))'));
+  assert(read("./member-record-text.ts").includes('savedRequestsText(activeNotes(notes, "programming", now, at))'));
   assert(read("../chat/index.ts").includes('(coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "")'));
   assert(read("../workout-review/index.ts").includes("requests ? requests + SAVED_REQUESTS_RULES_COACH"));
   assert(read("./run-resequence.ts").includes("${coachNotes.text}\\n${SAVED_REQUESTS_RULES_ENGINE}"));

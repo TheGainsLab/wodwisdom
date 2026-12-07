@@ -60,7 +60,7 @@ import {
 import { formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { clampLoadSanity, stripInternalMarkers, enforceNoLabelOnCoachedBlocks } from "../_shared/programmatic-fixes.ts";
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
-import { memberFileFromRecord } from "../_shared/member-file.ts";
+import { memberTextFromRecord } from "../_shared/member-record-text.ts";
 import { failedSections, loadMemberRecord, type MemberRecord, pullArchivedAt, recordForJob } from "../_shared/member-record.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-block-benchmark.ts";
@@ -94,13 +94,13 @@ const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const FUNCTION_NAME = "generate-program-v3";
 
 /** The member's file, as every writer in this build is sent it
- *  (member-file.ts): written from the record this job read at its first
+ *  (member-record-text.ts): written from the record this job read at its first
  *  stage, so every stage sees the same member. A build never writes for a
  *  member whose file came out empty: the stage fails. There is no other
  *  way to read a member here (2026-12-06). */
 function memberFileFor(rs: ResumeState): string {
   if (!rs.memberRecord) throw new Error("the job holds no member record");
-  const file = memberFileFromRecord(rs.memberRecord);
+  const file = memberTextFromRecord(rs.memberRecord);
   if (!file.text.trim()) throw new Error("the member's file came back empty");
   return file.text;
 }

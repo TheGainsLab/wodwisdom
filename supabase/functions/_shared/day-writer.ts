@@ -87,7 +87,7 @@ export interface DayChangeInput {
   /** Read for the units, the session length and the movement list only.
    *  What the writer is told about the member is memberFile. */
   payload: WriterPayload;
-  /** The member's file (member-file.ts), whole. */
+  /** The member's file (member-record-text.ts), whole. */
   memberFile: string;
   /** What the member said in this conversation, in their words. */
   memberWords: string[];

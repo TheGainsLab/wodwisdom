@@ -93,7 +93,7 @@ import { blockFormProblems, formSendBack, weekFormProblems } from "../_shared/fo
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
 import { savedRequestsBlock } from "../_shared/coach-notes.ts";
 import { trainedDayLogs } from "../_shared/day-trained.ts";
-import { buildMemberFile, loadRecordForFile, memberFileFromRecord } from "../_shared/member-file.ts";
+import { loadMemberText, loadRecordForText, memberTextFromRecord } from "../_shared/member-record-text.ts";
 import { programTextFromRecord } from "../_shared/training-program.ts";
 import {
   askJson, buildCompareMessage, buildJudgeMessage, buildMemberMessage, COMPARE_SYSTEM,
@@ -132,7 +132,7 @@ interface BuildInputs {
  * avoid list removed that morning was still in two members' stored inputs).
  */
 async function loadBuildInputs(supa: SupabaseClient, userId: string): Promise<BuildInputs | null> {
-  const view = editViewFromRecord(await loadRecordForFile(supa, userId));
+  const view = editViewFromRecord(await loadRecordForText(supa, userId));
   if (!view.position) return null;
   const { programId, month } = view.position;
   // The same options a build passes, plus readOnly.
@@ -269,16 +269,16 @@ Deno.serve(async (req) => {
   // ── The member file, as every AI is to read it (stage 1a, 2026-12-01) ──
   //   POST { user_id, step: "member_file", library?: true }
   //     → { sections: [{ key, title, characters }], characters, text }
-  // Reads only. See _shared/member-file.ts.
+  // Reads only. See _shared/member-record-text.ts.
   if (step === "member_file") {
     try {
-      const file = await buildMemberFile(supa, userId, { library: body.library === true });
+      const file = await loadMemberText(supa, userId, { library: body.library === true });
       // "week": N also shows what a week job writing week N of "month" (the
       // current month when not given) would be sent besides the file: the
       // earlier weeks as they stand and what was logged against them. No AI.
       let weekJob: unknown = undefined;
       if (Number.isInteger(body.week)) {
-        const record = await loadRecordForFile(supa, userId);
+        const record = await loadRecordForText(supa, userId);
         const month = Number.isInteger(body.month) ? body.month : (editViewFromRecord(record).position?.month ?? 1);
         weekJob = {
           month,
@@ -361,7 +361,7 @@ Deno.serve(async (req) => {
       if (!request || typeof body.week !== "number" || typeof body.day !== "number") return json({ error: 'day needs "week", "day" and "request"' }, 400);
       // The member record, read once: the program's days, which are trained,
       // and the member's file all come from it.
-      const record = await loadRecordForFile(supa, userId);
+      const record = await loadRecordForText(supa, userId);
       const view = editViewFromRecord(record);
       if (!view.position) return json({ error: "this member has no program" }, 404);
       const rows = record.sections.program.data.days;
@@ -370,7 +370,7 @@ Deno.serve(async (req) => {
       if (!dayRow) return json({ error: "that day is not written in this member's current month" }, 404);
       const [payload, file, blocksByDay] = await Promise.all([
         loadDayWriterPayload(supa, userId, { programId: view.position.programId, month: view.position.month }, { readOnly: true }),
-        Promise.resolve(memberFileFromRecord(record)),
+        Promise.resolve(memberTextFromRecord(record)),
         loadDaysBlocks(supa, [dayRow.id]),
       ]);
       const stored = blocksByDay.get(dayRow.id) ?? [];
@@ -433,7 +433,7 @@ Deno.serve(async (req) => {
       // judge saw the profile in a different form from the coach they check.
       // A read that FAILED stops the step: a rehearsal on an empty profile
       // would mislead.
-      const record = await loadRecordForFile(supa, userId);
+      const record = await loadRecordForText(supa, userId);
       const profileRead = record.sections.profile;
       if (profileRead.status === "failed") {
         return json({ error: "the member's profile could not be read; nothing was run", detail: profileRead.error ?? null }, 503);
@@ -514,7 +514,7 @@ Deno.serve(async (req) => {
     if (step === "plan") {
       // As a build does: the member's file, where each lift stands, the
       // skill ratings, and the planner's article.
-      const file = await buildMemberFile(supa, userId);
+      const file = await loadMemberText(supa, userId);
       const doc = plannerDocument(file.text, build.payload, await loadArticleBlock(supa, PLANNER_ARTICLES));
       // ONE planner call per request. A build makes the first call and, on a
       // miss, sends the plan back; both do not fit in a single web request
@@ -561,7 +561,7 @@ Deno.serve(async (req) => {
       const sentBack = sb && Array.isArray(sb.problems) && sb.problems.length > 0 && sb.as_written
         ? formSendBack(sb.problems, withoutComposedMetcons(sb.as_written, composedDaysForSendBack))
         : "";
-      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, (await buildMemberFile(supa, userId)).text);
+      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, (await loadMemberText(supa, userId)).text);
       // What the week writer itself returned for a metcon (its form offers none).
       const writerWroteMetcon = (wk.days ?? []).filter((d) => (d.blocks ?? []).some((b) => b.block_type === "metcon")).map((d) => d.day_num);
       placeComposedMetcons(wk, pieces, (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null);
@@ -596,7 +596,7 @@ Deno.serve(async (req) => {
     const slots = deriveMetconSlots(skeleton);
     const [examples, articles] = await Promise.all([loadExampleBlock(supa), loadArticleBlock(supa, COMPOSER_ARTICLES)]);
     const composed = await composeMetconsForSlots({
-      inputs: buildComposerInputs(build.payload, build.tdi, { examples, articles, memberFile: (await buildMemberFile(supa, userId)).text }),
+      inputs: buildComposerInputs(build.payload, build.tdi, { examples, articles, memberFile: (await loadMemberText(supa, userId)).text }),
       slots: slots.filter((s) => s.week_num === week),
       priorSlots: slots.filter((s) => s.week_num < week),
       priorPieces: priorPieces.filter((p) => p.week_num < week),

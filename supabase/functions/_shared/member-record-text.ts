@@ -1,37 +1,33 @@
 /**
- * member-file — everything we hold about one member, built in ONE place, as
- * the text every planner, composer, writer, rewriter, coach and briefing is
- * to read (stage 1 of the build order agreed 2026-11-30).
+ * member-record-text — the member record as words: the member's text,
+ * section by section, each section under one name and written one way.
+ * It is part of the member record (member-record.ts reads the database;
+ * this turns what was read into text). It sits in its own file only because
+ * the section writers import the record's types.
  *
- * Why. Each AI call was handed its own cut of the member: the week writer a
- * payload with parts taken out, the rewriter four fields, the change writer a
- * list of "absolute restrictions", the coach a profile block and a program
- * text. The same member looked different to each, and a change written by one
- * contradicted what another had been told. Founder, 2026-11-30: "All of the
- * writers and rewriter should see everything every time." and "There should
- * be no difference in what the different writers see."
+ * Founder, 2026-11-30: "All of the writers and rewriter should see
+ * everything every time." and "There should be no difference in what the
+ * different writers see."
  *
- * What is in it (founder's list, 2026-11-30):
- *   - the whole profile, with the member's own sign-up words and injury note
- *   - their equipment
- *   - their saved requests to the coach
- *   - which days of their program are trained, and which are not
- *   - the month's plan and every week written
- *   - last month's metcons
- *   - what they logged, this month and last, numbers and notes in full
- *   - training they logged outside the program
- *   - the add-ons they are on (the Engine, two days a week)
- *   - for a writer: the metcon samples and articles (option `library`)
- * What is NOT in it: the evaluation and the month in review. Those are
- * written for the member to read.
+ * The sections:
+ *   profile            the whole profile, with the member's own words
+ *   saved_requests     what they have asked the coach to keep, still in force
+ *   position           which days of their program are trained, and which are not
+ *   program            the month's plan and every week written
+ *   last_month_metcons the metcons of the month before
+ *   did                what they did on their written program days
+ *   logged             what else they logged, this month and last
+ *   outside            training they logged outside the program
+ *   add_ons            the Engine, two days a week
+ *   library            for a writer: the metcon samples and articles
+ * Not in it: the evaluation and the month in review. Those are written for
+ * the member to read.
  *
- * Read by: the week writer, the metcon composer, the rewriter and the change
+ * Read by: the planner, the metcon composer, the week writer and the day
  * writer, each with the same reading lines (writer-rules.ts). The coach and
- * the block briefing still build their own view and are next.
+ * the briefing still put their own text together from the record and are next.
  *
- * Every section is text a builder elsewhere already produces for the coach,
- * so the file says nothing in a new way. This module only gathers. It reads;
- * it saves nothing.
+ * It reads nothing from the database and saves nothing.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
@@ -48,20 +44,20 @@ import { programContextFromRows } from "./training-program.ts";
 import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow } from "./v3-workout-prose.ts";
 
 /** This month and last: what "numbers and notes in full" is read over. */
-export const MEMBER_FILE_LOG_DAYS = 62;
+export const MEMBER_TEXT_LOG_DAYS = 62;
 /** Enough for two months of blocks, one line each. */
-export const MEMBER_FILE_LOG_LINES = 600;
+export const MEMBER_TEXT_LOG_LINES = 600;
 
-export interface MemberFileSection { key: string; title: string; text: string }
-export interface MemberFile {
+export interface MemberTextSection { key: string; title: string; text: string }
+export interface MemberText {
   /** The sections that have something in them, in reading order. */
-  sections: MemberFileSection[];
+  sections: MemberTextSection[];
   /** The whole file as one text. */
   text: string;
   position: ProgramPosition | null;
 }
 
-export interface MemberFileOptions {
+export interface MemberTextOptions {
   /** Add the metcon samples and articles (a writer reads them; the coach does not). */
   library?: boolean;
 }
@@ -103,7 +99,7 @@ export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition 
 }
 
 /** Pure: put the sections together. Empty sections are left out. */
-export function assembleMemberFile(sections: MemberFileSection[]): string {
+export function assembleMemberText(sections: MemberTextSection[]): string {
   return sections
     .filter((s) => s.text.trim() !== "")
     .map((s) => `=== ${s.title} ===\n${s.text.trim()}`)
@@ -121,7 +117,7 @@ async function read(what: string, load: () => Promise<string>): Promise<string> 
   try {
     return (await load()) ?? "";
   } catch (e) {
-    console.warn(`[member-file] ${what} could not be read:`, e instanceof Error ? e.message : String(e));
+    console.warn(`[member-record-text] ${what} could not be read:`, e instanceof Error ? e.message : String(e));
     return unread(what);
   }
 }
@@ -154,13 +150,13 @@ export function writtenMetconsFromRows(days: DayRow[], month: number, blocks: Bl
 function from(what: string, parts: Array<Section<unknown>>, write: () => string): string {
   const failed = parts.find((p) => p.status === "failed");
   if (failed) {
-    console.warn(`[member-file] ${what} could not be read:`, failed.error ?? "read failed");
+    console.warn(`[member-record-text] ${what} could not be read:`, failed.error ?? "read failed");
     return unread(what);
   }
   try {
     return write() ?? "";
   } catch (e) {
-    console.warn(`[member-file] ${what} could not be read:`, e instanceof Error ? e.message : String(e));
+    console.warn(`[member-record-text] ${what} could not be read:`, e instanceof Error ? e.message : String(e));
     return unread(what);
   }
 }
@@ -171,7 +167,7 @@ function from(what: string, parts: Array<Section<unknown>>, write: () => string)
  * database. `library` is the metcon samples and articles, already read ("" to
  * leave them out).
  */
-export function memberFileFromRecord(record: MemberRecord, library = ""): MemberFile {
+export function memberTextFromRecord(record: MemberRecord, library = ""): MemberText {
   const r = record.sections;
   const profile = (r.profile.data ?? null) as NumbersRow | null;
   const { program, days } = r.program.data;
@@ -221,12 +217,12 @@ export function memberFileFromRecord(record: MemberRecord, library = ""): Member
   });
 
   const logged = from("what they logged", [r.recent_training], () =>
-    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_FILE_LOG_DAYS, maxLines: MEMBER_FILE_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutDayIds: didDayIds }));
+    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_TEXT_LOG_DAYS, maxLines: MEMBER_TEXT_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutDayIds: didDayIds }));
 
   const outside = from("their outside training", [r.outside_training], () =>
     buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
 
-  const sections: MemberFileSection[] = [
+  const sections: MemberTextSection[] = [
     // The one profile text (profile-on-file.ts memberProfileText): the same
     // words the coach and the briefing read. Until 2026-12-06 the file wrote
     // the profile its own, older way, in two sections.
@@ -241,18 +237,18 @@ export function memberFileFromRecord(record: MemberRecord, library = ""): Member
     { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile) },
     { key: "library", title: "METCON SAMPLES AND ARTICLES", text: library },
   ].filter((s) => s.text.trim() !== "");
-  return { sections, text: assembleMemberFile(sections), position };
+  return { sections, text: assembleMemberText(sections), position };
 }
 
 /** The member's record, read with what the file needs to turn it into text. */
-export function loadRecordForFile(supa: SupabaseClient, userId: string): Promise<MemberRecord> {
+export function loadRecordForText(supa: SupabaseClient, userId: string): Promise<MemberRecord> {
   return loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
 }
 
 /** Read the member's record and write their file from it. */
-export async function buildMemberFile(supa: SupabaseClient, userId: string, opts: MemberFileOptions = {}): Promise<MemberFile> {
+export async function loadMemberText(supa: SupabaseClient, userId: string, opts: MemberTextOptions = {}): Promise<MemberText> {
   const [record, library] = await Promise.all([
-    loadRecordForFile(supa, userId),
+    loadRecordForText(supa, userId),
     opts.library
       ? read("the metcon samples and articles", async () => {
         const [examples, articles] = await Promise.all([loadExampleBlock(supa), loadArticleBlock(supa, COMPOSER_ARTICLES)]);
@@ -260,5 +256,5 @@ export async function buildMemberFile(supa: SupabaseClient, userId: string, opts
       })
       : Promise.resolve(""),
   ]);
-  return memberFileFromRecord(record, library);
+  return memberTextFromRecord(record, library);
 }

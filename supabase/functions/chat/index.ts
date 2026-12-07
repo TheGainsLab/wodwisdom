@@ -9,7 +9,7 @@ import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
 import { loadDayWriterPayload, writeDayChange } from "../_shared/day-writer.ts";
-import { buildMemberFile } from "../_shared/member-file.ts";
+import { loadMemberText } from "../_shared/member-record-text.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
 import { cleanScreenTargets, screenTargetsKey } from "../_shared/engine-screen-targets.ts";
 import {
@@ -1557,7 +1557,7 @@ Deno.serve(async (req) => {
                   // what they said in this conversation, and for how long.
                   const [payload, memberFile, blocksByDay] = await Promise.all([
                     loadDayWriterPayload(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun }),
-                    buildMemberFile(supa, userId),
+                    loadMemberText(supa, userId),
                     loadDaysBlocks(supa, days.map((d) => d.id)),
                   ]);
                   const memberWords = [...(history || []), { role: "user", content: question }]

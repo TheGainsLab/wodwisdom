@@ -28,7 +28,7 @@ export const WRITER_RULE_ON_BARBELL =
 export const EFFORT_NOTE = "No max on file for this lift: choose a weight you could do for 2 more reps.";
 
 /**
- * How EVERY writer reads the member's file (member-file.ts): the planner's
+ * How EVERY writer reads the member's file (member-record-text.ts): the planner's
  * week writer, the metcon composer, the rewriter and the change writer are
  * all sent these same lines (founder, 2026-12-01: "Why would anyone get
  * something that we're removing?").
