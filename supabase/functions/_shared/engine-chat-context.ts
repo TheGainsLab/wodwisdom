@@ -144,6 +144,13 @@ export async function recordReadsForChat(supa: SupabaseClient, userId: string, p
   return recordReads(userId, profile, engine, programVersion, curves, () => { if (opts.refresh !== false) refreshAssessmentInBackground(supa, { userId, profile, engine }); });
 }
 
+/** What the coach does with the Engine card (buildEngineAthleteCard). It goes
+ *  in the coach's instructions; the card holds only the member's Engine facts. */
+export const ENGINE_CARD_RULES =
+  "\n\nUSING THE ATHLETE'S ENGINE INFORMATION: Use it to ground Engine questions — trends, readiness, baselines, summaries and insights on recent sessions. " +
+  "Exact pacing targets for a specific training day are computed on that day's screen; for \"what's my target today\" questions, give your best read from " +
+  "the baselines and trends, and point the athlete to the training day page for the precise number.";
+
 /** How many days ahead the coach is shown, with what each session is. */
 export const ENGINE_DAYS_AHEAD = 10;
 const DAY_COLS = "id, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
@@ -670,8 +677,5 @@ export async function buildEngineAthleteCard(
   } catch (err) {
     console.error("[chat] buildConditioningState (athlete card) failed:", err);
   }
-  parts.push(
-    "Use this to ground Engine questions — trends, readiness, baselines, summaries and insights on recent sessions. Exact pacing targets for a specific training day are computed on that day's screen; for \"what's my target today\" questions, give your best read from the baselines and trends, and point the athlete to the training day page for the precise number.",
-  );
   return parts.join("\n");
 }

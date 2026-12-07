@@ -29,7 +29,7 @@ import {
   sameWork,
 } from "../_shared/block-edit.ts";
 import { localDateAnchor, recentHistoryFromRows } from "../_shared/training-history.ts";
-import { buildEngineAthleteCard, buildEngineCoachingContext, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
+import { buildEngineAthleteCard, buildEngineCoachingContext, ENGINE_CARD_RULES, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
 import { buildActivityChatContext, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
 import { programTextFromRecord } from "../_shared/training-program.ts";
 import { isArchived } from "../_shared/program-archive.ts";
@@ -1126,6 +1126,8 @@ Deno.serve(async (req) => {
           (coachLetterContext ? EVALUATION_RULES_COACH : "") +
           // What to do with the Engine assessment, signals and curve (the text holds facts only)
           engineRules +
+          // What to do with the Engine card (the card holds facts only)
+          (engineAthleteCard ? ENGINE_CARD_RULES : "") +
           // Profile-update behavior — mounted in every signed-in chat
           PROFILE_UPDATE_PROMPT +
           COACH_NOTE_PROMPT +
