@@ -110,8 +110,9 @@ export async function computeAthleteContinuum(
   const sessions = sinceReset(all, resetAt);
   if (sessions.length === 0) return null;
 
-  const trialRows = (member.engine.timeTrials as unknown as Array<{ modality: string; units: string | null; calculated_rpm: number | null; date: string; created_at: string | null }>)
-    .filter((t) => t.calculated_rpm != null);
+  // Oldest first, as every reader of the trials takes them (the record holds them newest first).
+  const trialRows = [...(member.engine.timeTrials as unknown as Array<{ modality: string; units: string | null; calculated_rpm: number | null; date: string; created_at: string | null }>)]
+    .reverse().filter((t) => t.calculated_rpm != null);
   const trials: TrialInput[] = sinceReset(trialRows, resetAt)
     .map((t) => ({ modality: t.modality, units: t.units, pace: Number(t.calculated_rpm), date: t.date }));
 

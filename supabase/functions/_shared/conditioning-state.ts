@@ -356,10 +356,10 @@ export interface ContinuumBlock {
 
 const EMPTY_CONTINUUM: ContinuumBlock = { text: "", primaryCurve: ECHO_BIKE_CAL_CURVE_V1, primaryMachine: null };
 
-/** The member's time trials that have a pace, as the stored-curve reader takes them. */
+/** The member's time trials that have a pace, oldest first, as the stored-curve reader takes them. */
 function trialsWithPace(member: EngineMember): StoredCurveTrial[] {
-  return (member.engine.timeTrials as unknown as Array<{ modality: string; units: string | null; calculated_rpm: number | null; date: string; created_at?: string | null }>)
-    .filter((t) => t.calculated_rpm != null)
+  return [...(member.engine.timeTrials as unknown as Array<{ modality: string; units: string | null; calculated_rpm: number | null; date: string; created_at?: string | null }>)]
+    .reverse().filter((t) => t.calculated_rpm != null)
     .map((t) => ({ modality: t.modality, units: t.units ?? null, calculated_rpm: Number(t.calculated_rpm), date: t.date, created_at: t.created_at ?? null }));
 }
 
