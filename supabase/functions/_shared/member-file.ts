@@ -42,6 +42,7 @@ import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
 import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
+import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
 import { recentHistoryFromRows } from "./training-history.ts";
 import { programContextFromRows } from "./training-program.ts";
 import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow } from "./v3-workout-prose.ts";
@@ -209,8 +210,18 @@ export function memberFileFromRecord(record: MemberRecord, library = ""): Member
     return writtenMetconsFromRows(days, position.month - 1, r.day_blocks.data.blocks as BlockRow[], r.day_blocks.data.movements as MovementRow[]);
   });
 
+  // What they did on the written days of the latest month, by program day:
+  // weights, notes, skips, days not done. Those days are then left out of the
+  // dated log below, so each logged day is in the file once.
+  let didDayIds: string[] = [];
+  const did = from("what they did on their program days", [r.program, r.trained], () => {
+    const e = writtenDaysEvidence(record, month);
+    didDayIds = e.dayIds;
+    return e.text;
+  });
+
   const logged = from("what they logged", [r.recent_training], () =>
-    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_FILE_LOG_DAYS, maxLines: MEMBER_FILE_LOG_LINES, hideArchivedPrograms: true, fullNotes: true }));
+    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_FILE_LOG_DAYS, maxLines: MEMBER_FILE_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutDayIds: didDayIds }));
 
   const outside = from("their outside training", [r.outside_training], () =>
     buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
@@ -224,7 +235,8 @@ export function memberFileFromRecord(record: MemberRecord, library = ""): Member
     { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
-    { key: "logged", title: "WHAT THEY LOGGED (this month and last)", text: logged },
+    { key: "did", title: EVIDENCE_HEADING, text: did },
+    { key: "logged", title: did.trim() ? "WHAT ELSE THEY LOGGED (this month and last)" : "WHAT THEY LOGGED (this month and last)", text: logged },
     { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside },
     { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile) },
     { key: "library", title: "METCON SAMPLES AND ARTICLES", text: library },

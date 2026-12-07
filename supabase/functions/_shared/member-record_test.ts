@@ -128,7 +128,7 @@ Deno.test("the file is written from the record alone: writing it reads nothing",
   const before = asked.length;
   const file = memberFileFromRecord(record);
   assertEquals(asked.length, before);
-  for (const title of ["THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHICH DAYS THEY HAVE TRAINED", "THEIR PROGRAM", "WHAT THEY LOGGED", "TRAINING OUTSIDE THE PROGRAM"]) {
+  for (const title of ["THEIR PROFILE", "WHAT THEY HAVE ASKED THE COACH TO KEEP", "WHICH DAYS THEY HAVE TRAINED", "THEIR PROGRAM", "WHAT THE ATHLETE ACTUALLY DID in this program so far", "TRAINING OUTSIDE THE PROGRAM"]) {
     assert(file.text.includes(`=== ${title}`), title);
   }
   assert(file.text.includes('"more pulling"'));
@@ -136,7 +136,9 @@ Deno.test("the file is written from the record alone: writing it reads nothing",
   assert(file.text.includes("THEIR PROGRAM DAYS, MONTH 1"));
   assert(/Week 1: Day 1 trained/.test(file.text));
   for (const guess of ["Their training week", "next session", "WHERE THEY ARE"]) assert(!file.text.includes(guess), guess);
-  assert(file.text.includes('athlete note: "felt heavy"'));
+  // A logged program day is in the file once: by program day, with the athlete's note, and not again by date.
+  assert(file.text.includes('"felt heavy"'));
+  assertEquals(file.text.split("felt heavy").length - 1, 1);
 });
 
 Deno.test("the record's profile read covers every column the profile block reads", () => {

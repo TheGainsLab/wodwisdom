@@ -52,7 +52,6 @@ import {
 } from "../_shared/signature-draft-queue.ts";
 import { markNotesConsumed, noteIdsForTexts } from "../_shared/coach-notes.ts";
 import { isArchived, isProgramArchived } from "../_shared/program-archive.ts";
-import { programEvidenceText } from "../_shared/program-evidence.ts";
 import { type SkeletonOutput } from "../_shared/v3-output-schema.ts";
 import {
   type WriterOutput,
@@ -539,14 +538,9 @@ async function stageMetcons(
     loadExampleBlock(supa),
     loadArticleBlock(supa, COMPOSER_ARTICLES),
   ]);
-  // Last month's metcons, so none is served again: the pieces stored with
-  // last month's plan, from the member record.
-  let previousCycleMetcons: string[] = [];
-  if (rs.memberRecord && rs.continuation.monthNumber > 1) {
-    previousCycleMetcons = (monthStoreFromRecord(rs.memberRecord, rs.continuation.monthNumber - 1)?.composed_metcons ?? []).map(describeComposedPiece);
-  }
+  // Last month's metcons are in the member's file.
   const memberFile = memberFileFor(rs);
-  const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons, memberFile });
+  const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, memberFile });
   const auditOpts = {
     slots,
     engineActive: payload.engine_training != null,
@@ -601,7 +595,6 @@ async function stageMetcons(
       // which (founder, 2026-11-26).
       ...(retried ? { first_pass_violations: firstPassViolations, first_pass_count: firstPassViolations.length, after_retry_count: audit.violations.length } : {}),
       ...(repairs.length ? { repairs } : {}),
-      last_month_pieces: previousCycleMetcons.length,
     },
   });
   console.log(`[generate-program-v3] composed ${output.metcons.length} metcons for ${slots.length} slots`);
@@ -622,17 +615,10 @@ async function stageFillWeek(
   const skeleton = rs.skeleton!;
   const priorWeeks = rs.weeklyFill ? (rs.priorWrittenWeeks ?? []) : (rs.weeks ?? []);
   const weekMetcons = (rs.composedMetcons ?? []).filter((m) => m.week_num === weekNum);
-  // What the athlete actually did in the prior weeks of THIS program (weekly
-  // model, PR 1): lifted loads, results, skipped blocks with reasons, days
-  // not done, layoffs. "" when nothing is logged yet — which is every week
-  // under monthly generation, so today's prompt is byte-identical. The
-  // weekly cron is where this pays off.
-  const evidence = rs.memberRecord ? programEvidenceText(rs.memberRecord, weekNum, rs.continuation.monthNumber) : "";
-
   // On a send-back the week writer is told, first, what could not be saved.
   const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten) : "";
-  const context = [sentBack, evidence].filter(Boolean).join("\n\n");
-  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, context, PACK, weekMetcons, memberFileFor(rs));
+  // What the athlete actually did on their program days is in their file.
+  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, sentBack, PACK, weekMetcons, memberFileFor(rs));
   // Render every header from scheme_format + rows BEFORE audits/benchmarks —
   // downstream stages read block_scheme text and must see the final strings.
   renderWeekSchemesInPlace(wk);

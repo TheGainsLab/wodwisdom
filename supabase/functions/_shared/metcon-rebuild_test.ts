@@ -173,7 +173,6 @@ const INPUTS: MetconComposerInputs = {
   basics: { age: 41, sex: "male", bodyweight: 190 },
   units: "lbs",
   member_file: "=== THEIR PROFILE ===\n- Goal (whole, their words): \"Increased capacity across the board.\"\n=== WHAT THEY HAVE ASKED THE COACH TO KEEP ===\n  - \"more gymnastics please\"",
-  previous_cycle_metcons: ["W1D1 · AMRAP 12 (12 min): 10 Thruster, 12 cal Row"],
   already_composed_this_month: ["W1D2 · 21-15-9 for time (6 min): 21-15-9 Deadlift, 21-15-9 Burpee"],
   vocabulary: ["Thruster", "Row"],
   examples: renderExamples([{ text: "Fran\n21-15-9 reps for time of:\n95-lb thrusters\nPull-ups" }]),
@@ -192,7 +191,6 @@ Deno.test("the composer is given the athlete's own profile, the examples, the ar
     "EXAMPLE WORKOUTS (1 real CrossFit main site metcons",
     "95-lb thrusters",
     "A Theoretical Template for CrossFit's Programming",
-    "LAST MONTH'S METCONS:\n  - W1D1 · AMRAP 12 (12 min): 10 Thruster, 12 cal Row",
     "THIS MONTH SO FAR",
     "21-15-9 Deadlift",
     "SLOTS TO WRITE NOW (1; exactly one metcon per slot)",
@@ -203,8 +201,9 @@ Deno.test("the composer is given the athlete's own profile, the examples, the ar
   for (const gone of ["THE ATHLETE'S GOAL, in their own words", "THE ATHLETE: age", "Never program:", "ABSOLUTE RESTRICTIONS", "INJURIES AND AVOID LIST", "1RM LIFTS (", "SKILL RATINGS", "CONDITIONING NUMBERS", "EQUIPMENT (true"]) {
     assert(!msg.includes(gone), `the composer is still sent "${gone}"`);
   }
-  const bare = buildComposerUserMessage({ ...INPUTS, previous_cycle_metcons: [], already_composed_this_month: [] });
-  assert(bare.includes("(none: this is the first month)"));
+  // Last month's metcons are in the member's file and nowhere else in the message.
+  assert(!msg.includes("LAST MONTH'S METCONS"));
+  const bare = buildComposerUserMessage({ ...INPUTS, already_composed_this_month: [] });
   assert(bare.includes("(nothing yet)"));
 });
 
@@ -224,9 +223,8 @@ Deno.test("the composer is not given the coach state, priorities, recovery stanc
   }
   assert(stage.includes("loadExampleBlock(supa)"));
   assert(stage.includes("loadArticleBlock(supa, COMPOSER_ARTICLES)"));
-  assert(stage.includes("buildComposerInputs(payload, tdi, { examples, articles, previousCycleMetcons, memberFile })"));
+  assert(stage.includes("buildComposerInputs(payload, tdi, { examples, articles, memberFile })"));
   assert(builder.includes("member_file: library.memberFile"));
-  assert(stage.includes("rs.continuation.monthNumber - 1"));
 });
 
 Deno.test("the composer's rules: which are counted, which are its own, and what the examples are for", () => {

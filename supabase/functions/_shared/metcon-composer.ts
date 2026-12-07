@@ -139,8 +139,6 @@ export interface MetconComposerInputs {
   member_file: string;
   /** The unit every weight is given in. */
   units?: "lbs" | "kg";
-  /** Last month's metcons, one line each. */
-  previous_cycle_metcons: string[];
   /** The metcons already written this month, one line each. */
   already_composed_this_month?: string[];
   /** The movement list: spellings to use. Guidance, not a fence. */
@@ -392,12 +390,6 @@ export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
   // Guidance, not a fence (founder, 2026-11-26): the composer names movements
   // itself and uses these spellings when a movement is on the list.
   parts.push(`MOVEMENT LIST (the movements we use in metcons, and how each is spelled. Your guide: use these spellings when a movement is on it; you may use a movement that is not):\n${inputs.vocabulary.join(" · ")}`);
-  parts.push(
-    `LAST MONTH'S METCONS:\n` +
-      (inputs.previous_cycle_metcons.length
-        ? inputs.previous_cycle_metcons.map((m) => `  - ${m}`).join("\n")
-        : "  (none: this is the first month)"),
-  );
   parts.push(
     `THIS MONTH SO FAR (already written; the rules for the month count these together with what you write now):\n` +
       ((inputs.already_composed_this_month ?? []).length

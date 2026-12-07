@@ -87,11 +87,11 @@ export function summarizeEvidence(days: EvidenceDay[], now: Date = new Date()): 
     notDone > 0 ? `${notDone} day${notDone === 1 ? "" : "s"} not done.` : "",
     layoff != null && layoff >= 7 ? `Last logged ${layoff} days ago.` : "",
   ].filter(Boolean).join(" ");
-  return (
-    `WHAT THE ATHLETE ACTUALLY DID in this program so far (what was lifted and logged; skip reasons are in the athlete's own words):\n` +
-    lines.join("\n") + (footer ? `\n  ${footer}` : "") + "\n"
-  );
+  return `${EVIDENCE_HEADING}:\n` + lines.join("\n") + (footer ? `\n  ${footer}` : "") + "\n";
 }
+
+/** The heading of the evidence, and the title of its section in the member's file. */
+export const EVIDENCE_HEADING = "WHAT THE ATHLETE ACTUALLY DID in this program so far (what was lifted and logged; skip reasons are in the athlete's own words)";
 
 /**
  * Pure: the athlete's logs for weeks < `uptoWeek` of ONE MONTH of their
@@ -161,10 +161,18 @@ export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, month
   return out;
 }
 
-/** The fill's extra context for `weekNum`: "" when nothing is logged yet. */
-export function programEvidenceText(record: MemberRecord, weekNum: number, monthNumber: number): string {
-  if (weekNum <= 1) return "";
-  const days = evidenceFromRecord(record, weekNum, monthNumber);
-  if (!days.some((d) => d.status === "logged")) return "";
-  return summarizeEvidence(days);
+/**
+ * What the athlete did on every WRITTEN day of one month of their program,
+ * for the member's file: the lines under EVIDENCE_HEADING, and the days they
+ * cover (so the file's dated log does not list those days a second time).
+ * "" when nothing on those days is logged.
+ */
+export function writtenDaysEvidence(record: MemberRecord, monthNumber: number, now: Date = new Date()): { text: string; dayIds: string[] } {
+  const written = record.sections.program.data.days.filter((d) => (d.month_number ?? 1) === monthNumber && d.status !== "outline");
+  if (written.length === 0) return { text: "", dayIds: [] };
+  const days = evidenceFromRecord(record, Math.max(...written.map((d) => d.week_num)) + 1, monthNumber);
+  if (!days.some((d) => d.status === "logged")) return { text: "", dayIds: [] };
+  // The lines under the heading, without the heading's indent.
+  const text = summarizeEvidence(days, now).split("\n").slice(1).map((l) => l.replace(/^  /, "")).join("\n").trimEnd();
+  return { text, dayIds: written.map((d) => d.id) };
 }

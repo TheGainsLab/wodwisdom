@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/program-evidence_month_test.ts --no-check --allow-env
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { evidenceFromRecord, programEvidenceText } from "./program-evidence.ts";
+import { evidenceFromRecord, writtenDaysEvidence } from "./program-evidence.ts";
 import { recordOf } from "./fixtures/record-of.ts";
 import { buildComposerUserMessage } from "./metcon-composer.ts";
 // deno-lint-ignore no-explicit-any
@@ -18,16 +18,17 @@ Deno.test("progress evidence is read from the CURRENT month only", () => {
   assertEquals(evidenceFromRecord(RECORD, 3, 2).map((d) => `${d.week}:${d.status}:${d.date}`), ["1:logged:2026-11-20", "2:not_done:null"]);
 });
 
-Deno.test("the month is passed through from the week being written", () => {
-  assert(programEvidenceText(RECORD, 2, 2).includes("W1D1 (2026-11-20)"));
-  assertEquals(programEvidenceText(RECORD, 2, 2).includes("2026-10-20"), false);
-  // Week 1 has nothing before it in its month, and a month with nothing logged says nothing.
-  assertEquals(programEvidenceText(RECORD, 1, 2), "");
-  assertEquals(programEvidenceText(RECORD, 2, 4), "");
+Deno.test("the member's file is given the written days of ONE month, and nothing when none is logged", () => {
+  const e = writtenDaysEvidence(RECORD, 2);
+  assert(e.text.includes("W1D1 (2026-11-20)"), e.text);
+  assertEquals(e.text.includes("2026-10-20"), false);
+  assertEquals(e.text.includes("WHAT THE ATHLETE ACTUALLY DID"), false); // the heading is the section's title
+  assert(e.dayIds.length > 0);
+  assertEquals(writtenDaysEvidence(RECORD, 4), { text: "", dayIds: [] });
 });
 
 const COMPOSER_BASE: Any = {
-  slots: [], member_file: "=== THEIR NUMBERS ===\n- Lifts: back squat 120", vocabulary: [], previous_cycle_metcons: [],
+  slots: [], member_file: "=== THEIR NUMBERS ===\n- Lifts: back squat 120", vocabulary: [],
   examples: "", articles: "", engine_training: null,
 };
 

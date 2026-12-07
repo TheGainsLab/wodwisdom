@@ -32,14 +32,13 @@ import type { TrainingDesignInput } from "./training-design-input.ts";
 export function buildComposerInputs(
   payload: WriterPayload,
   tdi: TrainingDesignInput,
-  library: { examples: string; articles: string; previousCycleMetcons: string[]; memberFile: string },
+  library: { examples: string; articles: string; memberFile: string },
 ): Omit<MetconComposerInputs, "slots"> {
   return {
     member_file: library.memberFile,
     units: payload.basics.units === "kg" ? "kg" : "lbs",
     // The metcon part of the movement list (the whole list when it has no block marks).
     vocabulary: movementListFor(payload, ["metcon"]),
-    previous_cycle_metcons: library.previousCycleMetcons,
     examples: library.examples,
     articles: library.articles,
     // The athlete's completed Engine sessions, or null. Rebuilt on every

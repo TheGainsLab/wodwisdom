@@ -87,7 +87,6 @@ import { buildComposerInputs, composeMetconsForSlots } from "../_shared/compose-
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
 import { monthStoreFromRecord } from "../_shared/weekly-fill.ts";
 import { priorWeeksFromRecord } from "../_shared/written-weeks.ts";
-import { programEvidenceText } from "../_shared/program-evidence.ts";
 
 import { editViewFromRecord, loadDaysBlocks, sameWork } from "../_shared/block-edit.ts";
 import { blockFormProblems, formSendBack, weekFormProblems } from "../_shared/form-check.ts";
@@ -285,9 +284,7 @@ Deno.serve(async (req) => {
           month,
           week: body.week,
           prior_weeks: priorWeeksFromRecord(record, month, body.week),
-          evidence: programEvidenceText(record, body.week, month),
           month_plan_stored: !!monthStoreFromRecord(record, month),
-          last_month_metcons: (monthStoreFromRecord(record, month - 1)?.composed_metcons ?? []).map(describeComposedPiece),
         };
       }
       return json({
@@ -598,13 +595,8 @@ Deno.serve(async (req) => {
     const priorPieces: ComposedMetcon[] = Array.isArray(body.prior_pieces) ? body.prior_pieces : [];
     const slots = deriveMetconSlots(skeleton);
     const [examples, articles] = await Promise.all([loadExampleBlock(supa), loadArticleBlock(supa, COMPOSER_ARTICLES)]);
-    let previousCycleMetcons: string[] = [];
-    if (build.programId && build.monthNumber > 1) {
-      const last = monthStoreFromRecord(await loadRecordForFile(supa, userId), build.monthNumber - 1);
-      previousCycleMetcons = (last?.composed_metcons ?? []).map(describeComposedPiece);
-    }
     const composed = await composeMetconsForSlots({
-      inputs: buildComposerInputs(build.payload, build.tdi, { examples, articles, previousCycleMetcons, memberFile: (await buildMemberFile(supa, userId)).text }),
+      inputs: buildComposerInputs(build.payload, build.tdi, { examples, articles, memberFile: (await buildMemberFile(supa, userId)).text }),
       slots: slots.filter((s) => s.week_num === week),
       priorSlots: slots.filter((s) => s.week_num < week),
       priorPieces: priorPieces.filter((p) => p.week_num < week),
@@ -613,7 +605,7 @@ Deno.serve(async (req) => {
     });
     return json({
       dry_run: true, saved: "nothing", from, week,
-      examples_loaded: examples !== "", articles_loaded: articles !== "", last_month_pieces: previousCycleMetcons.length,
+      examples_loaded: examples !== "", articles_loaded: articles !== "",
       sent_back: composed.retried,
       first_pass_violations: composed.firstPassViolations,
       violations: composed.violations,
