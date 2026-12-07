@@ -170,8 +170,10 @@ export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, month
 export function writtenDaysEvidence(record: MemberRecord, monthNumber: number, now: Date = new Date()): { text: string; dayIds: string[] } {
   const written = record.sections.program.data.days.filter((d) => (d.month_number ?? 1) === monthNumber && d.status !== "outline");
   if (written.length === 0) return { text: "", dayIds: [] };
-  const days = evidenceFromRecord(record, Math.max(...written.map((d) => d.week_num)) + 1, monthNumber);
-  if (!days.some((d) => d.status === "logged")) return { text: "", dayIds: [] };
+  // Only the days they trained: which days are not trained is the file's own
+  // section (WHICH DAYS THEY HAVE TRAINED), said there once.
+  const days = evidenceFromRecord(record, Math.max(...written.map((d) => d.week_num)) + 1, monthNumber).filter((d) => d.status === "logged");
+  if (days.length === 0) return { text: "", dayIds: [] };
   // The lines under the heading, without the heading's indent.
   const text = summarizeEvidence(days, now).split("\n").slice(1).map((l) => l.replace(/^  /, "")).join("\n").trimEnd();
   return { text, dayIds: written.map((d) => d.id) };
