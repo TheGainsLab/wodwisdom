@@ -72,9 +72,7 @@ export function formatUpcomingProgrammingWeek(days: ProgramDaySummary[]): string
   const lines = days.map((d) => `  W${d.week}D${d.day} ${d.kind}: ${d.summary || "(no detail)"}`);
   return (
     `UPCOMING AI-PROGRAMMING WEEK (All Access — the athlete trains this alongside the Engine, in their own order; ` +
-    `it is written first and this block fits AROUND it). Balance your block against it AS A WHOLE — total load, ` +
-    `number of hard days, which systems it already taxes — not day by day; neither side owns dates. ` +
-    `Shape intensity and placement; never the day count.\n` +
+    `it is written first):\n` +
     lines.join("\n") + `\n`
   );
 }

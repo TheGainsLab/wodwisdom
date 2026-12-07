@@ -60,6 +60,8 @@ export interface EngineMemberReads {
   modalities90(): Promise<Array<{ modality: string | null }>>;
   /** The stored assessment, the signals, the analytics and the curve. */
   conditioning(): Promise<string>;
+  /** What the coach does with that text: for the coach's instructions. "" when there is no text. */
+  conditioningRules(): string;
 }
 
 /**
@@ -128,6 +130,9 @@ export function recordReads(
       const { text, due } = coachConditioning({ userId, profile, engine }, curves, { history: true });
       if (due) onAssessmentDue();
       return Promise.resolve(text);
+    },
+    conditioningRules() {
+      return coachConditioning({ userId, profile, engine }, curves, { history: true }).rules;
     },
   };
 }

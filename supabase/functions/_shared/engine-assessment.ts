@@ -24,9 +24,9 @@
  * sequencer are all given the stored read.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { conditioningForAssessment, type ConditioningRows, conditioningStateFromRows } from "./conditioning-state.ts";
+import { conditioningForAssessment, type ConditioningRows, conditioningStateFromRows, SIGNALS_RULES_RAW, SIGNALS_RULES_UNDER_ASSESSMENT } from "./conditioning-state.ts";
 import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
-import { flagGuide, REGIONS } from "./engine-continuum.ts";
+import { CURVE_RULES_COACH, flagGuide, REGIONS } from "./engine-continuum.ts";
 import { MODELS } from "./model-profiles.ts";
 import { type EngineMember, pullEngineAssessments } from "./member-record.ts";
 
@@ -65,7 +65,7 @@ export interface EngineAssessment {
 export const ENGINE_ASSESSMENT_SYSTEM = `You are an expert conditioning coach writing your STANDING READ of one athlete on the Engine, a machine- and running-based conditioning program. Other coaches (the chat coach, the session sequencer) will work from what you write, so it must be a judgment they can act on, grounded in the numbers you are given. You output a read, not workouts.
 
 YOU ARE GIVEN FACTS. They are computed by the app from the athlete's own sessions and time trials. Do not recompute them and do not invent numbers.
-  - ENGINE CONDITIONING SIGNALS: days since the last session; adherence; for each day type and machine the rolling ratio of actual pace to target pace over the last five sessions (1.0 = on target; a max-effort type is measured against the time-trial baseline instead and sits well above 1.0); and the age and history of each machine's time trial, which every target is derived from.
+  - ENGINE CONDITIONING SIGNALS: no labels are applied — judge each system's state, its trend, recovery, and any need to recalibrate from the numbers yourself. They give days since the last session; adherence; for each day type and machine the rolling ratio of actual pace to target pace over the last five sessions (1.0 = on target; a max-effort type is measured against the time-trial baseline instead and sits well above 1.0); and the age and history of each machine's time trial, which every target is derived from.
   - ENGINE ANALYTICS: the figures on the athlete's own Analytics page (paces against the time trial, the anaerobic-to-max-aerobic ratio, targets against actual by day type, records, pace by work-to-rest ratio, heart rate when logged).
   - ATHLETE CONDITIONING CURVE: seven bands of EFFORT DURATION, from 20–40 min on the left to ≤30 s on the right. M is this athlete against a balanced athlete at their own time-trial level: 1.0 = balanced, below = that band lags, above = that band is ahead of their trial. state: "measured" = a max effort proved it; "floor" = only sub-maximal days have landed there, so M is a lower bound, not a weakness; "blank" = nothing has landed there, which is an unknown, not a weakness. n = how much evidence. Efforts of 40 minutes or more are zone 2 and are not scored.
   - FLAGS on the curve, and what each means:
@@ -219,10 +219,15 @@ export async function writeEngineAssessment(inputs: string): Promise<EngineAsses
   return null;
 }
 
+/** What a coach does with the ENGINE ASSESSMENT. It goes in the coach's
+ *  instructions; the block itself holds only the read. */
+export const ASSESSMENT_RULES_COACH =
+  "\n\nUSING THE ENGINE ASSESSMENT: It is the standing read of this athlete's conditioning — work from it; do not re-derive a different read from the raw numbers.";
+
 /** The assessment as the short block a coach reads. */
 export function renderEngineAssessment(a: EngineAssessment): string {
   const lines = [
-    "ENGINE ASSESSMENT (the standing read of this athlete's conditioning — work from it; do not re-derive a different read from the raw numbers):",
+    "ENGINE ASSESSMENT (the standing read of this athlete's conditioning):",
     `Headline: ${a.headline}`,
     "Priorities (ranked):",
     ...a.priorities.map((p) => `  ${p.rank}. ${p.focus} — ${p.why} Action: ${p.action}`),
@@ -322,8 +327,7 @@ export function previousReadBlock(prev: StoredAssessment, now: AssessmentBasis):
   const since = Math.max(0, now.sessions - prev.basis.sessions);
   const trial = (prev.basis.latest_trial_at ?? null) !== (now.latest_trial_at ?? null) ? " A new time trial has been logged since." : "";
   return (
-    `YOUR PREVIOUS READ (written ${prev.created_at.slice(0, 10)}; ${since} session${since === 1 ? "" : "s"} logged since.${trial}) — ` +
-    `keep it unless the facts above have changed enough to change it:\n` +
+    `YOUR PREVIOUS READ (written ${prev.created_at.slice(0, 10)}; ${since} session${since === 1 ? "" : "s"} logged since.${trial}):\n` +
     JSON.stringify(prev.assessment, null, 1)
   );
 }
@@ -380,9 +384,11 @@ export function refreshAssessmentInBackground(supa: SupabaseClient, member: Engi
  * conditioning: the stored assessment first, then the numbers as the detail
  * behind it. `due` says the stored assessment is missing or out of date.
  * From the member's Engine facts and the reference curves; nothing is read.
- * `history` adds the session-by-session history (the chat).
+ * `history` adds the session-by-session history (the chat). `rules` is what
+ * the coach does with what it was given here: it goes in the coach's
+ * instructions, and is "" when `text` is.
  */
-export function coachConditioning(member: EngineMember, curves: PdCurves, opts: { history: boolean }): { text: string; due: boolean } {
+export function coachConditioning(member: EngineMember, curves: PdCurves, opts: { history: boolean }): { text: string; due: boolean; rules: string } {
   const stored = storedAssessmentFromRows((member.engine.assessments[0] ?? null) as { assessment?: unknown; basis?: unknown } | null, basisOf(member));
   const signals = conditioningStateFromRows({
     metrics: member.engine.pacing as unknown as ConditioningRows["metrics"],
@@ -391,16 +397,17 @@ export function coachConditioning(member: EngineMember, curves: PdCurves, opts: 
     sessions: member.engine.sessions as unknown as ConditioningRows["sessions"],
     profile: member.profile as ConditioningRows["profile"],
     curves,
-  }, { underAssessment: !!stored.text, history: opts.history });
-  if (!signals) return { text: "", due: false };
-  return { text: stored.text ? `\n\n${stored.text}${signals}` : signals, due: stored.due };
+  }, { history: opts.history });
+  if (!signals.text) return { text: "", due: false, rules: "" };
+  const rules = (stored.text ? ASSESSMENT_RULES_COACH + SIGNALS_RULES_UNDER_ASSESSMENT : SIGNALS_RULES_RAW) + (signals.curve ? CURVE_RULES_COACH : "");
+  return { text: stored.text ? `\n\n${stored.text}${signals.text}` : signals.text, due: stored.due, rules };
 }
 
 /** coachConditioning for a reader that does not hold the reference curves
  *  (the briefing): reads them, and starts the background rewrite of the
  *  assessment when it is due. Never waits on the AI. */
-export async function conditioningForCoach(supa: SupabaseClient, member: EngineMember, opts: { history: boolean }): Promise<string> {
-  const { text, due } = coachConditioning(member, await loadCurves(supa), opts);
+export async function conditioningForCoach(supa: SupabaseClient, member: EngineMember, opts: { history: boolean }): Promise<{ text: string; rules: string }> {
+  const { text, due, rules } = coachConditioning(member, await loadCurves(supa), opts);
   if (due) refreshAssessmentInBackground(supa, member);
-  return text;
+  return { text, rules };
 }

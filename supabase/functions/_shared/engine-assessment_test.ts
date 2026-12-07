@@ -4,9 +4,9 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import {
   ASSESSMENT_FOCUSES, type AssessmentBasis, assessmentIsCurrent, ENGINE_ASSESSMENT_BUILDER_VERSION, ENGINE_ASSESSMENT_SYSTEM, ENGINE_ASSESSMENT_TOOL,
   ensureEngineAssessment, parseEngineAssessment, previousReadBlock, renderEngineAssessment, REWRITE_AFTER_SESSIONS, STRENGTH_FOCUSES,
-  basisOf, coachConditioning, storedOf,
+  ASSESSMENT_RULES_COACH, basisOf, coachConditioning, storedOf,
 } from "./engine-assessment.ts";
-import { formatConditioningState, SIGNALS_HEADER_RAW, SIGNALS_HEADER_UNDER_ASSESSMENT } from "./conditioning-state.ts";
+import { formatConditioningState, SIGNALS_HEADER, SIGNALS_RULES_RAW, SIGNALS_RULES_UNDER_ASSESSMENT } from "./conditioning-state.ts";
 import { REGIONS } from "./engine-continuum.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -57,7 +57,8 @@ Deno.test("an answer that cannot be used is refused, not patched into something 
 Deno.test("what a coach is given: the read, and the instruction to work from it", () => {
   const text = renderEngineAssessment(parseEngineAssessment(GOOD)!);
   assert(text.startsWith("ENGINE ASSESSMENT"));
-  assert(text.includes("do not re-derive a different read from the raw numbers"));
+  assert(!text.includes("do not re-derive"), "the block holds the read only");
+  assert(ASSESSMENT_RULES_COACH.includes("work from it; do not re-derive a different read from the raw numbers"));
   assert(text.includes("1. 4–10 min — This is where your metcons live. Action: More sustained efforts of four to ten minutes."));
   assert(text.includes("Retest: echo bike"));
   assert(text.includes("Confidence: medium. Not yet known: Nothing has landed in the 1–2 minute range yet."));
@@ -110,11 +111,12 @@ Deno.test("a stored read is reused until its basis moves on", () => {
   assert(!assessmentIsCurrent(null, BASIS));
 });
 
-Deno.test("a rewrite is shown the previous read and told to keep it unless the facts changed", () => {
+Deno.test("a rewrite is shown the previous read; its instructions say to keep it unless the facts changed", () => {
   const prev = { assessment: parseEngineAssessment(GOOD)!, basis: BASIS, created_at: "2026-11-10T09:00:00Z" };
   const block = previousReadBlock(prev, { ...BASIS, sessions: 25, latest_trial_at: "2026-11-20T10:00:00Z" });
   assert(block.startsWith("YOUR PREVIOUS READ (written 2026-11-10; 5 sessions logged since. A new time trial has been logged since.)"));
-  assert(block.includes("keep it unless the facts above have changed enough to change it"));
+  assert(!block.includes("keep it unless"), "the previous read holds the read only");
+  assert(ENGINE_ASSESSMENT_SYSTEM.includes("UNLESS the facts now in front of you have changed enough to change it"));
   assert(block.includes(prev.assessment.headline));
   assert(ENGINE_ASSESSMENT_SYSTEM.includes("WHEN YOU ARE SHOWN YOUR PREVIOUS READ"));
   assert(ENGINE_ASSESSMENT_SYSTEM.includes("Do not reword for its own sake and do not reorder priorities that are still equally supported"));
@@ -128,7 +130,7 @@ Deno.test("the coach, the workout review, the sequencer and session completion a
   const blocks = await read("./engine-chat-context.ts");
   assertEquals(blocks.split("await reads.conditioning()").length - 1, 2);
   assert(blocks.includes("coachConditioning({ userId, profile, engine }"), "the record's reads put the stored assessment first");
-  assert((await read("./engine-assessment.ts")).includes("text: stored.text ? `\\n\\n${stored.text}${signals}` : signals"));
+  assert((await read("./engine-assessment.ts")).includes("text: stored.text ? `\\n\\n${stored.text}${signals.text}` : signals.text"));
   assert(chat.includes("recordReadsForChat(supa, userId, profile.data, detail.data"));
   assert(!chat.includes("buildConditioningState(") && !blocks.includes("buildConditioningState("), "the chat must not read the numbers without the assessment");
   const review = await read("../workout-review/index.ts");
@@ -147,11 +149,12 @@ Deno.test("with a stored read the numbers are presented as its detail, not as so
   // deno-lint-ignore no-explicit-any
   const raw = formatConditioningState(inputs as any);
   // deno-lint-ignore no-explicit-any
-  const under = formatConditioningState(inputs as any, { underAssessment: true });
-  assert(raw.startsWith(SIGNALS_HEADER_RAW) && raw.includes("judge each system's state"));
-  assert(under.startsWith(SIGNALS_HEADER_UNDER_ASSESSMENT));
-  assert(!under.includes("interpret yourself") && !under.includes("judge each system's state"));
-  assert(under.includes("The overall read of these numbers is the ENGINE ASSESSMENT above."));
+  // The numbers are the same text either way: what to do with them is the reader's instructions.
+  assert(raw.startsWith(SIGNALS_HEADER + "\n"));
+  for (const told of ["interpret", "judge each system's state", "do not infer it", "The overall read of these numbers"]) assert(!raw.includes(told), `the signals still say "${told}"`);
+  assert(SIGNALS_RULES_RAW.includes("judge each system's state") && SIGNALS_RULES_RAW.includes("do not infer it"));
+  assert(SIGNALS_RULES_UNDER_ASSESSMENT.includes("do not form a different overall read from them") && !SIGNALS_RULES_UNDER_ASSESSMENT.includes("judge each system's state"));
+  assert(ENGINE_ASSESSMENT_SYSTEM.includes("judge each system's state"), "the assessment's own instructions carry it");
 });
 
 // A member's Engine facts as the member record holds them. `sessions` is how
@@ -173,14 +176,17 @@ Deno.test("the coach is given the stored read without waiting, and told when a r
   const trials = [{ created_at: "2026-11-01T10:00:00Z" }];
   const row = { assessment: GOOD, basis: BASIS, created_at: "2026-11-10T09:00:00Z" };
   const current = coachConditioning(member(profile, { sessions: 22, trials, assessments: [row] }), {}, { history: false });
-  assert(current.text.startsWith("\n\nENGINE ASSESSMENT (the standing read"));
+  assertEquals(current.text.split("\n")[2], "ENGINE ASSESSMENT (the standing read of this athlete's conditioning):");
   assertEquals(current.due, false);
+  assert(current.rules.startsWith("\n\nUSING THE ENGINE ASSESSMENT: ") && current.rules.includes("work from it; do not re-derive a different read from the raw numbers"));
+  assert(current.rules.includes("USING THE ENGINE CONDITIONING SIGNALS: They are the detail behind the ENGINE ASSESSMENT"));
   const stale = coachConditioning(member(profile, { sessions: 25, trials, assessments: [row] }), {}, { history: false });
   assert(stale.text.startsWith("\n\nENGINE ASSESSMENT"), "an out-of-date read is still used until the new one is written");
   assertEquals(stale.due, true);
   const none = coachConditioning(member(profile, { sessions: 3, trials }), {}, { history: false });
-  assert(none.text.startsWith(SIGNALS_HEADER_RAW) && none.due === true);
-  assertEquals(coachConditioning(member({ engine_program_version: null }), {}, { history: false }), { text: "", due: false });
+  assert(none.text.startsWith(SIGNALS_HEADER) && none.due === true);
+  assertEquals(none.rules, SIGNALS_RULES_RAW);
+  assertEquals(coachConditioning(member({ engine_program_version: null }), {}, { history: false }), { text: "", due: false, rules: "" });
   assertEquals(basisOf(member({ engine_program_version: null })), null);
   assertEquals(storedOf(member(profile, { assessments: [row] }))?.created_at, "2026-11-10T09:00:00Z");
 });

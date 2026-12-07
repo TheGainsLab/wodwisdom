@@ -558,18 +558,25 @@ export function flagGuide(): string {
 }
 
 /**
- * How a COACH talking to the athlete reads the curve block. Appended to the
- * curve wherever the chat coach (or the workout review) is shown it.
+ * What the words in the curve block mean. Shown under the curve wherever a
+ * coach (the chat, the briefing) is given it. Meanings only: what the coach
+ * does with them is CURVE_RULES_COACH, in the coach's instructions.
  */
-export const CURVE_GUIDE_FOR_COACH = [
-  "HOW TO READ THE CURVE ABOVE (this is for you: never say \"M\", \"n\", a state word or a flag name to the athlete; say what it means in plain words):",
+export const CURVE_KEY = [
+  "WHAT THE WORDS IN THE CURVE MEAN:",
   "  - state \"measured\": an all-out effort proved it. \"floor\": only sub-maximal work has landed in that range, so the athlete can do AT LEAST this; it is not a weakness. \"blank\": nothing has landed there; it is unknown, not a weakness.",
-  "  - n: how much evidence there is. A small n is one or two sessions: say it tentatively or not at all.",
-  "  - position (measured ranges only): \"ahead\", \"balanced\", \"slightly behind\" or \"behind\", worked out by the app from fixed lines. Use these words for where a range stands and do not re-judge the number yourself. \"slightly behind\" is a mild gap and never a strength; \"balanced\" is neither a gap nor a standout strength. A range shown as \"—\" is not measured and has no position.",
+  "  - n: how much evidence there is. A small n is one or two sessions.",
+  "  - position (measured ranges only): \"ahead\", \"balanced\", \"slightly behind\" or \"behind\", worked out by the app from fixed lines. \"slightly behind\" is a mild gap and never a strength; \"balanced\" is neither a gap nor a standout strength. A range shown as \"—\" is not measured and has no position.",
   "  - Flags (\"Flags: none\" means none apply):",
   flagGuide(),
-  "  Each machine and unit is its own ruler: never compare a pace on one with a pace on another.",
+  "  Each machine and unit is its own ruler.",
 ].join("\n");
+
+/** What a coach talking to the athlete does with the curve. */
+export const CURVE_RULES_COACH =
+  "\n\nUSING THE ATHLETE CONDITIONING CURVE: The curve and the meanings under it are for you: never say \"M\", \"n\", a state word or a flag name to the athlete; " +
+  "say what it means in plain words. A small n: say it tentatively or not at all. Use the position words for where a range stands and do not re-judge the " +
+  "number yourself. Never compare a pace on one machine or unit with a pace on another.";
 
 /** Effort-duration bands, short on the right as on the chart. */
 export const REGIONS: Array<[number, number | null, string]> = [

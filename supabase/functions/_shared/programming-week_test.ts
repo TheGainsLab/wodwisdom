@@ -1,5 +1,5 @@
 // deno test supabase/functions/_shared/programming-week_test.ts --no-check
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { formatUpcomingProgrammingWeek, pickNextWeek, summarizeProgramDay, type ProgramDayRow } from "./programming-week.ts";
 
 const day = (w: number, d: number): ProgramDayRow => ({ id: `w${w}d${d}`, week_num: w, day_num: d, day_type: "fitness", classified_archetype: "fitness", workout_text: null });
@@ -42,9 +42,11 @@ Metcon:
   assertEquals(s.includes("Bulgarian"), false);
 });
 
-Deno.test("format names the rule and lists the days", () => {
+Deno.test("the upcoming week lists the days; the rule is in the sequencer's instructions", () => {
   const out = formatUpcomingProgrammingWeek([{ week: 2, day: 1, kind: "strength", summary: "Back squat 5x3" }]);
   assertEquals(out.includes("W2D1 strength: Back squat 5x3"), true);
-  assertEquals(out.includes("never the day count"), true);
+  assertEquals(out.includes("never the day count"), false);
+  const seq = Deno.readTextFileSync(new URL("./run-resequence.ts", import.meta.url));
+  assert(seq.includes("Shape intensity and placement; never the day count."));
   assertEquals(formatUpcomingProgrammingWeek([]), "");
 });

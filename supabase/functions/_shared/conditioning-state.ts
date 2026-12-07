@@ -26,7 +26,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics, formatSessionHistory, HISTORY_SESSIONS_PER_GROUP, sessionHistory } from "./engine-analytics.ts";
 import { computeAthleteContinuum, type PdCurves, type StoredCurve } from "./engine-continuum-io.ts";
 import { resetCutoff, sinceReset } from "./engine-reset.ts";
-import { CURVE_GUIDE_FOR_COACH, ECHO_BIKE_CAL_CURVE_V1, type EngineCurve, formatCurveForPrompt, type PdCurvePoint, type ReplayResult, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
+import { CURVE_KEY, ECHO_BIKE_CAL_CURVE_V1, type EngineCurve, formatCurveForPrompt, type PdCurvePoint, type ReplayResult, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
 import type { EngineMember } from "./member-record.ts";
 
 // ─── Competency-graph metadata (taxonomy, not judgment) ──────────────────────
@@ -258,8 +258,19 @@ export function computeConditioningDiagnosis(inputs: ConditioningInputs): Condit
 
 // ─── Format (raw signals — no labels) ────────────────────────────────────────
 
-const RAW_CLOSING = "No labels are applied — judge each system's state, its trend, recovery, and any need to recalibrate from the numbers yourself.";
-const UNDER_ASSESSMENT_CLOSING = "The overall read of these numbers is the ENGINE ASSESSMENT above. Use the numbers to answer specific questions and to talk about sessions logged since it was written.";
+/** What a reader does with ENGINE CONDITIONING SIGNALS when it has no stored
+ *  Engine assessment. It goes in the reader's instructions; the signals hold
+ *  only the numbers and what each one means. */
+export const SIGNALS_RULES_RAW =
+  "\n\nUSING THE ENGINE CONDITIONING SIGNALS: They are raw — interpret them yourself. No labels are applied — judge each system's state, " +
+  "its trend, recovery, and any need to recalibrate from the numbers yourself. The Engine does not train phosphagen/sprint power — do not infer it.";
+/** The same when the reader has also been given the stored Engine assessment:
+ *  the numbers are then the detail behind that read, not something to form a
+ *  different read from. */
+export const SIGNALS_RULES_UNDER_ASSESSMENT =
+  "\n\nUSING THE ENGINE CONDITIONING SIGNALS: They are the detail behind the ENGINE ASSESSMENT — use them for specifics and for anything newer " +
+  "than it; do not form a different overall read from them. The overall read of these numbers is the ENGINE ASSESSMENT. Use the numbers to " +
+  "answer specific questions and to talk about sessions logged since it was written. The Engine does not train phosphagen/sprint power — do not infer it.";
 
 const METRIC_EXPLAINER =
   "rolling_avg_ratio = mean of the athlete's last up-to-5 (actual_pace ÷ target_pace) for that day_type+modality; " +
@@ -269,22 +280,15 @@ const METRIC_EXPLAINER =
   "time-trial baseline pace — the athlete's all-out output relative to their own aerobic baseline (a trained athlete " +
   "sits well above 1.0; the trend across sessions is the signal). Each session's ratio uses the baseline in force " +
   "when it was logged, so a retest moves the scale and the series steps at that date — read the trend BETWEEN " +
-  "retests, and use the trial history dates to place the steps. " +
-  RAW_CLOSING;
+  "retests; the trial history dates place the steps.";
 
-/** Header and closing line when the reader has also been given the stored
- *  Engine assessment: the numbers are then the detail behind that read, not
- *  something to form a different read from. */
-export const SIGNALS_HEADER_RAW = "\n\nENGINE CONDITIONING SIGNALS (raw — interpret yourself)";
-export const SIGNALS_HEADER_UNDER_ASSESSMENT = "\n\nENGINE CONDITIONING SIGNALS (the detail behind the ENGINE ASSESSMENT above — use them for specifics and for anything newer than it; do not form a different overall read from them)";
+export const SIGNALS_HEADER = "\n\nENGINE CONDITIONING SIGNALS";
 
-export function formatConditioningState(inputs: ConditioningInputs, opts?: { underAssessment?: boolean }): string {
+export function formatConditioningState(inputs: ConditioningInputs): string {
   const diag = computeConditioningDiagnosis(inputs);
   if (!diag.hasData) return "";
 
-  const parts: string[] = opts?.underAssessment
-    ? [SIGNALS_HEADER_UNDER_ASSESSMENT, METRIC_EXPLAINER.replace(RAW_CLOSING, UNDER_ASSESSMENT_CLOSING)]
-    : [SIGNALS_HEADER_RAW, METRIC_EXPLAINER];
+  const parts: string[] = [SIGNALS_HEADER, METRIC_EXPLAINER];
 
   parts.push(
     `\nDays since last completed session: ${diag.daysSinceLastSession ?? "none in the lookback window (90 days)"}`,
@@ -326,7 +330,7 @@ export function formatConditioningState(inputs: ConditioningInputs, opts?: { und
     }
   }
 
-  parts.push("\nNote: the Engine does not train phosphagen/sprint power — do not infer it.");
+  parts.push("\nNote: the Engine does not train phosphagen/sprint power.");
   return parts.join("\n");
 }
 
@@ -490,7 +494,7 @@ export async function conditioningForAssessment(
  *  `timeTrials` oldest first, `sessions` (every completed one) newest first. */
 function signalsAndAnalytics(
   metrics: PerfMetricRow[], timeTrials: TimeTrialRow[], allSessions: AnalyticsSession[],
-  opts: { recentDays: number; daysPerWeek: number | null; underAssessment?: boolean; history?: boolean; currentProgram?: string | null },
+  opts: { recentDays: number; daysPerWeek: number | null; history?: boolean; currentProgram?: string | null },
 ): string {
   const cutoff = new Date(Date.now() - opts.recentDays * 86400000).toISOString().slice(0, 10);
   const signals = formatConditioningState({
@@ -498,7 +502,7 @@ function signalsAndAnalytics(
     timeTrials,
     sessions: allSessions.filter((s) => s.date >= cutoff),
     daysPerWeek: opts.daysPerWeek,
-  }, { underAssessment: opts.underAssessment });
+  });
   // ONE CALCULATION (founder, 2026-11-11): the sequencer and the Coach see
   // exactly the analytics the athlete sees, computed by the same module as
   // the Analytics page (engine-analytics.ts).
@@ -522,12 +526,12 @@ export interface ConditioningRows {
 }
 
 /**
- * What buildConditioningState returns for a coach reading the STORED curve,
+ * The signals, the analytics and the STORED curve for a coach,
  * from rows already read (the member record). No database read.
  */
-export function conditioningStateFromRows(rows: ConditioningRows, opts: { history: boolean; recentDays?: number; daysPerWeek?: number | null; underAssessment?: boolean }): string {
+export function conditioningStateFromRows(rows: ConditioningRows, opts: { history: boolean; recentDays?: number; daysPerWeek?: number | null }): { text: string; curve: boolean } {
   const head = signalsAndAnalytics(rows.metrics, rows.timeTrials, rows.sessions, {
-    recentDays: opts.recentDays ?? 90, daysPerWeek: opts.daysPerWeek ?? null, underAssessment: opts.underAssessment, history: opts.history,
+    recentDays: opts.recentDays ?? 90, daysPerWeek: opts.daysPerWeek ?? null, history: opts.history,
     currentProgram: (rows.profile as { engine_program_version?: string | null } | null)?.engine_program_version ?? null,
   });
   const continuum = storedContinuumFromRows(
@@ -537,7 +541,8 @@ export function conditioningStateFromRows(rows: ConditioningRows, opts: { histor
     rows.curves,
     { positions: true },
   );
-  return head + (continuum.text ? "\n\n" + continuum.text + "\n" + CURVE_GUIDE_FOR_COACH : "");
+  // `curve` says the curve is in the text: the reader's instructions then say how to use it.
+  return { text: head + (continuum.text ? "\n\n" + continuum.text + "\n" + CURVE_KEY : ""), curve: !!continuum.text };
 }
 
 /**

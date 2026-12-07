@@ -45,15 +45,22 @@ const SYSTEM_PROMPT =
   `(2) the day-type catalogue with each type's parameter envelope — it contains exactly the day-types ` +
   `available at this point in the athlete's program, (3) how many days to generate, (4) when present, ` +
   `ATHLETE CONTEXT — their age (factor recovery capacity into intensity placement and the hard/easy mix; ` +
-  `weigh it against the actual signals, never as a rulebook) and their stated goal, and (5) when present, ` +
+  `weigh it against the actual signals, never as a rulebook) and their stated goal (weigh day-type selection, ` +
+  `modality emphasis, and intensity placement toward this goal where the signals permit; the program's intent ` +
+  `is the frame and the goal refines within it — where they conflict, honor the program), and (5) when present, ` +
   `their OTHER TRAINING LOAD — ` +
   `real recent training Engine did not prescribe (program strength days, self-logged activities). ` +
-  `That load draws on the same recovery budget: factor it into intensity and day-type placement, ` +
-  `but never into day count — the program's length and cadence are fixed. (6) When present, their UPCOMING ` +
+  `That load draws on the same recovery budget: factor it into intensity and day-type placement ` +
+  `(e.g. avoid stacking maximal lower-body anaerobic work right after heavy squat/deadlift days, and be ` +
+  `conservative when the recent combined load is high), but never into day count — the program's length ` +
+  `and cadence are fixed: do NOT reduce the number of days or insert rest days; you express judgment through ` +
+  `day-type selection and intensity within the envelopes. (6) When present, their UPCOMING ` +
   `AI-PROGRAMMING WEEK: strength and metcon days they will train alongside this block, in their own order. ` +
+  `That week is written first and this block fits AROUND it. ` +
   `Balance this block against that week as a whole — its total load, its hard days, the systems it already ` +
-  `taxes — never day by day, since neither side owns dates. (7) When present, the ATHLETE'S NOTES FOR THEIR ` +
-  `COACH: what they asked for this week, in their words — honour them within the rules below.\n\n` +
+  `taxes — never day by day, since neither side owns dates. Shape intensity and placement; never the day count. ` +
+  `(7) When present, WHAT THEY HAVE ASKED THE COACH TO KEEP: ` +
+  `what they asked for, in their words — honour them within the rules below.\n\n` +
   `READING THE CURVE. Seven bands of EFFORT DURATION, long on the left (slow twitch: 20–40 min) to short on ` +
   `the right (fast twitch: ≤30 s). A session is placed by the pace the athlete actually delivered — a ` +
   `balanced athlete sustains that pace for the band's duration — so a paced day's band follows its pace, not ` +
@@ -369,12 +376,7 @@ export async function runResequence(
   const athleteContextLines: string[] = [];
   if (athleteAge != null) athleteContextLines.push(`ATHLETE: age ${athleteAge}`);
   if (athleteGoal) {
-    athleteContextLines.push(
-      `ATHLETE'S STATED GOAL: "${athleteGoal}"\n` +
-        `Weigh day-type selection, modality emphasis, and intensity placement toward this goal where the ` +
-        `signals permit. The program's intent is the frame; the goal refines within it — where they ` +
-        `conflict, honor the program.`,
-    );
+    athleteContextLines.push(`ATHLETE'S STATED GOAL: "${athleteGoal}"`);
   }
   const athleteContext = athleteContextLines.length > 0 ? athleteContextLines.join("\n") + "\n" : "";
   // Day-types are keyed by CATALOG day; walk the {seq, day} pairs.

@@ -688,6 +688,9 @@ Deno.serve(async (req) => {
     // explicitly scopes to a day via engine_program_day (the Engine review
     // page). General /chat questions from Engine users no longer carry
     // engine context unless they ask from the review page.
+    // The Engine's reads of the member record, made once for whichever Engine block is built.
+    let engineReadsOnce: Promise<EngineMemberReads> | null = null;
+    const engineReads = () => engineReadsOnce ??= engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, record);
     let engineContext = "";
     if (engineCoachingMode && engineSeq != null && athleteProfile?.engine_program_version) {
       // Persist the scoping (even if the dossier build fails below) so
@@ -698,7 +701,7 @@ Deno.serve(async (req) => {
       try {
         engineContext = await buildEngineCoachingContext(
           supa,
-          await engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, record),
+          await engineReads(),
           athleteProfile.engine_program_version,
           engineSeq,
           typeof engine_modality === "string" ? engine_modality : null,
@@ -856,7 +859,7 @@ Deno.serve(async (req) => {
       // Their official competition history, as the record read it.
       Promise.resolve((competitorId && !isMeta) ? R.competition_linked.data : null),
       shouldBuildEngineCard
-        ? engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, record).then((reads) => buildEngineAthleteCard(
+        ? engineReads().then((reads) => buildEngineAthleteCard(
             supa,
             reads,
             athleteProfile.engine_program_version,
@@ -891,6 +894,11 @@ Deno.serve(async (req) => {
           );
         }, () => ""),
     ]);
+    // What the coach does with the Engine assessment, signals and curve, when
+    // either Engine block was built: for the instructions, not the member's text.
+    const engineRules = (engineContext || engineAthleteCard)
+      ? await engineReads().then((reads) => reads.conditioningRules()).catch(() => "")
+      : "";
     const queryEmb = embData?.data?.[0]?.embedding;
     const competitionContext = competitionBundle ? buildCompetitionContext(competitionBundle) : "";
 
@@ -1116,6 +1124,8 @@ Deno.serve(async (req) => {
           (coachNotesBlock ? SAVED_REQUESTS_RULES_COACH : "") +
           // What to do with THE ATHLETE'S EVALUATION (the text holds only what they were shown)
           (coachLetterContext ? EVALUATION_RULES_COACH : "") +
+          // What to do with the Engine assessment, signals and curve (the text holds facts only)
+          engineRules +
           // Profile-update behavior — mounted in every signed-in chat
           PROFILE_UPDATE_PROMPT +
           COACH_NOTE_PROMPT +

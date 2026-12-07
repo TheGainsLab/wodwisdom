@@ -176,7 +176,8 @@ export interface OutsideTrainingFacts {
  * (roll-your-own athletes). Injected into the resequence prompt so weekly
  * day-type/intensity choices respect the athlete's whole recovery budget.
  * ADVISORY ONLY — the sequencer still cannot change program length, day
- * count, or pinned time trials. Returns "" when there's nothing to report
+ * count, or pinned time trials. What the sequencer does with it is in the
+ * sequencer's own instructions; this text holds only what was trained. Returns "" when there's nothing to report
  * (single-product, nothing logged → prompt unchanged). From the member record:
  * what they logged and their outside activities.
  */
@@ -248,13 +249,6 @@ export function otherTrainingLoadFromRecord(recent: RecentTrainingRows, outside:
     parts.push("Athlete-logged activities:");
     parts.push(...activityLines);
   }
-  parts.push(
-    "This work competes for the same recovery budget as the conditioning you are sequencing. " +
-      "Weigh it in your intensity and day-type choices — e.g. avoid stacking maximal lower-body " +
-      "anaerobic work right after heavy squat/deadlift days, and be conservative when the recent " +
-      "combined load is high. Do NOT reduce the number of days or insert rest days — day count is fixed; " +
-      "you express judgment through day-type selection and intensity within the envelopes.",
-  );
   return parts.join("\n");
 }
 

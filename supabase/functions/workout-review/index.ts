@@ -787,7 +787,9 @@ Deno.serve(async (req) => {
     const coachNotesText = requests ? requests + SAVED_REQUESTS_RULES_COACH : "";
     // Soft-fail: a review without conditioning context beats no review —
     // but log loudly (buildConditioningState now throws on fetch errors).
-    const conditioningState = await conditioningForCoach(supa, engineMemberOf(record), { history: false }).catch((err) => {
+    // The Engine text holds facts only; what the briefing is to do with it
+    // follows it, as with the profile and the saved requests.
+    const conditioningState = await conditioningForCoach(supa, engineMemberOf(record), { history: false }).then((c) => c.text + c.rules).catch((err) => {
       console.error(JSON.stringify({ tag: "conditioning_state_failed", at: "workout-review", error: err instanceof Error ? err.message : String(err) }));
       return "";
     });
