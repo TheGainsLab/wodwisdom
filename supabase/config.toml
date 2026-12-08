@@ -266,6 +266,11 @@ verify_jwt = false
 [functions.engine-day-targets]
 verify_jwt = true
 
+[functions.month-in-review]
+# A member's finished months in review, counted from their own logs. Checks
+# the signed-in user itself as well.
+verify_jwt = true
+
 # ── The platform's token check, turned off where the function checks its
 # caller itself (2026-12-02). A function with no entry here has the platform
 # check ON. Before adding one: the function must refuse an unknown caller in

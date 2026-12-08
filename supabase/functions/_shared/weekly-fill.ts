@@ -147,9 +147,8 @@ export type WeekGateReason = "trained" | "clock";
 /** Pure: which week a weekly program should fill next, and why it is due.
  *  `outlineWeeks` are the weeks still outline; `loggedDays` the (week, day)
  *  pairs that were TRAINED — the shared rule in day-trained.ts: a workout
- *  log, in progress or completed, with at least one saved block (saving one
- *  block is interacting with the day, and for the generator an interaction
- *  is a completion); `daysInWeek` the day count per week; `monthStartedAt`
+ *  log, in progress or completed, in which a set was logged or a metcon
+ *  result was given; `daysInWeek` the day count per week; `monthStartedAt`
  *  when the month was built.
  *
  *  Founder decisions 2026-11-15 — two gates, either opens the week:
@@ -330,7 +329,7 @@ export async function loadMonthFillStates(supa: SupabaseClient, pid: string, use
     .in("month_number", months);
   const inScope = (days ?? []) as Array<{ id: string; month_number: number | null; week_num: number; day_num: number; status: string | null }>;
   // "Trained" is the shared rule (day-trained.ts): a log, in progress or
-  // completed, with at least one saved block.
+  // completed, in which a set was logged or a metcon result was given.
   const trained = await loadTrainedDayLogs(supa, userId, inScope.filter((r) => r.status !== "outline").map((r) => r.id));
   // Each month's clock starts when that month was built (save-v3 stamps
   // created_at on a fresh build, so an admin rebuild restarts it).

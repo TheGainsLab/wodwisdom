@@ -4,7 +4,9 @@
  *
  * Supports what the weekly-programming code uses: select / insert / update /
  * upsert / delete with eq, in, lt, gte, is, order, limit, single, maybeSingle,
- * and `insert(...).select()`. A `fail` hook can refuse any call, and every
+ * and `insert(...).select()`. A select of workout_log_blocks that asks for
+ * `workout_log_entries(count)` is given each block's count of sets not marked
+ * not done, as the database gives it (an `or` on that count is accepted). A `fail` hook can refuse any call, and every
  * call is recorded in `calls`.
  */
 // deno-lint-ignore-file no-explicit-any
@@ -36,6 +38,7 @@ export function memorySupa(
     let orderBy: { col: string; asc: boolean } | null = null;
     let limitN: number | null = null;
     let mode: "many" | "single" | "maybeSingle" = "many";
+    let countSets = false;
 
     const run = () => {
       calls.push({ table, op, payload });
@@ -64,13 +67,17 @@ export function memorySupa(
         out = [...out].sort((a, b) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0) * (asc ? 1 : -1));
       }
       if (limitN != null) out = out.slice(0, limitN);
+      if (countSets) {
+        out = out.map((r) => ({ ...r, workout_log_entries: [{ count: (tables.workout_log_entries ?? []).filter((e) => e.block_id === r.id && e.completed !== false).length }] }));
+      }
       if (mode === "many") return { data: out.map((r) => ({ ...r })), error: null };
       if (out.length === 0) return mode === "single" ? { data: null, error: { message: "no rows" } } : { data: null, error: null };
       return { data: { ...out[0] }, error: null };
     };
 
     const chain: any = {
-      select() { return chain; },
+      select(cols?: string) { if (table === "workout_log_blocks" && (cols ?? "").includes("workout_log_entries(count)")) countSets = true; return chain; },
+      or() { return chain; },
       insert(p: any) { op = "insert"; payload = p; return chain; },
       update(p: any) { op = "update"; payload = p; return chain; },
       upsert(p: any, o?: { onConflict?: string }) { op = "upsert"; payload = p; conflictKeys = (o?.onConflict ?? "").split(",").map((k) => k.trim()).filter(Boolean); return chain; },

@@ -221,7 +221,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // trained. Facts only (block-edit.ts programDaysFacts): which days are
   // trained, and on what date, and which are not. Nothing says which day
   // they are "on" (founder, 2026-12-03).
-  const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks);
+  const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.savedBlocks);
   const view = r.program.status === "failed" || r.trained.status === "failed"
     ? null
     : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null);

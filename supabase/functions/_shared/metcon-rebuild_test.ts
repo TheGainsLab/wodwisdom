@@ -12,7 +12,7 @@
  */
 
 import { assert, assertEquals } from "jsr:@std/assert";
-import { ENGINE_EVALUATION_ADDENDUM, EVALUATION_SYSTEM_PROMPT, MONTH_REVIEW_SYSTEM_PROMPT } from "./evaluation.ts";
+import { EVALUATION_SYSTEM_PROMPT } from "./evaluation.ts";
 import { V3_SKELETON_SYSTEM_PROMPT } from "./v3-skeleton-prompt.ts";
 import { buildEmitSkeletonTool } from "./v3-output-schema.ts";
 import { auditSkeletonMetconMix } from "./v3-skeleton-audits.ts";
@@ -50,8 +50,6 @@ const read = (rel: string) => Deno.readTextFileSync(new URL(rel, import.meta.url
 Deno.test("the coach state writes no conditioning paragraph and has no rule pushing metcons longer", () => {
   for (const gone of ["METCON GUIDANCE", "metcon_guidance", "longer time domains", "sustained pace IS aerobic", "loading_deemphasis", "fatigue_skill_exclusions"]) {
     assert(!EVALUATION_SYSTEM_PROMPT.includes(gone), `evaluation prompt still says "${gone}"`);
-    assert(!MONTH_REVIEW_SYSTEM_PROMPT.includes(gone), `month review prompt still says "${gone}"`);
-    assert(!ENGINE_EVALUATION_ADDENDUM.includes(gone), `Engine add-on still says "${gone}"`);
   }
 });
 

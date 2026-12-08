@@ -10,7 +10,11 @@ const pw = (id: string, month: number, week: number, day: number) => ({ id, mont
 const RECORD = recordOf({
   program_workouts: [pw("m1w1", 1, 1, 1), pw("m2w1", 2, 1, 1), pw("m2w2", 2, 2, 1), pw("m2w3", 2, 3, 1)],
   workout_logs: [{ id: "old", source_id: "m1w1", status: "completed", workout_date: "2026-10-20" }, { id: "new", source_id: "m2w1", status: "completed", workout_date: "2026-11-20" }],
-  workout_log_blocks: [{ id: "bo", log_id: "old", block_label: "Strength" }, { id: "bn", log_id: "new", block_label: "Strength" }],
+  workout_log_blocks: [{ id: "bo", log_id: "old", block_type: "strength", block_label: "Strength" }, { id: "bn", log_id: "new", block_type: "strength", block_label: "Strength" }],
+  workout_log_entries: [
+    { log_id: "old", block_id: "bo", movement: "Back Squat", sets: 1, reps: 5, weight: 100, weight_unit: "kg", completed: true, sort_order: 0 },
+    { log_id: "new", block_id: "bn", movement: "Back Squat", sets: 1, reps: 5, weight: 105, weight_unit: "kg", completed: true, sort_order: 0 },
+  ],
 });
 
 Deno.test("progress evidence is read from the CURRENT month only", () => {

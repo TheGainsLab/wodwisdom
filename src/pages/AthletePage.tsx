@@ -11,6 +11,7 @@ import Nav from '../components/Nav';
 import { formatMarkdown } from '../lib/formatMarkdown';
 import { ATHLETEDATA_PUBLIC_TIER } from '../lib/featureFlags';
 import { isSinceArchive, sinceArchive } from '../lib/programArchive';
+import { loadReviewList, reviewSpan, type ReviewList } from '../lib/monthReview';
 import {
   checkDaysPerWeek, draftFieldsToRestore, GOAL_BOX_MAX_CHARS, intakeSaveAction,
   freshEvaluationNote, generateReminder, generateOutcomeMessage,
@@ -841,6 +842,14 @@ export default function AthletePage({ session }: { session: Session }) {
   const [nutritionEvaluations, setNutritionEvaluations] = useState<NutritionEvaluation[]>([]);
   const [expandedEvalId, setExpandedEvalId] = useState<string | null>(null);
   const [evalHistoryOpen, setEvalHistoryOpen] = useState(false);
+  // The month in review (2026-12-08): the finished months that have one,
+  // counted in code from the member's own logs. See lib/monthReview.ts.
+  const [reviewList, setReviewList] = useState<ReviewList>({ program: [], engine: [] });
+  useEffect(() => {
+    let live = true;
+    loadReviewList().then((list) => { if (live) setReviewList(list); }, () => {});
+    return () => { live = false; };
+  }, [session.user.id]);
   const evalHistoryRef = useRef<HTMLDivElement | null>(null);
   const tier2Ref = useRef<HTMLDivElement | null>(null);
   const goalBoxRef = useRef<HTMLDivElement | null>(null);
@@ -2953,6 +2962,29 @@ export default function AthletePage({ session }: { session: Session }) {
                 >
                   ← Back to Home
                 </button>
+
+                {/* Month in review: each finished month of the program and of
+                    the Engine opens its own review. A month with nothing
+                    logged has none, so it is not listed. */}
+                {(reviewList.program.length > 0 || reviewList.engine.length > 0) && (
+                  <CollapsibleSection title="Month in review">
+                    <p className="athlete-card-subtitle" style={{ marginBottom: 12 }}>What you logged in each finished month.</p>
+                    <div className="mr-list">
+                      {reviewList.program.map((m) => (
+                        <button key={`program-${m.month}`} type="button" className="mr-list-row" onClick={() => navigate(`/review/program/${m.month}`)}>
+                          <b>Program · Month {m.month}</b>
+                          <span>{reviewSpan(m.from, m.to)}</span>
+                        </button>
+                      ))}
+                      {reviewList.engine.map((m) => (
+                        <button key={`engine-${m.month}`} type="button" className="mr-list-row" onClick={() => navigate(`/review/engine/${m.month}`)}>
+                          <b>Engine · Month {m.month}</b>
+                          <span>{reviewSpan(m.from, m.to)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </CollapsibleSection>
+                )}
 
                 {/* AI Evaluation History — grouped by month */}
                 {(evaluations.length > 0 || trainingEvaluations.length > 0 || nutritionEvaluations.length > 0) && (

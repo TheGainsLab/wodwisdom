@@ -16,9 +16,6 @@
  * (buildWriterPayload, made from the member record) as five parts: see
  * _shared/evaluation.ts. The five parts are stored in structured_evaluation
  * and, as one text, in `analysis`.
- *
- * The same function writes the MONTH IN REVIEW when a program build asks for
- * it ({ month_review: true }, service calls only): see _shared/month-review.ts.
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -28,7 +25,6 @@ import { getTierStatus } from "../_shared/tier-status.ts";
 import { evaluationForRun } from "../_shared/evaluation-run.ts";
 import { loadMemberProfile } from "../_shared/member-record.ts";
 import { profileSnapshotOf } from "../_shared/evaluation-snapshot.ts";
-import { writeMonthReview } from "../_shared/month-review.ts";
 import { ALERT_EMAIL, buildEvalCompletedAlert, sendViaResend } from "../_shared/checkout-emails.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -171,36 +167,6 @@ Deno.serve(async (req) => {
     // The request, read once.
     // deno-lint-ignore no-explicit-any
     const body: any = await req.json().catch(() => ({}));
-
-    // MONTH IN REVIEW (2026-12-03): a program build asks for the review of
-    // the cycle the member just finished. Service calls only. Answered at
-    // once; the review is written in the background and saved as that month's
-    // training evaluation. Nothing waits for it, and a failure is only logged.
-    if (body?.month_review === true) {
-      if (!isServiceCall) {
-        return new Response(JSON.stringify({ error: "Forbidden" }), {
-          status: 403,
-          headers: { ...cors, "Content-Type": "application/json" },
-        });
-      }
-      const request = {
-        monthNumber: typeof body.month_number === "number" ? body.month_number : 1,
-        programId: typeof body.program_id === "string" ? body.program_id : null,
-        visible: body.visible === true,
-        onlyIfMissing: body.only_if_missing === true,
-      };
-      // deno-lint-ignore no-explicit-any
-      (globalThis as any).EdgeRuntime?.waitUntil?.(
-        writeMonthReview(supa, userId, request).then(
-          (outcome) => console.log(`[profile-analysis] month in review (month ${request.monthNumber}, user ${userId}): ${outcome}`),
-          (e) => console.error(`[profile-analysis] month in review FAILED (month ${request.monthNumber}, user ${userId}):`, e instanceof Error ? e.message : String(e)),
-        ),
-      );
-      return new Response(JSON.stringify({ ok: true, month_review: "started" }), {
-        status: 202,
-        headers: { ...cors, "Content-Type": "application/json" },
-      });
-    }
 
     // The profile comes from the member record (2026-12-06). A read that
     // FAILED is not an empty profile: stop here, before any credit is taken,

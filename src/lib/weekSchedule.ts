@@ -8,7 +8,8 @@
  *
  * The rule itself lives on the server (nextWeekToFill in
  * supabase/functions/_shared/weekly-fill.ts): a week is written when EITHER
- *  - every day of the week before has a log with a saved block, or
+ *  - every day of the week before has a log with a logged set or a metcon
+ *    result, or
  *  - 7 × (week − 1) days have passed since the month was built
  *    (week 2 at day 7, week 3 at day 14, week 4 at day 21).
  * The weekly job runs once an hour, so the week is on the page within the

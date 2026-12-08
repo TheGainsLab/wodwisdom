@@ -37,6 +37,7 @@ import { useEntitlements } from '../hooks/useEntitlements';
 import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, RotateCcw, AlertTriangle, Share2, Lock } from 'lucide-react';
 import { buildBreakdown, breakdownLines, workRowAt, type BreakdownBlock, type BreakdownRow } from '../lib/engineBreakdown';
 import { describeWorkout } from '../lib/engineStructure';
+import { heartRateProblem } from '../lib/engineHeartRate';
 
 // ── Types & Constants ────────────────────────────────────────────────
 
@@ -630,6 +631,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const [totalIsAuto, setTotalIsAuto] = useState(false);
   const [logAvgHR, setLogAvgHR] = useState('');
   const [logPeakHR, setLogPeakHR] = useState('');
+  const [hrProblem, setHrProblem] = useState<{ avg: string | null; peak: string | null }>({ avg: null, peak: null });
   const [logRPE, setLogRPE] = useState(5);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -1145,6 +1147,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
 
   const handleSave = async () => {
     if (!workout) return;
+    const hr = { avg: heartRateProblem(logAvgHR), peak: heartRateProblem(logPeakHR) };
+    setHrProblem(hr);
+    if (hr.avg || hr.peak) return;
     setSaving(true);
     try {
       const output = parseFloat(logOutput) || 0;
@@ -2158,8 +2163,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                     inputMode="numeric"
                     placeholder="bpm"
                     value={logAvgHR}
-                    onChange={e => setLogAvgHR(e.target.value)}
+                    onChange={e => { setLogAvgHR(e.target.value); setHrProblem(p => ({ ...p, avg: null })); }}
                   />
+                  {hrProblem.avg && <div role="alert" style={{ color: 'var(--danger, #e74c3c)', fontSize: 12, marginTop: 4 }}>{hrProblem.avg}</div>}
                 </div>
                 <div>
                   <span className="engine-label">Peak Heart Rate</span>
@@ -2169,8 +2175,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                     inputMode="numeric"
                     placeholder="bpm"
                     value={logPeakHR}
-                    onChange={e => setLogPeakHR(e.target.value)}
+                    onChange={e => { setLogPeakHR(e.target.value); setHrProblem(p => ({ ...p, peak: null })); }}
                   />
+                  {hrProblem.peak && <div role="alert" style={{ color: 'var(--danger, #e74c3c)', fontSize: 12, marginTop: 4 }}>{hrProblem.peak}</div>}
                 </div>
               </div>
             )}

@@ -207,7 +207,7 @@ export function editViewFromRecord(record: MemberRecord, openWorkoutId?: string 
   return editViewFromRows(
     r.program.data.program?.id ?? null,
     r.program.data.days as OpenDayRow[],
-    trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks),
+    trainedDayLogs(r.trained.data.logs, r.trained.data.savedBlocks),
     openWorkoutId,
   );
 }

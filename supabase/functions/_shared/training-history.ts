@@ -396,7 +396,7 @@ function formatDayType(dayType: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function formatEngineSession(session: EngineSessionRow): string {
+export function formatEngineSession(session: EngineSessionRow): string {
   const dateLabel = formatDate(session.date);
   const dayType = formatDayType(session.day_type);
   const modality = formatModality(session.modality);
@@ -433,9 +433,10 @@ function formatEngineSession(session: EngineSessionRow): string {
   // Target comparison
   if (session.target_pace && session.performance_ratio) {
     const ratio = parseFloat(session.performance_ratio);
-    if (!isNaN(ratio)) {
+    const target = parseFloat(session.target_pace);
+    if (!isNaN(ratio) && !isNaN(target)) {
       const pct = Math.round(ratio * 100);
-      parts.push(`target ${session.target_pace}, ${pct}% of target`);
+      parts.push(`target ${Math.round(target * 10) / 10}, ${pct}% of target`);
     }
   }
 

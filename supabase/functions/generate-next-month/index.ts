@@ -6,8 +6,7 @@
  * Flow:
  *   1. Look up the program and determine the next month number
  *   2. Run profile-analysis with month context (eval saved as invisible)
- *   3. Run nutrition-analysis (training review now comes from the generation's
- *      CoachState month_in_review — persisted by generate-program-v3)
+ *   3. Run nutrition-analysis
  *   4. Trigger generate-program with month_number + program_id (appends workouts, makes eval visible)
  *   5. Return job_id for polling
  *
@@ -296,9 +295,8 @@ Deno.serve(async (req) => {
 
     // 4. Run nutrition analysis (best-effort). Skipped on resume — the original
     //    attempt already wrote it; re-running would duplicate this month's row.
-    //    The TRAINING evaluation is no longer a separate call (retired 2026-08):
-    //    generate-program-v3 persists the CoachState's month_in_review into
-    //    training_evaluations during generation — one judgment, both renders.
+    //    No AI month in review is written any more (founder, 2026-12-08);
+    //    the ones already saved in training_evaluations stay as they are.
     if (!resumeEvalId) {
       const analysisBody = JSON.stringify({ month_number: targetMonth, program_id: appendToProgramId });
       const [nutritionResult] = await Promise.allSettled([
@@ -310,14 +308,13 @@ Deno.serve(async (req) => {
       ]);
 
       const nutritionOk = nutritionResult.status === "fulfilled" && nutritionResult.value?.analysis;
-      console.log(`[generate-next-month] Nutrition: ${nutritionOk ? 'saved' : 'none'} (training review rides the generation's coach state)`);
+      console.log(`[generate-next-month] Nutrition: ${nutritionOk ? 'saved' : 'none'}`);
     }
 
     // 5. Trigger program generation (v3) with month context.
     //    generate-program-v3 appends the month and, on completion, flips this
     //    month's evaluations visible=true. It reads the just-completed profile
-    //    evaluation (and training evaluation) itself from the DB — no
-    //    evaluation_id needed. When we're a server-to-server caller (cron /
+    //    evaluation itself from the DB — no evaluation_id needed. When we're a server-to-server caller (cron /
     //    webhook) we authenticate with the service key + x-webhook-user-id;
     //    a frontend caller passes its own user token.
     //    A non-null program_id appends (v3 continuation); a null program_id makes
@@ -335,8 +332,8 @@ Deno.serve(async (req) => {
     if (!genResp.ok) {
       const err = await genResp.json().catch(() => ({}));
       console.error("[generate-next-month] Program generation failed:", err);
-      // Clean up ALL of this month's evaluations (profile + training + nutrition,
-      // all written above) so a retry doesn't leave orphans, create duplicates,
+      // Clean up this month's evaluations (profile + nutrition, both written
+      // above) so a retry doesn't leave orphans, create duplicates,
       // or trip the rate-limit on a phantom prior eval. Guarded on a defined
       // evaluationId (an undefined .eq("id", undefined) is a malformed delete).
       // On RESUME, leave everything in place — the orphaned eval is the anchor
@@ -346,18 +343,15 @@ Deno.serve(async (req) => {
         if (evaluationId) {
           await supa.from("profile_evaluations").delete().eq("id", evaluationId).then(() => {}, () => {});
         }
-        // These are keyed by user + month NUMBER, and a returner's new
-        // program reuses month numbers their archived program already has.
-        // Only rows written since the archive are this attempt's to remove —
-        // the archived program's month records must survive (2026-11-21).
+        // Keyed by user + month NUMBER, and a returner's new program reuses
+        // month numbers their archived program already has. Only rows written
+        // since the archive are this attempt's to remove — the archived
+        // program's month records must survive (2026-11-21). A saved month in
+        // review is never removed here: this attempt wrote none (2026-12-08).
         const archiveCutoff = await pullArchivedAt(supa, userId);
-        let trainingDel = supa.from("training_evaluations").delete().eq("user_id", userId).eq("month_number", targetMonth);
         let nutritionDel = supa.from("nutrition_evaluations").delete().eq("user_id", userId).eq("month_number", targetMonth);
-        if (archiveCutoff) {
-          trainingDel = trainingDel.gt("created_at", archiveCutoff);
-          nutritionDel = nutritionDel.gt("created_at", archiveCutoff);
-        }
-        await Promise.allSettled([trainingDel, nutritionDel]);
+        if (archiveCutoff) nutritionDel = nutritionDel.gt("created_at", archiveCutoff);
+        await Promise.allSettled([nutritionDel]);
       }
       return new Response(
         JSON.stringify({ error: "Failed to start program generation" }),

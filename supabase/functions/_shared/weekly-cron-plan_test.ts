@@ -78,7 +78,7 @@ Deno.test("the weekly job reads every month of the program that still has outlin
       pw("x", 1, 4, 1, "outline", ), { id: "other", program_id: "OTHER", month_number: 1, week_num: 2, day_num: 1, status: "outline" },
     ],
     workout_logs: [{ id: "l", user_id: "U", source_type: "program", source_id: "c", status: "in_progress", workout_date: null }],
-    workout_log_blocks: [{ id: "lb", log_id: "l" }],
+    workout_log_blocks: [{ id: "lb", log_id: "l", block_type: "metcon", score: "8:41" }],
     program_month_skeletons: [
       { program_id: "P", month_number: 1, created_at: iso(0), last_fill_error: "save failed: x", last_fill_attempt_at: iso(5 * DAY) },
       { program_id: "P", month_number: 2, created_at: iso(30 * DAY), last_fill_error: null, last_fill_attempt_at: null },

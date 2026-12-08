@@ -84,6 +84,7 @@ const EngineDashboardPage = lazy(() => import('./pages/EngineDashboardPage'));
 const EngineTrainingDayPage = lazy(() => import('./pages/EngineTrainingDayPage'));
 const EngineTrainingDayReviewPage = lazy(() => import('./pages/EngineTrainingDayReviewPage'));
 const EngineAnalyticsPage = lazy(() => import('./pages/EngineAnalyticsPage'));
+const MonthReviewPage = lazy(() => import('./pages/MonthReviewPage'));
 const EngineLeaderboardPage = lazy(() => import('./pages/EngineLeaderboardPage'));
 const EngineTaxonomyPage = lazy(() => import('./pages/EngineTaxonomyPage'));
 
@@ -345,6 +346,7 @@ function AuthenticatedApp({ session }: { session: Session }) {
             <Route path="/bookmarks" element={<BookmarksPage session={session} />} />
             <Route path="/settings" element={<SettingsPage session={session} />} />
             <Route path="/profile" element={<AthletePage session={session} />} />
+            <Route path="/review/:kind/:month" element={<MonthReviewPage session={session} />} />
             <Route path="/athletedata" element={<AthleteDataPage session={session} />} />
             <Route path="/admin" element={<AdminPage session={session} />} />
             <Route path="/admin/ratings" element={<AdminRatingsPage session={session} />} />

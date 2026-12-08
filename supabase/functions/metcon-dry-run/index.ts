@@ -41,11 +41,6 @@
  *   The member's evaluation, written now by the same call the evaluation
  *   function makes (evaluation.ts), beside the one they have on file.
  *
- *   POST { "user_id": "...", "step": "month_review" }
- *     → { review, sent_back_for, still_wrong, cycle_reviewed, on_file }
- *   The member's month in review, written now by the same call. null when
- *   they have no finished cycle to review.
- *
  *   POST { "user_id": "...", "step": "write", "skeleton": <from plan>,
  *          "week": 1, "pieces": <from compose>, "prior_weeks": [] }
  *     → { text, checks_would_flag, week_written }
@@ -60,8 +55,6 @@ import {
   evaluationTexts,
   generateEvaluation,
   loadEvaluationIntake,
-  generateMonthReview,
-  hasCycleToReview,
   proseProblems,
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
@@ -156,7 +149,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "month_review", "review"];
+  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "review"];
   if (!userId || !STEPS.includes(step)) {
     return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
@@ -299,50 +292,33 @@ Deno.serve(async (req) => {
     }
   }
 
-  // ── The evaluation and the month in review, written now (2026-12-03) ──
+  // ── The evaluation, written now (2026-12-03) ──
   //   POST { user_id, step: "evaluation" }
-  //   POST { user_id, step: "month_review" }
-  // The same bundle the evaluation function builds (read-only here) and the
-  // same AI call it makes. Nothing is saved: no evaluation row, no training
-  // evaluation, no new version of the member's facts. What the member has on
-  // file is returned beside it, to read the two together.
-  if (step === "evaluation" || step === "month_review") {
+  // The same intake the evaluation function builds and the same AI call it
+  // makes. Nothing is saved: no evaluation row, no new version of the
+  // member's facts. What the member has on file is returned beside it, to
+  // read the two together.
+  if (step === "evaluation") {
     const started = Date.now();
     const seconds = () => Math.round((Date.now() - started) / 1000);
     try {
       const onFile = await pullEvaluations(supa, userId, await pullArchivedAt(supa, userId));
       let sentBackFor: string[] = [];
-      if (step === "evaluation") {
-        // Exactly what the evaluation is given: tier 1, tier 2 and the
-        // figures computed from them. Returned as `given`, to read beside it.
-        const intake = await loadEvaluationIntake(supa, userId);
-        const evaluation = await generateEvaluation(intake, (problems) => { sentBackFor = problems; });
-        return json({
-          seconds: seconds(),
-          given: intake,
-          evaluation,
-          text: evaluationAsText(evaluation),
-          as_a_coach_sees_it: renderSavedEvaluationForCoach({ structured: evaluation, analysis: null, created_at: null }).trim(),
-          sent_back_for: sentBackFor,
-          still_wrong: proseProblems(evaluationTexts(evaluation)),
-          on_file: onFile.shown
-            ? { written: onFile.shown.created_at, evaluation: onFile.shown.structured, text: onFile.shown.analysis }
-            : null,
-          saved: "nothing",
-        });
-      }
-      const payload = await buildWriterPayload(supa, userId, { readOnly: true });
-      if (!hasCycleToReview(payload)) {
-        return json({ seconds: seconds(), review: null, why: "this member has no finished cycle to review, so a build would write none", on_file: onFile.training, saved: "nothing" });
-      }
-      const review = await generateMonthReview(payload, (problems) => { sentBackFor = problems; });
+      // Exactly what the evaluation is given: tier 1, tier 2 and the
+      // figures computed from them. Returned as `given`, to read beside it.
+      const intake = await loadEvaluationIntake(supa, userId);
+      const evaluation = await generateEvaluation(intake, (problems) => { sentBackFor = problems; });
       return json({
         seconds: seconds(),
-        review,
+        given: intake,
+        evaluation,
+        text: evaluationAsText(evaluation),
+        as_a_coach_sees_it: renderSavedEvaluationForCoach({ structured: evaluation, analysis: null, created_at: null }).trim(),
         sent_back_for: sentBackFor,
-        still_wrong: review ? proseProblems([review]) : [],
-        cycle_reviewed: payload.previous_cycle,
-        on_file: onFile.training,
+        still_wrong: proseProblems(evaluationTexts(evaluation)),
+        on_file: onFile.shown
+          ? { written: onFile.shown.created_at, evaluation: onFile.shown.structured, text: onFile.shown.analysis }
+          : null,
         saved: "nothing",
       });
     } catch (e) {
@@ -458,7 +434,7 @@ Deno.serve(async (req) => {
       if (view.position) {
         const p = view.position;
         savedRequests = savedRequestsBlock(record.sections.saved_requests.data, "coach", { programId: p.programId, month: p.month }).text;
-        const done = trainedDayLogs(record.sections.trained.data.logs, record.sections.trained.data.logIdsWithBlocks);
+        const done = trainedDayLogs(record.sections.trained.data.logs, record.sections.trained.data.savedBlocks);
         trained = record.sections.program.data.days
           .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline" && done.has(r.id))
           .sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num)

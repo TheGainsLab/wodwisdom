@@ -100,13 +100,13 @@ export const EVIDENCE_HEADING = "WHAT THE ATHLETE ACTUALLY DID in this program s
  * without it earlier months' weeks came back labelled the same (2026-11-23).
  *
  * "Trained" is the shared rule (day-trained.ts): a log, in progress or
- * completed, with at least one saved block.
+ * completed, in which a set was logged or a metcon result was given.
  */
 export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, monthNumber: number): EvidenceDay[] {
   const r = record.sections;
   const days = r.program.data.days.filter((d) => (d.month_number ?? 1) === monthNumber && d.week_num < uptoWeek);
   if (days.length === 0) return [];
-  const logByDay = trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks);
+  const logByDay = trainedDayLogs(r.trained.data.logs, r.trained.data.savedBlocks);
   const bySort = (a: { sort_order?: number | null }, b: { sort_order?: number | null }) => (a.sort_order ?? 0) - (b.sort_order ?? 0);
   const blocks = [...(r.trained.data.blocks as unknown as Array<B & { sort_order?: number | null }>)].sort(bySort);
   const entries = [...(r.trained.data.entries as unknown as Array<E & { sort_order?: number | null }>)].sort(bySort);

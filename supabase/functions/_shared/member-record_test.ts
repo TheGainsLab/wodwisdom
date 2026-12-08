@@ -60,7 +60,8 @@ const full = {
   program_movements_v2: [{ block_id: "b1", movement: "Back Squat", sets: 5, reps: 5, rep_scheme: null, calories: null, weight: 225, weight_unit: "lbs", rpe: null, time_seconds: null, distance: null, distance_unit: null, scaling_note: null, sort_order: 1 }],
   profiles: [{ timezone: "UTC" }],
   workout_logs: [{ id: "l1", source_id: "d1", workout_date: today, workout_text: "squats", workout_type: "strength", status: "completed" }],
-  workout_log_blocks: [{ id: "lb1", log_id: "l1", block_type: "strength", block_label: "Strength", block_text: "Back Squat 5x5", score: null, rx: null, rpe: 7, capped: null, capped_reps: null, notes: "felt heavy", sort_order: 1 }],
+  // The database returns each saved block with its count of logged sets.
+  workout_log_blocks: [{ id: "lb1", log_id: "l1", workout_log_entries: [{ count: 1 }], block_type: "strength", block_label: "Strength", block_text: "Back Squat 5x5", score: null, rx: null, rpe: 7, capped: null, capped_reps: null, notes: "felt heavy", sort_order: 1 }],
   workout_log_entries: [],
   engine_workout_sessions: [],
   athlete_activities: [{ date: today, raw_text: "ran 5k", workout_type: null, activity_type: "run", duration_minutes: 30, distance: null, distance_unit: null, calories: null, score: null, rpe: 5, avg_hr: null, peak_hr: null, parsed: null, is_benchmark: false }],
@@ -79,7 +80,7 @@ Deno.test("every section of the record is read and says it was loaded", async ()
     assertEquals(record.sections[name].status, "empty", name);
   }
   assertEquals(record.sections.program.data.days.length, 2);
-  assertEquals(record.sections.trained.data.logIdsWithBlocks, ["l1"]);
+  assertEquals(record.sections.trained.data.savedBlocks, [{ log_id: "l1", block_type: "strength", score: null, sets_logged: 1 }]);
 });
 
 Deno.test("a member with nothing saved has empty sections, not failed ones", async () => {
