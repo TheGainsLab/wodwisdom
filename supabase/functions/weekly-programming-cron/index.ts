@@ -9,9 +9,8 @@
  * never written), and in that month find the lowest outline week W. It is due
  * (founder decisions 2026-11-15) when EITHER
  *  - every day of week W-1 was trained: it has a workout log, in progress or
- *    completed, with at least one saved block (the shared rule in
- *    _shared/day-trained.ts) — saving one block is interacting with the day,
- *    and an interaction is a completion as far as the generator is concerned; or
+ *    completed, in which a set was logged or a metcon result was given (the
+ *    shared rule in _shared/day-trained.ts, founder 2026-12-08); or
  *  - 7 × (W-1) days have passed since the month was built (week 2 at day 7,
  *    week 3 at day 14, week 4 at day 21) — the whole month is delivered
  *    inside the payment window whatever the athlete does.

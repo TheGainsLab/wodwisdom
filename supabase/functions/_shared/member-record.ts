@@ -38,7 +38,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { ActivityRow, BenchmarkRow } from "./athlete-activities.ts";
 import type { CoachNote } from "./coach-notes.ts";
-import type { DayLog } from "./day-trained.ts";
+import type { DayLog, SavedBlock } from "./day-trained.ts";
 import type { EngineSessionRow, WorkoutLogBlockRow, WorkoutLogEntryRow, WorkoutLogRow } from "./training-history.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
 import type { SavedEvaluation } from "./evaluation.ts";
@@ -188,8 +188,10 @@ export async function pullLogDetail(supa: SupabaseClient, logIds: string[]): Pro
 export interface TrainedRows {
   /** The in-progress and completed logs that point at the given days. */
   logs: DayLog[];
-  /** The ids of those logs that have at least one saved block. */
-  logIdsWithBlocks: string[];
+  /** Every saved block of those logs: its kind, its result and how many of
+   *  its sets were logged. day-trained.ts decides from these which logs make
+   *  a day trained. */
+  savedBlocks: SavedBlock[];
   /** The saved blocks and sets of the logs of `detailDayIds` (the current
    *  month and the one before): what was done on each trained day, however
    *  long ago it was logged. */
@@ -200,7 +202,7 @@ export interface TrainedRows {
 /** The logs that can make these program days "trained" (day-trained.ts has
  *  the rule). */
 export async function pullTrainedRows(supa: SupabaseClient, userId: string, workoutIds: string[], detailDayIds: string[] = []): Promise<TrainedRows> {
-  if (workoutIds.length === 0) return { logs: [], logIdsWithBlocks: [], blocks: [], entries: [] };
+  if (workoutIds.length === 0) return { logs: [], savedBlocks: [], blocks: [], entries: [] };
   const logs = (must(
     await supa
       .from("workout_logs")
@@ -211,14 +213,29 @@ export async function pullTrainedRows(supa: SupabaseClient, userId: string, work
       .in("source_id", workoutIds),
     "workout_logs",
   ) ?? []) as DayLog[];
-  if (logs.length === 0) return { logs: [], logIdsWithBlocks: [], blocks: [], entries: [] };
-  const blocks = (must(
-    await supa.from("workout_log_blocks").select("log_id").in("log_id", logs.map((l) => l.id)),
-    "workout_log_blocks",
-  ) ?? []) as Array<{ log_id: string }>;
+  if (logs.length === 0) return { logs: [], savedBlocks: [], blocks: [], entries: [] };
+  // One row per saved block, with a count of its logged sets (a set marked
+  // not done is left out of the count). A hundred logs a read: a log has a
+  // handful of blocks, and one read returns at most 1,000 rows.
+  const LOGS_PER_READ = 100;
+  const logIds = logs.map((l) => l.id);
+  const reads: string[][] = [];
+  for (let i = 0; i < logIds.length; i += LOGS_PER_READ) reads.push(logIds.slice(i, i + LOGS_PER_READ));
+  const savedBlocks: SavedBlock[] = [];
+  for (const res of await Promise.all(reads.map((ids) =>
+    supa
+      .from("workout_log_blocks")
+      .select("log_id, block_type, score, workout_log_entries(count)")
+      .or("completed.is.null,completed.eq.true", { referencedTable: "workout_log_entries" })
+      .in("log_id", ids)
+  ))) {
+    for (const b of (must(res, "workout_log_blocks") ?? []) as Array<{ log_id: string; block_type: string | null; score: string | null; workout_log_entries?: Array<{ count: number }> | null }>) {
+      savedBlocks.push({ log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: b.workout_log_entries?.[0]?.count ?? 0 });
+    }
+  }
   const wanted = new Set(detailDayIds);
   const detail = await pullLogDetail(supa, logs.filter((l) => wanted.has(l.source_id)).map((l) => l.id));
-  return { logs, logIdsWithBlocks: blocks.map((b) => b.log_id), ...detail };
+  return { logs, savedBlocks, ...detail };
 }
 
 /** One month's stored plan, as program_month_skeletons holds it. */
@@ -1116,7 +1133,7 @@ export async function loadMemberRecord(
     return m === month || m === month - 1;
   });
   const [trained, month_plans, day_blocks] = await Promise.all([
-    section<TrainedRows>({ logs: [], logIdsWithBlocks: [], blocks: [], entries: [] }, (v) => v.logs.length === 0, () =>
+    section<TrainedRows>({ logs: [], savedBlocks: [], blocks: [], entries: [] }, (v) => v.logs.length === 0, () =>
       program.status === "failed"
         ? Promise.reject(new Error("the program could not be read"))
         : pullTrainedRows(supa, userId, written.map((d) => d.id), inTwoMonths.map((d) => d.id))),

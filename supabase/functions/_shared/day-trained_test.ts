@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/day-trained_test.ts --no-check --allow-env
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { loadTrainedDayLogs, trainedDayLogs } from "./day-trained.ts";
+import { blockHasWork, loadTrainedDayLogs, trainedDayLogs } from "./day-trained.ts";
 import { evidenceFromRecord, summarizeEvidence } from "./program-evidence.ts";
 import { recordOf } from "./fixtures/record-of.ts";
 import { loadMonthFillStates, pickMonthToFill } from "./weekly-fill.ts";
@@ -8,10 +8,13 @@ import { memorySupa } from "./fixtures/memory-supa.ts";
 
 const log = (id: string, source_id: string, status: string, workout_date = "2026-11-20") => ({ id, source_id, status, workout_date });
 
-Deno.test("a day is trained when it has a log with at least one saved block, in progress or completed", () => {
+const sets = (log_id: string, n = 1, block_type = "strength") => ({ log_id, block_type, score: null, sets_logged: n });
+const metcon = (log_id: string, score: string | null, lines = 3) => ({ log_id, block_type: "metcon", score, sets_logged: lines });
+
+Deno.test("a day is trained when a set was logged or a metcon result was given, in progress or completed", () => {
   const got = trainedDayLogs(
     [log("l1", "d1", "completed"), log("l2", "d2", "in_progress"), log("l3", "d3", "in_progress")],
-    ["l1", "l2"], // l3 was opened but no block was saved
+    [sets("l1"), metcon("l2", "8:41")], // l3 was opened but nothing was saved
   );
   assertEquals([...got.keys()].sort(), ["d1", "d2"]);
 });
@@ -20,14 +23,26 @@ Deno.test("a log with no saved block does not make the day trained, even when it
   assertEquals(trainedDayLogs([log("l1", "d1", "completed")], []).size, 0);
 });
 
+// The case that showed the old rule was wrong (2026-12-08): every block of a
+// day saved empty with the note "Skipped due to travel". The metcon block
+// still carries its movement lines, as a saved metcon block always does.
+Deno.test("a day whose blocks were saved with nothing done is not trained", () => {
+  const skipped = [sets("l1", 0, "skills"), sets("l1", 0), sets("l1", 0, "accessory"), metcon("l1", null, 3)];
+  assertEquals(trainedDayLogs([log("l1", "d1", "completed")], skipped).size, 0);
+  assertEquals(blockHasWork(metcon("l1", "  ")), false); // a blank result is no result
+  // One logged set anywhere in the day, or the metcon's result, makes it trained.
+  assertEquals(trainedDayLogs([log("l1", "d1", "completed")], [...skipped, sets("l1", 1, "accessory")]).size, 1);
+  assertEquals(trainedDayLogs([log("l1", "d1", "completed")], [sets("l1", 0), metcon("l1", "4+2")]).size, 1);
+});
+
 Deno.test("a day with two logs is represented by the completed one", () => {
-  const got = trainedDayLogs([log("a", "d1", "in_progress"), log("b", "d1", "completed"), log("c", "d1", "in_progress")], ["a", "b", "c"]);
+  const got = trainedDayLogs([log("a", "d1", "in_progress"), log("b", "d1", "completed"), log("c", "d1", "in_progress")], [sets("a"), sets("b"), sets("c")]);
   assertEquals(got.get("d1")!.id, "b");
 });
 
 // One program, month 1: week 1 (3 days) written, week 2 outline. Day 1 is
-// completed, day 2 is in progress with one saved block, day 3 was opened and
-// nothing was saved.
+// completed, day 2 is in progress with one logged set, day 3 was opened and
+// nothing was saved (or, when asked, has a metcon result).
 function program(day3HasBlock: boolean) {
   const pw = (id: string, week: number, day: number, status: string) =>
     ({ id, program_id: "P", month_number: 1, week_num: week, day_num: day, status });
@@ -44,6 +59,7 @@ function program(day3HasBlock: boolean) {
       ...(day3HasBlock ? [{ id: "b3", log_id: "l3", block_type: "metcon", block_label: "Metcon", score: "8:41", sort_order: 0 }] : []),
     ],
     workout_log_entries: [
+      { log_id: "l1", block_id: "b1", movement: "Back Squat", sets: 1, reps: 5, reps_completed: 5, weight: 100, weight_unit: "kg", completed: true, sort_order: 0 },
       { log_id: "l2", block_id: "b2", movement: "Back Squat", sets: 1, reps: 5, reps_completed: 5, weight: 100, weight_unit: "kg", completed: true, sort_order: 0 },
     ],
     program_month_skeletons: [{ program_id: "P", month_number: 1, created_at: "2026-11-15T00:00:00Z", last_fill_error: null, last_fill_attempt_at: null }],

@@ -458,7 +458,7 @@ Deno.serve(async (req) => {
       if (view.position) {
         const p = view.position;
         savedRequests = savedRequestsBlock(record.sections.saved_requests.data, "coach", { programId: p.programId, month: p.month }).text;
-        const done = trainedDayLogs(record.sections.trained.data.logs, record.sections.trained.data.logIdsWithBlocks);
+        const done = trainedDayLogs(record.sections.trained.data.logs, record.sections.trained.data.savedBlocks);
         trained = record.sections.program.data.days
           .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline" && done.has(r.id))
           .sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num)

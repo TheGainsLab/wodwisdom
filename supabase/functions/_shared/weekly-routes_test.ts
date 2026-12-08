@@ -37,7 +37,7 @@ Deno.test("the weekly job picks from every month with unwritten weeks, in turn, 
 Deno.test("opening a week and reading what was trained use the one shared definition of a trained day", () => {
   assert(read("_shared/weekly-fill.ts").includes("loadTrainedDayLogs("));
   const evidence = read("_shared/program-evidence.ts");
-  assert(evidence.includes("trainedDayLogs(r.trained.data.logs, r.trained.data.logIdsWithBlocks)"));
+  assert(evidence.includes("trainedDayLogs(r.trained.data.logs, r.trained.data.savedBlocks)"));
   assertEquals(evidence.includes('.eq("status", "completed")'), false);
   assertEquals(/from\("workout_logs"\)/.test(CRON), false); // the weekly job has no log query of its own
 });
