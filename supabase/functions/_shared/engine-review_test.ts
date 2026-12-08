@@ -70,11 +70,19 @@ Deno.test("time trials are their own block and are not repeated among the sessio
   assertEquals(r.machines, [{ name: "C2 Row Erg", sessions: 2 }]);
 });
 
-Deno.test("a time trial saved with no position counts at the day it was done from, as on the dashboard", () => {
-  const r = engineReview(1, MAPPING, [session(null, "2026-11-05", { program_day_number: 3, day_type: "time_trial" }), session(null, "2026-11-06", { program_day_number: null })]);
+Deno.test("a time trial saved with no position is shown as a time trial and does not complete the day it was started from", () => {
+  const r = engineReview(1, MAPPING, [
+    session(1, "2026-11-02"),
+    session(null, "2026-11-05", { program_day_number: 3, day_type: "time_trial", modality: "echo_bike" }),
+    session(null, "2026-11-06", { program_day_number: null }),
+  ]);
   assertEquals(r.attendance.completed, 1);
-  assertEquals(r.attendance.weeks[0].days[2], { position: 3, done: true });
-  assertEquals(r.timeTrials.length, 1);
+  assertEquals(r.attendance.weeks[0].days[2], { position: 3, done: false });
+  assertEquals(r.timeTrials.map((t) => [t.date, t.machine]), [["2026-11-05", "Echo Bike"]]);
+  assertEquals(r.machines, [{ name: "C2 Row Erg", sessions: 1 }, { name: "Echo Bike", sessions: 1 }]);
+  assertEquals([r.from, r.to], ["2026-11-02", "2026-11-05"]);
+  // It does not finish a month either: only the last day's own workout does.
+  assertEquals(engineReviewList(MAPPING, [session(1, "2026-11-02"), session(null, "2026-11-12", { program_day_number: 6, day_type: "time_trial" })]), []);
 });
 
 Deno.test("types of day are ordered most-trained first", () => {

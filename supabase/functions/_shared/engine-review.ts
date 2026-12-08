@@ -19,10 +19,14 @@
  * A month is one month of the member's Engine program (engine_program_mapping),
  * by position. A session belongs to it when it was trained at one of the
  * month's positions in the member's current program, since they last
- * restarted it: the same sessions the Engine dashboard counts, placed the
- * way the dashboard places them. A session saved with no position (a time
- * trial done to calibrate a machine) is placed at the day it was done from,
- * so the dashboard and the review show the same days completed.
+ * restarted it.
+ *
+ * A session saved with no position is a time trial done to calibrate a
+ * machine, started from a day of the program without doing that day. It is
+ * shown, as the time trial it was, in the month of the day it was started
+ * from. It does not complete that day: the review shows what was done, and
+ * the day's own workout was not (founder, 2026-12-08). The Engine dashboard
+ * marks such a day completed, so the two can differ.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { restartAtFor, sinceRestart } from "./engine-restart.ts";
@@ -137,18 +141,19 @@ function sessionOf(s: EngineSessionRow): EngineReviewSession {
   };
 }
 
-/** Pure: the position each session counts at, the dashboard's way: its own
- *  position, or (saved with none) the first position of the catalog day it
- *  was done from. A session that fits no position is left out. */
-export function placed(sessions: EngineSessionRow[], mapping: EngineMappingRow[]): Array<EngineSessionRow & { sequence_position: number }> {
+/** Pure: each session with the position it belongs at and whether it
+ *  completed that day. Its own position: it did. Saved with none: it belongs
+ *  with the first position of the catalog day it was started from, and
+ *  completed nothing. A session that fits no position is left out. */
+export function placed(sessions: EngineSessionRow[], mapping: EngineMappingRow[]): Array<EngineSessionRow & { at: number; completedDay: boolean }> {
   const firstOf = new Map<number, number>();
   for (const m of [...mapping].sort((a, b) => a.program_sequence_order - b.program_sequence_order)) {
     if (m.engine_workout_day_number != null && !firstOf.has(m.engine_workout_day_number)) firstOf.set(m.engine_workout_day_number, m.program_sequence_order);
   }
-  const out: Array<EngineSessionRow & { sequence_position: number }> = [];
+  const out: Array<EngineSessionRow & { at: number; completedDay: boolean }> = [];
   for (const s of sessions) {
-    const position = s.sequence_position ?? (s.program_day_number != null ? firstOf.get(s.program_day_number) : undefined);
-    if (position != null) out.push({ ...s, sequence_position: position });
+    const at = s.sequence_position ?? (s.program_day_number != null ? firstOf.get(s.program_day_number) : undefined);
+    if (at != null) out.push({ ...s, at, completedDay: s.sequence_position != null });
   }
   return out;
 }
@@ -166,9 +171,9 @@ export function engineReview(month: number, mapping: EngineMappingRow[], session
   const days = mapping.filter((m) => (m.month ?? 1) === month).sort((a, b) => a.program_sequence_order - b.program_sequence_order);
   const positions = new Set(days.map((d) => d.program_sequence_order));
   const mine = placed(sessions, mapping)
-    .filter((s) => positions.has(s.sequence_position))
+    .filter((s) => positions.has(s.at))
     .sort((a, b) => a.date.localeCompare(b.date) || (a.created_at ?? "").localeCompare(b.created_at ?? ""));
-  const done = new Set(mine.map((s) => s.sequence_position));
+  const done = new Set(mine.filter((s) => s.completedDay).map((s) => s.at));
 
   const machineCount = new Map<string, number>();
   for (const s of mine) machineCount.set(engineLabel(s.modality), (machineCount.get(engineLabel(s.modality)) ?? 0) + 1);
@@ -212,16 +217,17 @@ export function engineReviewList(mapping: EngineMappingRow[], sessions: EngineSe
     monthOf.set(m.program_sequence_order, month);
     lastOf.set(month, Math.max(lastOf.get(month) ?? 0, m.program_sequence_order));
   }
-  const byMonth = new Map<number, EngineSessionRow[]>();
+  const byMonth = new Map<number, Array<EngineSessionRow & { at: number; completedDay: boolean }>>();
   for (const s of placed(sessions, mapping)) {
-    const month = monthOf.get(s.sequence_position);
+    const month = monthOf.get(s.at);
     if (month != null) byMonth.set(month, [...(byMonth.get(month) ?? []), s]);
   }
   const out: EngineReviewListing[] = [];
   for (const [month, list] of byMonth) {
-    if (!list.some((s) => s.sequence_position === lastOf.get(month))) continue;
+    const days = list.filter((s) => s.completedDay);
+    if (!days.some((s) => s.at === lastOf.get(month))) continue;
     const dates = list.map((s) => s.date).sort();
-    out.push({ month, from: dates[0], to: dates[dates.length - 1], completed: new Set(list.map((s) => s.sequence_position)).size });
+    out.push({ month, from: dates[0], to: dates[dates.length - 1], completed: new Set(days.map((s) => s.at)).size });
   }
   return out.sort((a, b) => b.month - a.month);
 }
