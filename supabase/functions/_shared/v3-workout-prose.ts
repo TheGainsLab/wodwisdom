@@ -64,7 +64,8 @@ function schemeLabel(scheme: number[] | null | undefined): string | null {
   return valid.every((n) => n === valid[0]) ? `${valid.length}×${valid[0]}` : valid.join("-");
 }
 
-function formatMovement(m: MovementRow): string {
+/** One movement on one line, as every reader of a written day is shown it. */
+export function formatMovement(m: MovementRow): string {
   const parts: string[] = [];
   const arr: number[] | null = Array.isArray(m.rep_scheme) ? m.rep_scheme : null;
   const calLabel = schemeLabel(m.cal_scheme);

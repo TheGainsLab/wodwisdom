@@ -16,6 +16,7 @@ import DayPage from '../../src/pages/DayPage';
 import TrainingLogPage from '../../src/pages/TrainingLogPage';
 import LogActivityPage from '../../src/pages/LogActivityPage';
 import AthletePage from '../../src/pages/AthletePage';
+import MonthReviewPage from '../../src/pages/MonthReviewPage';
 import SettingsPage from '../../src/pages/SettingsPage';
 import HistoryPage from '../../src/pages/HistoryPage';
 import BookmarksPage from '../../src/pages/BookmarksPage';
@@ -52,6 +53,8 @@ const SCREENS: Array<{ name: string; path: string; route: string; el: (s: S) => 
   { name: 'Training log', path: '/training-log', route: '/training-log', el: (s) => <TrainingLogPage session={s} /> },
   { name: 'Add external activity', path: '/log-activity', route: '/log-activity', el: (s) => <LogActivityPage session={s} /> },
   { name: 'Profile', path: '/profile', route: '/profile', el: (s) => <AthletePage session={s} /> },
+  { name: 'Program month in review', path: '/review/program/1', route: '/review/:kind/:month', el: (s) => <MonthReviewPage session={s} /> },
+  { name: 'Engine month in review', path: '/review/engine/1', route: '/review/:kind/:month', el: (s) => <MonthReviewPage session={s} /> },
   { name: 'Settings', path: '/settings', route: '/settings', el: (s) => <SettingsPage session={s} /> },
   { name: 'History', path: '/history', route: '/history', el: (s) => <HistoryPage session={s} /> },
   { name: 'Bookmarks', path: '/bookmarks', route: '/bookmarks', el: (s) => <BookmarksPage session={s} /> },
