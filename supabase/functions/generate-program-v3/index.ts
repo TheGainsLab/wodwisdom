@@ -26,7 +26,6 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { buildWriterPayload, daysPerWeekLogLine, fetchMovementsByBlock, type WriterPayload } from "../_shared/build-writer-payload.ts";
-import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import { deriveMetconSlots, describeComposedPiece } from "../_shared/metcon-composer.ts";
 import { planCounts, plannerDocument, plannerInputFor } from "../_shared/planner-inputs.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock, PLANNER_ARTICLES } from "../_shared/metcon-library.ts";
@@ -117,32 +116,6 @@ function withMonthPlan(record: MemberRecord | undefined, month: number, skeleton
       month_plans: { ...plans, data: plans.data.map((p) => (p.month_number === month ? { ...p, skeleton } : p)) },
     },
   };
-}
-
-/** Ask the evaluation function to write the month in review. Answered at
- *  once (the writing happens there, in the background). Never throws and
- *  never fails the build: a review that cannot be asked for is logged. */
-async function askForMonthReview(
-  userId: string,
-  monthNumber: number,
-  programId: string | null,
-  o: { visible: boolean; onlyIfMissing: boolean },
-): Promise<void> {
-  try {
-    const resp = await fetchWithTimeout(`${SUPABASE_URL}/functions/v1/profile-analysis`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`,
-        "x-webhook-user-id": userId,
-      },
-      body: JSON.stringify({ month_review: true, month_number: monthNumber, program_id: programId, visible: o.visible, only_if_missing: o.onlyIfMissing }),
-    }, 15_000);
-    if (!resp.ok) console.warn(`[generate-program-v3] month in review not started (HTTP ${resp.status}); the build goes on`);
-    else console.log(`[generate-program-v3] month in review asked for (month ${monthNumber}, ${o.onlyIfMissing ? "only if missing" : "at the start of the build"})`);
-  } catch (e) {
-    console.warn("[generate-program-v3] month in review not started (the build goes on):", e instanceof Error ? e.message : String(e));
-  }
 }
 
 /** How many times the first stage reads the record before it gives up. */
@@ -248,28 +221,21 @@ async function stagePayloadBuilding(
 
 /**
  * coach_state stage. The name is kept because jobs and the dispatcher know
- * the stage by it; no coach state is made (2026-12-03). It asks for the
- * month in review, adds the movement list by block to the bundle, and makes
- * the planner's typed input. No AI call: re-entry is safe.
+ * the stage by it; no coach state is made (2026-12-03). It adds the
+ * movement list by block to the bundle and makes the planner's typed input.
+ * No AI call: re-entry is safe.
  */
 async function stageCoachState(
   supa: SupabaseClient,
-  job: ProgramJobRow,
+  _job: ProgramJobRow,
   rs: ResumeState,
 ): Promise<StageOutcome> {
   const payload = rs.payload!;
 
-  // No coach state is made here any more (2026-12-03). The evaluation and the
-  // month in review are documents the member reads, not inputs to the
-  // program, and the evaluation function writes both.
-  //
-  // A MONTH build asks for the review of the cycle just finished, here, and
-  // goes on without waiting: it is saved hidden and revealed with the month
-  // when the build saves. If it has not arrived by then, the saving stage
-  // asks once more. A WEEK job has no use for it and does not ask.
-  if (!rs.weeklyFill) {
-    await askForMonthReview(job.user_id, rs.continuation.monthNumber, rs.continuation.programId ?? null, { visible: false, onlyIfMissing: false });
-  }
+  // No coach state is made here any more (2026-12-03). The evaluation is a
+  // document the member reads, not an input to the program, and the
+  // evaluation function writes it. No AI month in review is written any more
+  // (founder, 2026-12-08); the ones already saved stay as they are.
 
   // The movement list by training block, for the planner, composer, writer
   // and rewriter. Added here, after the coach state: the evaluation does not
@@ -933,15 +899,11 @@ async function stageSaving(
     try {
       await Promise.allSettled([
         supa.from("profile_evaluations").update({ visible: true }).eq("user_id", userId).eq("month_number", monthNumber),
-        supa.from("training_evaluations").update({ visible: true }).eq("user_id", userId).eq("month_number", monthNumber),
         supa.from("nutrition_evaluations").update({ visible: true }).eq("user_id", userId).eq("month_number", monthNumber),
       ]);
     } catch (visErr) {
       console.warn("[generate-program-v3] eval visibility flip failed (non-fatal):", visErr);
     }
-    // The month in review, once more: writes it (visible) only if the ask at
-    // the start of the build left none, and reveals one that arrived late.
-    await askForMonthReview(userId, monthNumber, programId, { visible: true, onlyIfMissing: true });
   }
 
   // Every metcon that ships with no estimate, and why (2026-11-26). The reason

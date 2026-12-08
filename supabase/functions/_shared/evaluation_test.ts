@@ -2,7 +2,6 @@ import { assert, assertEquals } from "jsr:@std/assert";
 
 Deno.env.set("ANTHROPIC_API_KEY", "test-key");
 const ev = await import("./evaluation.ts");
-const { writeMonthReview } = await import("./month-review.ts");
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -63,7 +62,6 @@ Deno.test("the evaluation is asked for as five parts, with no coach state decisi
   }
   for (const gone of ["emit_coach_state", "REASON CODES", "RECOVERY POSTURE", "STRENGTH EMPHASIS", "deprioritize", "recovery_stance", "evidence array", "month_in_review", "low_adherence", "largest_competition_gap"]) {
     assert(!p.includes(gone), `the evaluation prompt still says "${gone}"`);
-    assert(!ev.ENGINE_EVALUATION_ADDENDUM.includes(gone), `the Engine add-on still says "${gone}"`);
   }
   // The rules about reading the facts and writing to the athlete are kept.
   for (const kept of ["DO NOT RECOMPUTE THEM", "HOW SURE YOU CAN BE", "MIXED-MODAL SILENCE", "TOTALIZING CLAIMS MUST BE LITERALLY TRUE", "DESCRIBE, NEVER PROMISE", "SECOND PERSON THROUGHOUT", "PLAIN LANGUAGE"]) {
@@ -145,8 +143,6 @@ Deno.test("the instructions say what the evaluation reads, and do not name what 
   for (const gone of ["opportunity to set their goal", "NORTH STAR", "THE GOAL IS OPTIONAL", "coach_notes", "outside_training", "competition_movements", "logged_competition_results", "self_report", "training_context", "days_per_week", "sample_size", "SIGNATURE PROFILE", "TWO-DAY", "ENGINE TRAINING CONTEXT", "how it serves the stated goal"]) {
     assert(!p.includes(gone), `the evaluation's instructions still say "${gone}"`);
   }
-  // The month in review still reads the training.
-  assert(ev.MONTH_REVIEW_SYSTEM_PROMPT.includes("outside_training"));
 });
 
 Deno.test("the intake mark changes with a tier 1 or tier 2 value, and with nothing else", async () => {
@@ -209,113 +205,18 @@ Deno.test("an evaluation that shows the athlete a field name is sent back once, 
   }
 });
 
-Deno.test("no finished cycle, no month in review: the AI is not called", async () => {
-  const claude = stubClaude([{ month_in_review: "x".repeat(300) }], "emit_month_review");
-  try {
-    assertEquals(await ev.generateMonthReview(PAYLOAD), null);
-    assertEquals(claude.sent.length, 0);
-    const review = await ev.generateMonthReview({ ...PAYLOAD, previous_cycle: { sessions: 12 } });
-    assertEquals(review, "x".repeat(300));
-    assertEquals(claude.sent.length, 1);
-    assert(claude.sent[0].system.startsWith("You are an expert CrossFit coach writing a MONTH IN REVIEW"));
-    assert(claude.sent[0].system.includes("Review what happened; do not describe what the coming program will do."));
-  } finally {
-    claude.restore();
+// ── No AI month in review is written any more (founder, 2026-12-08) ─────────
+
+Deno.test("nothing writes an AI month in review any more, and nothing removes or reveals a saved one", () => {
+  let exists = true;
+  try { Deno.statSync(new URL("./month-review.ts", import.meta.url)); } catch { exists = false; }
+  assertEquals(exists, false, "month-review.ts");
+  for (const f of ["../generate-program-v3/index.ts", "../generate-next-month/index.ts", "../profile-analysis/index.ts", "../metcon-dry-run/index.ts", "./evaluation.ts"]) {
+    const src = read(f);
+    for (const gone of ["askForMonthReview", "writeMonthReview", "generateMonthReview", "MONTH_REVIEW_SYSTEM_PROMPT", "emit_month_review", "month_review", 'from("training_evaluations")']) {
+      assert(!src.includes(gone), `${f} still has ${gone}`);
+    }
   }
-});
-
-// ── Saving the month in review ───────────────────────────────────────────────
-
-/** training_evaluations in memory, with the filters the writer uses. */
-function reviewsDb(rows: Any[] = []) {
-  const table = { rows };
-  const supa: Any = {
-    from(name: string) {
-      if (name !== "training_evaluations") {
-        // The archive date read: this member was never archived.
-        const q: Any = { select: () => q, eq: () => q, maybeSingle: () => Promise.resolve({ data: null, error: null }) };
-        return q;
-      }
-      const filters: Array<(r: Any) => boolean> = [];
-      let action: "select" | "update" | "delete" = "select";
-      let patch: Any = null;
-      const q: Any = {
-        select: () => q,
-        update: (p: Any) => { action = "update"; patch = p; return q; },
-        delete: () => { action = "delete"; return q; },
-        insert: (row: Any) => { table.rows.push({ ...row, created_at: `2026-12-0${table.rows.length + 1}T00:00:00Z` }); return Promise.resolve({ error: null }); },
-        eq: (c: string, v: Any) => { filters.push((r) => r[c] === v); return q; },
-        gt: (c: string, v: Any) => { filters.push((r) => r[c] > v); return q; },
-        order: () => q,
-        limit: () => q,
-        maybeSingle: () => Promise.resolve({ data: table.rows.filter((r) => filters.every((f) => f(r))).at(-1) ?? null, error: null }),
-        then: (ok: Any) => {
-          const hit = (r: Any) => filters.every((f) => f(r));
-          if (action === "update") table.rows.filter(hit).forEach((r) => Object.assign(r, patch));
-          if (action === "delete") table.rows = table.rows.filter((r) => !hit(r));
-          return Promise.resolve({ error: null }).then(ok);
-        },
-      };
-      return q;
-    },
-  };
-  return { supa, table };
-}
-const deps = (review: string | null) => {
-  const calls = { payload: 0, generate: 0 };
-  return {
-    calls,
-    deps: {
-      buildPayload: () => { calls.payload++; return Promise.resolve(PAYLOAD); },
-      generate: () => { calls.generate++; return Promise.resolve(review); },
-    },
-  };
-};
-
-Deno.test("the review asked for at the start of a build is saved hidden, as that month's training evaluation", async () => {
-  const { supa, table } = reviewsDb();
-  const d = deps("You trained 12 sessions.");
-  assertEquals(await writeMonthReview(supa, "u", { monthNumber: 3, programId: "P", visible: false, onlyIfMissing: false }, d.deps), "written");
-  assertEquals(table.rows.length, 1);
-  assertEquals({ ...table.rows[0], created_at: undefined }, { user_id: "u", analysis: "You trained 12 sessions.", month_number: 3, visible: false, program_id: "P", created_at: undefined });
-});
-
-Deno.test("asking twice leaves one review, and another month's review is not touched", async () => {
-  const { supa, table } = reviewsDb([{ user_id: "u", month_number: 2, analysis: "month 2", visible: true, created_at: "2026-11-01T00:00:00Z" }]);
-  const d = deps("month 3");
-  await writeMonthReview(supa, "u", { monthNumber: 3, programId: null, visible: false, onlyIfMissing: false }, d.deps);
-  await writeMonthReview(supa, "u", { monthNumber: 3, programId: null, visible: false, onlyIfMissing: false }, d.deps);
-  assertEquals(table.rows.map((r) => r.analysis).sort(), ["month 2", "month 3"]);
-});
-
-Deno.test("the ask after the build writes nothing when a review is there, and reveals one that arrived late", async () => {
-  const { supa, table } = reviewsDb([{ user_id: "u", month_number: 3, analysis: "late", visible: false, created_at: "2026-12-01T00:00:00Z" }]);
-  const d = deps("should not be written");
-  assertEquals(await writeMonthReview(supa, "u", { monthNumber: 3, programId: null, visible: true, onlyIfMissing: true }, d.deps), "exists");
-  assertEquals(d.calls.generate, 0);
-  assertEquals(table.rows, [{ user_id: "u", month_number: 3, analysis: "late", visible: true, created_at: "2026-12-01T00:00:00Z" }]);
-});
-
-Deno.test("the ask after the build fills a gap, visible", async () => {
-  const { supa, table } = reviewsDb();
-  const d = deps("written after the build");
-  assertEquals(await writeMonthReview(supa, "u", { monthNumber: 3, programId: null, visible: true, onlyIfMissing: true }, d.deps), "written");
-  assertEquals(table.rows[0].visible, true);
-});
-
-Deno.test("a review the member can already see is never hidden again by a slower ask", async () => {
-  const { supa, table } = reviewsDb([{ user_id: "u", month_number: 3, analysis: "shown", visible: true, created_at: "2026-12-01T00:00:00Z" }]);
-  const d = deps("the first ask, finishing late");
-  await writeMonthReview(supa, "u", { monthNumber: 3, programId: null, visible: false, onlyIfMissing: false }, d.deps);
-  assertEquals(table.rows.length, 1);
-  assertEquals(table.rows[0].visible, true);
-});
-
-Deno.test("a member with no finished cycle gets no review and nothing is saved", async () => {
-  const { supa, table } = reviewsDb();
-  const d = deps(null);
-  assertEquals(await writeMonthReview(supa, "u", { monthNumber: 1, programId: null, visible: false, onlyIfMissing: false }, d.deps), "no_cycle");
-  assertEquals(table.rows.length, 0);
 });
 
 // ── No coach state anywhere it used to be made or read ───────────────────────
@@ -326,7 +227,7 @@ Deno.test("nothing makes, saves or reads a coach state any more", () => {
     try { Deno.statSync(new URL(`./${gone}`, import.meta.url)); } catch { exists = false; }
     assertEquals(exists, false, gone);
   }
-  for (const f of ["../generate-program-v3/index.ts", "../profile-analysis/index.ts", "../profile-analysis-v2/index.ts", "../chat/index.ts", "../workout-review/index.ts", "./evaluation.ts", "./month-review.ts"]) {
+  for (const f of ["../generate-program-v3/index.ts", "../profile-analysis/index.ts", "../profile-analysis-v2/index.ts", "../chat/index.ts", "../workout-review/index.ts", "./evaluation.ts"]) {
     const src = read(f);
     for (const gone of ["generateAndPersistCoachState", "persistCoachState", 'from("coach_states")', "evaluationFromCoachState", "renderEvaluationForCoach("]) {
       assert(!src.includes(gone), `${f} still has ${gone}`);
@@ -336,10 +237,6 @@ Deno.test("nothing makes, saves or reads a coach state any more", () => {
   assert(read("../profile-analysis-v2/index.ts").includes("const evaluation = await generateEvaluation(await loadEvaluationIntake(supa, targetUserId));"));
   assert(read("../profile-analysis/index.ts").includes("await evaluationForRun(supa, userId, { monthNumber, evalId })"));
   assert(read("../profile-analysis/index.ts").includes("intake_mark: mark"));
-  // The month in review is asked for by service calls only.
-  const pa = read("../profile-analysis/index.ts");
-  assert(pa.indexOf("if (body?.month_review === true) {") > 0);
-  assert(pa.indexOf("if (!isServiceCall) {", pa.indexOf("if (body?.month_review === true) {")) > 0);
 });
 
 Deno.test("the evaluation a coach is shown is the latest one the member has been shown", () => {
@@ -350,16 +247,13 @@ Deno.test("the evaluation a coach is shown is the latest one the member has been
   }
 });
 
-Deno.test("the dry run writes an evaluation and a month in review with the real calls and saves nothing", () => {
+Deno.test("the dry run writes an evaluation with the real call and saves nothing", () => {
   const dry = read("../metcon-dry-run/index.ts");
-  assert(dry.includes('"member_file", "evaluation", "month_review", "review"];'));
-  const step = dry.slice(dry.indexOf('if (step === "evaluation" || step === "month_review") {'), dry.indexOf("// ── One day, changed by the program's day writer"));
-  assert(step.includes("const payload = await buildWriterPayload(supa, userId, { readOnly: true });"));
+  assert(dry.includes('"member_file", "evaluation", "review"];'));
+  const step = dry.slice(dry.indexOf('if (step === "evaluation") {'), dry.indexOf("// ── One day, changed by the program's day writer"));
   assert(step.includes("const intake = await loadEvaluationIntake(supa, userId);"));
   assert(step.includes("await generateEvaluation(intake,") && step.includes("given: intake,"));
-  assert(step.includes("await generateMonthReview(payload,"));
-  assert(step.includes("if (!hasCycleToReview(payload)) {"));
-  for (const write of [".insert(", ".update(", ".upsert(", ".delete(", "writeMonthReview("]) assert(!step.includes(write), write);
+  for (const write of [".insert(", ".update(", ".upsert(", ".delete("]) assert(!step.includes(write), write);
 });
 
 Deno.test("what a reply was sent back for is reported to the caller", async () => {
@@ -406,12 +300,6 @@ Deno.test("a new month uses the last evaluation again when the intake is unchang
     assertEquals(run.reused, false);
   }
   assertEquals(calls, 5);
-});
-
-Deno.test("the month in review is told to quote hit rates as given and make no sweeping claim that is not literally true", () => {
-  const p = ev.MONTH_REVIEW_SYSTEM_PROMPT;
-  assert(p.includes("HIT RATES AND SWEEPING CLAIMS MUST BE LITERALLY TRUE"));
-  assert(p.includes("A hit rate is quoted as given") && p.includes("any lift below 100% is an exception too"));
 });
 
 Deno.test("the instructions point whole-sheet and group claims about skills at the counts, and define the ambiguous skill names", () => {

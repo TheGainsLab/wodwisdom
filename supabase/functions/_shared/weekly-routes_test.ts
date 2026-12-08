@@ -72,25 +72,17 @@ Deno.test("a first build records its new program on the job before the month is 
   assert(SAVING.includes("firstBuildSavePlan({"));
 });
 
-Deno.test("a week job neither hides nor reveals the month's evaluation; a month build still does both", () => {
-  // The build no longer writes the month's training evaluation itself
-  // (2026-12-03): a month build asks the evaluation function for it, hidden,
-  // and a week job does not ask.
-  const coach = stage("stageCoachState", "stageSkeleton");
-  assert(!coach.includes("training_evaluations"), "the build must not write the evaluation itself");
-  const guard = coach.indexOf("if (!rs.weeklyFill) {");
-  assert(guard > 0, "the ask must be skipped for week jobs");
-  const ask = coach.indexOf("await askForMonthReview(job.user_id, rs.continuation.monthNumber, rs.continuation.programId ?? null, { visible: false, onlyIfMissing: false });");
-  assert(ask > guard, "a month build asks for the review, hidden");
+Deno.test("a week job neither hides nor reveals the month's evaluation; a month build reveals it on save", () => {
+  // The build writes no evaluation and asks for no month in review
+  // (founder, 2026-12-08). A saved month in review is left as it is.
+  assert(!GEN.includes("training_evaluations"), "the build must not touch a saved month in review");
+  assert(!GEN.includes("askForMonthReview"));
   const reveal = SAVING.indexOf("if (!rs.weeklyFill) {\n    try {\n      await Promise.allSettled([");
   assert(reveal > 0, "the reveal must be skipped for week jobs");
-  assertEquals((SAVING.match(/update\(\{ visible: true \}\)/g) ?? []).length, 3); // …and reveals all three on save
+  assertEquals((SAVING.match(/update\(\{ visible: true \}\)/g) ?? []).length, 2); // the evaluation and the nutrition analysis
   assert(SAVING.indexOf("update({ visible: true })") > reveal);
   // No other stage of the generator touches an evaluation's visibility.
-  // After the reveal, a month build asks once more: only fills a gap, visible.
-  const again = SAVING.indexOf("await askForMonthReview(userId, monthNumber, programId, { visible: true, onlyIfMissing: true });");
-  assert(again > reveal, "the second ask comes after the reveal, inside the month-build-only branch");
-  assertEquals((GEN.match(/visible: (true|false)/g) ?? []).length, 5);
+  assertEquals((GEN.match(/visible: (true|false)/g) ?? []).length, 2);
 });
 
 Deno.test("the week fill's one retry lives in callWeekFill and nowhere else", () => {

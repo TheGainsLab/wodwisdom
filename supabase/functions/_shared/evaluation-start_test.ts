@@ -25,10 +25,6 @@ Deno.test("an evaluation stops on a failed profile read, before the gate and bef
   assert(s.indexOf('.insert(evalRow)') > failed, "a row can be saved before the failed read is checked");
 });
 
-Deno.test("the month in review is answered before the profile is read", () => {
-  assert(s.indexOf("body?.month_review === true") < s.indexOf("await loadMemberProfile(supa, userId)"));
-});
-
 Deno.test("the only read of the profile table left is the credit refund", () => {
   const reads = s.match(/\.from\(\s*["']athlete_profiles["']\s*\)\s*\.select\(([^)]*)\)/g) ?? [];
   assertEquals(reads.length, 1);

@@ -46,10 +46,9 @@ Deno.test("an individual program's planner input holds the member's training con
   assert(gen.includes("plannerDocument(memberFileFor(rs), rs.payload!, plannerArticles)"));
   assert(gen.includes("const trainingDesignInput = plannerInputFor(payloadForBuild);"));
   for (const gone of ["tdiForPlanner", "rs.coachState", "stripCardioBlocks", "auditCardioPlan", "cardioAllowed", "user_entitlements"]) assert(!gen.includes(gone), `the build still has ${gone}`);
-  // No build makes a coach state (2026-12-03), and a week job does not ask for a month in review.
+  // No build makes a coach state (2026-12-03) or asks for a month in review (2026-12-08).
   assert(!gen.includes("generateAndPersistCoachState"));
-  const stage = gen.slice(gen.indexOf("async function stageCoachState("), gen.indexOf("async function withMixCheck("));
-  assert(stage.indexOf("if (!rs.weeklyFill) {") > 0 && stage.indexOf("if (!rs.weeklyFill) {") < stage.indexOf("askForMonthReview("));
+  assert(!gen.includes("askForMonthReview"));
 });
 
 Deno.test("a reference comparison is stated as a plain fact, for a strong lift as well as a weak one", () => {
