@@ -2,6 +2,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 
 Deno.env.set("ANTHROPIC_API_KEY", "test-key");
 const ev = await import("./evaluation.ts");
+const { memberProfileText } = await import("./profile-on-file.ts");
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -14,13 +15,7 @@ const FIVE = {
   detailed_analysis: "You are a strong squatter whose upper body has not kept up. ".repeat(4).trim(),
   recommendations: ["Your pressing needs steady heavy work.", "Your aerobic base needs longer efforts."],
 };
-const PAYLOAD: Any = {
-  training_context: { days_per_week: 4 },
-  athlete_model: { version: 3 },
-  signature_profile: null,
-  engine_training: null,
-  previous_cycle: null,
-};
+const PAYLOAD: Any = { text: "=== THEIR PROFILE ===\nTIER 1 — BASICS\n- Age: 41 · Gender: male" };
 
 /** Answers each AI call with the next reply in `replies`; keeps what was sent. */
 function stubClaude(replies: Array<Record<string, unknown>>, toolName: string) {
@@ -83,42 +78,29 @@ const ROW: Any = {
   competition_athlete_id: "COMP-123", coaching_intake: { freeform_notes: "LIKES VARIANCE" },
 };
 
-Deno.test("the evaluation is given tier 1, tier 2 and figures computed from them, and nothing else", () => {
+Deno.test("the evaluation is given text: tiers 1 and 2 of the profile text and one line per reference comparison, and nothing else", () => {
   const intake: Any = ev.evaluationIntakeFromProfile(ROW);
-  // An explicit list: these keys and no others.
-  assertEquals(Object.keys(intake).sort(), ["athlete_model", "basics", "conditioning", "lifts", "skills"]);
-  assertEquals(intake.basics, { age: 41, height: 70, bodyweight: 200, gender: "male", units: "lbs" });
-  assertEquals([intake.lifts.back_squat, intake.lifts.front_squat], [300, null]);
-  assertEquals(Object.keys(intake.lifts).length, 14);
-  assertEquals(Object.keys(intake.skills).length, 20);
-  assertEquals([intake.skills["Strict Pull-Ups"], intake.skills["Pistols"]], ["Advanced", "None"]);
-  assertEquals(Object.keys(intake.conditioning).length, 7);
-  assertEquals([intake.conditioning["2k_row"], intake.conditioning["5k_run"]], ["7:30", null]);
-  // Computed by code from those alone.
-  assertEquals(Object.keys(intake.athlete_model).sort(), ["capabilities", "derived_metrics", "normative", "ranked_by_position", "recovery_class", "skill_summary", "strength_ratios"]);
-  assertEquals(intake.athlete_model.strength_ratios.back_squat_to_bodyweight, 1.5);
-  assertEquals(intake.athlete_model.recovery_class, "masters_40");
-  assert(typeof intake.athlete_model.derived_metrics.row_2k_to_5k_retention === "number");
-  assertEquals(intake.athlete_model.derived_metrics.strict_pulling_ahead_of_dynamic, true);
-  assert(typeof intake.athlete_model.normative.bench_to_bodyweight.target_estimate === "number");
-  assertEquals(intake.athlete_model.capabilities.back_squat, { value: 300, source: "self_reported", confidence: "low" });
-  // The skill sheet is counted by code: the AI reads the totals, it does not tally.
-  const sum = intake.athlete_model.skill_summary;
-  assertEquals(sum.counts, { Advanced: 1, Intermediate: 0, Beginner: 2, None: 17 });
-  assertEquals(sum.by_level.Advanced, ["Strict Pull-Ups"]);
-  assertEquals(sum.by_level.Beginner.sort(), ["HSPU", "Kipping Pull-Ups"]);
-  assertEquals(Object.values(sum.counts).reduce((a: number, b: number) => a + b, 0), 20);
-  // Nothing from step 3, competition, or anything else on the row.
-  const text = JSON.stringify(intake);
-  for (const gone of ["SEMIFINALS", "LEFT KNEE", "COMP-123", "LIKES VARIANCE", "days_per_week", "session_length", "equipment", "sled", "goal", "injur", "competition", '"self_report"', "outside_training", "logged_", "training_fingerprint", "signature", "self_perception", "as_of", "created_at", "version"]) {
-    assert(!text.includes(gone), `the evaluation is still given "${gone}"`);
+  assertEquals(Object.keys(intake), ["text"]);
+  const [profile, standings] = intake.text.split(ev.EVALUATION_STANDINGS_HEADING);
+  // The profile part is the member text's own first two tiers, word for word.
+  const whole = memberProfileText(ROW as Any);
+  assertEquals(profile.trim(), `${ev.EVALUATION_PROFILE_HEADING}\n${whole.slice(0, whole.indexOf("\nTIER 3"))}`);
+  assert(profile.includes("back squat 300 lbs") && profile.includes("strict pull ups: advanced") && profile.includes("2k row: 7:30"));
+  assert(profile.includes('Skills marked "none" (3): butterfly pull ups, bar muscle ups, strict hspu'));
+  // The comparisons: the figure, its bar, how far off, and the lift value at the bar.
+  assert(standings.includes("  - back squat ÷ bodyweight: 1.50 against a bar of 1.90 (the bar is about 380 lbs) — 21% under the bar"));
+  assert(standings.includes("  - row 2k ÷ 5k retention: 0.92 against a bar of 0.95 — at the bar"));
+  // Code's own labels, ranking, flags and age group are not sent.
+  for (const gone of ["well_below", "at_or_near", "ranked", "masters", "ahead_of", "self_reported", "confidence", "{", "_to_"]) {
+    assert(!intake.text.includes(gone), `the evaluation is still given "${gone}"`);
   }
-  // A blank stays a blank: no defaults are filled in.
+  // Nothing from step 3, competition, or anything else on the row.
+  for (const gone of ["SEMIFINALS", "LEFT KNEE", "COMP-123", "LIKES VARIANCE", "TIER 3", "Days per week", "Session length", "Equipment", "sled", "Goal", "Injury", "advanced\"", "Free-text"]) {
+    assert(!intake.text.includes(gone), `the evaluation is still given "${gone}"`);
+  }
+  // No profile: nothing is filled in.
   const empty: Any = ev.evaluationIntakeFromProfile(null);
-  assertEquals(empty.basics, { age: null, height: null, bodyweight: null, gender: null, units: null });
-  // Skills are the one exception: the form shows a blank skill as None.
-  assertEquals(empty.athlete_model.skill_summary.counts, { Advanced: 0, Intermediate: 0, Beginner: 0, None: 20 });
-  assert(!JSON.stringify(empty).includes("unrated"));
+  assert(empty.text.includes("Nothing saved.") && empty.text.includes("(not enough entered to compare)"));
 });
 
 Deno.test("the AI is sent that intake and the plain instructions, with no add-ons", async () => {
@@ -126,7 +108,7 @@ Deno.test("the AI is sent that intake and the plain instructions, with no add-on
   try {
     await ev.generateEvaluation(ev.evaluationIntakeFromProfile(ROW));
     const sent = claude.sent[0].messages[0].content;
-    assert(sent.includes('"back_squat": 300') && sent.includes("Strict Pull-Ups"));
+    assert(sent.includes("back squat 300 lbs") && sent.includes("strict pull ups: advanced"));
     for (const gone of ["SEMIFINALS", "LEFT KNEE", "COMP-123", "LIKES VARIANCE", "equipment", "days_per_week"]) assert(!sent.includes(gone), gone);
     assertEquals(claude.sent[0].system, ev.EVALUATION_SYSTEM_PROMPT);
   } finally {
@@ -184,7 +166,7 @@ Deno.test("the evaluation is one call, written from the bundle, and returns the 
     assertEquals(out, FIVE);
     assertEquals(claude.sent.length, 1);
     assertEquals(claude.sent[0].tool_choice, { type: "tool", name: "emit_evaluation" });
-    assert(claude.sent[0].messages[0].content.startsWith("ATHLETE PAYLOAD (JSON):"));
+    assertEquals(claude.sent[0].messages[0].content, PAYLOAD.text);
     assertEquals(claude.sent[0].system, ev.EVALUATION_SYSTEM_PROMPT);
   } finally {
     claude.restore();
@@ -304,20 +286,20 @@ Deno.test("a new month uses the last evaluation again when the intake is unchang
 
 Deno.test("the instructions point whole-sheet and group claims about skills at the counts, and define the ambiguous skill names", () => {
   const p = ev.EVALUATION_SYSTEM_PROMPT;
-  assert(p.includes("athlete_model.skill_summary = the skill sheet ALREADY COUNTED"));
-  assert(p.includes("OR ABOUT A GROUP OF THEM") && p.includes("MUST MATCH athlete_model.skill_summary"));
-  assert(p.includes('ONLY when by_level shows no other skill at that level or below it'));
+  assert(p.includes("The skills are listed by rating"));
+  assert(p.includes("OR ABOUT A GROUP OF THEM") && p.includes("MUST MATCH the skill lists in THEIR PROFILE"));
+  assert(p.includes("ONLY when the lists show no other skill at that rating or below it"));
+  assert(!p.includes("athlete_model") && !p.includes("JSON"));
   // Names and levels are written as the intake form writes them; the
   // meanings of the three ambiguous names are for the AI's understanding only.
-  assert(p.includes("Write every skill name EXACTLY as it appears in the skills list"));
+  assert(p.includes("use the intake form's name for that skill, EXACTLY as it is here: Muscle-Ups, Bar Muscle-Ups,"));
   assert(p.includes("Write every level EXACTLY as one of the form's four: None, Beginner, Intermediate, Advanced."));
   assert(p.includes("these words do NOT go in what you write"));
   assert(p.includes('"HSPU" is done with a kip, back to the wall. It is not freestanding.'));
   assert(p.includes('"Muscle-Ups" is done with a kip, on the rings.'));
   assert(p.includes('"Wall-Facing HSPU" is done chest to the wall.'));
   assert(!p.includes("unrated"));
-  // A blank or unknown rating counts as None, as the form shows it.
-  assertEquals(ev.skillSummary({ A: "advanced", B: "none", C: null, D: "bogus" }).counts, { Advanced: 1, Intermediate: 0, Beginner: 0, None: 3 });
+  assert(p.includes("A skill left blank shows on the intake form as None."));
   // Lift-to-bodyweight comparisons stay; remarks on bodyweight or size do not.
   assert(p.includes("NEVER comment on the athlete's bodyweight, height, size or build itself"));
   assert(p.includes("those comparisons are yours to use"));
