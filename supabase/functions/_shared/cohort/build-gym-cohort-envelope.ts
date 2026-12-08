@@ -343,7 +343,6 @@ export function buildGymCohortEnvelope(
     previous_cycle: null,
     vocabulary,
     profile_evaluation: null,
-    training_evaluation: null,
     rag: opts.rag ?? "",
   };
 

@@ -58,12 +58,8 @@ interface StubOpts {
   profileRow: FixtureProfileRow | null;
   vocabulary?: string[];
   profileError?: { message: string } | null;
-  /** Step 27 carry-forward; tests default to null (no prior cycle). */
-  previousCycle?: unknown;
   /** Latest profile_evaluations.analysis; defaults to null (no evaluation). */
   profileEval?: string | null;
-  /** Latest training_evaluations.analysis; defaults to null. */
-  trainingEval?: string | null;
 }
 
 function makeStubSupa(opts: StubOpts) {
@@ -111,12 +107,6 @@ function makeStubSupa(opts: StubOpts) {
             error: null,
           });
         }
-        if (table === "training_evaluations") {
-          return Promise.resolve({
-            data: opts.trainingEval != null ? { analysis: opts.trainingEval } : null,
-            error: null,
-          });
-        }
         return Promise.resolve({ data: null, error: null });
       },
     };
@@ -126,10 +116,6 @@ function makeStubSupa(opts: StubOpts) {
   // deno-lint-ignore no-explicit-any
   return {
     from: (table: string) => makeBuilder(table),
-    // Step 27: user_previous_cycle_summary RPC. Tests default to "no prior
-    // cycle" (null result); override per test if a fixture needs one.
-    rpc: (_fn: string, _args: unknown) =>
-      Promise.resolve({ data: opts.previousCycle ?? null, error: null }),
   } as any;
 }
 
@@ -200,7 +186,7 @@ for (const fixture of ALL_FIXTURES) {
       const payload = await buildWriterPayload(supa, "test-user-id");
 
       // 15 top-level keys per the locked contract (Step 27 added previous_cycle;
-      // eval-consumption added profile_evaluation + training_evaluation;
+      // eval-consumption added profile_evaluation;
       // coaching-state Step 1 added athlete_model; the honest-analytics pass
       // added performance_grid; Engine-awareness added engine_training).
       assertEquals(
@@ -220,7 +206,6 @@ for (const fixture of ALL_FIXTURES) {
           "signature_profile",
           "skills",
           "training_context",
-          "training_evaluation",
           "vocabulary",
         ],
       );
@@ -610,13 +595,12 @@ Deno.test("buildWriterPayload: skill level lowercases + validates against allowe
 // Coaching evaluation consumption
 // ============================================================
 
-Deno.test("buildWriterPayload: no evaluations → profile_evaluation + training_evaluation null", async () => {
+Deno.test("buildWriterPayload: no evaluations → profile_evaluation null", async () => {
   installFetchStub(null);
   try {
     const supa = makeStubSupa({ profileRow: FIXTURE_BEGINNER_FITNESS.profileRow });
     const payload = await buildWriterPayload(supa, "u");
     assertEquals(payload.profile_evaluation, null);
-    assertEquals(payload.training_evaluation, null);
   } finally {
     restoreFetch();
   }
@@ -628,46 +612,39 @@ Deno.test("buildWriterPayload: without includeEvaluations, evals are NOT read (e
     const supa = makeStubSupa({
       profileRow: FIXTURE_BEGINNER_FITNESS.profileRow,
       profileEval: "PROFILE NARRATIVE",
-      trainingEval: "TRAINING NARRATIVE",
     });
     // Default opts (the profile-analysis-v2 evaluator path) must not ingest the
     // latest evaluation — that would be circular. Even at month 2.
     const payload = await buildWriterPayload(supa, "u", { monthNumber: 2 });
     assertEquals(payload.profile_evaluation, null);
-    assertEquals(payload.training_evaluation, null);
   } finally {
     restoreFetch();
   }
 });
 
-Deno.test("buildWriterPayload: month 1 reads profile eval but NOT training eval", async () => {
+Deno.test("buildWriterPayload: month 1 reads the profile eval", async () => {
   installFetchStub(null);
   try {
     const supa = makeStubSupa({
       profileRow: FIXTURE_BEGINNER_FITNESS.profileRow,
       profileEval: "PROFILE NARRATIVE",
-      trainingEval: "TRAINING NARRATIVE",
     });
     const payload = await buildWriterPayload(supa, "u", { includeEvaluations: true, monthNumber: 1 });
     assertEquals(payload.profile_evaluation, "PROFILE NARRATIVE");
-    // Month 1 has no training history — training eval is never read.
-    assertEquals(payload.training_evaluation, null);
   } finally {
     restoreFetch();
   }
 });
 
-Deno.test("buildWriterPayload: month 2 reads both profile + training evals", async () => {
+Deno.test("buildWriterPayload: month 2 reads the profile eval", async () => {
   installFetchStub(null);
   try {
     const supa = makeStubSupa({
       profileRow: FIXTURE_BEGINNER_FITNESS.profileRow,
       profileEval: "PROFILE NARRATIVE",
-      trainingEval: "TRAINING NARRATIVE",
     });
     const payload = await buildWriterPayload(supa, "u", { includeEvaluations: true, monthNumber: 2 });
     assertEquals(payload.profile_evaluation, "PROFILE NARRATIVE");
-    assertEquals(payload.training_evaluation, "TRAINING NARRATIVE");
   } finally {
     restoreFetch();
   }

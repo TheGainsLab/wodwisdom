@@ -169,11 +169,11 @@ export async function pullLogDetail(supa: SupabaseClient, logIds: string[]): Pro
   const read = await Promise.all(groups.map((ids) => Promise.all([
     supa
       .from("workout_log_blocks")
-      .select("id, log_id, block_type, block_label, block_text, score, time_domain, rx, rpe, capped, capped_reps, notes, sort_order")
+      .select("id, log_id, block_type, block_label, block_text, score, time_domain, rx, rpe, capped, capped_reps, notes, sort_order, performed_date")
       .in("log_id", ids),
     supa
       .from("workout_log_entries")
-      .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason, prescribed_weight, prescribed_reps")
+      .select("log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, sort_order, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, calories, quality, variation, faults_observed, completed, skip_reason, prescribed_weight, prescribed_reps, counts_toward")
       .in("log_id", ids),
   ])));
   let blocks: WorkoutLogBlockRow[] = [];
@@ -473,20 +473,9 @@ export async function pullMovementBlocks(supa: SupabaseClient): Promise<Array<{ 
   return (must(res, "movements (blocks)") ?? []) as Array<{ display_name?: unknown; blocks?: unknown }>;
 }
 
-/** The summary of the member's last program cycle, or null when they have
- *  none. Worked out by the database (user_previous_cycle_summary). */
-export async function pullLastCycle(supa: SupabaseClient, userId: string): Promise<unknown | null> {
-  const res = await supa.rpc("user_previous_cycle_summary", {
-    target_user_id: userId,
-  });
-  return must(res, "user_previous_cycle_summary") ?? null;
-}
-
 export interface EvaluationRows {
   /** The latest complete profile evaluation's text. */
   profile: string | null;
-  /** The latest training evaluation's text. */
-  training: string | null;
   /** The latest evaluation the member has been SHOWN (complete and visible):
    *  its five parts, its one text and when it was written. Null: none. */
   shown: SavedEvaluation | null;
@@ -550,22 +539,17 @@ export async function pullEvaluations(supa: SupabaseClient, userId: string, sinc
     .eq("status", "complete")
     .not("analysis", "is", null);
   if (since) peQuery = peQuery.gt("created_at", since);
-  let teQuery = supa
-    .from("training_evaluations")
-    .select("analysis")
-    .eq("user_id", userId)
-    .not("analysis", "is", null);
-  if (since) teQuery = teQuery.gt("created_at", since);
-  const [pe, te, shown] = await Promise.all([
+  // The saved AI month reviews (training_evaluations) are not read: no AI
+  // has read one since the review stopped being written (2026-12-08).
+  const [pe, shown] = await Promise.all([
     peQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
-    teQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
     pullShownEvaluation(supa, userId, since),
   ]);
   const text = (row: unknown) => {
     const a = (row as { analysis?: unknown } | null)?.analysis;
     return a ? (a as string) : null;
   };
-  return { profile: text(must(pe, "profile_evaluations")), training: text(must(te, "training_evaluations")), shown };
+  return { profile: text(must(pe, "profile_evaluations")), shown };
 }
 
 export interface SignatureRows {
@@ -796,12 +780,25 @@ export const SEQUENCED_DAY_COLUMNS =
 export function pullEngineAssessments(supa: SupabaseClient, userId: string): Promise<Rows> {
   return rowsOf(supa, "engine_assessments", userId, { order: "created_at", limit: 5 });
 }
+/** Every completed Engine session of the member, newest first. The ONE read
+ *  of them: the Analytics page, the coach's analytics and the Engine month
+ *  in review are all worked out from these. */
+export async function pullEngineSessions(supa: SupabaseClient, userId: string): Promise<Rows> {
+  const res = await supa.from("engine_workout_sessions").select(ENGINE_SESSION_COLUMNS).eq("user_id", userId).eq("completed", true)
+    .order("date", { ascending: false }).order("created_at", { ascending: false });
+  return (must(res, "engine_workout_sessions") ?? []) as unknown as Rows;
+}
+/** The days of one Engine program, in order: each position, the catalog day
+ *  it serves, and the week and month it falls in. */
+export interface EngineProgramDay { program_sequence_order: number; engine_workout_day_number: number | null; week_number: number | null; month: number | null }
+export async function pullEngineProgramDays(supa: SupabaseClient, track: string): Promise<EngineProgramDay[]> {
+  const res = await supa.from("engine_program_mapping").select("program_sequence_order, engine_workout_day_number, week_number, month")
+    .eq("engine_program_id", track).order("program_sequence_order").limit(2000);
+  return (must(res, "engine_program_mapping") ?? []) as EngineProgramDay[];
+}
 export async function pullEngineDetail(supa: SupabaseClient, userId: string): Promise<EngineDetailRows> {
-  const [sessionsRes, timeTrials, pacing, preferences, assessments, overridesRes] = await Promise.all([
-    // Every completed session, newest first: the Analytics page and the
-    // coach's analytics are worked out from all of them.
-    supa.from("engine_workout_sessions").select(ENGINE_SESSION_COLUMNS).eq("user_id", userId).eq("completed", true)
-      .order("date", { ascending: false }).order("created_at", { ascending: false }),
+  const [sessions, timeTrials, pacing, preferences, assessments, overridesRes] = await Promise.all([
+    pullEngineSessions(supa, userId),
     // Newest first, and on one date the one saved last first: which machine is
     // the member's primary one is decided by this order.
     supa.from("engine_time_trials").select("*").eq("user_id", userId)
@@ -820,7 +817,7 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string): Pr
   for (let i = 0; i < dayIds.length; i += DAYS_PER_READ) groups.push(dayIds.slice(i, i + DAYS_PER_READ));
   const dayReads = await Promise.all(groups.map((ids) => supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).in("id", ids)));
   return {
-    sessions: (must(sessionsRes, "engine_workout_sessions") ?? []) as unknown as Rows,
+    sessions,
     timeTrials, pacing, preferences, assessments,
     dayOverrides: overrides.filter((o) => o.archived_at == null),
     dayOverridesRetired: overrides.filter((o) => o.archived_at != null),
@@ -1014,8 +1011,6 @@ export interface MemberRecord {
     logged_sets: Section<{ since: string; rows: Array<Record<string, unknown>> }>;
     /** The names on the movement list. */
     movement_list: Section<Array<{ display_name: unknown }>>;
-    /** The summary of their last program cycle. */
-    last_cycle: Section<unknown | null>;
     /** Their latest evaluations. */
     evaluations: Section<EvaluationRows>;
     /** Their Engine training and the days ahead. */
@@ -1078,7 +1073,7 @@ export async function loadMemberRecord(
 
   const [
     saved_requests, program, recent_training, outside_training,
-    competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, last_cycle, evaluations, engine, signature,
+    competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, evaluations, engine, signature,
   ] = await Promise.all([
     section<CoachNote[]>([], (v) => v.length === 0, () => pullCoachNotes(supa, userId)),
     section<ProgramRows>({ program: null, days: [] }, (v) => v.program == null, () => pullProgram(supa, userId)),
@@ -1101,8 +1096,7 @@ export async function loadMemberRecord(
       async () => ({ since: setsSince, rows: await pullLoggedSets(supa, userId, setsSince, archivedAt) }),
     ),
     section<Array<{ display_name: unknown }>>([], (v) => v.length === 0, () => pullMovementNames(supa)),
-    section<unknown | null>(null, (v) => v == null, () => pullLastCycle(supa, userId)),
-    section<EvaluationRows>({ profile: null, training: null, shown: null }, (v) => v.profile == null && v.training == null && v.shown == null, () => pullEvaluations(supa, userId, archivedAt)),
+    section<EvaluationRows>({ profile: null, shown: null }, (v) => v.profile == null && v.shown == null, () => pullEvaluations(supa, userId, archivedAt)),
     section<EngineRows>({ ...NO_ENGINE }, (v) => v.sessions.length === 0, () => pullEngine(supa, userId, profile.data)),
     section<SignatureRows>({ header: null, vectors: [] }, (v) => v.header == null && v.vectors.length === 0, () => pullSignature(supa, userId)),
   ]);
@@ -1153,7 +1147,7 @@ export async function loadMemberRecord(
     readAt,
     sections: {
       profile, saved_requests, program, trained, month_plans, day_blocks, recent_training, outside_training,
-      competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, last_cycle, evaluations, engine, signature,
+      competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, evaluations, engine, signature,
       ...asked,
     },
   };

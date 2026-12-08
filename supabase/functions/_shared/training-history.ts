@@ -35,6 +35,8 @@ export interface WorkoutLogBlockRow {
   /** The athlete's own free-text note typed at log time. */
   notes: string | null;
   sort_order: number;
+  /** The date the block was done, when it differs from the log's date. */
+  performed_date?: string | null;
 }
 
 export interface WorkoutLogEntryRow {
@@ -63,6 +65,10 @@ export interface WorkoutLogEntryRow {
   completed: boolean | null;
   /** 'skipped' = one set; 'block_skipped' = the athlete skipped the whole block. */
   skip_reason: string | null;
+  /** The weight written for this set, when one was. */
+  prescribed_weight?: number | null;
+  /** The profile lift or skill this movement counts toward (counts-toward.ts). */
+  counts_toward?: string | null;
 }
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
