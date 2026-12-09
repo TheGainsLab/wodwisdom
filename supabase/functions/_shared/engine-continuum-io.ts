@@ -220,7 +220,8 @@ function num(v: number | string | null | undefined): number | null {
 
 function sameCurve(a: EngineCurve, b: EngineCurve): boolean {
   if (a.as_of !== b.as_of || a.awaiting_right_anchor !== b.awaiting_right_anchor) return false;
-  if (a.flags.length !== b.flags.length || a.flags.some((f, i) => f !== b.flags[i])) return false;
+  const facts = (c: EngineCurve) => (c.facts ?? []).join("\n");
+  if (facts(a) !== facts(b)) return false;
   if (a.nodes.length !== b.nodes.length) return false;
   return a.nodes.every((n, i) => {
     const o = b.nodes[i];

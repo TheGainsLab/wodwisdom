@@ -264,7 +264,8 @@ export interface CurveNode {
 export interface EngineCurve {
   version: number;
   nodes: CurveNode[];
-  flags: string[];
+  /** Plain facts the rows do not show, as sentences (replayCurve). Never a label. */
+  facts: string[];
   /** YYYY-MM-DD of the last session folded in */
   as_of: string | null;
   /** set at a retest; cleared by the next ceiling-evidence short max effort */
@@ -283,7 +284,6 @@ const STEP_CLAMP = 0.15;
 const M_MIN = 0.7, M_MAX = 1.5;
 const CONF_HALF_LIFE_DAYS = 60;
 const TRIAL_SECONDS = 600; // the pinned node
-export const TRIAL_STALE_DAYS = 40;
 const RIGHT_ANCHOR_SECONDS = 60; // efforts shorter than this are re-anchored by their own max effort after a retest
 const CEILING_SECONDS = 30; // the glycolytic anchor
 const DAMP_BETA = 0.5;
@@ -294,7 +294,7 @@ export function newCurve(): EngineCurve {
   for (let x = Math.log10(MIN_SECONDS); x <= Math.log10(MAX_SECONDS) + 1e-9; x += NODE_STEP_LOG10) {
     nodes.push({ seconds: Number(Math.pow(10, x).toFixed(1)), m: 1.0, conf: 0, state: "blank" });
   }
-  return { version: CURVE_VERSION, nodes, flags: [], as_of: null, awaiting_right_anchor: false };
+  return { version: CURVE_VERSION, nodes, facts: [], as_of: null, awaiting_right_anchor: false };
 }
 
 function weight(nodeSeconds: number, seconds: number): number {
@@ -420,9 +420,10 @@ export function replayCurve(
   const ordered = [...sessions].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const out: ReplayResult["sessions"] = [];
   const lastTrialByKey = new Map<string, number>();
-  let trialLow = false;
-  // the athlete's short max efforts against each machine's OWN curve
-  let ceilingRatio: number | null = null;
+  // The latest effort held past what a balanced athlete holds at that pace, with no time trial after it.
+  let heldLonger: { date: string; key: string; bout: number; r: number; effort: number } | null = null;
+  // The date of the latest time trial that changed their pace.
+  let retestDate: string | null = null;
 
   for (const s of ordered) {
     const key = `${s.modality}|${s.units ?? ""}`;
@@ -430,60 +431,46 @@ export function replayCurve(
     const pdc = curves[key] ?? null;
     if (s.day_type === "time_trial" && t && t.date === s.date) {
       const prev = lastTrialByKey.get(key);
-      if (prev != null && prev !== t.pace) applyRetest(curve, prev, t.pace);
+      if (prev != null && prev !== t.pace) { applyRetest(curve, prev, t.pace); retestDate = t.date; }
       lastTrialByKey.set(key, t.pace);
     }
     const c = sessionContinuum(s, t?.pace ?? null, pdc);
     if (c.evidence === "ceiling" && c.r != null && c.sustain != null && c.effort_seconds != null && pdc) {
-      // TRIAL_LOW: sustained longer than the balanced max on a long bout at
-      // or just above trial pace — only possible if the level is wrong.
-      if (c.effort_seconds <= TRIAL_SECONDS && c.effort_seconds >= 180 && c.sustain > 1.05 && (c.bout_seconds ?? 0) >= 300) trialLow = true;
-      // CEILING vs balanced: a short all-out bout's pace against what the
-      // machine's curve says a balanced athlete holds for that bout.
-      if (c.bout_seconds != null && c.bout_seconds <= 45) {
-        const ratio = c.r / balancedPaceMultiple(pdc, c.bout_seconds);
-        if (ceilingRatio == null || ratio > ceilingRatio) ceilingRatio = ratio;
+      // Held longer than the balanced max on a long bout at or just above
+      // time-trial pace.
+      if (c.effort_seconds <= TRIAL_SECONDS && c.effort_seconds >= 180 && c.sustain > 1.05 && (c.bout_seconds ?? 0) >= 300) {
+        heldLonger = { date: s.date, key, bout: c.bout_seconds!, r: c.r, effort: c.effort_seconds };
       }
     }
-    if (s.day_type === "time_trial") trialLow = false; // a retest resolves the flag
+    if (s.day_type === "time_trial") heldLonger = null; // a time trial after it: no longer said
     applySession(curve, s, c, pdc);
     out.push({ ...s, ...c });
   }
 
-  const flags: string[] = [];
-  if (trialLow) flags.push("TRIAL_LOW");
-  // A short max effort well ABOVE the balanced curve, relative to the trial,
-  // is not a strong sprint — it is a trial (aerobic level) that lags the
-  // athlete's fast-twitch capacity (founder, 2026-11-16). Named accordingly.
-  if (ceilingRatio != null && ceilingRatio >= 1.05) flags.push("AEROBIC_SIDE_BEHIND_SPRINT");
-  else if (ceilingRatio != null && ceilingRatio <= 0.9) flags.push("GLYCOLYTIC_BELOW_BALANCED");
-  // The machines (with their unit) trained in the last 28 days, and each
-  // machine's latest trial date.
+  // FACTS, NOT LABELS (founder, 2026-12-09: "the AI sequencer should just get
+  // the raw data no labels"). Three things the curve's rows do not show, each
+  // written as what happened, with its numbers and dates. Nothing here says
+  // what a score means or what to do about it: the sequencer judges.
+  const facts: string[] = [];
+  const clock = (seconds: number) => `${Math.floor(Math.round(seconds) / 60)}:${String(Math.round(seconds) % 60).padStart(2, "0")}`;
+  const machine = (k: string) => { const [m, u] = k.split("|"); return `${m.replace(/_/g, " ")}${u ? ` (${u})` : ""}`; };
+  if (heldLonger) {
+    facts.push(`On ${heldLonger.date} they held ${clock(heldLonger.bout)} at ${heldLonger.r.toFixed(2)}× their time-trial pace (${machine(heldLonger.key).replace(/ \((.*)\)$/, ", $1")}); a balanced athlete holds that pace for ${clock(heldLonger.effort)}. No time trial on it since.`);
+  }
+  if (curve.awaiting_right_anchor && retestDate) {
+    facts.push(`Their time trial changed on ${retestDate} and no max effort of ${clock(RIGHT_ANCHOR_SECONDS)} or shorter has been logged since: the scores for efforts under ${clock(RIGHT_ANCHOR_SECONDS)} are carried over from before it.`);
+  }
+  // A machine (with its unit) trained in the last 28 days that has no time
+  // trial at all. Until 2026-11-26 this was raised if ANY session in the
+  // athlete's history had been logged before a trial existed, and it never
+  // cleared.
   const recentMachines = curve.as_of
     ? new Set(ordered.filter((s) => daysBetween(s.date, curve.as_of!) <= 28).map((s) => `${s.modality}|${s.units ?? ""}`))
     : new Set<string>();
-  const latestTrial = new Map<string, string>();
-  for (const t of trials) {
-    const k = `${t.modality}|${t.units ?? ""}`;
-    if (!latestTrial.has(k) || latestTrial.get(k)! < t.date) latestTrial.set(k, t.date);
-  }
-  // UNCALIBRATED: a machine in current use with NO time trial at all, so its
-  // targets are not personal. Until 2026-11-26 this was raised if ANY session
-  // in the athlete's history had been logged before a trial existed, and it
-  // never cleared: 21 of the 29 flags stored were on a machine that had a
-  // trial, and the coach and the sequencer were told it had none.
-  for (const k of recentMachines) if (!latestTrial.has(k)) flags.push(`UNCALIBRATED:${k}`);
-  if (curve.awaiting_right_anchor) flags.push("AWAITING_RIGHT_ANCHOR");
-  // Stale trial (Phase 2, spec §7): a machine trained in the last 28 days whose
-  // latest trial is older than TRIAL_STALE_DAYS — the ruler has aged under
-  // training; an early retest is justified (the sequencer reads it like TRIAL_LOW).
-  if (curve.as_of) {
-    for (const k of recentMachines) {
-      const d = latestTrial.get(k);
-      if (d && daysBetween(d, curve.as_of) > TRIAL_STALE_DAYS) flags.push(`TRIAL_STALE:${k}`);
-    }
-  }
-  curve.flags = flags;
+  const tested = new Set(trials.map((t) => `${t.modality}|${t.units ?? ""}`));
+  const untested = [...recentMachines].filter((k) => !tested.has(k));
+  if (untested.length) facts.push(`Trained on in the last 28 days, with no time trial: ${untested.map(machine).join(", ")}.`);
+  curve.facts = facts;
   return { curve, sessions: out };
 }
 
@@ -582,22 +569,6 @@ export function formatCurveForPrompt(curve: EngineCurve, regions: RegionSummary[
     const last = ts.sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-shown);
     lines.push(`Trials ${k.replace(/_/g, " ")}: ` + last.map((t) => `${t.pace} (${t.date})`).join(" → "));
   }
-  lines.push("Flags: " + (curve.flags.length ? curve.flags.map((f) => qualifyFlag(f, trials)).join(", ") : "none"));
+  lines.push(...curve.facts);
   return lines.join("\n");
-}
-
-/** The sprint flag read WITH the trial history, so the model need not combine
- *  them itself (2026-11-17): a rising trial means a fast-twitch athlete whose
- *  level is catching up; a flat or falling one means the aerobic side is the gap. */
-export function qualifyFlag(flag: string, trials: TrialInput[]): string {
-  if (flag !== "AEROBIC_SIDE_BEHIND_SPRINT") return flag;
-  const latest = [...trials].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
-  if (!latest) return flag;
-  const sameMachine = trials.filter((t) => t.modality === latest.modality && (t.units ?? "") === (latest.units ?? "")).sort((a, b) => (a.date < b.date ? -1 : 1));
-  if (sameMachine.length < 2) return `${flag} (one trial so far)`;
-  const prev = sameMachine[sameMachine.length - 2];
-  const pct = (latest.pace / prev.pace - 1) * 100;
-  const days = daysBetween(prev.date, latest.date);
-  if (pct > 3) return `${flag} (trial RISING: ${pct >= 0 ? "+" : ""}${pct.toFixed(0)}% in ${days} days)`;
-  return `${flag} (trial ${pct < -3 ? "FALLING" : "FLAT"}: ${pct >= 0 ? "+" : ""}${pct.toFixed(0)}% in ${days} days)`;
 }

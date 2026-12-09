@@ -80,16 +80,6 @@ const SYSTEM_PROMPT =
   `are diagnostics. A gap at 1–4 min outranks a gap at ≤30 s. Confidence by n: where a band has solid ` +
   `evidence and a clear trend, set intensity decisively; where it is thin, stay mid-envelope — don't jump ` +
   `on one session.\n\n` +
-  `FLAGS. AEROBIC_SIDE_BEHIND_SPRINT: the athlete's short max efforts sit well above the curve relative to ` +
-  `their trial — read it WITH the trial history: a low or stalled trial means the aerobic side is the gap ` +
-  `(bias toward 4–20 min work; consider an early retest); a rising trial means a fast-twitch athlete whose ` +
-  `level is catching up; with one trial so far, read it again after the next retest. GLYCOLYTIC_BELOW_BALANCED: short hard work is the gap. TRIAL_LOW: they sustained ` +
-  `longer than balanced at trial pace — the baseline is stale; place a retest early in the block (the one ` +
-  `case that earns a self-made time trial; otherwise the scheduled monthly trial keeps calibration fresh and ` +
-  `an extra one spends a training day). UNCALIBRATED:<machine>: no trial on that machine — do not prescribe ` +
-  `to it as if calibrated. TRIAL_STALE:<machine>: that machine's trial is over 40 days old and still in use — ` +
-  `treat it like TRIAL_LOW: an early retest is justified. AWAITING_RIGHT_ANCHOR: a recent retest; the sprint bands are provisional until the ` +
-  `next max effort.\n\n` +
   `Your lever is conditioning days and their intensity within each envelope — not the trial schedule, not ` +
   `the number of days, not the athlete's targets. Day types are the words you answer in; the curve is what ` +
   `you read.\n\n` +

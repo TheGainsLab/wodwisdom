@@ -1,6 +1,6 @@
 // deno test -A supabase/functions/_shared/engine-continuum_test.ts --no-check
 import { assert, assertAlmostEquals, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { applyRetest, balancedBout, balancedCeiling, balancedPaceMultiple, C2_CAL_CURVE_V1, C2_METERS_CURVE_V1, comparablePace, type ContinuumSessionInput, ECHO_BIKE_CAL_CURVE_V1, formatCurveForPrompt, newCurve, replayCurve, sessionBout, sessionContinuum, summarizeCurve, type TrialInput, qualifyFlag } from "./engine-continuum.ts";
+import { applyRetest, balancedBout, balancedCeiling, balancedPaceMultiple, C2_CAL_CURVE_V1, C2_METERS_CURVE_V1, comparablePace, type ContinuumSessionInput, ECHO_BIKE_CAL_CURVE_V1, formatCurveForPrompt, newCurve, replayCurve, sessionBout, sessionContinuum, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
 
 const fixture = JSON.parse(await Deno.readTextFile(new URL("./fixtures/continuum_athlete.json", import.meta.url))) as {
   trials: TrialInput[];
@@ -137,7 +137,7 @@ Deno.test("bout: the longest work block decides a multi-block day; continuous wo
 
 // ── the curve ────────────────────────────────────────────────────────────────
 
-Deno.test("replay: the real athlete — measured from 10-min efforts down to ≤30 s; 20–40 min floor-only; the 30–60 s band reads measured from his 24–25 s max efforts (reach ×/÷1.27 since 2026-11-17); aerobic side behind the sprint; trial-low resolved by the retest", () => {
+Deno.test("replay: the real athlete — measured from 10-min efforts down to ≤30 s; 20–40 min floor-only; the 30–60 s band reads measured from his 24–25 s max efforts (reach ×/÷1.27 since 2026-11-17); the long effort held before the retest is no longer said after it", () => {
   const { curve, sessions } = replayCurve(fixture.sessions, fixture.trials, CURVES);
   const regions = summarizeCurve(curve, sessions);
   const byLabel = Object.fromEntries(regions.map((r) => [r.label, r]));
@@ -147,9 +147,8 @@ Deno.test("replay: the real athlete — measured from 10-min efforts down to ≤
   assertEquals(byLabel["≤30 s"].state, "measured"); // the 20–30 s max efforts at 2.6–3.2×
   assertEquals(byLabel["30–60 s"].state, "measured"); // nothing lands inside 30–60 s, but his 24–25-s max efforts reach the 31.6-s node (×1.27) — was blank at the old ×1.20 reach
   assertEquals(byLabel["20–40 min"].state, "floor"); // threshold at 0.90–0.94×: trained there, never maximal
-  assert(curve.flags.includes("AEROBIC_SIDE_BEHIND_SPRINT"), curve.flags.join(","));
-  // TRIAL_LOW was true in early October and the 15 Oct retest cleared it
-  assert(!curve.flags.includes("TRIAL_LOW"), curve.flags.join(","));
+  // In early October they held a long effort past the balanced max; the 15 Oct retest came after it.
+  assert(!curve.facts.some((f) => f.includes("a balanced athlete holds that pace for")), curve.facts.join("\n"));
   // the pinned node (600 s) sits near 1.0 after the retest fold (later sessions may drift it slightly)
   const pinned = curve.nodes.reduce((b, n) => (Math.abs(n.seconds - 600) < Math.abs(b.seconds - 600) ? n : b));
   near(pinned.m, 1.0, 0.1);
@@ -158,11 +157,11 @@ Deno.test("replay: the real athlete — measured from 10-min efforts down to ≤
   assert(right.every((n) => n.m >= 0.95), right.map((n) => n.m.toFixed(2)).join(","));
 });
 
-Deno.test("replay: trial-low is flagged while it is true", () => {
+Deno.test("replay: an effort held past the balanced max is a fact until the next time trial", () => {
   // stop the history before the retest
   const early = fixture.sessions.filter((s) => s.date < "2026-10-15");
   const { curve } = replayCurve(early, fixture.trials.filter((t) => t.date < "2026-10-15"), CURVES);
-  assert(curve.flags.includes("TRIAL_LOW"), curve.flags.join(","));
+  assert(curve.facts.some((f) => f.includes("a balanced athlete holds that pace for") && f.endsWith("No time trial on it since.")), curve.facts.join("\n"));
 });
 
 Deno.test("retest: folds the pinned node back to 1.0, holds back the right end, keeps confidence", () => {
@@ -195,35 +194,18 @@ Deno.test("ratchet: a floor only raises; a miss only lowers; zone 2 and records 
   assert(c3.nodes.every((n) => n.m === 1.0 && n.state === "blank"));
 });
 
-Deno.test("prompt block: regions, trials (last 6), flags", () => {
+Deno.test("prompt block: regions and trials (last 6), no labels", () => {
   const { curve, sessions } = replayCurve(fixture.sessions, fixture.trials, CURVES);
   const text = formatCurveForPrompt(curve, summarizeCurve(curve, sessions), fixture.trials);
   assert(text.includes("ATHLETE CONDITIONING CURVE"));
   assert(text.includes("16.1 (2026-09-14) → 18.4 (2026-10-15)"));
-  assert(text.includes("AEROBIC_SIDE_BEHIND_SPRINT"));
+  assert(!/Flags|AEROBIC_SIDE_BEHIND_SPRINT/.test(text), text);
   assert(text.includes("≤30 s"));
 });
 
-Deno.test("flags: TRIAL_STALE when a machine trained in the last 28 days has a trial older than 40 days; not when the trial is fresh", () => {
-  const sessions = [
-    { date: "2026-10-01", day_type: "threshold", modality: "echo_bike", units: "cal", actual_pace: 16, total_work_seconds: 600, intervals: 1 },
-    { date: "2026-11-10", day_type: "threshold", modality: "echo_bike", units: "cal", actual_pace: 16, total_work_seconds: 600, intervals: 1 },
-  ];
-  const stale = replayCurve(sessions, [{ modality: "echo_bike", units: "cal", pace: 17, date: "2026-09-01" }], { "echo_bike|cal": ECHO });
-  assert(stale.curve.flags.includes("TRIAL_STALE:echo_bike|cal"), stale.curve.flags.join(","));
-  const fresh = replayCurve(sessions, [{ modality: "echo_bike", units: "cal", pace: 17, date: "2026-10-20" }], { "echo_bike|cal": ECHO });
-  assert(!fresh.curve.flags.some((f) => f.startsWith("TRIAL_STALE")), fresh.curve.flags.join(","));
-});
-
-Deno.test("prompt block: no trend row; the sprint flag carries its trial-trend qualifier", () => {
+Deno.test("prompt block: no trend row", () => {
   const { curve, sessions } = replayCurve(fixture.sessions, fixture.trials, CURVES);
-  const text = formatCurveForPrompt(curve, summarizeCurve(curve, sessions), fixture.trials);
-  assert(!text.includes("trend:"), text);
-  assert(text.includes("AEROBIC_SIDE_BEHIND_SPRINT (trial RISING: +14% in 31 days"), text);
-  // flat trial → the other reading
-  const flat = qualifyFlag("AEROBIC_SIDE_BEHIND_SPRINT", [{ modality: "echo_bike", units: "cal", pace: 16.0, date: "2026-09-14" }, { modality: "echo_bike", units: "cal", pace: 16.2, date: "2026-10-15" }]);
-  assert(flat.includes("FLAT") && !flat.includes("bias toward") && !flat.includes("the gap"), flat);
-  assertEquals(qualifyFlag("TRIAL_LOW", fixture.trials), "TRIAL_LOW");
+  assert(!formatCurveForPrompt(curve, summarizeCurve(curve, sessions), fixture.trials).includes("trend:"));
 });
 
 Deno.test("state reach: a 45-s max effort ridden at 1.74× (a 61-s effort) marks the 30–60 s band measured, not blank", () => {
@@ -237,26 +219,25 @@ Deno.test("state reach: a 45-s max effort ridden at 1.74× (a 61-s effort) marks
   assertEquals(band.state, "measured");
 });
 
-// ── UNCALIBRATED: a machine in current use with no time trial at all ─────────
+// ── A machine in current use with no time trial at all ──────────────────────
 
-Deno.test("UNCALIBRATED is about NOW: a session logged before the first trial does not flag a machine that has since been tested", () => {
+Deno.test("no time trial is about NOW: a session logged before the first trial says nothing of a machine that has since been tested", () => {
   const base = byDate(fixture.sessions.filter((x) => x.day_type !== "time_trial").at(-1)!.date);
   const trial = fixture.trials.at(-1)!;
   // A session a week BEFORE any trial existed, then normal training after it.
   const before = { ...base, date: "2026-01-01" };
   const { curve, sessions } = replayCurve([before, base], [{ ...trial, modality: base.modality, units: base.units, date: "2026-01-08" }], CURVES);
   assertEquals(sessions[0].evidence, "no_trial"); // that session still cannot be scored…
-  assert(!curve.flags.some((f) => f.startsWith("UNCALIBRATED")), `flags: ${curve.flags}`); // …but the machine IS calibrated now
+  assert(!curve.facts.some((f) => f.includes("with no time trial")), `facts: ${curve.facts}`); // …but the machine HAS a time trial now
 });
 
-Deno.test("UNCALIBRATED: a machine trained in the last 28 days with no trial at all is flagged, with its unit", () => {
+Deno.test("a machine trained in the last 28 days with no trial at all is named, with its unit", () => {
   const base = byDate(fixture.sessions.filter((x) => x.day_type !== "time_trial").at(-1)!.date);
   const onRower = { ...base, modality: "c2_row_erg", units: "cal" };
   const { curve } = replayCurve([base, onRower], fixture.trials, { ...CURVES, "c2_row_erg|cal": C2_CAL_CURVE_V1 });
-  assert(curve.flags.includes("UNCALIBRATED:c2_row_erg|cal"), `flags: ${curve.flags}`);
-  assert(!curve.flags.includes(`UNCALIBRATED:${base.modality}|${base.units ?? ""}`));
+  assert(curve.facts.includes("Trained on in the last 28 days, with no time trial: c2 row erg (cal)."), `facts: ${curve.facts}`);
   // A machine last used long ago is not in current use: no flag.
   const old = { ...onRower, date: "2025-01-01" };
   const { curve: c2 } = replayCurve([old, base], fixture.trials, { ...CURVES, "c2_row_erg|cal": C2_CAL_CURVE_V1 });
-  assert(!c2.flags.some((f) => f.startsWith("UNCALIBRATED")), `flags: ${c2.flags}`);
+  assert(!c2.facts.some((f) => f.includes("with no time trial")), `facts: ${c2.facts}`);
 });
