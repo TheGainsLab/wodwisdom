@@ -19,10 +19,10 @@
  * 2026-12-08). The ones already saved stay as they are.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { buildAthleteModel, profileStaticFromRow, type RawProfileRow } from "./athlete-model.ts";
+import type { RawProfileRow } from "./athlete-model.ts";
 import { pullProfileRow } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText } from "./profile-on-file.ts";
-import { standingLine } from "./strength-plan.ts";
+import { STANDINGS_TITLE, standingsText } from "./standings.ts";
 import { SKILL_DISPLAY_NAMES } from "./tier-status.ts";
 import type { EvaluationOutput } from "./v2-output-schema.ts";
 import { MODELS } from "./model-profiles.ts";
@@ -46,7 +46,7 @@ You are sent two sections of text. They are the SINGLE SOURCE OF TRUTH. Your job
   - "(reached at about N)" on a line = the value of the FIRST lift named on that line that would bring the comparison to its standard, ALREADY WORKED OUT. When a priority rests on such a gap, state this landmark where you name it, as an ESTIMATE — "roughly", "in the neighborhood of", "the advanced standard sits around". A number to aim toward beats "well below". Never compute a target yourself; if a line carries none, don't invent one.
   - The lines are in no order of importance. Turning them into priorities (weighing ROI and recovery cost) is the judgment you are here to make.
   - Chain comparisons (jerk ÷ clean, snatch ÷ power snatch, clean ÷ power clean, push press ÷ press, jerk ÷ push press) name which LINK caps a composite lift — e.g. jerk ÷ clean under its standard = the jerk caps the C&J; snatch ÷ power snatch under its standard = the athlete isn't using the catch. Cite these instead of re-deriving the story from raw lifts.
-  - "row 2k ÷ 5k retention" and "run mile ÷ 5k retention" = pace retention across distance, higher = holds pace better; well under the standard = fades hard over distance (an endurance signal, not a speed signal). Absent when either time is missing or the pair is implausible.
+  - "row 2k ÷ 5k retention" and "run mile ÷ 5k retention" = pace retention across distance, higher = holds pace better; well under the standard = fades hard over distance (an endurance signal, not a speed signal). Absent when either time is missing.
   - "10 min bike calories ÷ bodyweight" = their 10-minute air bike calories divided by their bodyweight in pounds, against a standard of 1.00 (200 calories for a 200 lb athlete). How coaches read it: around 0.9 is good; 1.0 is excellent; above 1.1 is an elite competitor's score; under 0.9 they are working towards it. Absent when the 10-minute score or bodyweight is blank. The 1-minute score has no standard: you may state it, with nothing to measure it against.
   - Their age is context for how you describe what they need.
 NEVER restate a number differently from the text and NEVER recompute one. The comparison lines are written for you, not for the athlete: say what a line shows in plain language (see ATHLETE-FACING PROSE), never as "a ÷ b".
@@ -210,12 +210,11 @@ export function evaluationUserMessage(payload: EvaluationIntake, sentBack = ""):
  *    (profile-on-file.ts memberProfileText), word for word as every other AI
  *    reads them: age, gender, height, bodyweight, units; the lifts, the skill
  *    ratings, the conditioning times.
- *    WHERE THEIR NUMBERS STAND: one line per reference comparison
- *    (strength-plan.ts standingLine, the planner's own wording): the figure,
- *    its standard, how far under or over, and the lift value that reaches it.
- *    One more line, for the evaluation only: 10-minute air bike calories
- *    against bodyweight in pounds. The
- *    arithmetic is code's; what it means is the AI's to judge.
+ *    WHERE THEIR NUMBERS STAND: the section of the member's text of that
+ *    name (standings.ts), word for word as every other AI reads it: one line
+ *    per reference comparison, with the figure, its standard and how far
+ *    under or over. The arithmetic is code's; what it means is the AI's to
+ *    judge.
  *
  *  Nothing else reaches it: no goal, schedule, injuries, equipment or step 3
  *  answers; no competition history, logged results or capability profile; no
@@ -226,38 +225,18 @@ export function evaluationUserMessage(payload: EvaluationIntake, sentBack = ""):
  *  and an age recovery group. Those were code doing judgment and are gone. */
 export interface EvaluationIntake { text: string }
 
-const LBS_PER_KG = 2.20462;
-
 export const EVALUATION_PROFILE_HEADING = "=== THEIR PROFILE (what they entered in the first two steps of the intake) ===";
-export const EVALUATION_STANDINGS_HEADING = "=== WHERE THEIR NUMBERS STAND (each figure against its reference standard) ===";
+export const EVALUATION_STANDINGS_HEADING = `=== ${STANDINGS_TITLE} ===`;
 
 export function evaluationIntakeFromProfile(row: RawProfileRow | null): EvaluationIntake {
-  const profile = profileStaticFromRow(row ?? { age: null, height: null, bodyweight: null, gender: null, units: null, lifts: null, skills: null, conditioning: null, equipment: null });
-  // The comparisons from the profile alone: no competition, no training, no
-  // step 3 answers are passed in, so none of their figures are computed.
-  const model = buildAthleteModel(profile, null, {});
-  const unit = profile.units === "kg" ? "kg" : "lbs";
-  const standings = Object.entries(model.normative as Record<string, Parameters<typeof standingLine>[1]>)
-    .map(([key, s]) => standingLine(key, s, unit))
-    .filter(Boolean);
-  // The 10-minute air bike test against bodyweight in pounds (founder,
-  // 2026-12-09): 1.00 is the standard. Arithmetic only; what the figure means
-  // is in the instructions, for the AI to apply. Written here, not in the
-  // athlete model, so only the evaluation reads it.
-  const bikeCalories = profile.conditioning?.["10min_bike_cals"];
-  const pounds = typeof profile.bodyweight === "number" && profile.bodyweight > 0
-    ? (unit === "kg" ? profile.bodyweight * LBS_PER_KG : profile.bodyweight)
-    : null;
-  if (typeof bikeCalories === "number" && bikeCalories > 0 && pounds) {
-    standings.push(standingLine("10_min_bike_calories_to_bodyweight", { value: bikeCalories / pounds, threshold: 1 }, unit));
-  }
+  const standings = standingsText(row);
   return {
     text: [
       EVALUATION_PROFILE_HEADING,
       memberProfileText(row as MemberProfileRow | null, [1, 2]) || "Nothing saved.",
       "",
       EVALUATION_STANDINGS_HEADING,
-      ...(standings.length ? standings : ["  (not enough entered to compare)"]),
+      standings || "(not enough entered to compare)",
     ].join("\n"),
   };
 }

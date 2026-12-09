@@ -457,15 +457,18 @@ Deno.test("v2 retention: computed from parsed times, positions attached", () => 
   assert(m.normative.run_mile_to_5k_retention != null);
 });
 
-Deno.test("v2 retention: implausible pairs emit null, never a position", () => {
+Deno.test("v2 retention: the ratio is worked out from whatever times were entered, with no range check", () => {
+  // Founder, 2026-12-09: a wrong entry is the member's to correct, not
+  // something to engineer around. Until then a ratio outside 0.5 to 1.15
+  // was left out.
   const profile = toStatic({
     ...FIXTURE_BEGINNER_FITNESS.profileRow,
-    // 2k at 11:00 but 5k at 20:00 — per-500m FASTER over 5k. Garbage entry.
+    // 2k at 11:00 but 5k at 20:00: per 500m, faster over the 5k.
     conditioning: { "2k_row": "11:00", "5k_row": "20:00" },
   } as FixtureProfileRow);
   const m = buildAthleteModel(profile, null);
-  assertEquals(m.derived_metrics.row_2k_to_5k_retention, null);
-  assertEquals(m.normative.row_2k_to_5k_retention, undefined);
+  assertEquals(m.derived_metrics.row_2k_to_5k_retention, 1.375);
+  assertEquals(m.normative.row_2k_to_5k_retention?.value, 1.375);
 });
 
 Deno.test("v2 skill flags: strict-ahead + pressing-ahead fire on the real-eval pattern", () => {

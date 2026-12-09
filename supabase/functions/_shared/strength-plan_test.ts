@@ -4,7 +4,8 @@
  * the coach state's ranking (founder, 2026-11-28).
  */
 import { assert, assertEquals } from "jsr:@std/assert";
-import { buildLiftsBrief, standingLine } from "./strength-plan.ts";
+import { standingLine, standingsText, STANDINGS_TITLE } from "./standings.ts";
+import { BUILDER_SECTIONS, COACH_SECTIONS } from "./member-record-text.ts";
 import { plannerDocument } from "./planner-inputs.ts";
 import { buildTrainingDesignInput } from "./training-design-input.ts";
 import { V3_SKELETON_SYSTEM_PROMPT, V3_SKELETON_SYSTEM_PROMPT_CLASS } from "./v3-skeleton-prompt.ts";
@@ -53,57 +54,80 @@ Deno.test("an individual program's planner input holds the member's training con
 
 Deno.test("a reference comparison is stated as a plain fact, for a strong lift as well as a weak one", () => {
   assertEquals(standingLine("bench_to_bodyweight", { value: 1.111, threshold: 1.46, target_estimate: 330 }, "lbs"),
-    "  - bench ÷ bodyweight: 1.11 against a standard of 1.46 (reached at about 330 lbs) — 24% under the standard");
+    "- bench ÷ bodyweight: 1.11 against a standard of 1.46 (reached at about 330 lbs) — 24% under the standard");
   assertEquals(standingLine("deadlift_to_bodyweight", { value: 2.378, threshold: 2.5, target_estimate: 565 }, "lbs"),
-    "  - deadlift ÷ bodyweight: 2.38 against a standard of 2.50 (reached at about 565 lbs) — 5% under the standard");
+    "- deadlift ÷ bodyweight: 2.38 against a standard of 2.50 (reached at about 565 lbs) — 5% under the standard");
   assertEquals(standingLine("overhead_squat_to_snatch", { value: 1.085, threshold: 0.95 }, "kg"),
-    "  - overhead squat ÷ snatch: 1.08 against a standard of 0.95 — 14% over the standard");
+    "- overhead squat ÷ snatch: 1.08 against a standard of 0.95 — 14% over the standard");
   assertEquals(standingLine("x", { value: null, threshold: 1 }, "lbs"), "");
   assertEquals(standingLine("x", null, "lbs"), "");
 });
 
-Deno.test("the planner is given the athlete's goal, every max, each lift's standing, their basics and what they said about injuries", () => {
-  const brief = buildLiftsBrief({
-    lifts: { back_squat: 400, snatch: 235, bench_press: 250, push_jerk: null },
-    normative: {
-      bench_to_bodyweight: { value: 1.111, threshold: 1.46, target_estimate: 330 },
-      snatch_to_back_squat: { value: 0.588, threshold: 0.6, target_estimate: 240 },
-      row_2k_to_5k_retention: { value: 0.856, threshold: 0.95 },
-    },
-    goalText: " Olympic lifts are important. ",
-    basics: { age: 51, gender: "male", bodyweight: 225, units: "lbs" },
-    injuriesText: "Sore left elbow on heavy pressing",
-    coachNotes: ["more squatting please"],
-  });
-  for (const want of [
-    'Their goal, in their own words: "Olympic lifts are important."',
-    "Age 51 · sex male · bodyweight 225 lbs",
-    'What they wrote under injuries: "Sore left elbow on heavy pressing"',
-    'Their notes for their coach: "more squatting please"',
-    "  - back squat: 400",
-    "No max entered for: push jerk",
-    "The standards are ADVANCED: being under one is common.",
-    "A lift at or over its standard is a strength:",
-    "— 24% under the standard",
-    "  - snatch ÷ back squat: 0.59 against a standard of 0.60 (reached at about 240 lbs) — 2% under the standard",
-  ]) assert(brief.includes(want), want);
-  assert(!brief.includes("retention")); // conditioning comparisons are not lifting facts
-  for (const label of ["well_below", "position", "priority"]) assert(!brief.includes(label), label);
-  const bare = buildLiftsBrief({ injuriesText: "None" });
-  assert(bare.includes("(none given)") && bare.includes("(none entered)") && bare.includes("(not enough lifts entered to compare)"));
-  assert(!bare.includes("under injuries"));
+Deno.test("the value that meets the standard is given only on a line that is under it", () => {
+  // Founder, 2026-12-09: on a line that was over, an AI read the figure as a
+  // target for the other lift on the line.
+  const t = { target_estimate: 150 };
+  assert(standingLine("snatch_to_power_snatch", { value: 1.0, threshold: 1.05, ...t }, "lbs").includes("(reached at about 150 lbs)"));
+  assertEquals(standingLine("snatch_to_power_snatch", { value: 1.21, threshold: 1.05, ...t }, "lbs"),
+    "- snatch ÷ power snatch: 1.21 against a standard of 1.05 — 15% over the standard");
+  assertEquals(standingLine("snatch_to_power_snatch", { value: 1.05, threshold: 1.05, ...t }, "lbs"),
+    "- snatch ÷ power snatch: 1.05 against a standard of 1.05 — level with the standard");
 });
 
-Deno.test("the planner's document is the member's file, the lifts and skills sections and the article: nothing from the evaluation", () => {
-  const payload: Any = { lifts: { back_squat: 400 }, skills: { "L-Sit": "beginner" }, equipment: {}, basics: { units: "lbs" }, athlete_model: { normative: {} }, training_context: { goal_text: "g" } };
+const ROW: Any = {
+  age: 51, gender: "male", units: "lbs", bodyweight: 200, height: 70,
+  lifts: {
+    back_squat: 300, front_squat: 250, deadlift: 400, snatch: 150, clean_and_jerk: 200, overhead_squat: 140,
+    press: 120, bench_press: 220, power_snatch: 140, power_clean: 180, clean: 205, jerk: 210, push_press: 160, push_jerk: null,
+  },
+  skills: {}, conditioning: { "2k_row": "7:30", "5k_row": "20:00", "1_mile_run": "6:45", "5k_run": "22:30", "10min_bike_cals": 180 }, equipment: {},
+};
+
+Deno.test("where their numbers stand: every comparison the member's numbers allow, in one section of the member's text", () => {
+  const lines = standingsText(ROW).split("\n");
+  // Eleven lift against lift, four against bodyweight, two paces held over distance, the bike test.
+  assertEquals(lines.length, 18);
+  for (const name of [
+    "snatch ÷ back squat", "clean jerk ÷ back squat", "snatch ÷ clean jerk", "front squat ÷ back squat", "overhead squat ÷ snatch", "deadlift ÷ back squat",
+    "jerk ÷ clean", "snatch ÷ power snatch", "clean ÷ power clean", "push press ÷ press", "jerk ÷ push press",
+    "back squat ÷ bodyweight", "deadlift ÷ bodyweight", "press ÷ bodyweight", "bench ÷ bodyweight",
+    "row 2k ÷ 5k retention", "run mile ÷ 5k retention", "10 min bike calories ÷ bodyweight",
+  ]) assertEquals(lines.filter((l) => l.startsWith(`- ${name}: `)).length, 1, name);
+  assert(lines.includes("- 10 min bike calories ÷ bodyweight: 0.90 against a standard of 1.00 — 10% under the standard"));
+  // Facts only: no label and no ranking from code.
+  for (const label of ["well_below", "position", "priority", "at the bar", "weak", "strength"]) assert(!standingsText(ROW).includes(label), label);
+  // A line is written when both of its numbers are entered, and not otherwise.
+  const few = standingsText({ ...ROW, bodyweight: null, lifts: { back_squat: 300, deadlift: 400 }, conditioning: {} }).split("\n");
+  assertEquals(few, ["- deadlift ÷ back squat: 1.33 against a standard of 1.30 — 3% over the standard"]);
+  assertEquals(standingsText({ ...ROW, bodyweight: null, lifts: {}, conditioning: {} }), "");
+  assertEquals(standingsText(null), "");
+  // Every reader of the member's text reads the section, straight after the profile.
+  assertEquals(BUILDER_SECTIONS.slice(0, 2), ["profile", "standings"]);
+  assertEquals(COACH_SECTIONS.slice(0, 2), ["profile", "standings"]);
+  assert(STANDINGS_TITLE.startsWith("WHERE THEIR NUMBERS STAND"));
+});
+
+Deno.test("a pace line is written from whatever times were entered: no range check leaves one out", () => {
+  // Founder, 2026-12-09. Until then a ratio outside 0.5 to 1.15 was dropped.
+  const text = standingsText({ ...ROW, conditioning: { "2k_row": "9:00", "5k_row": "18:00" } });
+  assert(text.includes("- row 2k ÷ 5k retention: 1.25 against a standard of 0.95 — 32% over the standard"));
+  const src = Deno.readTextFileSync(new URL("./athlete-model.ts", import.meta.url));
+  assert(!src.includes("plausible"));
+});
+
+Deno.test("the planner's document is the member's file, the skills section and the article: no lifts block, nothing from the evaluation", () => {
+  const payload: Any = { lifts: { back_squat: 400 }, skills: { "L-Sit": "beginner" }, equipment: {}, basics: { units: "lbs" }, athlete_model: { normative: { snatch_to_back_squat: { value: 0.5, threshold: 0.6 } } }, training_context: { goal_text: "g" } };
   const doc = plannerDocument("THE FILE TEXT", payload, "ARTICLE");
   assert(doc.startsWith("=== THE MEMBER'S FILE ===\nTHE FILE TEXT"));
   assert(doc.includes("=== HOW TO READ THE MEMBER'S FILE ==="));
-  assert(doc.indexOf("ATHLETE'S LIFTS") > doc.indexOf("THE FILE TEXT") && doc.indexOf("ATHLETE'S SKILLS") > doc.indexOf("ATHLETE'S LIFTS"));
+  assert(doc.indexOf("ATHLETE'S SKILLS") > doc.indexOf("THE FILE TEXT"));
   assert(doc.endsWith("ARTICLE"));
+  // Where each lift stands is in the file. It is not sent a second time.
+  for (const gone of ["ATHLETE'S LIFTS", "against a standard of", "No max entered for", "Their maxes"]) assert(!doc.includes(gone), `the planner is still sent "${gone}" beside the file`);
   for (const gone of ["COACH STATE", '"focus"', "priorities", "deprioritize", "recovery_stance"]) assert(!doc.includes(gone), `the planner is still sent ${gone}`);
   const src = Deno.readTextFileSync(new URL("./planner-inputs.ts", import.meta.url));
   assert(!src.includes("coach-state"));
+  assert(!src.includes("buildLiftsBrief"));
 });
 
 Deno.test("the individual planner decides the month from the member's file; the class planner still allocates the owner's settings", () => {
@@ -131,7 +155,9 @@ Deno.test("the individual planner decides the month from the member's file; the 
   assert(c.includes("STRENGTH EMPHASIS — how to bias the strength block") && c.includes("MAINTAIN PRIMARIES") && c.includes("RECOVERY STANCE — shape the arc") && c.includes("ALLOCATE, DO NOT REINTERPRET"));
   assert(!c.includes("YOURS TO DECIDE") && !c.includes("THE MEMBER'S FILE"));
   const recap = CROSSFIT_PACK.writer.skeletonRuleRecap(5, { days_per_week: 5 } as Any);
-  assert(recap.includes("You choose each strength day's lift from the ATHLETE'S LIFTS section."));
+  assert(recap.includes("You choose each strength day's lift from the member's file: their maxes and WHERE THEIR NUMBERS STAND."));
+  assert(p.includes("a lift not listed among their 1RM lifts has no max"));
+  for (const gone of ["ATHLETE'S LIFTS"]) assert(!p.includes(gone) && !recap.includes(gone), `the planner is still told of "${gone}"`);
   assert(recap.includes("month_plan.for_the_member is REQUIRED"));
   for (const gone of ["priorities/maintain/deprioritize", "block_intents", "DEDICATED CARDIO"]) assert(!recap.includes(gone), `the recap still says ${gone}`);
 });
@@ -238,7 +264,7 @@ Deno.test("an accessory block is accounted for by its accessory_focus; with neit
   assert(r.violations[0].includes('declares "accessory" but nothing says what it is for'));
 });
 
-Deno.test("what the accessory block supports reaches the composer, the stored block, the dry-run text and the writer's lift facts", async () => {
+Deno.test("what the accessory block supports reaches the composer, the stored block and the dry-run text; the writer reads the lifts from the file", async () => {
   const { deriveMetconSlots } = await import("./metcon-composer.ts");
   const { planForBlock } = await import("./metcon-dry-run-text.ts");
   const d: Any = {
@@ -254,8 +280,7 @@ Deno.test("what the accessory block supports reaches the composer, the stored bl
   const read = (rel: string) => Deno.readTextFileSync(new URL(rel, import.meta.url));
   assert(read("./save-program-v3.ts").includes("if (daySkel.accessory_focus) base.focus = daySkel.accessory_focus;"));
   const pipe = read("./engine/pipeline.ts");
-  assert(pipe.includes("const liftsBlock = planNamesAccessory"));
-  assert(pipe.includes("ATHLETE'S LIFTS (for the ACCESSORY block: where each lift stands)"));
-  const brief = buildLiftsBrief({ heading: "H", lifts: { deadlift: 500 } });
-  assert(brief.startsWith("H\n"));
+  // Where each lift stands is in the member's file: the week writer is not sent it a second time.
+  for (const gone of ["liftsBlock", "buildLiftsBrief", "ATHLETE'S LIFTS"]) assert(!pipe.includes(gone), `the week writer still has ${gone}`);
+  assert(read("./v2-system-prompt.ts").includes("When the member's file has WHERE THEIR NUMBERS STAND, read it to see where this athlete's weak link in that lift is."));
 });

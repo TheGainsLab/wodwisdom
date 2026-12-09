@@ -26,6 +26,7 @@ import { loadMemberRecord } from "./member-record.ts";
 import { COACH_SECTIONS, memberTextFromRecord, sectionsText } from "./member-record-text.ts";
 import { buildComposerUserMessage } from "./metcon-composer.ts";
 import { memberProfileText } from "./profile-on-file.ts";
+import { standingsText } from "./standings.ts";
 import { plannerDocument, plannerInputFor } from "./planner-inputs.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
@@ -216,9 +217,9 @@ async function allFindings(): Promise<{ found: string[]; messages: Record<string
 
   const texts: Record<string, string[]> = {
     planner: [memberText], "week writer": [memberText], composer: [memberText], "day writer": [memberText],
-    // The evaluation reads the first two steps of the profile, written by the
-    // member text's own profile writer.
-    evaluation: [memberProfileText(PROFILE as Any, [1, 2])],
+    // The evaluation reads the first two steps of the profile and where their
+    // numbers stand, each written by the member text's own writer.
+    evaluation: [memberProfileText(PROFILE as Any, [1, 2]), standingsText(PROFILE as Any)],
     "chat coach": [coachText],
   };
   const found = Object.keys(messages).flatMap((reader) => findings(reader, messages[reader], texts[reader], facts));
@@ -277,37 +278,21 @@ Deno.test("what is added beside the member's text inside a request: the list onl
 
 /** STILL TO FIX. Each line is one member fact sent outside the member's text. */
 const EXPECTED: string[] = [
-  "planner: age — repeated outside the member's text (1x)",
-  "planner: sex — repeated outside the member's text (1x)",
-  "planner: bodyweight — repeated outside the member's text (1x)",
-  "planner: a max (back squat 317) — repeated outside the member's text (2x)",
-  "planner: a max (snatch 163) — repeated outside the member's text (2x)",
+  "planner: a max (back squat 317) — repeated outside the member's text (1x)",
+  "planner: a max (snatch 163) — repeated outside the member's text (1x)",
   "planner: a skill rating (rope climbs: advanced) — repeated outside the member's text (1x)",
-  "planner: goal, their words — repeated outside the member's text (2x)",
-  "planner: injury note, their words — repeated outside the member's text (1x)",
-  "planner: a saved request — repeated outside the member's text (1x)",
+  "planner: goal, their words — repeated outside the member's text (1x)",
   "planner: days per week — repeated outside the member's text (1x)",
   "planner: session length (73) — repeated outside the member's text (2x)",
   "planner: equipment they lack (rower) — repeated outside the member's text (2x)",
   "planner: a movement not to program — repeated outside the member's text (1x)",
   "planner: last month's written weight (143) — repeated outside the member's text (1x)",
   "planner: a note they logged — repeated outside the member's text (1x)",
-  "planner: comparison lines — ONLY outside the member's text (15x)",
-  "planner: the list of maxes not entered — ONLY outside the member's text (1x)",
   "planner: the last-month summary — ONLY outside the member's text (1x)",
-  "week writer: age — repeated outside the member's text (1x)",
-  "week writer: sex — repeated outside the member's text (1x)",
-  "week writer: bodyweight — repeated outside the member's text (1x)",
   "week writer: weight unit, said as a statement — repeated outside the member's text (1x)",
-  "week writer: a max (back squat 317) — repeated outside the member's text (1x)",
-  "week writer: a max (snatch 163) — repeated outside the member's text (1x)",
-  "week writer: goal, their words — repeated outside the member's text (1x)",
-  "week writer: comparison lines — ONLY outside the member's text (15x)",
-  "week writer: the list of maxes not entered — ONLY outside the member's text (1x)",
   "composer: weight unit, said as a statement — repeated outside the member's text (1x)",
   "composer: Engine minutes in each zone — ONLY outside the member's text (2x)",
   "day writer: weight unit, said as a statement — repeated outside the member's text (1x)",
-  "evaluation: comparison lines — ONLY outside the member's text (18x)",
   "chat coach: an outside activity's score — repeated outside the member's text (1x)",
 ];
 

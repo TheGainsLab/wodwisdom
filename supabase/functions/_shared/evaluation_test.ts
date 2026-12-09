@@ -88,16 +88,16 @@ Deno.test("the evaluation is given text: tiers 1 and 2 of the profile text and o
   assert(profile.includes("back squat 300 lbs") && profile.includes("strict pull ups: advanced") && profile.includes("2k row: 7:30"));
   assert(profile.includes('Skills marked "none" (3): butterfly pull ups, bar muscle ups, strict hspu'));
   // The comparisons: the figure, its bar, how far off, and the lift value at the bar.
-  assert(standings.includes("  - back squat ÷ bodyweight: 1.50 against a standard of 1.90 (reached at about 380 lbs) — 21% under the standard"));
-  assert(standings.includes("  - row 2k ÷ 5k retention: 0.92 against a standard of 0.95 — 4% under the standard"));
+  assert(standings.includes("- back squat ÷ bodyweight: 1.50 against a standard of 1.90 (reached at about 380 lbs) — 21% under the standard"));
+  assert(standings.includes("- row 2k ÷ 5k retention: 0.92 against a standard of 0.95 — 4% under the standard"));
   // The 10-minute air bike test against bodyweight in pounds: none here (no bike score).
   assert(!standings.includes("bike"));
   const bike: Any = ev.evaluationIntakeFromProfile({ ...ROW, conditioning: { ...ROW.conditioning, "1min_bike_cals": 20, "10min_bike_cals": 150 } });
   assert(bike.text.includes("1min bike cals: 20, 10min bike cals: 150"));
-  assert(bike.text.includes("  - 10 min bike calories ÷ bodyweight: 0.75 against a standard of 1.00 — 25% under the standard"));
+  assert(bike.text.includes("- 10 min bike calories ÷ bodyweight: 0.75 against a standard of 1.00 — 25% under the standard"));
   // A kg bodyweight is converted: 100 kg is 220.46 lb.
   const kg: Any = ev.evaluationIntakeFromProfile({ ...ROW, units: "kg", bodyweight: 100, conditioning: { "10min_bike_cals": 220 } });
-  assert(kg.text.includes("  - 10 min bike calories ÷ bodyweight: 1.00 against a standard of 1.00 — level with the standard"));
+  assert(kg.text.includes("- 10 min bike calories ÷ bodyweight: 1.00 against a standard of 1.00 — level with the standard"));
   // No bodyweight: no line.
   assert(!ev.evaluationIntakeFromProfile({ ...ROW, bodyweight: null, conditioning: { "10min_bike_cals": 150 } }).text.includes("÷ bodyweight"));
   // Code's own labels, ranking, flags and age group are not sent.

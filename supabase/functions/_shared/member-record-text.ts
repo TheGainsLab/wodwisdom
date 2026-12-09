@@ -11,6 +11,7 @@
  *
  * The sections:
  *   profile            the whole profile, with the member's own words
+ *   standings          where their numbers stand against the reference standards
  *   saved_requests     what they have asked the coach to keep, still in force
  *   position           which days of their program are trained, and which are not
  *   program            the month's plan and every week written
@@ -48,6 +49,8 @@ import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-
 import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
+import { STANDINGS_TITLE, standingsText } from "./standings.ts";
+import type { RawProfileRow } from "./athlete-model.ts";
 import { localDateAnchor, recentHistoryFromRows } from "./training-history.ts";
 import { programContextFromRows } from "./training-program.ts";
 import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow } from "./v3-workout-prose.ts";
@@ -67,10 +70,10 @@ export interface MemberText {
 }
 
 /** The sections a program builder reads. */
-export const BUILDER_SECTIONS = ["profile", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "today", "library"] as const;
+export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
-export const COACH_SECTIONS = ["profile", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "today"] as const;
+export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "today"] as const;
 
 /** Pure: the named sections of a member's text, in reading order, as one text. */
 export function sectionsText(file: MemberText, keys: readonly string[]): string {
@@ -281,6 +284,9 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     // words the coach and the briefing read. Until 2026-12-06 the file wrote
     // the profile its own, older way, in two sections.
     { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: memberProfileText(profile as MemberProfileRow | null) },
+    // Their numbers against the reference standards (standings.ts): the one
+    // place these lines are written, for every reader (2026-12-09).
+    { key: "standings", title: STANDINGS_TITLE, text: standingsText(profile as RawProfileRow | null) },
     { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
     { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },

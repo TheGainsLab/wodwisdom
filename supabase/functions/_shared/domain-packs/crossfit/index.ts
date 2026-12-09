@@ -57,7 +57,7 @@ export const CROSSFIT_PACK: DomainPack = {
       "- Every training day includes skills + strength + accessory + metcon block types. The skills block is on every training day, without exception.",
       "- Every day with a metcon block sets metcon_time_domain (short, medium or long). That is your only decision about the metcon.",
       "- Every day with a skills block sets skill_names: one or two skills from the list, chosen from the ATHLETE'S SKILLS section.",
-      "- You choose each strength day's lift from the ATHLETE'S LIFTS section. No lift family is left out of the month unless the athlete's words, restrictions or equipment rule it out.",
+      "- You choose each strength day's lift from the member's file: their maxes and WHERE THEIR NUMBERS STAND. No lift family is left out of the month unless the athlete's words, restrictions or equipment rule it out.",
       "- Every day with an accessory block sets accessory_focus: the lift it supports and what it works.",
       "- Emit STRUCTURE ONLY — no sets / reps / weight. Name a movement only in primary_lift and skill_focus; everything else is filled in subsequent per-week calls.",
       "- primary_lift uses canonical display names (Back Squat, Deadlift, Snatch, Clean and Jerk, etc.) or a complex description.",
