@@ -40,6 +40,7 @@ import type { ActivityRow, BenchmarkRow } from "./athlete-activities.ts";
 import type { CoachNote } from "./coach-notes.ts";
 import type { DayLog, SavedBlock } from "./day-trained.ts";
 import type { EngineSessionRow, WorkoutLogBlockRow, WorkoutLogEntryRow, WorkoutLogRow } from "./training-history.ts";
+import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
 import type { SavedEvaluation } from "./evaluation.ts";
 
@@ -307,6 +308,57 @@ export interface RecentTrainingRows {
   archivedDayIds: string[];
 }
 
+/** A logged Engine session with what says which stored workout it was. */
+export type EngineSessionLink = EngineSessionRow & {
+  created_at: string;
+  program_version: string | null;
+  sequence_position: number | null;
+  program_day_number: number | null;
+};
+/** A day the sequencer wrote for the member, at a position of their program. */
+export interface EngineSequencedDayLink { program_version: string; sequence_position: number; engine_workout_id: string; created_at: string }
+
+/**
+ * The stored workout a logged Engine session was. A day the sequencer wrote
+ * for that position before the session was saved; with none, the catalog day
+ * the session names. Only a workout of the session's own type counts: a
+ * calibration time trial is saved against the day it was done in place of.
+ * Checked 2026-12-09 on all 1,369 completed sessions: 24 are a sequenced
+ * day, 1,340 a catalog day, and 5 (calibration trials) have none.
+ */
+export function engineWorkoutOfSession(
+  session: EngineSessionLink,
+  sequenced: EngineSequencedDayLink[],
+  workoutsById: Map<string, CatalogEngineDay>,
+  catalogByDay: Map<number, CatalogEngineDay>,
+): CatalogEngineDay | null {
+  const written = sequenced
+    .filter((o) => o.program_version === session.program_version && o.sequence_position === session.sequence_position && o.created_at <= session.created_at)
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+  const workout = written
+    ? workoutsById.get(written.engine_workout_id)
+    : session.program_day_number != null ? catalogByDay.get(session.program_day_number) : undefined;
+  return workout && workout.day_type === session.day_type ? workout : null;
+}
+
+/** Each session with its stored workout read and attached. */
+async function withEngineWorkouts(supa: SupabaseClient, userId: string, sessions: EngineSessionLink[]): Promise<EngineSessionRow[]> {
+  if (sessions.length === 0) return [];
+  const sequenced = (must(
+    await supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, created_at").eq("user_id", userId),
+    "engine_user_day_overrides",
+  ) ?? []) as EngineSequencedDayLink[];
+  const ids = [...new Set(sequenced.map((o) => o.engine_workout_id))];
+  const dayNumbers = [...new Set(sessions.map((s) => s.program_day_number).filter((n): n is number => typeof n === "number"))];
+  const [writtenRes, catalogRes] = await Promise.all([
+    supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).in("id", ids),
+    supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).eq("program_type", "main_5day").in("day_number", dayNumbers),
+  ]);
+  const workoutsById = new Map(((must(writtenRes, "engine_workouts") ?? []) as unknown as Array<CatalogEngineDay & { id: string }>).map((w) => [w.id, w]));
+  const catalogByDay = new Map(((must(catalogRes, "engine_workouts") ?? []) as unknown as CatalogEngineDay[]).map((w) => [w.day_number, w]));
+  return sessions.map((s) => ({ ...s, workout: engineWorkoutOfSession(s, sequenced, workoutsById, catalogByDay) }));
+}
+
 /** What the member logged in the last `days` days: program and manual logs
  *  with their blocks and entries, and completed Engine sessions. */
 export async function pullRecentTraining(supa: SupabaseClient, userId: string, days: number): Promise<RecentTrainingRows> {
@@ -326,14 +378,15 @@ export async function pullRecentTraining(supa: SupabaseClient, userId: string, d
       .order("workout_date", { ascending: false }),
     supa
       .from("engine_workout_sessions")
-      .select("id, date, day_type, modality, units, target_pace, actual_pace, total_output, performance_ratio, average_heart_rate, peak_heart_rate, perceived_exertion, workout_data")
+      .select("id, date, created_at, program_version, sequence_position, program_day_number, day_type, modality, units, target_pace, actual_pace, total_output, performance_ratio, average_heart_rate, peak_heart_rate, perceived_exertion, workout_data")
       .eq("user_id", userId)
       .eq("completed", true)
       .gte("date", cutoffStr)
       .order("date", { ascending: false }),
   ]);
   const logs = (must(logsRes, "workout_logs") ?? []) as Array<WorkoutLogRow & { source_id?: string | null }>;
-  const engineSessions = (must(engineRes, "engine_workout_sessions") ?? []) as EngineSessionRow[];
+  const sessionRows = (must(engineRes, "engine_workout_sessions") ?? []) as EngineSessionLink[];
+  const engineSessions = await withEngineWorkouts(supa, userId, sessionRows);
 
   // Which of these logs point at a day of an archived program.
   const dayIds = [...new Set(logs.map((l) => l.source_id).filter((id): id is string => typeof id === "string" && id !== ""))];
