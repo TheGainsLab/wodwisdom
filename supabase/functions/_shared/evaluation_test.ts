@@ -85,7 +85,7 @@ Deno.test("the evaluation is given text: tiers 1 and 2 of the profile text and o
   // The profile part is the member text's own first two tiers, word for word.
   const whole = memberProfileText(ROW as Any);
   assertEquals(profile.trim(), `${ev.EVALUATION_PROFILE_HEADING}\n${whole.slice(0, whole.indexOf("\nTIER 3"))}`);
-  assert(profile.includes("back squat 300 lbs") && profile.includes("strict pull ups: advanced") && profile.includes("2k row: 7:30"));
+  assert(profile.includes("back squat 300 lbs") && /Skills at advanced \(\d+\): [^\n]*strict pull ups/.test(profile) && profile.includes("2k row: 7:30"));
   assert(profile.includes('Skills marked "none" (3): butterfly pull ups, bar muscle ups, strict hspu'));
   // The comparisons: the figure, its bar, how far off, and the lift value at the bar.
   assert(standings.includes("- back squat ÷ bodyweight: 1.50 against a standard of 1.90 (reached at about 380 lbs) — 21% under the standard"));
@@ -118,7 +118,7 @@ Deno.test("the AI is sent that intake and the plain instructions, with no add-on
   try {
     await ev.generateEvaluation(ev.evaluationIntakeFromProfile(ROW));
     const sent = claude.sent[0].messages[0].content;
-    assert(sent.includes("back squat 300 lbs") && sent.includes("strict pull ups: advanced"));
+    assert(sent.includes("back squat 300 lbs") && /Skills at advanced \(\d+\): [^\n]*strict pull ups/.test(sent));
     for (const gone of ["SEMIFINALS", "LEFT KNEE", "COMP-123", "LIKES VARIANCE", "equipment", "days_per_week"]) assert(!sent.includes(gone), gone);
     assertEquals(claude.sent[0].system, ev.EVALUATION_SYSTEM_PROMPT);
   } finally {
@@ -299,7 +299,7 @@ Deno.test("a new month uses the last evaluation again when the intake is unchang
 
 Deno.test("the instructions point whole-sheet and group claims about skills at the counts, and define the ambiguous skill names", () => {
   const p = ev.EVALUATION_SYSTEM_PROMPT;
-  assert(p.includes("The skills are listed by rating"));
+  assert(p.includes("The skills are listed one line per rating") && p.includes("never count the skills yourself"));
   assert(p.includes("OR ABOUT A GROUP OF THEM") && p.includes("MUST MATCH the skill lists in THEIR PROFILE"));
   assert(p.includes("ONLY when the lists show no other skill at that rating or below it"));
   assert(!p.includes("athlete_model") && !p.includes("JSON"));

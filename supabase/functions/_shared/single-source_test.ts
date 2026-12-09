@@ -124,7 +124,7 @@ function factsOf(doNotProgram: string[]): Array<[string, RegExp]> {
     ["weight unit, said as a statement", /Units: kg|weights (are )?in kg/gi],
     ["a max (back squat 317)", /(?<![\d.])317(?![\d.]*\d)/g],
     ["a max (snatch 163)", /(?<![\d.])163(?![\d.]*\d)/g],
-    ["a skill rating (rope climbs: advanced)", /rope[_ ]climbs: advanced/gi],
+    ["a skill rating (rope climbs: advanced)", /rope[_ ]climbs: advanced|Skills at advanced \(\d+\): [^\n]*rope climbs/gi],
     ["a conditioning time (2k row 7:03)", /7:03/g],
     ["bike calories (191)", /(?<![\d.])191(?![\d.]*\d)/g],
     ["goal, their words", /ZZ-GOAL/g],
