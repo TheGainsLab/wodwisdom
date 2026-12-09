@@ -19,7 +19,6 @@ function engine(over: Partial<EngineDetailRows> = {}): EngineDetailRows {
     ],
     pacing: [],
     preferences: [{ modality: "last_selected", primary_unit: "cal", secondary_unit: "echo_bike" }, { modality: "echo_bike", primary_unit: "cal", secondary_unit: null }],
-    assessments: [],
     dayOverrides: [
       { program_version: "main", sequence_position: 12, engine_workout_id: "w12", reason: "eased after a hard week" },
       { program_version: "other", sequence_position: 12, engine_workout_id: "x12", reason: null },
@@ -32,7 +31,7 @@ function engine(over: Partial<EngineDetailRows> = {}): EngineDetailRows {
 }
 
 Deno.test("the record's Engine reads: the last 14 sessions of THIS program, with only the columns the block uses", async () => {
-  const reads = recordReads("u", { engine_program_version: "main" }, engine(), "main", {});
+  const reads = recordReads("u", { engine_program_version: "main" }, engine(), "main");
   const recent = await reads.recentSessions();
   assertEquals(recent.length, 14);
   assertEquals(recent[0].program_day_number, 99);
@@ -43,20 +42,20 @@ Deno.test("the record's Engine reads: the last 14 sessions of THIS program, with
 });
 
 Deno.test("the record's Engine reads: rewritten days are those of this program only", async () => {
-  const reads = recordReads("u", { engine_program_version: "main" }, engine(), "main", {});
+  const reads = recordReads("u", { engine_program_version: "main" }, engine(), "main");
   assertEquals(await reads.scopedOverride(12), { engine_workout_id: "w12", reason: "eased after a hard week" });
   assertEquals(await reads.scopedOverride(13), null);
   assertEquals(await reads.overridesAt([12, 13, 14]), [{ sequence_position: 12, engine_workout_id: "w12", reason: "eased after a hard week" }, { sequence_position: 14, engine_workout_id: "w14", reason: null }]);
 });
 
 Deno.test("the days the sequencer wrote for the member come from the record, by id", () => {
-  const reads = recordReads("u", { engine_program_version: "main" }, engine({ sequencedDays: [{ id: "w12", day_type: "endurance" }, { id: "w14", day_type: "anaerobic" }] }), "main", {});
+  const reads = recordReads("u", { engine_program_version: "main" }, engine({ sequencedDays: [{ id: "w12", day_type: "endurance" }, { id: "w14", day_type: "anaerobic" }] }), "main");
   assertEquals(reads.sequencedDays(["w12"]), [{ id: "w12", day_type: "endurance" }]);
   assertEquals(reads.sequencedDays(["nope"]), []);
 });
 
 Deno.test("the record's Engine reads: current baselines, the last chosen machine, and machines of the last 90 days", async () => {
-  const reads = recordReads("u", { engine_program_version: "main" }, engine(), "main", {});
+  const reads = recordReads("u", { engine_program_version: "main" }, engine(), "main");
   assertEquals(await reads.currentTrials(), [{ modality: "echo_bike", total_output: 150, calculated_rpm: 15, units: "cal", date: "2026-11-20" }]);
   assertEquals(await reads.lastSelected(), { primary_unit: "cal", secondary_unit: "echo_bike" });
   const machines = (await reads.modalities90()).map((m) => m.modality);
@@ -64,11 +63,9 @@ Deno.test("the record's Engine reads: current baselines, the last chosen machine
   assert(machines.includes("c2_row") && !machines.includes("ski"));
 });
 
-Deno.test("the record's Engine reads: a member with nothing gives no conditioning text and asks for no rewrite", async () => {
-  let asked = 0;
-  const reads = recordReads("u", { engine_program_version: "main" }, engine({ sessions: [], timeTrials: [], preferences: [], dayOverrides: [] }), "main", {}, () => { asked++; });
+Deno.test("the record's Engine reads: a member with nothing gives no conditioning text", async () => {
+  const reads = recordReads("u", { engine_program_version: "main" }, engine({ sessions: [], timeTrials: [], preferences: [], dayOverrides: [] }), "main");
   assertEquals(await reads.conditioning(), "");
-  assertEquals(asked, 0);
 });
 
 Deno.test("the two Engine blocks read no member table themselves", async () => {
@@ -100,11 +97,10 @@ Deno.test("session history: one line per day type per machine, newest first, old
 
 Deno.test("only the chat coach is given the session history", async () => {
   const read = (p: string) => Deno.readTextFile(new URL(p, import.meta.url));
-  assert((await read("./engine-chat-context.ts")).includes("coachConditioning({ userId, profile, engine }, curves, { history: true })"));
-  assert((await read("../workout-review/index.ts")).includes("conditioningForCoach(supa, engineMemberOf(record), { history: false })"));
-  // The assessment and the sequencer build their text without it.
+  assert((await read("./engine-chat-context.ts")).includes("coachConditioning({ userId, profile, engine }, { history: true })"));
+  assert((await read("../workout-review/index.ts")).includes("coachConditioning(engineMemberOf(record), { history: false })"));
+  // The sequencer builds its text without it.
   const cs = await read("./conditioning-state.ts");
-  assertEquals(cs.split("history: opts.history").length - 1, 1);
   assert(!cs.includes("history: true"));
 });
 
@@ -130,7 +126,7 @@ Deno.test("the record's Engine reads: programs trained on, months unlocked, rese
   const reads = recordReads(
     "u",
     { engine_program_version: "main", engine_months_unlocked: 3, engine_reset_at: "2026-09-01T00:00:00Z", engine_restarts: { main: "2026-10-01T00:00:00Z", other: "2026-01-01T00:00:00Z" }, engine_targets_v2: false },
-    engine(), "main", {},
+    engine(), "main",
   );
   const facts = await reads.programFacts();
   assertEquals(facts.monthsUnlocked, 3);

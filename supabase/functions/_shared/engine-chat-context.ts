@@ -16,8 +16,7 @@
  * is the same for every member and is still read here directly.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { coachConditioning, refreshAssessmentInBackground } from "./engine-assessment.ts";
-import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
+import { coachConditioning } from "./conditioning-state.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { describeEngineDay } from "./engine-day-text.ts";
 import { resetCutoff } from "./engine-reset.ts";
@@ -60,7 +59,7 @@ export interface EngineMemberReads {
   lastSelected(): Promise<{ primary_unit: string | null; secondary_unit: string | null } | null>;
   /** The machine of each completed session saved in the last 90 days. */
   modalities90(): Promise<Array<{ modality: string | null }>>;
-  /** The stored assessment, the signals, the analytics and the curve. */
+  /** The signals, the analytics and the session history. */
   conditioning(): Promise<string>;
   /** What the coach does with that text: for the coach's instructions. "" when there is no text. */
   conditioningRules(): string;
@@ -68,17 +67,13 @@ export interface EngineMemberReads {
 
 /**
  * The reads, answered from the member record: the profile row and the
- * Engine section. No member table is read here. `curves` are the catalog's
- * reference curves; `onAssessmentDue` is called when the stored assessment is
- * missing or out of date (the chat starts the background rewrite with it).
+ * Engine section. No member table is read here.
  */
 export function recordReads(
   userId: string,
   profile: ProfileRow | null,
   engine: EngineDetailRows,
   programVersion: string,
-  curves: PdCurves,
-  onAssessmentDue: () => void = () => {},
 ): EngineMemberReads {
   const overrides = (engine.dayOverrides as Row[]).filter((o) => o.program_version === programVersion);
   const pick = <T,>(row: Row, cols: string[]) => Object.fromEntries(cols.map((c) => [c, row[c] ?? null])) as T;
@@ -133,21 +128,12 @@ export function recordReads(
         .map((s) => ({ modality: (s.modality ?? null) as string | null })));
     },
     conditioning() {
-      const { text, due } = coachConditioning({ userId, profile, engine }, curves, { history: true });
-      if (due) onAssessmentDue();
-      return Promise.resolve(text);
+      return Promise.resolve(coachConditioning({ userId, profile, engine }, { history: true }).text);
     },
     conditioningRules() {
-      return coachConditioning({ userId, profile, engine }, curves, { history: true }).rules;
+      return coachConditioning({ userId, profile, engine }, { history: true }).rules;
     },
   };
-}
-
-/** recordReads for the chat: reads the reference curves (catalog) and starts
- *  the background assessment rewrite when it is due. */
-export async function recordReadsForChat(supa: SupabaseClient, userId: string, profile: ProfileRow | null, engine: EngineDetailRows, programVersion: string, opts: { refresh?: boolean } = {}): Promise<EngineMemberReads> {
-  const curves = await loadCurves(supa).catch(() => ({} as PdCurves));
-  return recordReads(userId, profile, engine, programVersion, curves, () => { if (opts.refresh !== false) refreshAssessmentInBackground(supa, { userId, profile, engine }); });
 }
 
 /** What the coach does with the Engine card (buildEngineAthleteCard). It goes
@@ -250,7 +236,7 @@ export async function programFactsBlock(supa: SupabaseClient, reads: EngineMembe
   }
   const allSessions = facts.programs.reduce((sum, p) => sum + p.sessions, 0);
   if (facts.programs.length > 1) lines.push(`- Across every program: ${allSessions} completed sessions.`);
-  if (facts.resetAt) lines.push(`- Their Engine was reset on ${day(facts.resetAt)} (their access had ended): they began again from Day 1 with a new time trial, and their targets and conditioning curve use only what they have logged since. Sessions before it are still in the history.`);
+  if (facts.resetAt) lines.push(`- Their Engine was reset on ${day(facts.resetAt)} (their access had ended): they began again from Day 1 with a new time trial, and their targets use only what they have logged since. Sessions before it are still in the history.`);
   if (facts.restartAt) lines.push(`- They restarted this program on ${day(facts.restartAt)}.`);
   lines.push(
     "\nHOW A TARGET PACE IS WORKED OUT (the exact number is worked out on the day's screen):",

@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { conditioningForCoach } from "../_shared/engine-assessment.ts";
+import { coachConditioning } from "../_shared/conditioning-state.ts";
 import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shared/rag.ts";
 import { callClaude, warmClaudeCache } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
@@ -790,12 +790,8 @@ Deno.serve(async (req) => {
     const athleteRow = R.profile.data;
     const account = R.account!.data;
     // The Engine text holds facts only; what the briefing is to do with it
-    // is in its rules. Soft-fail: a review without conditioning context beats
-    // no review, but log loudly (buildConditioningState throws on fetch errors).
-    const conditioning = await conditioningForCoach(supa, engineMemberOf(record), { history: false }).catch((err) => {
-      console.error(JSON.stringify({ tag: "conditioning_state_failed", at: "workout-review", error: err instanceof Error ? err.message : String(err) }));
-      return { text: "", rules: "" };
-    });
+    // is in its rules.
+    const conditioning = coachConditioning(engineMemberOf(record), { history: false });
 
     const athleteProfile = athleteRow as AthleteProfileData | null;
     // THE MEMBER'S TEXT (2026-12-07): the same sections the chat reads,

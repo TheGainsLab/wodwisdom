@@ -276,12 +276,10 @@ Deno.test("the sample workouts in the writers' instructions are in the member's 
 Deno.test("what is added beside the member's text inside a request: the list only shrinks", () => {
   const chat = read("../chat/index.ts");
   const briefing = read("../workout-review/index.ts");
-  const engine = read("./engine-assessment.ts");
   const found = [
     chat.includes("TODAY'S TRAINING (Week") ? "chat coach: the open day, written out again as TODAY'S TRAINING" : "",
     chat.includes("RECENT OUTSIDE TRAINING: ${") ? "chat coach: the last 7 days of outside training, as RECENT OUTSIDE TRAINING" : "",
     briefing.includes("detectSessionIntent(") ? "briefing: code decides what kind of session a block is, and adds coaching instructions to match" : "",
-    engine.includes("memberTextFromRecord") || engine.includes("sectionsText(") ? "" : "Engine assessment: is not given the member's text; its facts are put together for it alone",
   ].filter(Boolean);
   assertEquals(found, EXPECTED_IN_A_REQUEST);
 });
@@ -295,5 +293,4 @@ const EXPECTED_IN_A_REQUEST: string[] = [
   "chat coach: the open day, written out again as TODAY'S TRAINING",
   "chat coach: the last 7 days of outside training, as RECENT OUTSIDE TRAINING",
   "briefing: code decides what kind of session a block is, and adds coaching instructions to match",
-  "Engine assessment: is not given the member's text; its facts are put together for it alone",
 ];

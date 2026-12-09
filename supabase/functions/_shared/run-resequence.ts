@@ -22,7 +22,6 @@ import { callClaude } from "./call-claude.ts";
 import { MODELS } from "./model-profiles.ts";
 import { sequencerConditioning } from "./conditioning-state.ts";
 import { loadCurves } from "./engine-continuum-io.ts";
-import { ensureEngineAssessment, renderEngineAssessment } from "./engine-assessment.ts";
 import { formatReaches } from "./engine-continuum-reaches.ts";
 import { otherTrainingLoadFromRecord } from "./athlete-activities.ts";
 import { upcomingProgrammingWeekFromRecord } from "./programming-week.ts";
@@ -122,10 +121,6 @@ const SYSTEM_PROMPT =
   `that serve your judgment, within the variety rules. Where a scheduled time trial falls within the week, ` +
   `sequence your days assuming a recalibration occurs; do not generate a time trial yourself unless the ` +
   `signals clearly call for an extra one.\n\n` +
-  `ENGINE ASSESSMENT: when one is given at the top of the input, it is the standing read of this athlete ` +
-  `that their coach also works from. Choose days that serve its priorities, in their order, within every ` +
-  `rule above (readiness, variety, caps and envelopes still bind). Never write a "reason" that contradicts ` +
-  `it. Sessions logged since it was written are in the numbers below it: use them.\n\n` +
   `The "reason" field is READ BY THE ATHLETE, on their workout screen, as their coach explaining the day. ` +
   `Write it as one or two plain sentences addressed to them ("you"/"your") in a confident coach voice. ` +
   `Ground it in their actual training — what they've been doing well, what today builds — but NEVER use ` +
@@ -479,14 +474,7 @@ export async function runResequence(
     { reaches: (row) => formatReaches(row, conditioning.primaryCurve) },
   );
 
-  // The standing read the chat coach also works from (written now if it is
-  // missing or out of date). Without one the sequencer works as it did.
-  const ensured = await ensureEngineAssessment(supa, member);
-  const assessmentText = ensured ? `${renderEngineAssessment(ensured.assessment)}\n\n` : "";
-  console.log(`[run-resequence] user=${userId} assessment=${ensured ? ensured.source : "none"}`);
-
   const userContent =
-    assessmentText +
     `${diagnosis}\n\n` +
     (otherLoad ? `${otherLoad}\n\n` : "") +
     (programmingWeek ? `${programmingWeek}\n` : "") +
