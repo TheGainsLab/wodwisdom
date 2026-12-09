@@ -615,38 +615,20 @@ export function engineSettingsOf(profile: ProfileRow | null): { track: string | 
   };
 }
 
-/** How many Engine days the member's pace over the last 28 days comes to
- *  over the next four weeks. */
-export function engineDaysAhead(sessionsIn28Days: number): number {
-  return Math.min(24, Math.max(1, Math.round((sessionsIn28Days / 4) * 4)));
-}
-
-export interface EngineCatalogRow { day_number: number; day_type: string | null; total_duration_minutes: number | null }
 export interface EngineRows {
   /** Has an Engine track and the Engine feature. */
   entitled: boolean;
   /** Completed sessions in the last 28 days, newest first. */
   sessions: Array<{ date: string; day_type: string | null; program_day_number: number | null }>;
-  /** At least 2 sessions in 28 days and the latest within 21 days. Nothing
-   *  below is read otherwise. */
+  /** At least 2 sessions in 28 days and the latest within 21 days. */
   recent: boolean;
-  /** Catalog days the sessions and the days ahead point at. */
-  catalog: EngineCatalogRow[];
-  dayTypes: Array<{ id: string; max_duration_minutes: number | null }>;
-  /** A sequenced member's generated days ahead, in order (null when the
-   *  member is not sequenced). */
-  overrides: Array<{ sequence_position: number; engine_workout_id: string }> | null;
-  generated: Array<EngineCatalogRow & { id: string }>;
-  /** Everyone else: the fixed sequence ahead. */
-  mapping: Array<{ program_sequence_order: number; engine_workout_day_number: number }>;
 }
 
-const NO_ENGINE: EngineRows = { entitled: false, sessions: [], recent: false, catalog: [], dayTypes: [], overrides: null, generated: [], mapping: [] };
+const NO_ENGINE: EngineRows = { entitled: false, sessions: [], recent: false };
 
-/** The member's Engine training: what they completed in the last 28 days
- *  and the days ahead of them. */
+/** The member's Engine training: what they completed in the last 28 days. */
 export async function pullEngine(supa: SupabaseClient, userId: string, profile: ProfileRow | null): Promise<EngineRows> {
-  const { track, startPos, sequenced } = engineSettingsOf(profile);
+  const { track } = engineSettingsOf(profile);
   if (!track) return { ...NO_ENGINE };
 
   const entitled = await pullEntitled(supa, userId, "engine");
@@ -668,71 +650,7 @@ export async function pullEngine(supa: SupabaseClient, userId: string, profile: 
   const latestMs = new Date(`${sessions[0].date}T00:00:00Z`).getTime();
   if (!Number.isFinite(latestMs) || Date.now() - latestMs > 21 * 86_400_000) return { ...NO_ENGINE, entitled, sessions };
 
-  const sessionDayNums = [
-    ...new Set(
-      sessions
-        .map((s) => s.program_day_number)
-        .filter((n): n is number => typeof n === "number"),
-    ),
-  ];
-  const catalog: EngineCatalogRow[] = [];
-  if (sessionDayNums.length > 0) {
-    const { data: cat } = await supa
-      .from("engine_workouts")
-      .select("day_number, day_type, total_duration_minutes")
-      .eq("program_type", "main_5day")
-      .in("day_number", sessionDayNums);
-    catalog.push(...((cat ?? []) as EngineCatalogRow[]));
-  }
-  const { data: dtRows } = await supa
-    .from("engine_day_types")
-    .select("id, max_duration_minutes");
-  const dayTypes = (dtRows ?? []) as EngineRows["dayTypes"];
-
-  let overrides: EngineRows["overrides"] = null;
-  let generated: EngineRows["generated"] = [];
-  let mapping: EngineRows["mapping"] = [];
-  if (sequenced) {
-    const { data: ovs } = await supa
-      .from("engine_user_day_overrides")
-      .select("sequence_position, engine_workout_id")
-      .eq("user_id", userId)
-      .eq("program_version", track)
-      .is("archived_at", null) // days retired by an Engine reset are history, not the block ahead (2026-11-21)
-      .gte("sequence_position", startPos)
-      .order("sequence_position");
-    overrides = (ovs ?? []) as NonNullable<EngineRows["overrides"]>;
-    const ids = overrides.map((o) => o.engine_workout_id as string).filter(Boolean);
-    if (ids.length > 0) {
-      const { data: gen } = await supa
-        .from("engine_workouts")
-        .select("id, day_type, total_duration_minutes")
-        .in("id", ids);
-      generated = (gen ?? []) as EngineRows["generated"];
-    }
-  } else {
-    const { data: mapRows } = await supa
-      .from("engine_program_mapping")
-      .select("program_sequence_order, engine_workout_day_number")
-      .eq("engine_program_id", track)
-      .gte("program_sequence_order", startPos)
-      .order("program_sequence_order")
-      .limit(engineDaysAhead(sessions.length));
-    mapping = (mapRows ?? []) as EngineRows["mapping"];
-  }
-
-  const have = new Set(catalog.map((c) => c.day_number));
-  const upcomingDayNums = [...new Set(mapping.map((m) => m.engine_workout_day_number))]
-    .filter((n) => !have.has(n));
-  if (upcomingDayNums.length > 0) {
-    const { data: cat } = await supa
-      .from("engine_workouts")
-      .select("day_number, day_type, total_duration_minutes")
-      .eq("program_type", "main_5day")
-      .in("day_number", upcomingDayNums);
-    catalog.push(...((cat ?? []) as EngineCatalogRow[]));
-  }
-  return { entitled, sessions, recent: true, catalog, dayTypes, overrides, generated, mapping };
+  return { entitled, sessions, recent: true };
 }
 
 // ── The sections a reader asks for by name (2026-12-03) ─────────────────────

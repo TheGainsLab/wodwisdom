@@ -104,18 +104,17 @@ EMIT via emit_metcon_month: exactly one metcon per slot, matching each slot's we
 }
 
 /**
- * Appended to the system prompt ONLY when the composer inputs carry
- * engine_training (completed Engine sessions). Rule 6's budget drop is
- * counted in metcon-variety-audits (engineActive → budget 0).
+ * Appended to the system prompt ONLY when the member trains the Engine
+ * (inputs.engine_active). Rule 6's budget drop is counted in
+ * metcon-variety-audits (engineActive → budget 0).
  */
 export const METCON_COMPOSER_ENGINE_ADDENDUM = `
 
-ENGINE-AWARE COMPOSITION — in effect because the user message carries an ENGINE WEEK CONTEXT block
-This athlete also trains Engine: a separate, fixed-catalog monostructural conditioning program. The context block is completed-session EVIDENCE — their actual minutes per intensity zone, trailing 28 days and upcoming 4 weeks — not a preference and not a guess.
-  - EVERY SLOT STILL GETS ITS METCON, at full intent. Engine never reduces this program's conditioning presence or dose — it changes what the conditioning should BE. Less redundancy, not less conditioning.
-  - Rule 6's MONOSTRUCTURAL BUDGET IS ZERO this month: compose NO monostructural-only pieces. A dedicated machine/run session here duplicates what Engine already delivers at the stated weekly minutes. Machines remain welcome INSIDE mixed pieces (rule 8 unchanged).
-  - BIAS toward what Engine cannot provide: loading, skills, and mixed-modal movement expressed under fatigue. Where a slot's character allows a choice, lean away from the zones Engine's minutes already saturate and toward the ones it leaves thin.
-  - Engine's catalog is FIXED: never assume, instruct, or wait for the athlete's Engine training to change. This month flexes around it.`;
+THIS ATHLETE ALSO TRAINS THE ENGINE
+The Engine is a separate conditioning program done on a machine or as running. Their Engine sessions are in what they logged, in their file.
+  - EVERY SLOT STILL GETS ITS METCON, at full intent. The Engine never reduces this program's conditioning presence or dose — it changes what the conditioning should BE. Less redundancy, not less conditioning.
+  - Rule 6's MONOSTRUCTURAL BUDGET IS ZERO this month: compose NO monostructural-only pieces. Machines remain welcome INSIDE mixed pieces (rule 8 unchanged).
+  - BIAS toward what the Engine does not provide: loading, skills, and mixed-modal movement expressed under fatigue.`;
 
 /** Appended ONLY when the month has 2 metcon slots per week. */
 export const TWO_DAY_COMPOSER_ADDENDUM = `

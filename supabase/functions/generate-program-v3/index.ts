@@ -182,7 +182,7 @@ async function stagePayloadBuilding(
     requireFreshEvaluation: rs.continuation.programId == null && rs.weeklyFill == null,
   });
   console.log(
-    `[generate-program-v3] payload built (days_per_week=${payload.training_context.days_per_week} competition_linked=${payload.competition != null} vocabulary_size=${payload.vocabulary.length} engine_evidence=${payload.engine_training != null})`,
+    `[generate-program-v3] payload built (days_per_week=${payload.training_context.days_per_week} competition_linked=${payload.competition != null} vocabulary_size=${payload.vocabulary.length} engine_active=${payload.engine_active})`,
   );
 
   // WEEKLY MODE opt-in (2026-11-13): week 1 filled, weeks 2-4 as outline,
@@ -507,7 +507,7 @@ async function stageMetcons(
   const inputsSansSlots = buildComposerInputs(payload, tdi, { examples, articles, memberFile });
   const auditOpts = {
     slots,
-    engineActive: payload.engine_training != null,
+    engineActive: payload.engine_active,
   };
 
   // WEEKLY MODE (PR 3, 2026-11-13): compose week 1 only; the weekly cron

@@ -64,9 +64,6 @@ import { trainingSummaryFromRows } from "./training-summary.ts";
 import { buildOutsideTrainingFacts, outsideTrainingFromRows } from "./athlete-activities.ts";
 import {
   archivedAtOf,
-  engineDaysAhead,
-  type EngineCatalogRow,
-  type EngineRows,
   engineSettingsOf,
   loadMemberRecord,
   type MemberRecord,
@@ -78,11 +75,6 @@ import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 import type { CoachingIntake } from "./coaching-intake.ts";
 import { persistAthleteModel } from "./persist-athlete-model.ts";
 import { persistTrainingSummary } from "./persist-training-summary.ts";
-import {
-  computeTimeInZone,
-  type ZoneMinutes,
-  zonesTouched,
-} from "./engine-spectrum.ts";
 
 /** Minutes per session when the athlete has never set one. Matches the profile page. */
 export const DEFAULT_SESSION_LENGTH_MINUTES = 60;
@@ -176,43 +168,6 @@ export interface PerformanceGridPayload {
   training: { grid: GridRowData[]; skill_cost: SkillCostRow[]; scored: number } | null;
 }
 
-/** The athlete's Engine training, reduced to evidence the generator can
- *  flex around (2026-10 Engine-awareness contract). Present ONLY when all
- *  of these hold: the caller opted in (the program generator), the athlete
- *  holds the engine entitlement, has a chosen track, AND has completed-
- *  session evidence in the trailing 28 days (≥2 sessions, the latest within
- *  21 days). A subscription or track choice alone NEVER shades programming,
- *  and ~3 silent weeks decays the athlete back to self-sufficient — both
- *  render as null here, indistinguishable from no Engine at all, which is
- *  exactly the zero-effect the contract demands. Soft-fails to null. */
-export interface EngineTrainingPayload {
-  /** Engine track id (engine_programs registry). */
-  track: string;
-  /** The athlete's own stated Engine goal, verbatim. */
-  goal: string | null;
-  /** Completed sessions, trailing 28 days, reduced to minutes-in-zone
-   *  (pace-fraction-anchored zones; see engine-spectrum.ts). */
-  trailing_28_days: {
-    sessions: number;
-    cadence_per_week: number;
-    minutes_counted: number;
-    time_in_zone_minutes: ZoneMinutes;
-  };
-  /** The next days on the athlete's FIXED catalog track, projected at the
-   *  observed cadence over the coming 4 weeks. Deterministic — Engine never
-   *  adapts to this program; this program flexes around Engine. */
-  upcoming_4_weeks: {
-    projected_sessions: number;
-    days: Array<{ day_type: string; minutes: number | null; zones: string[] }>;
-    time_in_zone_minutes: ZoneMinutes;
-    /** True when the Engine's AI sequencer is on for this athlete: `days` is
-     *  then ONLY the current generated block (the only Engine days that are
-     *  actually known); beyond it the Engine sequences from the athlete's
-     *  results, week by week, and will fit around this program. */
-    sequenced?: boolean;
-  };
-}
-
 export interface WriterPayload {
   basics: BasicsPayload;
   /** All 14 canonical lift keys; null when user hasn't entered. */
@@ -237,10 +192,10 @@ export interface WriterPayload {
   /** See PerformanceGridPayload. null only when neither source has a
    *  scored workout. */
   performance_grid: PerformanceGridPayload | null;
-  /** See EngineTrainingPayload. GENERATOR ONLY (includeEngineTraining) and
-   *  evidence-gated — the only change every other payload sees is this
-   *  constant null field (no prompt addendum, no behavior shift). */
-  engine_training: EngineTrainingPayload | null;
+  /** The member trains the Engine: a track chosen, Engine access, at least
+   *  2 completed sessions in the last 28 days and the latest within 21.
+   *  Only the metcon writer asks (includeEngineTraining); false otherwise. */
+  engine_active: boolean;
   /** display_name strings — the whole movement list. */
   vocabulary: string[];
   /** The same list by training block (movements.blocks): which movements are
@@ -663,10 +618,8 @@ export interface BuildWriterPayloadOptions {
    */
   monthNumber?: number;
   /**
-   * Populate engine_training (see EngineTrainingPayload) — the Engine-
-   * awareness evidence block. ONLY the program GENERATOR sets this; the
-   * eval keeps it false so eval payloads (and the coach states they cache)
-   * are untouched. Defaults to false.
+   * Work out engine_active (see WriterPayload). Only the metcon writer
+   * sets this. Defaults to false.
    */
   includeEngineTraining?: boolean;
   /**
@@ -817,17 +770,10 @@ export function writerPayloadFromRecord(
     }
   }
 
-  // 3d. Engine training context — GENERATOR ONLY, evidence-gated (see
-  // EngineTrainingPayload). Soft-fails to null: Engine awareness is
-  // informational shading, never a generation dependency.
-  let engine_training: EngineTrainingPayload | null = null;
-  if (includeEngineTraining) {
-    try {
-      engine_training = engineTrainingFromRows(profile, sections.engine.data);
-    } catch (err) {
-      console.warn(`[build-writer-payload] engine training fetch failed for ${userId}:`, err);
-    }
-  }
+  // 3d. Whether the member trains the Engine (see WriterPayload.engine_active).
+  const engine_active = includeEngineTraining &&
+    engineSettingsOf(profile as unknown as Record<string, unknown>).track != null &&
+    sections.engine.data.entitled && sections.engine.data.recent;
 
   // 3e. Fitted capability profile — competition + logged + intake evidence
   // synthesized by the signature layer. Soft-fails to null.
@@ -953,7 +899,7 @@ export function writerPayloadFromRecord(
     performance_grid: gridCompetition || gridTraining
       ? { competition: gridCompetition, training: gridTraining }
       : null,
-    engine_training,
+    engine_active,
     signature_profile,
     vocabulary,
     profile_evaluation,
@@ -1000,101 +946,4 @@ export async function buildWriterPayload(
     );
   }
   return { ...payload, athlete_model };
-}
-
-// ============================================================
-// Engine training context (2026-10 Engine-awareness contract)
-// ============================================================
-
-/** Build EngineTrainingPayload, or null per the evidence ladder:
- *  no entitlement → null; no track → null; fewer than 2 completed sessions
- *  in the trailing 28 days, or the latest older than 21 days → null (the
- *  silent-weeks decay). Only completed sessions ever shade programming —
- *  never the subscription or the track choice alone. */
-function engineTrainingFromRows(
-  profile: AthleteProfileRow,
-  rows: EngineRows,
-): EngineTrainingPayload | null {
-  const { track, sequenced } = engineSettingsOf(profile as unknown as Record<string, unknown>);
-  if (!track) return null;
-  if (!rows.entitled) return null;
-  const sessions = rows.sessions;
-  if (!rows.recent) return null;
-
-  // Session minutes come from the catalog (program_day_number is a catalog
-  // content reference into the main_5day-keyed 720-day table), with the
-  // day type's default duration as fallback. AI self-sequencer override
-  // days may miss both — computeTimeInZone skips (and counts) those
-  // rather than guessing.
-  type CatalogRow = EngineCatalogRow;
-  const catalogByDay = new Map<number, CatalogRow>();
-  for (const w of rows.catalog) catalogByDay.set(w.day_number, w);
-  const defaultMinutes = new Map<string, number | null>(
-    rows.dayTypes.map((d) => [d.id, d.max_duration_minutes]),
-  );
-  const minutesFor = (dayType: string | null, cat: { total_duration_minutes: number | null } | undefined): number | null => {
-    if (typeof cat?.total_duration_minutes === "number") return cat.total_duration_minutes;
-    const fallback = dayType != null ? defaultMinutes.get(dayType) : null;
-    return typeof fallback === "number" ? fallback : null;
-  };
-
-  const observed = sessions.map((s) => {
-    const cat = s.program_day_number != null ? catalogByDay.get(s.program_day_number) : undefined;
-    const dayType = s.day_type ?? cat?.day_type ?? null;
-    return { dayType, minutes: minutesFor(dayType, cat) };
-  });
-  const trailing = computeTimeInZone(observed);
-  const cadencePerWeek = sessions.length / 4;
-
-  // Upcoming: the FIXED catalog from the athlete's current sequence
-  // position, as many days as the observed cadence projects over 4 weeks.
-  const projected = engineDaysAhead(sessions.length);
-  // SEQUENCED athlete (2026-11-12): the fixed-catalog projection is wrong past
-  // the current AI block — those catalog days will never be trained. The only
-  // Engine days actually known are the generated block ahead of the pointer;
-  // report exactly those and flag it, so the skeleton plans around the block
-  // and assumes the observed cadence and mix continue beyond it.
-  const mapping = rows.mapping;
-  let generatedDays: Array<{ day_type: string; minutes: number | null; zones: string[] }> | null = null;
-  if (sequenced) {
-    const ovs = rows.overrides ?? [];
-    const byId = new Map(rows.generated.map((g) => [g.id as string, g]));
-    generatedDays = ovs
-      .map((o) => byId.get(o.engine_workout_id as string))
-      .filter((g): g is EngineCatalogRow & { id: string } => g != null && g.day_type != null)
-      .map((g) => ({
-        day_type: g.day_type as string,
-        minutes: minutesFor(g.day_type, g),
-        zones: zonesTouched(g.day_type as string) as string[],
-      }));
-  }
-
-  const upcomingDays = generatedDays ?? mapping
-    .map((m) => catalogByDay.get(m.engine_workout_day_number))
-    .filter((w): w is CatalogRow => w != null && w.day_type != null)
-    .map((w) => ({
-      day_type: w.day_type as string,
-      minutes: minutesFor(w.day_type, w),
-      zones: zonesTouched(w.day_type as string) as string[],
-    }));
-  const upcoming = computeTimeInZone(
-    upcomingDays.map((d) => ({ dayType: d.day_type, minutes: d.minutes })),
-  );
-
-  return {
-    track,
-    goal: asString(profile.engine_goal),
-    trailing_28_days: {
-      sessions: sessions.length,
-      cadence_per_week: Math.round(cadencePerWeek * 10) / 10,
-      minutes_counted: trailing.minutesCounted,
-      time_in_zone_minutes: trailing.zones,
-    },
-    upcoming_4_weeks: {
-      projected_sessions: sequenced ? upcomingDays.length : projected,
-      days: upcomingDays,
-      time_in_zone_minutes: upcoming.zones,
-      ...(sequenced ? { sequenced: true } : {}),
-    },
-  };
 }

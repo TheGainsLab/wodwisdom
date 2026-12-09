@@ -107,13 +107,6 @@ const TABLES = {
   movements: [{ display_name: "Back Squat" }, { display_name: "Rope Climb" }],
 };
 
-// Their Engine training, as the build hands it to the composer.
-const ENGINE: Any = {
-  track: "engine", goal: null,
-  trailing_28_days: { sessions: 13, cadence_per_week: 3.3, minutes_counted: 417, time_in_zone_minutes: { base: 201, tempo: 101, aerobic_power: 71, anaerobic: 44 } },
-  upcoming_4_weeks: { projected_sessions: 12, days: [], time_in_zone_minutes: { base: 1, tempo: 1, aerobic_power: 1, anaerobic: 1 } },
-};
-
 /** Each fact about the member, and how to find it however it is written. */
 function factsOf(doNotProgram: string[]): Array<[string, RegExp]> {
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -181,7 +174,7 @@ async function allFindings(): Promise<{ found: string[]; messages: Record<string
   const file = memberTextFromRecord(record);
   const memberText = file.text;
   const { payload: built } = writerPayloadFromRecord(record, { monthNumber: 2 });
-  const payload: Any = { ...built, engine_training: ENGINE };
+  const payload: Any = { ...built, engine_active: true };
   const facts = factsOf(computeMergedAvoidance(PROFILE as Any).injuries_structured.do_not_program);
   const messages: Record<string, string> = {};
 
@@ -295,7 +288,6 @@ Deno.test("what is added beside the member's text inside a request: the list onl
 
 /** STILL TO FIX. Each line is one member fact sent outside the member's text. */
 const EXPECTED: string[] = [
-  "composer: Engine minutes in each zone — ONLY outside the member's text (2x)",
   "chat coach: an outside activity's score — repeated outside the member's text (1x)",
 ];
 

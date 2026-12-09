@@ -43,7 +43,7 @@ export function buildComposerInputs(
     articles: library.articles,
     // The athlete's completed Engine sessions, or null. Rebuilt on every
     // generation, so the composer sees their current Engine month.
-    engine_training: payload.engine_training ?? null,
+    engine_active: payload.engine_active,
   };
 }
 

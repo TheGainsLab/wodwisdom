@@ -36,7 +36,7 @@ Deno.test("the member's file is given the written days of ONE month, and nothing
 
 const COMPOSER_BASE: Any = {
   slots: [], member_file: "=== THEIR NUMBERS ===\n- Lifts: back squat 120", vocabulary: [],
-  examples: "", articles: "", engine_training: null,
+  examples: "", articles: "", engine_active: false,
 };
 
 Deno.test("conditioning is sized in the athlete's own unit: a kilo athlete is given every weight in kg", () => {

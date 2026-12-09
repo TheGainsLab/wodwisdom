@@ -25,7 +25,7 @@ Deno.test("every writer is sent the member's file followed by the same reading l
 
 Deno.test("the composer is told about the member by the file and nothing else", () => {
   const composer = buildComposerUserMessage({
-    slots: [], member_file: FILE, units: "lbs", vocabulary: [], examples: "", articles: "", engine_training: null,
+    slots: [], member_file: FILE, units: "lbs", vocabulary: [], examples: "", articles: "", engine_active: false,
   } as Any);
   assert(composer.includes(memberFileBlock(FILE)));
 });
