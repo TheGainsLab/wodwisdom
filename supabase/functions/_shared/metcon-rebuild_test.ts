@@ -30,7 +30,7 @@ import { metconComposerSystemPrompt, TWO_DAY_COMPOSER_ADDENDUM } from "./metcon-
 const METCON_COMPOSER_SYSTEM_PROMPT = metconComposerSystemPrompt("lbs");
 import { cyclingLoadBandsPrompt } from "./conditioning-definitions.ts";
 const CYCLING_LOAD_BANDS_PROMPT = cyclingLoadBandsPrompt("lbs");
-import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
+import { weekWriterSystemPrompt } from "./v2-system-prompt.ts";
 import {
   COMPOSER_ARTICLES,
   joinArticle,
@@ -185,7 +185,6 @@ Deno.test("the composer is given the athlete's own profile, the examples, the ar
     'Goal (whole, their words): "Increased capacity across the board."',
     '"more gymnastics please"',
     "=== HOW TO READ THE MEMBER'S FILE ===",
-    "Their weights are in lbs.",
     "EXAMPLE WORKOUTS (1 real CrossFit main site metcons",
     "95-lb thrusters",
     "A Theoretical Template for CrossFit's Programming",
@@ -250,7 +249,7 @@ Deno.test("loads: the medicine ball is one weight per sex, dumbbells are two fix
     assert(text.includes("kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight)."));
   }
   // The week writer writes no metcon, so it is not given the metcon load table at all.
-  assert(!V2_GENERATE_PROGRAM_SYSTEM_PROMPT.includes("CYCLING LOAD BANDS"));
+  assert(!weekWriterSystemPrompt("lbs").includes("CYCLING LOAD BANDS"));
   // A member is shown the fixed weights in their own unit only (2026-12-02:
   // shown "50 lb / 22.5 kg", the composer wrote a pounds member "22.5 lbs").
   const lbs = metconComposerSystemPrompt("lbs"), kg = metconComposerSystemPrompt("kg");
@@ -263,7 +262,7 @@ Deno.test("loads: the medicine ball is one weight per sex, dumbbells are two fix
   assert(!/light 35 · moderate 50 · heavy 70/.test(CYCLING_LOAD_BANDS_PROMPT));
   assert(!read("./conditioning-definitions.ts").includes("IMPLEMENT_TIER_DEFAULTS"));
   // Nobody hands a weight to anybody: each writer of a metcon writes its own.
-  for (const text of [METCON_COMPOSER_SYSTEM_PROMPT, V2_GENERATE_PROGRAM_SYSTEM_PROMPT, CYCLING_LOAD_BANDS_PROMPT]) {
+  for (const text of [METCON_COMPOSER_SYSTEM_PROMPT, weekWriterSystemPrompt("lbs"), CYCLING_LOAD_BANDS_PROMPT]) {
     for (const gone of ["the writer uses it as given", "the composer's chosen weight", "(from the composer)", "the writer works out"]) assert(!text.includes(gone), gone);
   }
 });
@@ -355,7 +354,7 @@ Deno.test("every AI that writes a programmed movement is told an air bike is alw
   assert(AIR_BIKE_NAME_RULE.includes('always written "Air Bike"'));
   for (const [who, text] of [
     ["composer", METCON_COMPOSER_SYSTEM_PROMPT],
-    ["writer", V2_GENERATE_PROGRAM_SYSTEM_PROMPT],
+    ["writer", weekWriterSystemPrompt("lbs")],
   ] as const) assert(text.includes(AIR_BIKE_NAME_RULE), `the ${who} is not told`);
   assert(read("../chat/index.ts").includes("`- ${AIR_BIKE_NAME_RULE}\\n`"));
   const { EQUIPMENT_LABELS } = await import("./equipment-labels.ts");

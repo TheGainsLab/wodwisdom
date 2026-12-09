@@ -33,7 +33,6 @@
  *     prompt, not a parallel channel.
  */
 
-import { previousCycleOf } from "./previous-cycle.ts";
 import { activeNotes } from "./coach-notes.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -164,50 +163,6 @@ export interface CompetitionPayload {
   power_profile: NonNullable<Tier4Bundle["power_profile"]> | null;
 }
 
-export interface PreviousCycleSummary {
-  program_id: string;
-  program_name: string | null;
-  last_completed_date: string | null;
-  /** Whether the prior cycle had any completed logs to lean on. Informational
-   *  only — absence of logging is NEVER a penalty (a busy week / light logger
-   *  is not low capacity); we just progress off the prescription instead. */
-  logged: boolean;
-  /** Per-lift PRESCRIPTION from last cycle (the backbone — always present for a
-   *  v3 prior cycle; empty for a v1 prior program). logged_* are additive: null
-   *  when unlogged → progress normally, never cut. */
-  strength: Array<{
-    lift: string;                    // the lift it counts toward ("back_squat"), or its written name
-    top_pct_1rm: number | null;      // heaviest % prescribed last cycle
-    top_weight: number | null;       // heaviest prescribed weight, in the member's unit
-    top_weight_unit: "lbs" | "kg" | null; // that unit; null when there is no top weight
-    sessions: number;                // # strength/accessory blocks it appeared in
-    logged_avg_rpe: number | null;   // null = unlogged
-    logged_hit_rate: number | null;  // % sets actual ≥ prescribed; null = unlogged
-  }>;
-  /** Metcon coverage from last cycle's prescribed time caps — to rebalance
-   *  time-domain spread this cycle. */
-  conditioning: {
-    metcons: number;
-    time_domains: { short: number; medium: number; long: number; untimed: number };
-  };
-  /** Map keyed by canonical skill key (e.g. "bar_muscle_ups"). Reps/holds the
-   *  athlete ACTUALLY logged — positive signal only; never used to regress a
-   *  skill (low/absent volume may just mean it wasn't logged). */
-  skill_volume: Record<string, {
-    total_reps: number;
-    total_hold_seconds: number;
-    days: number;
-  }>;
-  /** The athlete's own logged block notes from the prior cycle, newest first
-   *  (bounded: latest 30, each ≤500 chars). Free text typed at log time —
-   *  qualitative evidence for load decisions. Empty when nothing was noted. */
-  block_notes?: Array<{
-    date: string | null;
-    block_type: string;
-    note: string;
-  }>;
-}
-
 /** The duration x barbell-presence performance grid + skill-cost list
  *  (founder spec, 2026-10-03) - the honest per-event aggregation that
  *  replaced the service's closable_gaps on the admin card and MetCons tab.
@@ -286,10 +241,6 @@ export interface WriterPayload {
    *  evidence-gated — the only change every other payload sees is this
    *  constant null field (no prompt addendum, no behavior shift). */
   engine_training: EngineTrainingPayload | null;
-  /** Step 27 carry-forward: most-recently-active completed cycle's
-   *  adherence + skip rate + per-skill volume. NULL for first-time athletes
-   *  or anyone without a completed log against any prior program. */
-  previous_cycle: PreviousCycleSummary | null;
   /** display_name strings — the whole movement list. */
   vocabulary: string[];
   /** The same list by training block (movements.blocks): which movements are
@@ -851,15 +802,8 @@ export function writerPayloadFromRecord(
   // 3. Vocabulary — display_name list.
   const vocabulary = vocabularyFromRows(sections.movement_list.data);
 
-  // 3b. The month before the one being planned, counted from the record
-  // (previous-cycle.ts). Null for month 1.
-  const previous_cycle = previousCycleOf(
-    sections.program.data, sections.day_blocks.data, sections.trained.data, monthNumber,
-    sections.profile.data?.units === "kg" ? "kg" : "lbs",
-  );
-
   // 3c. Coaching evaluations — GENERATOR ONLY (includeEvaluations). A missing
-  // evaluation never blocks generation (same contract as previous_cycle).
+  // evaluation never blocks generation.
   //   - profile_evaluation: latest COMPLETE profile eval narrative.
   let profile_evaluation: string | null = null;
   if (includeEvaluations) {
@@ -1011,7 +955,6 @@ export function writerPayloadFromRecord(
       : null,
     engine_training,
     signature_profile,
-    previous_cycle,
     vocabulary,
     profile_evaluation,
     rag,

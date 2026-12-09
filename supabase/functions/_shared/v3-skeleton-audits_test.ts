@@ -63,7 +63,6 @@ function tdi(): TrainingDesignInput {
     do_not_program: [],
     vocabulary: [],
     lifts: {},
-    previous_cycle: null,
   };
 }
 

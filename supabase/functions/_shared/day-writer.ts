@@ -28,7 +28,7 @@
  * know about the preceding steps").
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { BLOCK_RULES_FOR_A_CHANGE } from "./v2-system-prompt.ts";
+import { blockRulesForAChange } from "./v2-system-prompt.ts";
 import { metconComposerSystemPrompt } from "./metcon-composer-prompt.ts";
 import { buildEmitBlockTool, type BlockPrescription } from "./v2-output-schema.ts";
 import { buildWriterPayload, fetchMovementsByBlock, type WriterPayload } from "./build-writer-payload.ts";
@@ -108,16 +108,14 @@ export function dayWriterSystemPrompt(units: "lbs" | "kg" = "lbs"): string {
   // The change writer rewrites any block, the metcon included: it gets the
   // metcon composer's instructions and the block rules WITHOUT the week
   // writer's "the metcon is not yours to write".
-  return metconComposerSystemPrompt(units) + "\n\n=== HOW A BLOCK IS WRITTEN OUT ===\n" + BLOCK_RULES_FOR_A_CHANGE + DAY_WRITER_FRAME;
+  return metconComposerSystemPrompt(units) + "\n\n=== HOW A BLOCK IS WRITTEN OUT ===\n" + blockRulesForAChange(units) + DAY_WRITER_FRAME;
 }
 
 /** Pure: the writing rules, the same sentences the week writer is sent.
  *  Nothing here is about the member: that is the member's file. */
 export function dayWriterRules(payload: WriterPayload): string[] {
-  const units = payload.basics.units ?? "lbs";
   return [
     "=== KEY RULES (re-check before emit) ===",
-    `- All weights in ${units}.`,
     ...(payload.vocabulary_by_block ? [WRITER_RULE_MOVEMENT_LIST] : []),
     WRITER_RULE_BARBELL_MAX,
     WRITER_RULE_WORK,

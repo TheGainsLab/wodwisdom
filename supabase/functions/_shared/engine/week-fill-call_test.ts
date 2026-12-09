@@ -20,7 +20,7 @@ const PAYLOAD: Any = {
   training_context: { days_per_week: 3, session_length_minutes: 60, coach_notes: [], injuries_constraints_text: null, injuries_structured: null },
 };
 const SKELETON: Any = { month_plan: {}, weeks: [{ week_num: 2, weekly_intent: "build", days: [1, 2, 3].map((d) => ({ day_num: d, block_types: ["strength"] })) }] };
-const PACK: Any = { writer: { weekFillSystemPrompt: "system", buildWeekTool: () => ({ name: "emit_week", input_schema: { type: "object" } }) } };
+const PACK: Any = { writer: { weekFillSystemPrompt: () => "system", buildWeekTool: () => ({ name: "emit_week", input_schema: { type: "object" } }) } };
 const WEEK = { week_num: 9, days: [1, 2, 3].map((d) => ({ day_num: d, blocks: [{ block_type: "strength", movements: [{ movement: "Back Squat", sets: 5, reps: 5 }] }] })) };
 const ok = () => new Response(JSON.stringify({ stop_reason: "tool_use", usage: {}, content: [{ type: "tool_use", name: "emit_week", input: WEEK }] }), { status: 200 });
 const fail = (status: number) => new Response(JSON.stringify({ error: { type: "overloaded_error" } }), { status });

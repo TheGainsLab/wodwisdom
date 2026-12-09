@@ -14,12 +14,12 @@
 // is still to be fixed. It can only shrink: a new way of sending a member
 // fact fails this test, and so does a fixed one until its line is removed.
 // When the work is done the list is empty.
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { blockEditContextOf } from "./block-edit.ts";
 import { outsideTrainingFromRows } from "./athlete-activities.ts";
 import { computeMergedAvoidance, writerPayloadFromRecord } from "./build-writer-payload.ts";
 import { buildComposerInputs } from "./compose-metcons.ts";
-import { buildDayWriterMessage } from "./day-writer.ts";
+import { buildDayWriterMessage, dayWriterSystemPrompt } from "./day-writer.ts";
 import { CROSSFIT_PACK } from "./domain-packs/crossfit/index.ts";
 import { evaluationIntakeFromProfile, evaluationUserMessage } from "./evaluation.ts";
 import { loadMemberRecord } from "./member-record.ts";
@@ -28,6 +28,7 @@ import { buildComposerUserMessage } from "./metcon-composer.ts";
 import { memberProfileText } from "./profile-on-file.ts";
 import { standingsText } from "./standings.ts";
 import { plannerDocument, plannerInputFor } from "./planner-inputs.ts";
+import { weekWriterSystemPrompt } from "./v2-system-prompt.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -186,7 +187,7 @@ async function allFindings(): Promise<{ found: string[]; messages: Record<string
 
   // The planner.
   const tdi = plannerInputFor(payload);
-  messages.planner = await messageSentBy("emit_skeleton", () => callSkeletonWriter(tdi, "", CROSSFIT_PACK, plannerDocument(memberText, payload, "")));
+  messages.planner = await messageSentBy("emit_skeleton", () => callSkeletonWriter(tdi, "", CROSSFIT_PACK, plannerDocument(memberText, "")));
 
   // The week writer, on a plan that names what the accessory block supports.
   const skeleton: Any = {
@@ -261,6 +262,22 @@ Deno.test("a member fact sent outside the member's text: the list only shrinks",
   assertEquals(found, EXPECTED);
 });
 
+// The writers' instructions carry sample workouts. A sample tells the writer a
+// unit as surely as a sentence does, so each is written in the member's unit.
+Deno.test("the sample workouts in the writers' instructions are in the member's unit", () => {
+  for (const units of ["kg", "lbs"] as const) {
+    const other = units === "kg" ? "lbs" : "kg";
+    for (const [who, text] of [["week writer", weekWriterSystemPrompt(units)], ["day writer", dayWriterSystemPrompt(units)]] as const) {
+      const samples = [...text.matchAll(/"weight_unit": "(\w+)"/g)].map((m) => m[1]);
+      assert(samples.length >= 2, `${who}: the sample workout has no weights`);
+      assertEquals(samples.filter((u) => u !== units), [], `${who} for a ${units} member has a sample weight in ${other}`);
+    }
+  }
+  // A weight that loads in kg: no sample is a pound figure with the label changed.
+  assert(weekWriterSystemPrompt("kg").includes('"weight": 107.5, "weight_unit": "kg"'));
+  assert(weekWriterSystemPrompt("lbs").includes('"weight": 240, "weight_unit": "lbs"'));
+});
+
 // Steps whose message is put together inside a request, and cannot be built
 // here. What each adds beside the member's text is read from its source.
 Deno.test("what is added beside the member's text inside a request: the list only shrinks", () => {
@@ -278,21 +295,7 @@ Deno.test("what is added beside the member's text inside a request: the list onl
 
 /** STILL TO FIX. Each line is one member fact sent outside the member's text. */
 const EXPECTED: string[] = [
-  "planner: a max (back squat 317) — repeated outside the member's text (1x)",
-  "planner: a max (snatch 163) — repeated outside the member's text (1x)",
-  "planner: a skill rating (rope climbs: advanced) — repeated outside the member's text (1x)",
-  "planner: goal, their words — repeated outside the member's text (1x)",
-  "planner: days per week — repeated outside the member's text (1x)",
-  "planner: session length (73) — repeated outside the member's text (2x)",
-  "planner: equipment they lack (rower) — repeated outside the member's text (2x)",
-  "planner: a movement not to program — repeated outside the member's text (1x)",
-  "planner: last month's written weight (143) — repeated outside the member's text (1x)",
-  "planner: a note they logged — repeated outside the member's text (1x)",
-  "planner: the last-month summary — ONLY outside the member's text (1x)",
-  "week writer: weight unit, said as a statement — repeated outside the member's text (1x)",
-  "composer: weight unit, said as a statement — repeated outside the member's text (1x)",
   "composer: Engine minutes in each zone — ONLY outside the member's text (2x)",
-  "day writer: weight unit, said as a statement — repeated outside the member's text (1x)",
   "chat coach: an outside activity's score — repeated outside the member's text (1x)",
 ];
 

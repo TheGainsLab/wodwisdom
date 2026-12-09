@@ -329,7 +329,7 @@ async function stageSkeleton(
   // The planner also reads the Theoretical Template article (founder,
   // 2026-11-27). "" when the library cannot be read: the build goes on.
   const plannerArticles = await loadArticleBlock(supa, PLANNER_ARTICLES);
-  const intentDocument = plannerDocument(memberFileFor(rs), rs.payload!, plannerArticles);
+  const intentDocument = plannerDocument(memberFileFor(rs), plannerArticles);
 
   // WEEK JOB (PR 4): the month's skeleton already exists. Load it; if the
   // athlete's notes touch what the skeleton owns (which lifts, how much

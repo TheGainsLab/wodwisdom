@@ -35,16 +35,16 @@ const TDI: Any = {
 // program's planner input holds none of the first five.
 const CLASS_TDI: Any = TDI;
 const MEMBER_TDI = buildTrainingDesignInput({
-  days_per_week: 5, session_length_minutes: 60, equipment: {}, do_not_program: [], vocabulary: [], lifts: {}, previous_cycle: null,
+  days_per_week: 5, session_length_minutes: 60, equipment: {}, do_not_program: [], vocabulary: [], lifts: {},
 });
 
 Deno.test("an individual program's planner input holds the member's training constraints and nothing from the evaluation", () => {
-  assertEquals(Object.keys(MEMBER_TDI).sort(), ["days_per_week", "do_not_program", "equipment", "lifts", "previous_cycle", "session_length_minutes", "vocabulary"]);
+  assertEquals(Object.keys(MEMBER_TDI).sort(), ["days_per_week", "do_not_program", "equipment", "lifts", "session_length_minutes", "vocabulary"]);
   const src = Deno.readTextFileSync(new URL("./training-design-input.ts", import.meta.url));
   for (const gone of ["coachState", "dedicated_cardio", "cardio_allowed", "coach_state_version"]) assert(!src.includes(gone), `${gone} is still in the planner input`);
   // The build hands the planner the member's file and never the evaluation.
   const gen = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
-  assert(gen.includes("plannerDocument(memberFileFor(rs), rs.payload!, plannerArticles)"));
+  assert(gen.includes("plannerDocument(memberFileFor(rs), plannerArticles)"));
   assert(gen.includes("const trainingDesignInput = plannerInputFor(payloadForBuild);"));
   for (const gone of ["tdiForPlanner", "rs.coachState", "stripCardioBlocks", "auditCardioPlan", "cardioAllowed", "user_entitlements"]) assert(!gen.includes(gone), `the build still has ${gone}`);
   // No build makes a coach state (2026-12-03) or asks for a month in review (2026-12-08).
@@ -115,12 +115,10 @@ Deno.test("a pace line is written from whatever times were entered: no range che
   assert(!src.includes("plausible"));
 });
 
-Deno.test("the planner's document is the member's file, the skills section and the article: no lifts block, nothing from the evaluation", () => {
-  const payload: Any = { lifts: { back_squat: 400 }, skills: { "L-Sit": "beginner" }, equipment: {}, basics: { units: "lbs" }, athlete_model: { normative: { snatch_to_back_squat: { value: 0.5, threshold: 0.6 } } }, training_context: { goal_text: "g" } };
-  const doc = plannerDocument("THE FILE TEXT", payload, "ARTICLE");
+Deno.test("the planner's document is the member's file and the article: no lifts block, no skills block, nothing from the evaluation", () => {
+  const doc = plannerDocument("THE FILE TEXT", "ARTICLE");
   assert(doc.startsWith("=== THE MEMBER'S FILE ===\nTHE FILE TEXT"));
   assert(doc.includes("=== HOW TO READ THE MEMBER'S FILE ==="));
-  assert(doc.indexOf("ATHLETE'S SKILLS") > doc.indexOf("THE FILE TEXT"));
   assert(doc.endsWith("ARTICLE"));
   // Where each lift stands is in the file. It is not sent a second time.
   for (const gone of ["ATHLETE'S LIFTS", "against a standard of", "No max entered for", "Their maxes"]) assert(!doc.includes(gone), `the planner is still sent "${gone}" beside the file`);
@@ -239,7 +237,7 @@ Deno.test("the planner names the lift each accessory block supports, and gymnast
   ]) assert(p.includes(want), want);
   assert(!p.includes("The accessory block complements the day's primary lift + supports the priorities."));
   assert(!V3_SKELETON_SYSTEM_PROMPT_CLASS.includes("THE ACCESSORY BLOCK — IT SUPPORTS"));
-  const { V2_GENERATE_PROGRAM_SYSTEM_PROMPT: w } = await import("./v2-system-prompt.ts");
+  const w = (await import("./v2-system-prompt.ts")).weekWriterSystemPrompt("lbs");
   assert(w.includes("Accessory SUPPORTS THE STRENGTH WORK. The skeleton's accessory_focus names the lift the block supports"));
   assert(w.includes("Gymnastics skill work (pull-up, muscle-up, handstand, dip and rope skills) belongs in the Skills block, not here."));
   assert(w.includes("Midline work is allowed here as well as in Skills"));

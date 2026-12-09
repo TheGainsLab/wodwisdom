@@ -492,7 +492,7 @@ Deno.serve(async (req) => {
       // As a build does: the member's file, where each lift stands, the
       // skill ratings, and the planner's article.
       const file = await loadMemberText(supa, userId);
-      const doc = plannerDocument(file.text, build.payload, await loadArticleBlock(supa, PLANNER_ARTICLES));
+      const doc = plannerDocument(file.text, await loadArticleBlock(supa, PLANNER_ARTICLES));
       // ONE planner call per request. A build makes the first call and, on a
       // miss, sends the plan back; both do not fit in a single web request
       // here (Supabase ends a request after 150 seconds). So this step

@@ -358,7 +358,6 @@ export function describeComposedPiece(m: ComposedMetcon): string {
 }
 
 export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
-  const unit = inputs.units === "kg" ? "kg" : "lbs";
   const parts: string[] = [];
   // Reference material first, then the athlete, then the work to do.
   if (inputs.articles.trim()) parts.push(inputs.articles.trim());
@@ -367,7 +366,6 @@ export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
   // Who the month is written for: their file, and how to read it. The same
   // text the week writer, the rewriter and the change writer are sent.
   parts.push(memberFileBlock(inputs.member_file));
-  parts.push(`Their weights are in ${unit}.`);
   if (inputs.engine_training) {
     const et = inputs.engine_training;
     const z = (m: Record<string, number>) =>
