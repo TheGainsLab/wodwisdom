@@ -47,7 +47,7 @@ async function computeAthlete(supa: SupabaseClient, userId: string, curves: PdCu
     user_id: userId,
     sessions: r.sessions,
     evidence: r.evidence,
-    flags: r.curve.flags,
+    facts: r.curve.facts,
     regions: r.regions,
     prompt_block: formatCurveForPrompt(r.curve, r.regions, r.trials),
     wrote: r.wrote,
@@ -76,7 +76,7 @@ async function runAll(supa: SupabaseClient, curves: PdCurves, staleOnly: boolean
       }
       const r = await computeAthlete(supa, uid, curves, { write: true });
       done++;
-      console.log(`[engine-continuum-backfill] ${JSON.stringify({ user: uid, sessions: r.sessions, evidence: (r as { evidence?: unknown }).evidence, flags: (r as { flags?: unknown }).flags })}`);
+      console.log(`[engine-continuum-backfill] ${JSON.stringify({ user: uid, sessions: r.sessions, evidence: (r as { evidence?: unknown }).evidence, facts: (r as { facts?: unknown }).facts })}`);
     } catch (e) {
       failed++;
       console.error(`[engine-continuum-backfill] user=${uid} FAILED: ${e instanceof Error ? e.message : String(e)}`);

@@ -30,7 +30,7 @@ interface SessionRow {
 }
 interface TrialRow { modality: string; units: string | null; pace: number; date: string; is_current: boolean }
 interface CurveNode { seconds: number; m: number; conf: number; state: 'measured' | 'floor' | 'blank' }
-interface EngineCurve { version: number; nodes: CurveNode[]; flags: string[]; as_of: string | null; computed_at?: string; module_version?: number }
+interface EngineCurve { version: number; nodes: CurveNode[]; facts?: string[]; as_of: string | null; computed_at?: string; module_version?: number }
 interface Payload {
   sessions: SessionRow[];
   trials: TrialRow[];
@@ -184,9 +184,9 @@ export default function AdminContinuumPage({ session }: { session: Session }) {
             </span>
           </div>
 
-          {data.curve?.flags?.length ? (
+          {data.curve?.facts?.length ? (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-              {data.curve.flags.map((f) => (
+              {data.curve.facts.map((f) => (
                 <span key={f} style={{ fontSize: 12, fontWeight: 600, padding: '3px 10px', borderRadius: 999, background: 'rgba(234,179,8,.12)', border: '1px solid rgba(234,179,8,.35)' }}>{f}</span>
               ))}
             </div>
