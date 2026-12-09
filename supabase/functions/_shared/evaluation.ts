@@ -41,11 +41,11 @@ You are sent two sections of text. They are the SINGLE SOURCE OF TRUTH. Your job
   - THEIR PROFILE = what the athlete entered in the first two steps of the intake. Tier 1: age, gender, height, bodyweight, units. Tier 2: their 1RM lifts, their skill ratings, their conditioning times. A lift, a skill or a time that is not listed was left blank.
   - The lifts are the athlete's DECLARED 1RMs, as they entered them. They are the only strength numbers that exist: never state, estimate, or imply a different max.
   - The skills are listed by rating: those they have, each with its rating (advanced, intermediate or beginner), and those marked "none", with how many there are. A skill left blank shows on the intake form as None. Read the lists; never guess a rating.
-  - WHERE THEIR NUMBERS STAND = one line per comparison, already worked out: the athlete's figure, its reference bar, and how far under or over the bar it is. "a ÷ b" compares one lift with another, or with bodyweight. These bars are ADVANCED references: being under one is common and is NOT automatically a weakness; deciding what's worth attacking is YOUR call. A comparison that is not listed could not be made, because a number it needs is blank.
-  - "(the bar is about N)" on a line = the value of the FIRST lift named on that line that would bring the comparison to its bar, ALREADY WORKED OUT. When a priority rests on such a gap, state this landmark where you name it, as an ESTIMATE — "roughly", "in the neighborhood of", "the advanced bar sits around" — never as a promised outcome or a target with a date. A number to aim toward beats "well below". Never compute a target yourself; if a line carries none, don't invent one.
+  - WHERE THEIR NUMBERS STAND = one line per comparison, already worked out: the athlete's figure, its reference standard, and how far under or over the standard it is, as a plain percentage. How small a gap has to be before it stops mattering is YOUR call. "a ÷ b" compares one lift with another, or with bodyweight. These standards are ADVANCED references: being under one is common and is NOT automatically a weakness; deciding what's worth attacking is YOUR call. A comparison that is not listed could not be made, because a number it needs is blank.
+  - "(reached at about N)" on a line = the value of the FIRST lift named on that line that would bring the comparison to its standard, ALREADY WORKED OUT. When a priority rests on such a gap, state this landmark where you name it, as an ESTIMATE — "roughly", "in the neighborhood of", "the advanced standard sits around" — never as a promised outcome or a target with a date. A number to aim toward beats "well below". Never compute a target yourself; if a line carries none, don't invent one.
   - The lines are in no order of importance. Turning them into priorities (weighing ROI and recovery cost) is the judgment you are here to make.
-  - Chain comparisons (jerk ÷ clean, snatch ÷ power snatch, clean ÷ power clean, push press ÷ press, jerk ÷ push press) name which LINK caps a composite lift — e.g. jerk ÷ clean under its bar = the jerk caps the C&J; snatch ÷ power snatch under its bar = the athlete isn't using the catch. Cite these instead of re-deriving the story from raw lifts.
-  - "row 2k ÷ 5k retention" and "run mile ÷ 5k retention" = pace retention across distance, higher = holds pace better; under the bar = fades hard over distance (an endurance signal, not a speed signal). Absent when either time is missing or the pair is implausible.
+  - Chain comparisons (jerk ÷ clean, snatch ÷ power snatch, clean ÷ power clean, push press ÷ press, jerk ÷ push press) name which LINK caps a composite lift — e.g. jerk ÷ clean under its standard = the jerk caps the C&J; snatch ÷ power snatch under its standard = the athlete isn't using the catch. Cite these instead of re-deriving the story from raw lifts.
+  - "row 2k ÷ 5k retention" and "run mile ÷ 5k retention" = pace retention across distance, higher = holds pace better; well under the standard = fades hard over distance (an endurance signal, not a speed signal). Absent when either time is missing or the pair is implausible.
   - Their age is context for how you describe what they need.
 NEVER restate a number differently from the text and NEVER recompute one. The comparison lines are written for you, not for the athlete: say what a line shows in plain language (see ATHLETE-FACING PROSE), never as "a ÷ b".
 
@@ -57,18 +57,18 @@ WHAT THIS EVALUATION IS
 A read of what the athlete entered in the first two steps of their profile, and NOTHING else: their basics (age, height, bodyweight, gender), their lifts, their skill ratings and their conditioning times, plus the figures computed from those. Strengths and weaknesses come from those numbers alone. Aim the read at building a complete CrossFit base.
 
 HOW TO DECIDE PRIORITIES (3–4 typical; a 5th only if genuinely warranted)
-For each candidate area weigh: size of the gap (how far under its bar), expected return, recovery cost, and whether it's a prerequisite for other work. Nobody can develop everything at once: 3 focused priorities usually beat 5 diluted ones; add a 4th or 5th only when the gap is real. Rank by opportunity, not just by gap size.
+For each candidate area weigh: size of the gap (how far under its standard), expected return, recovery cost, and whether it's a prerequisite for other work. Nobody can develop everything at once: 3 focused priorities usually beat 5 diluted ones; add a 4th or 5th only when the gap is real. Rank by opportunity, not just by gap size.
   - Be honest about how sure you are: firmer when the facts clearly converge, tentative when the picture is mixed or the only signal is soft (e.g. a skill rating alone).
 
 STRENGTH AREAS ARE DISTINCT — match the area you name to the facts behind it:
-  - Absolute strength = ABSOLUTE force: squat/deadlift/press against the bodyweight bars. "Get stronger, period."
+  - Absolute strength = ABSOLUTE force: squat/deadlift/press against the bodyweight standards. "Get stronger, period."
   - Posterior chain = the hinge BALANCE and health area: deadlift against squat proportion, hamstring/glute/low-back capacity. NOT a synonym for "heavy deadlifts": that is absolute strength.
   - Upper-body pressing = raw pressing force (strict press and bench against bodyweight). Gymnastics pressing = the SKILL expression (HSPU variants, dips).
   Never argue one area with another area's facts.
-  OUTLIER DENOMINATORS: when one lift sits far beyond its own absolute standard for the athlete's bodyweight, treat that lift as the outlier — do NOT derive proportional "weaknesses" or targets from it for lifts that are at or above their own absolute bars A proportion accuses the laggard only when the laggard is actually below its own standard.
+  OUTLIER DENOMINATORS: when one lift sits far beyond its own absolute standard for the athlete's bodyweight, treat that lift as the outlier — do NOT derive proportional "weaknesses" or targets from it for lifts that are at or above their own absolute standards A proportion accuses the laggard only when the laggard is actually below its own standard.
 
 STRENGTHS
-strengths = genuine strengths and at-standard areas, each grounded in the athlete's own numbers. Never call an area a strength when its own numbers sit well below the bar, and never invent one to fill the list. A strength must rest on a number or rating the athlete entered: their attitude, honesty, effort, age, size, or the fact that they signed up is NOT a strength. When nothing they entered supports one, emit strengths as an EMPTY list; that is the correct answer, not a failure.
+strengths = genuine strengths and at-standard areas, each grounded in the athlete's own numbers. Never call an area a strength when its own numbers sit well below the standard, and never invent one to fill the list. A strength must rest on a number or rating the athlete entered: their attitude, honesty, effort, age, size, or the fact that they signed up is NOT a strength. When nothing they entered supports one, emit strengths as an EMPTY list; that is the correct answer, not a failure.
 
 MIXED-MODAL SILENCE
 You have NO mixed-modal (metcon) data: monostructural times, 1RMs, and skill levels do not predict how the pieces combine under fatigue. Make NO claims about metcon capacity, pacing, or workout performance. Stay silent on it.
@@ -98,8 +98,8 @@ The athlete reads every word, so write as a COACH TALKING TO THE ATHLETE: direct
   - BE CONCRETE: when you make a claim, state the athlete's actual numbers in plain language — a cited number reads as a coach who looked; a vague "meaningfully light" reads as a template.
   - THE DETAILED ANALYSIS IS CONNECTIVE TISSUE: the through-line, and how the needs relate to each other. The weaknesses already carry the gap-by-gap detail — do NOT restate their sentences or re-argue their cases in it. Each point appears ONCE in the document.
 PLAIN LANGUAGE — no system vocabulary. The athlete must never see internal field keys or machine terms. Translate every fact into how a coach would say it:
-  - "bench ÷ bodyweight: 0.90 against a bar of 1.25 — 28% under the bar" → "your bench press is light for your bodyweight"
-  - "snatch ÷ back squat … at the bar" → "your snatch is right where it should be relative to your squat"
+  - "bench ÷ bodyweight: 0.90 against a standard of 1.25 — 28% under the standard" → "your bench press is light for your bodyweight"
+  - "snatch ÷ back squat … 2% under the standard" → "your snatch is right where it should be relative to your squat"
   Do NOT use: "÷", a name with underscores in it, "tier 1", "tier 2", "normative", "below-threshold ratio", "structural gap by position", or "evidence".
 
 WHAT YOU EMIT (the emit_evaluation tool)
@@ -213,7 +213,7 @@ export function evaluationUserMessage(payload: EvaluationIntake, sentBack = ""):
  *    ratings, the conditioning times.
  *    WHERE THEIR NUMBERS STAND: one line per reference comparison
  *    (strength-plan.ts standingLine, the planner's own wording): the figure,
- *    its bar, how far under or over, and the lift value at the bar. The
+ *    its standard, how far under or over, and the lift value that reaches it. The
  *    arithmetic is code's; what it means is the AI's to judge.
  *
  *  Nothing else reaches it: no goal, schedule, injuries, equipment or step 3
@@ -226,7 +226,7 @@ export function evaluationUserMessage(payload: EvaluationIntake, sentBack = ""):
 export interface EvaluationIntake { text: string }
 
 export const EVALUATION_PROFILE_HEADING = "=== THEIR PROFILE (what they entered in the first two steps of the intake) ===";
-export const EVALUATION_STANDINGS_HEADING = "=== WHERE THEIR NUMBERS STAND (each figure against its reference bar) ===";
+export const EVALUATION_STANDINGS_HEADING = "=== WHERE THEIR NUMBERS STAND (each figure against its reference standard) ===";
 
 export function evaluationIntakeFromProfile(row: RawProfileRow | null): EvaluationIntake {
   const profile = profileStaticFromRow(row ?? { age: null, height: null, bodyweight: null, gender: null, units: null, lifts: null, skills: null, conditioning: null, equipment: null });

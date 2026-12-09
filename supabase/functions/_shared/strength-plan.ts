@@ -48,9 +48,12 @@ export function standingLine(key: string, s: Standing | null | undefined, unit: 
   const value = s?.value, bar = s?.threshold;
   if (typeof value !== "number" || typeof bar !== "number" || !(bar > 0)) return "";
   const pct = Math.round((value / bar - 1) * 100);
-  const where = Math.abs(pct) <= 5 ? "at the bar" : pct < 0 ? `${-pct}% under the bar` : `${pct}% over the bar`;
-  const target = typeof s?.target_estimate === "number" ? ` (the bar is about ${s.target_estimate} ${unit})` : "";
-  return `  - ${words(key)}: ${value.toFixed(2)} against a bar of ${bar.toFixed(2)}${target} — ${where}`;
+  // The plain percentage, always (founder, 2026-12-09). Until then anything
+  // within 5% read "at the bar": code deciding a small gap did not count.
+  // "Standard", not "bar": in a barbell sport "under the bar" reads as the barbell.
+  const where = pct === 0 ? "level with the standard" : pct < 0 ? `${-pct}% under the standard` : `${pct}% over the standard`;
+  const target = typeof s?.target_estimate === "number" ? ` (reached at about ${s.target_estimate} ${unit})` : "";
+  return `  - ${words(key)}: ${value.toFixed(2)} against a standard of ${bar.toFixed(2)}${target} — ${where}`;
 }
 
 /**
@@ -90,8 +93,8 @@ export function buildLiftsBrief(p: {
     .map(([k, s]) => standingLine(k, s, unit))
     .filter(Boolean);
   lines.push(
-    "Where each lift stands against its reference bar. The bars are ADVANCED standards: being under one is common. " +
-      "A lift at or over its bar is a strength:",
+    "Where each lift stands against its reference standard. The standards are ADVANCED: being under one is common. " +
+      "A lift at or over its standard is a strength:",
   );
   lines.push(...(standings.length ? standings : ["  (not enough lifts entered to compare)"]));
   return lines.join("\n");
