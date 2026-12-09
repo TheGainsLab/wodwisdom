@@ -6,6 +6,7 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
 import { engineMemberOf, featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
 import { MEMBER_PROFILE_RULES_BRIEFING } from "../_shared/profile-on-file.ts";
+import { STANDINGS_RULES_COACH } from "../_shared/standings.ts";
 import { SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
 import { COACH_SECTIONS, memberTextFromRecord, sectionsText } from "../_shared/member-record-text.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
@@ -807,6 +808,7 @@ Deno.serve(async (req) => {
     const memberText = (has("profile") ? "" : NO_PROFILE) +
       sectionsText(file, COACH_SECTIONS) +
       (has("profile") ? "\n" + MEMBER_PROFILE_RULES_BRIEFING : "") +
+      (has("standings") ? STANDINGS_RULES_COACH : "") +
       (has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "") +
       conditioning.rules +
       BRIEFING_MEMBER_TEXT_RULES;

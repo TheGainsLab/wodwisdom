@@ -30,7 +30,6 @@ import type { ComposedMetcon } from "../metcon-composer.ts";
 import { MODELS } from "../model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "../counts-toward.ts";
 import { normalizeMetconTimeDomains } from "../metcon-composer.ts";
-import { buildLiftsBrief } from "../strength-plan.ts";
 import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "../writer-rules.ts";
 
 /** Failure list shape from a hard-audit run (type-only; erased at runtime). */
@@ -399,23 +398,11 @@ export async function callWeekFill(
   const payloadBlock = memberFile
     ? `${memberFileBlock(memberFile)}\n\nTHE MOVEMENT LIST:\n${JSON.stringify(payload.vocabulary_by_block ?? payload.vocabulary)}`
     : `ATHLETE PAYLOAD (JSON):\n${JSON.stringify(fillPayload, null, 2)}\n\n${HOW_TO_READ_THE_FILE}`;
-  // Accessory supports the strength work (founder, 2026-11-28). When the plan
-  // names what each accessory block supports, the writer is also shown where
-  // each of the athlete's lifts stands, as plain facts, so it can find the
-  // weak link. Plans without the field (older months, gym classes) get the
-  // message they always got.
-  const planNamesAccessory = (weekSkeleton?.days ?? []).some((d) => ((d as { accessory_focus?: string }).accessory_focus ?? "").trim() !== "");
-  const liftsBlock = planNamesAccessory
-    ? buildLiftsBrief({
-      heading: "ATHLETE'S LIFTS (for the ACCESSORY block: where each lift stands)",
-      lifts: payload.lifts,
-      // deno-lint-ignore no-explicit-any
-      normative: (payload.athlete_model as any)?.normative ?? null,
-      goalText: payload.training_context.goal_text ?? null,
-      basics: payload.basics,
-    })
-    : "";
-  const baseMessage = [thisWeekBlock, composedBlock, priorBlock, arcBlock, payloadBlock, liftsBlock, ruleRecap]
+  // Accessory supports the strength work (founder, 2026-11-28). Where each of
+  // the member's lifts stands is in their file (WHERE THEIR NUMBERS STAND),
+  // so the writer can find the weak link. Until 2026-12-09 it was sent again
+  // here, in a block of its own.
+  const baseMessage = [thisWeekBlock, composedBlock, priorBlock, arcBlock, payloadBlock, ruleRecap]
     .filter(Boolean).join("\n\n");
   const userMessage = extraContext ? `${extraContext}\n\n---\n\n${baseMessage}` : baseMessage;
 

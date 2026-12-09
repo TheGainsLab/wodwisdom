@@ -280,7 +280,7 @@ export interface DerivedMetrics {
     long: number | null;
   };
   /** Pace retention across distance (also normatives). Present only when both
-   *  times parsed and the ratio is physically plausible. */
+   *  times parsed. */
   row_2k_to_5k_retention?: number | null;
   run_mile_to_5k_retention?: number | null;
   /** Skill-pair pattern flags — deterministic detections of "the strength
@@ -720,24 +720,22 @@ export function buildAthleteModel(
 
   // Pace retention across distance (thresholds v2). Framed higher-is-better so
   // standard position semantics hold: "below" = fades hard over distance.
-  // Ratios outside [0.5, 1.15] mean at least one entry is garbage (e.g. a 2k
-  // faster per-500m than physics of the 5k allows only up to ~15%) — emit null
-  // rather than classify nonsense.
+  // Worked out from whatever times the member entered (founder, 2026-12-09: a
+  // wrong entry is the member's to correct, not something to engineer
+  // around). Until then a ratio outside 0.5 to 1.15 was left out.
   {
     const cond = profile.conditioning ?? {};
-    const plausible = (r: number | null): number | null =>
-      r != null && r >= 0.5 && r <= 1.15 ? round(r, 3) : null;
     const t2k = parseTimeSeconds(cond["2k_row"] ?? null);
     const t5kRow = parseTimeSeconds(cond["5k_row"] ?? null);
     if (t2k != null && t5kRow != null) {
       // /500m paces: 2k has 4 × 500m, 5k has 10.
-      derived_metrics.row_2k_to_5k_retention = plausible((t2k / 4) / (t5kRow / 10));
+      derived_metrics.row_2k_to_5k_retention = ratio(t2k / 4, t5kRow / 10);
     }
     const tMile = parseTimeSeconds(cond["1_mile_run"] ?? null);
     const t5kRun = parseTimeSeconds(cond["5k_run"] ?? null);
     if (tMile != null && t5kRun != null) {
       // per-mile paces: 5k = 3.107 miles.
-      derived_metrics.run_mile_to_5k_retention = plausible(tMile / (t5kRun / (5000 / 1609.34)));
+      derived_metrics.run_mile_to_5k_retention = ratio(tMile, t5kRun / (5000 / 1609.34));
     }
   }
   if (competition) {

@@ -9,7 +9,6 @@ import { buildTrainingDesignInput, type TrainingDesignInput } from "./training-d
 import type { SkeletonOutput } from "./v3-output-schema.ts";
 import { auditSkeletonMetconMix, type SkeletonAuditResult } from "./v3-skeleton-audits.ts";
 import { auditSkeletonSkillNames, buildSkillsBrief } from "./skills-plan.ts";
-import { buildLiftsBrief } from "./strength-plan.ts";
 import { memberFileBlock } from "./writer-rules.ts";
 
 /** The planner's typed input for one member: their training constraints,
@@ -31,26 +30,19 @@ export function plannerInputFor(payload: WriterPayload): TrainingDesignInput {
 }
 
 /** What the planner reads besides its typed input: the member's file (the
- *  same text every writer reads), where each lift stands, the skill ratings
- *  and what they mean, and the planner's article. Any part that is empty is
- *  left out. Nothing from the evaluation is here (2026-12-01): the planner
- *  decides the month's emphasis from the file. */
+ *  same text every writer reads), the skill ratings and what they mean, and
+ *  the planner's article. Any part that is empty is left out. Nothing from
+ *  the evaluation is here (2026-12-01): the planner decides the month's
+ *  emphasis from the file. Where each lift stands is in the file, with
+ *  everything else about the member (2026-12-09): until then it was sent
+ *  again here, in a block of its own with their goal, age and maxes. */
 export function plannerDocument(
   memberFile: string,
-  payload: Pick<WriterPayload, "skills" | "equipment" | "training_context" | "lifts" | "basics" | "athlete_model">,
+  payload: Pick<WriterPayload, "skills" | "equipment" | "training_context">,
   articles: string,
 ): string {
   return [
     memberFileBlock(memberFile),
-    buildLiftsBrief({
-      lifts: payload.lifts,
-      // deno-lint-ignore no-explicit-any
-      normative: (payload.athlete_model as any)?.normative ?? null,
-      goalText: payload.training_context?.goal_text ?? null,
-      basics: payload.basics,
-      injuriesText: payload.training_context?.injuries_constraints_text ?? null,
-      coachNotes: payload.training_context?.coach_notes ?? [],
-    }),
     buildSkillsBrief({
       skills: payload.skills as Record<string, string | null>,
       goalText: payload.training_context?.goal_text ?? null,

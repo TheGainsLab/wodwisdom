@@ -45,6 +45,7 @@ import {
 } from "../_shared/profile-update.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS, v3DaysFromRows } from "../_shared/v3-workout-prose.ts";
 import { MEMBER_PROFILE_RULES } from "../_shared/profile-on-file.ts";
+import { STANDINGS_RULES_COACH } from "../_shared/standings.ts";
 import { omitSections } from "../_shared/prompt-omit.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -1036,6 +1037,8 @@ Deno.serve(async (req) => {
           editPromptAddendum +
           // What to do with THEIR PROFILE (it holds facts only)
           (has("profile") ? MEMBER_PROFILE_RULES : "") +
+          // What to do with WHERE THEIR NUMBERS STAND (it holds the lines only)
+          (has("standings") ? STANDINGS_RULES_COACH : "") +
           // What to do with their saved requests (the list holds facts only)
           (has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "") +
           // What to do with THE ATHLETE'S EVALUATION (the text holds only what they were shown)
