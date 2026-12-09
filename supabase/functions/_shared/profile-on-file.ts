@@ -133,11 +133,17 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
   if (skills.length === 0) {
     t2.push("Skills: none saved");
   } else {
-    const rated = skills.filter(([, v]) => v !== "none").map(([k, v]) => `${words(k)}: ${v}`);
+    // One line per rating, each with its count, so no reader has to count a long list.
+    t2.push(`Skills rated: ${skills.length}`);
+    const ratings = ["advanced", "intermediate", "beginner"];
+    for (const [, v] of skills) if (v !== "none" && !ratings.includes(v)) ratings.push(v);
+    for (const rating of ratings) {
+      const at = skills.filter(([, v]) => v === rating).map(([k]) => words(k));
+      if (at.length > 0) t2.push(`Skills at ${rating} (${at.length}): ${at.join(", ")}`);
+    }
     const none = skills.filter(([, v]) => v === "none").map(([k]) => words(k));
-    if (rated.length > 0) t2.push(`Skills they have: ${rated.join(", ")}`);
     if (none.length > 0) {
-      t2.push(`Skills marked "none" (${rated.length === 0 ? `all ${none.length}` : none.length}): ${none.join(", ")}`);
+      t2.push(`Skills marked "none" (${none.length === skills.length ? `all ${none.length}` : none.length}): ${none.join(", ")}`);
     }
   }
   const cond = Object.entries(p.conditioning ?? {})

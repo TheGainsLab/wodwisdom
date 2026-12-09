@@ -79,7 +79,7 @@ Deno.test("the member profile block is laid out as the intake is: Tier 1, Tier 2
   assert(tier1.includes("- Age: 35 · Gender: male"));
   assert(/- Height: \d+ (in|cm) · Bodyweight: \d+ (lbs|kg) · Units: (lbs|kg)/.test(tier1));
   assert(/- 1RM lifts: deadlift 335 (lbs|kg)\n/.test(tier2), "a lift of 0 is not a lift");
-  assert(tier2.includes("- Skills they have: toes to bar: intermediate"));
+  assert(tier2.includes("- Skills rated: 3\n- Skills at intermediate (1): toes to bar\n"));
   assert(tier2.includes('- Skills marked "none" (2): muscle ups, l sit'));
   assert(tier2.includes("- Conditioning benchmarks: row 2k: 7:30"));
   assert(!tier2.includes("mile run"));
