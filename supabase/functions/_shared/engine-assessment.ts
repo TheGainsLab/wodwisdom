@@ -29,7 +29,7 @@ import { loadCurves, type PdCurves } from "./engine-continuum-io.ts";
 import { SESSION_HISTORY_RULES } from "./engine-analytics.ts";
 import { CURVE_RULES_COACH, FLAG_RULES, flagGuide, REGIONS } from "./engine-continuum.ts";
 import { MODELS } from "./model-profiles.ts";
-import { type EngineMember, pullEngineAssessments } from "./member-record.ts";
+import { type EngineMember, engineSessionsWithWorkouts, pullEngineAssessments } from "./member-record.ts";
 
 export const ENGINE_ASSESSMENT_BUILDER_VERSION = "v1.3";
 
@@ -396,7 +396,8 @@ export function coachConditioning(member: EngineMember, curves: PdCurves, opts: 
     metrics: member.engine.pacing as unknown as ConditioningRows["metrics"],
     // The record holds time trials newest first; the signals read them oldest first.
     timeTrials: [...(member.engine.timeTrials as unknown as ConditioningRows["timeTrials"])].reverse(),
-    sessions: member.engine.sessions as unknown as ConditioningRows["sessions"],
+    // The history says what each session was, from its stored workout.
+    sessions: (opts.history ? engineSessionsWithWorkouts(member.engine) : member.engine.sessions) as unknown as ConditioningRows["sessions"],
     profile: member.profile as ConditioningRows["profile"],
     curves,
   }, { history: opts.history });

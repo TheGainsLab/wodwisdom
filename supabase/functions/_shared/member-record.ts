@@ -738,6 +738,8 @@ export interface EngineDetailRows {
   dayOverridesRetired: Rows;
   /** What each of the sequencer's days (in force or retired) prescribes. */
   sequencedDays: Rows;
+  /** The catalog days the sessions name. */
+  catalogDays: Rows;
 }
 /** What is read of a completed Engine session. */
 export const ENGINE_SESSION_COLUMNS =
@@ -787,13 +789,25 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string): Pr
   const groups: string[][] = [];
   for (let i = 0; i < dayIds.length; i += DAYS_PER_READ) groups.push(dayIds.slice(i, i + DAYS_PER_READ));
   const dayReads = await Promise.all(groups.map((ids) => supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).in("id", ids)));
+  const dayNumbers = [...new Set(sessions.map((s) => s.program_day_number).filter((n): n is number => typeof n === "number"))];
+  const catalogRes = await supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).eq("program_type", "main_5day").in("day_number", dayNumbers);
   return {
     sessions,
     timeTrials, pacing, preferences, assessments,
     dayOverrides: overrides.filter((o) => o.archived_at == null),
     dayOverridesRetired: overrides.filter((o) => o.archived_at != null),
     sequencedDays: dayReads.flatMap((r) => (must(r, "engine_workouts") ?? []) as unknown as Rows),
+    catalogDays: (must(catalogRes, "engine_workouts") ?? []) as unknown as Rows,
   };
+}
+
+/** The member's completed Engine sessions, each with the stored workout it
+ *  was (engineWorkoutOfSession). */
+export function engineSessionsWithWorkouts(engine: EngineDetailRows): Rows {
+  const sequenced = [...engine.dayOverrides, ...engine.dayOverridesRetired] as unknown as EngineSequencedDayLink[];
+  const workoutsById = new Map((engine.sequencedDays as unknown as Array<CatalogEngineDay & { id: string }>).map((w) => [w.id, w]));
+  const catalogByDay = new Map((engine.catalogDays as unknown as CatalogEngineDay[]).map((w) => [w.day_number, w]));
+  return engine.sessions.map((s) => ({ ...s, workout: engineWorkoutOfSession(s as unknown as EngineSessionLink, sequenced, workoutsById, catalogByDay) }));
 }
 
 /** A member's Engine facts: their profile row and the Engine in full. */
@@ -818,7 +832,7 @@ export function loadMemberProfile(supa: SupabaseClient, userId: string): Promise
   return section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
 }
 
-const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], assessments: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [] };
+const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], assessments: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [], catalogDays: [] };
 const engineDetailIsEmpty = (v: EngineDetailRows) =>
   v.sessions.length === 0 && v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.assessments.length === 0 && v.dayOverrides.length === 0;
 

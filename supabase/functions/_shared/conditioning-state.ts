@@ -23,6 +23,8 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { describeEngineDayPattern } from "./engine-day-text.ts";
+import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics, formatSessionHistory, HISTORY_SESSIONS_PER_GROUP, sessionHistory } from "./engine-analytics.ts";
 import { computeAthleteContinuum, type PdCurves, type StoredCurve } from "./engine-continuum-io.ts";
 import { resetCutoff, sinceReset } from "./engine-reset.ts";
@@ -490,6 +492,15 @@ export async function conditioningForAssessment(
   return head + (continuum.text ? "\n\n" + continuum.text : "");
 }
 
+/** What a past session was: its work and rest as it was given, from the
+ *  stored workout it carries (member-record.ts engineSessionsWithWorkouts).
+ *  Never worked out from the saved totals, which do not say how a mixed day
+ *  was split (2026-12-09). null when the session carries no workout. */
+export function sessionStructure(s: AnalyticsSession): string | null {
+  const workout = (s as { workout?: CatalogEngineDay | null }).workout;
+  return workout ? describeEngineDayPattern(workout) || null : null;
+}
+
 /** The signals block and the analytics block, from rows already read.
  *  `timeTrials` oldest first, `sessions` (every completed one) newest first. */
 function signalsAndAnalytics(
@@ -511,7 +522,7 @@ function signalsAndAnalytics(
   );
   // The chat coach also gets the page's My History, session by session, so
   // "how am I doing on anaerobic days?" can be answered in the chat (2026-12-04).
-  const history = opts.history && analytics ? formatSessionHistory(sessionHistory(allSessions), HISTORY_SESSIONS_PER_GROUP, { currentProgram: opts.currentProgram }) : "";
+  const history = opts.history && analytics ? formatSessionHistory(sessionHistory(allSessions, sessionStructure), HISTORY_SESSIONS_PER_GROUP, { currentProgram: opts.currentProgram }) : "";
   return signals + analytics + history;
 }
 
