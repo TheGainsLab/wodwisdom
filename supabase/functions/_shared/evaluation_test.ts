@@ -59,7 +59,7 @@ Deno.test("the evaluation is asked for as five parts, with no coach state decisi
     assert(!p.includes(gone), `the evaluation prompt still says "${gone}"`);
   }
   // The rules about reading the facts and writing to the athlete are kept.
-  for (const kept of ["DO NOT RECOMPUTE THEM", "HOW SURE YOU CAN BE", "MIXED-MODAL SILENCE", "TOTALIZING CLAIMS MUST BE LITERALLY TRUE", "DESCRIBE, NEVER PROMISE", "SECOND PERSON THROUGHOUT", "PLAIN LANGUAGE"]) {
+  for (const kept of ["DO NOT RECOMPUTE THEM", "HOW SURE YOU CAN BE", "TOTALIZING CLAIMS MUST BE LITERALLY TRUE", "DESCRIBE, NEVER PROMISE", "SECOND PERSON THROUGHOUT", "PLAIN LANGUAGE"]) {
     assert(p.includes(kept), kept);
   }
 });
@@ -128,6 +128,9 @@ Deno.test("the AI is sent that intake and the plain instructions, with no add-on
 
 Deno.test("the instructions say what the evaluation reads, and do not name what it is not given", () => {
   const p = ev.EVALUATION_SYSTEM_PROMPT;
+  // Rules about things it is not sent are gone (founder, 2026-12-09): naming
+  // a topic invites comment on it.
+  for (const gone of ["MIXED-MODAL", "metcon", "attitude", "signed up", "target with a date", "normative", "below-threshold", "structural gap"]) assert(!p.includes(gone), gone);
   // No list of forbidden topics: the evaluation is simply not given them
   // (founder, 2026-12-03: naming a topic invites comment on it).
   assert(!p.includes("YOU ARE NOT GIVEN"));
