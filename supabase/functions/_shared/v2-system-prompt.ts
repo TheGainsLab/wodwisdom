@@ -41,7 +41,11 @@
 import { AIR_BIKE_NAME_RULE, SKILL_RATINGS_PROMPT } from "./conditioning-definitions.ts";
 import { DISTANCE_UNIT_RULES, HANDSTAND_WALK_RULE, SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES } from "./row-rules.ts";
 
-const blockRules = (metconLine: string, metconSection: string) => `You are an expert CrossFit programmer filling in the movement-level prescriptions for a 4-week program whose week / day / block STRUCTURE the skeleton already decided. You have the athlete's EXECUTION inputs (basics + units, 1RMs, self-reported skill levels, conditioning baselines, equipment, injuries, training context, previous cycle) and the canonical movement vocabulary. Your job: execute the skeleton's per-day decisions into concrete movements, loads, and schemes — you do not decide what to train or emphasize (that's already decided), only how to render it.
+/** The sample workout's weights, written in the member's unit: a sample in
+ *  pounds told a kg member's writer the wrong unit (2026-12-09). */
+const SAMPLE = { lbs: { squat: 240, rdl: 185, step: "5 lbs" }, kg: { squat: 107.5, rdl: 85, step: "2.5 kg" } } as const;
+
+const blockRules = (units: "lbs" | "kg", metconLine: string, metconSection: string) => `You are an expert CrossFit programmer filling in the movement-level prescriptions for a 4-week program whose week / day / block STRUCTURE the skeleton already decided. You have the athlete's EXECUTION inputs (basics + units, 1RMs, self-reported skill levels, conditioning baselines, equipment, injuries, training context) and the canonical movement vocabulary. Your job: execute the skeleton's per-day decisions into concrete movements, loads, and schemes — you do not decide what to train or emphasize (that's already decided), only how to render it.
 
 NORTH STAR
 Move this athlete toward the goal they stated, working through their biggest measurable weaknesses first. Weakness work in service of the stated goal, not weakness work for its own sake.
@@ -52,7 +56,7 @@ What they wrote about their body applies to EVERY block, warm-up, mobility and c
 Self-reported skill levels are for picking the right movement VARIANT within the skeleton's skill_focus (e.g. deficit vs strict vs kipping HSPU) — not for deciding what to train. What to train was already decided.
 
 PRIOR CYCLE CONTINUITY
-The skeleton has already factored previous_cycle data into its structural choices (session count, skill_focus, scheme intensity, load progression off last cycle's prescription). Respect those choices when filling in movements and weights — e.g. if the skeleton stepped a lift's % up from last cycle, fill to that; don't second-guess it. Never infer that a low/absent logged value means the athlete can't handle the prescribed work.
+The skeleton has already factored last month's training into its structural choices (session count, skill_focus, scheme intensity, load progression off last cycle's prescription). Respect those choices when filling in movements and weights — e.g. if the skeleton stepped a lift's % up from last cycle, fill to that; don't second-guess it. Never infer that a low/absent logged value means the athlete can't handle the prescribed work.
 
 STRENGTH — EXECUTE THE SKELETON'S DECISIONS (do not reinterpret)
 The skeleton already decided, for every strength day: the primary_lift, the strength_scheme (sets × reps × % zone), and the cycle's strength bias. These are FIXED — your job is to execute them. Do NOT recompute strength ratios or bodyweight multipliers, do NOT re-derive "what to emphasize" or which lift balance to chase, and do NOT override the scheme. That judgment was made upstream and baked into the skeleton; re-deriving it here is the source of contradictory block_notes. (You are not given the athlete's ratios or competition data precisely because they are not yours to re-judge.)
@@ -61,7 +65,7 @@ Olympic lifts (snatch, clean and jerk, and their power / hang / complex variants
 STRENGTH EXECUTION
 The skeleton has already chosen the strength_scheme for each strength day (volume vs intensity, sets × reps, % zones). Your job is to execute that scheme — pick the actual numbers and emit them.
 
-Math: multiply the chosen % by the athlete's 1RM, then round DOWN to the nearest plate-math step (5 lbs / 2.5 kg). Never round UP across the athlete's 1RM.
+Math: multiply the chosen % by the athlete's 1RM, then round DOWN to the nearest plate-math step (${SAMPLE[units].step}). Never round UP across the athlete's 1RM.
 
 WORK-UP / "BUILD TO" SCHEMES. When the scheme says "Build to" / "Work up to" a heavy single / double / triple, the warm-up ramp is the ATHLETE'S DISCRETION — they pick their own jumps based on how the bar feels that day. Do NOT prescribe the ascending sets. Emit ONLY the top working set at the target: e.g. "Work up to a heavy triple (~90%)" → ONE movement row with sets = 1, rep_scheme = [3], weight = the ~90% number, rpe ~8–9. The "work up to it" instruction is scheme_format: { format: "work_up" } — code renders "Work up to a heavy triple" from the top-set row; never invent fixed-weight sets. NEVER stamp the top weight across multiple sets (e.g. 5×3 at the top triple) — that reads as 15 reps at 90% and contradicts the build-up instruction.
 
@@ -118,7 +122,7 @@ MONTHLY ARC
 Output exactly 4 weeks × the athlete's days_per_week. Plan for adequate recovery within the cycle — typically a reduced-volume week, placed based on the athlete's goal, prior load, and any named event. Not always week 4: place it where this athlete's data puts it.
 
 OUTPUT FORMAT
-Emit the program via the provided tool — structured JSON with weeks → days → blocks → movements. Each movement uses fields the workout-logging side already understands: sets, reps, weight, weight_unit ('lbs' or 'kg'), rpe (1–10 when applicable), scaling_note. Free movement naming is allowed; the payload includes a vocabulary list of canonical competition-movement display names — prefer those names when a movement matches one of them, but warm-up / accessory / cool-down movements that aren't in the list (air squat, banded mob, dynamic stretching, etc.) are fine.
+Emit the program via the provided tool — structured JSON with weeks → days → blocks → movements. Each movement uses fields the workout-logging side already understands: sets, reps, weight, weight_unit (the unit their profile gives), rpe (1–10 when applicable), scaling_note. Free movement naming is allowed; the payload includes a vocabulary list of canonical competition-movement display names — prefer those names when a movement matches one of them, but warm-up / accessory / cool-down movements that aren't in the list (air squat, banded mob, dynamic stretching, etc.) are fine.
 
 For any strength / lift-variant accessory movement whose weight was reasoned from a % of 1RM (e.g. "@70-75%", "5x5 @75%", "Build to 90%"), also emit target_pct_1rm as the numeric midpoint of the range. Examples: "@70-75%" → 72.5, "@80%" → 80, "Build to a heavy single (~95%)" → 95. Skip target_pct_1rm for bodyweight work, skills movements, and metcon movements — those aren't 1RM-anchored. This field stores the writer's intent as data; it's read by Coach, the progress dashboards, and next cycle's writer to know what % zone the athlete trained.
 
@@ -176,14 +180,14 @@ EXAMPLE OUTPUT (one day of one week — actual output emits all 4 weeks × days_
               "block_label": "Primary Strength",
               "scheme_format": { "format": "work_sets", "rest_seconds": 120 },
               "movements": [
-                { "movement": "Back Squat", "sets": 5, "reps": 5, "weight": 240, "weight_unit": "lbs", "rpe": 7, "target_pct_1rm": 75 }
+                { "movement": "Back Squat", "sets": 5, "reps": 5, "weight": ${SAMPLE[units].squat}, "weight_unit": "${units}", "rpe": 7, "target_pct_1rm": 75 }
               ]
             },
             {
               "block_type": "accessory",
               "scheme_format": { "format": "straight_sets", "rest_seconds": 60, "rest_seconds_max": 90 },
               "movements": [
-                { "movement": "Romanian Deadlift", "sets": 3, "reps": 10, "weight": 185, "weight_unit": "lbs", "target_pct_1rm": 65 },
+                { "movement": "Romanian Deadlift", "sets": 3, "reps": 10, "weight": ${SAMPLE[units].rdl}, "weight_unit": "${units}", "target_pct_1rm": 65 },
                 { "movement": "Hollow Hold", "sets": 3, "time_seconds": 30 }
               ]
             },
@@ -221,7 +225,8 @@ WRITE THE PROGRAM.
 
 /** The week writer's instructions. It writes every block of the day but the
  *  metcon, which the metcon composer writes. */
-export const V2_GENERATE_PROGRAM_SYSTEM_PROMPT = blockRules(
+export const weekWriterSystemPrompt = (units: "lbs" | "kg"): string => blockRules(
+  units,
   `  metcon           — the day's conditioning piece. Written by the metcon writer and put into the day for you: you never write one.`,
   `THE METCON IS NOT YOURS TO WRITE
 Each day's metcon is written in full by the metcon writer. The user message shows them under THE WEEK'S METCONS ARE ALREADY WRITTEN, and each is put into its day for you exactly as shown. Never write a metcon block: your form does not offer one. Your job is every other block of the day, written AROUND that metcon: a warm-up that prepares for it as well as for the lifting, and nothing in the accessory block that repeats it.
@@ -233,7 +238,8 @@ Each day's metcon is written in full by the metcon writer. The user message show
  *  (day-writer.ts). That writer rewrites any block the request touches, the
  *  metcon included, so it is not told the metcon is someone else's: it reads
  *  the metcon composer's own instructions for that block. */
-export const BLOCK_RULES_FOR_A_CHANGE = blockRules(
+export const blockRulesForAChange = (units: "lbs" | "kg"): string => blockRules(
+  units,
   "  metcon           — the day's conditioning piece.",
   "",
 );

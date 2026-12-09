@@ -143,6 +143,7 @@ export const CROSSFIT_CLASS_PACK: DomainPack = {
     // The class form keeps the area tags: the areas are the owner's settings.
     buildSkeletonTool: (daysPerWeek) => buildEmitSkeletonTool(daysPerWeek, "class"),
     skeletonRuleRecap: classSkeletonRuleRecap,
+    skeletonInput: (tdi) => `TRAINING DESIGN INPUT (JSON — the FIXED plan to allocate):\n${JSON.stringify(tdi, null, 2)}`,
   },
   audits: {
     ...CROSSFIT_PACK.audits,

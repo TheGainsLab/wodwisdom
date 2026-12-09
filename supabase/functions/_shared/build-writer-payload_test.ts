@@ -200,7 +200,6 @@ for (const fixture of ALL_FIXTURES) {
           "equipment",
           "lifts",
           "performance_grid",
-          "previous_cycle",
           "profile_evaluation",
           "rag",
           "signature_profile",

@@ -5,13 +5,13 @@
 import { assert, assertEquals } from "jsr:@std/assert";
 import {
   auditSkeletonSkillNames,
-  buildSkillsBrief,
   MAINSITE_SKILL_FREQUENCY,
   PLAN_SKILL_OPTIONS,
+  SKILLS_PLANNING_REFERENCE,
 } from "./skills-plan.ts";
 import { planCounts, plannerDocument } from "./planner-inputs.ts";
 import { V3_SKELETON_SYSTEM_PROMPT, V3_SKELETON_SYSTEM_PROMPT_CLASS } from "./v3-skeleton-prompt.ts";
-import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
+import { weekWriterSystemPrompt } from "./v2-system-prompt.ts";
 import { buildEmitSkeletonTool } from "./v3-output-schema.ts";
 import { CROSSFIT_PACK } from "./domain-packs/crossfit/index.ts";
 import { deriveMetconSlots } from "./metcon-composer.ts";
@@ -21,29 +21,23 @@ import { planForBlock } from "./metcon-dry-run-text.ts";
 type Any = any;
 const read = (rel: string) => Deno.readTextFileSync(new URL(rel, import.meta.url));
 
-Deno.test("the planner is given the athlete's own ratings, what they mean, their goal, missing equipment and main site frequency", () => {
-  const brief = buildSkillsBrief({
-    skills: { "Muscle-Ups": "intermediate", "L-Sit": "beginner", "Rope Climbs": null },
-    goalText: "  Get my first strict muscle-up.  ",
-    equipment: { rope: false, rings: true, ski_erg: false },
-  });
+Deno.test("the planner's instructions say what each rating means and how often each skill appears; nothing about the member is beside their file", () => {
   for (const want of [
-    'Their goal, in their own words: "Get my first strict muscle-up."',
-    "  - Muscle-Ups: intermediate",
-    "  - L-Sit: beginner",
-    "  - Rope Climbs: not rated",
     "  - none: can't do it yet",
     "  - beginner: small sets only, not consistent",
     "  - intermediate: can do it comfortably in workouts",
     "  - advanced: big unbroken sets even under fatigue",
-    "Equipment they do NOT have: rope, ski erg",
     "Pull-Ups 1653 · HSPU 491 · Double-Unders 400",
     '"Pull-Ups" covers the Kipping Pull-Ups and Butterfly Pull-Ups ratings.',
-  ]) assert(brief.includes(want), want);
-  const bare = buildSkillsBrief({});
-  assert(bare.includes("in their own words: (none given)"));
-  assert(bare.includes("(no skills rated)"));
-  assert(bare.includes("Equipment they do NOT have: (nothing missing)"));
+  ]) {
+    assert(SKILLS_PLANNING_REFERENCE.includes(want), want);
+    assert(V3_SKELETON_SYSTEM_PROMPT.includes(want), `the planner's instructions are missing: ${want}`);
+  }
+  // The member's ratings, goal and equipment are in their file and are not sent again.
+  const doc = plannerDocument("THE FILE TEXT", "ARTICLE");
+  for (const gone of ["ATHLETE'S SKILLS", "Their goal, in their own words", "Equipment they do NOT have", "Their own rating of each skill"]) assert(!doc.includes(gone), gone);
+  for (const gone of ["ATHLETE'S SKILLS", "previous_cycle", "TRAINING DESIGN INPUT", "days_per_week", "do_not_program"]) assert(!V3_SKELETON_SYSTEM_PROMPT.includes(gone), `the planner is still told about ${gone}`);
+  assert(!read("./skills-plan.ts").includes("buildSkillsBrief"));
 });
 
 Deno.test("a skills day names one or two skills from a fixed list; kipping and butterfly are not on it, midline is", () => {
@@ -104,11 +98,11 @@ Deno.test("a skills day that names no skill, too many, or one off the list goes 
   assert(counts.violations.some((v) => v.includes("names no skill")));
   const gen = read("../generate-program-v3/index.ts");
   assert(gen.includes("let mix = planCounts(skeleton, o.fromWeek);"));
-  assert(gen.includes("const intentDocument = plannerDocument(memberFileFor(rs), rs.payload!, plannerArticles);"));
+  assert(gen.includes("const intentDocument = plannerDocument(memberFileFor(rs), plannerArticles);"));
 });
 
 Deno.test("the named skills reach the writer, the composer, the stored block and the dry-run text", () => {
-  const w = V2_GENERATE_PROGRAM_SYSTEM_PROMPT;
+  const w = weekWriterSystemPrompt("lbs");
   assert(w.includes("skill_names (the one or two skills, when present)"));
   assert(w.includes("a skill rated none gets progressions toward it and never the movement itself"));
   assert(w.includes("When the skeleton names two skills, the block trains both."));

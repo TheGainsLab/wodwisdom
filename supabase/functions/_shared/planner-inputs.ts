@@ -8,7 +8,7 @@ import { movementListFor, type WriterPayload } from "./build-writer-payload.ts";
 import { buildTrainingDesignInput, type TrainingDesignInput } from "./training-design-input.ts";
 import type { SkeletonOutput } from "./v3-output-schema.ts";
 import { auditSkeletonMetconMix, type SkeletonAuditResult } from "./v3-skeleton-audits.ts";
-import { auditSkeletonSkillNames, buildSkillsBrief } from "./skills-plan.ts";
+import { auditSkeletonSkillNames } from "./skills-plan.ts";
 import { memberFileBlock } from "./writer-rules.ts";
 
 /** The planner's typed input for one member: their training constraints,
@@ -25,31 +25,25 @@ export function plannerInputFor(payload: WriterPayload): TrainingDesignInput {
     // focus, so it is shown the strength and skills part of the list.
     vocabulary: movementListFor(payload, ["strength", "skills"]),
     lifts: payload.lifts,
-    previous_cycle: payload.previous_cycle,
   });
 }
 
-/** What the planner reads besides its typed input: the member's file (the
- *  same text every writer reads), the skill ratings and what they mean, and
- *  the planner's article. Any part that is empty is left out. Nothing from
- *  the evaluation is here (2026-12-01): the planner decides the month's
- *  emphasis from the file. Where each lift stands is in the file, with
- *  everything else about the member (2026-12-09): until then it was sent
- *  again here, in a block of its own with their goal, age and maxes. */
-export function plannerDocument(
-  memberFile: string,
-  payload: Pick<WriterPayload, "skills" | "equipment" | "training_context">,
-  articles: string,
-): string {
-  return [
-    memberFileBlock(memberFile),
-    buildSkillsBrief({
-      skills: payload.skills as Record<string, string | null>,
-      goalText: payload.training_context?.goal_text ?? null,
-      equipment: payload.equipment,
-    }),
-    articles,
-  ].filter(Boolean).join("\n\n");
+/** What the planner reads: the member's file (the same text every writer
+ *  reads) and the planner's article. Any part that is empty is left out.
+ *  Everything about the member is in the file. Until 2026-12-09 their goal,
+ *  skill ratings and missing equipment were sent again here in a block of
+ *  their own; what a rating means and how often a skill comes up in the
+ *  sport are not about the member, and are in the planner's instructions. */
+export function plannerDocument(memberFile: string, articles: string): string {
+  return [memberFileBlock(memberFile), articles].filter(Boolean).join("\n\n");
+}
+
+/** The movement names the planner is shown, as a block of its own. It is our
+ *  list, not a fact about the member. "" when the list is empty. */
+export function plannerMovementList(names: string[]): string {
+  return names.length > 0
+    ? `MOVEMENT LIST (how we spell each movement; a guide, never a limit):\n${names.join(" · ")}`
+    : "";
 }
 
 /** Everything counted on a plan after the planner and sent back once on a

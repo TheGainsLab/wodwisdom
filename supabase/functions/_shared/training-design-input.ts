@@ -5,7 +5,7 @@
  *
  * INDIVIDUAL PROGRAMS (2026-12-01): the planner is given the member's
  * training constraints only (days, session length, equipment, movement list,
- * maxes, last cycle). It reads the member's file and decides the month's
+ * maxes). It reads the member's file and decides the month's
  * emphasis itself. Nothing from the evaluation is in here: the evaluation is
  * a document the member reads and is not an input to the program.
  *
@@ -21,7 +21,6 @@ import type {
   RecoveryStance,
   StrengthEmphasis,
 } from "./coach-state.ts";
-import type { PreviousCycleSummary } from "./build-writer-payload.ts";
 
 /** Execution constraints Training Design needs to ALLOCATE / EXECUTE — none of
  *  these are decision-data (no facts it could use to re-rank intent). */
@@ -41,7 +40,6 @@ export interface TrainingDesignExecutionInputs {
   vocabulary: string[];
   /** 1RMs — threaded for the week-fill's load math (% × 1RM). */
   lifts: Record<string, number | null>;
-  previous_cycle: PreviousCycleSummary | null;
 }
 
 export interface TrainingDesignInput {
@@ -64,7 +62,6 @@ export interface TrainingDesignInput {
   do_not_program: string[];
   vocabulary: string[];
   lifts: Record<string, number | null>;
-  previous_cycle: PreviousCycleSummary | null;
   /** GROUP-CLASS ONLY (crossfit_class pack): the owner's weekly focus split —
    *  how many days carry a strength vs a skills focus block. Optional +
    *  additive: no retail path sets it, and packs other than crossfit_class
@@ -81,6 +78,5 @@ export function buildTrainingDesignInput(exec: TrainingDesignExecutionInputs): T
     do_not_program: exec.do_not_program,
     vocabulary: exec.vocabulary,
     lifts: exec.lifts,
-    previous_cycle: exec.previous_cycle,
   };
 }

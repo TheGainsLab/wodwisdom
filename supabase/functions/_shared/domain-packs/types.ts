@@ -36,7 +36,10 @@ export interface DomainPack {
   /** Writer inputs — the LLM system prompts + tool schemas. */
   writer: {
     skeletonSystemPrompt: string;
-    weekFillSystemPrompt: string;
+    /** The week writer's instructions, with sample workouts in the unit given. */
+    weekFillSystemPrompt: (units: "lbs" | "kg") => string;
+    /** The first block of the planner's message. */
+    skeletonInput: (tdi: TrainingDesignInput) => string;
     buildSkeletonTool: (daysPerWeek: number) => unknown;
     buildWeekTool: (daysPerWeek: number, units: "lbs" | "kg", sessionLen: number | null, opts?: { metconsAlreadyWritten?: boolean }) => unknown;
     /** The skeleton call's KEY-RULES recap (day-composition template). Moved

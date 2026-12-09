@@ -12,9 +12,10 @@
  * Now, for individual programs:
  *   - the planner is NOT given the four skill areas in any list (develop,
  *     maintain or set aside), so no skill is switched off;
- *   - it IS given the athlete's own rating of every skill with what each
- *     rating means, their goal in their own words, their equipment, and how
- *     often each skill appears on the CrossFit main site;
+ *   - it reads the athlete's own rating of every skill, their goal in their
+ *     own words and their equipment in the member's file, and its
+ *     instructions say what each rating means and how often each skill
+ *     appears on the CrossFit main site;
  *   - it decides each day's skills itself. Two things matter most: a skill
  *     named in the goal and a skill rated low. Frequency is a third
  *     consideration;
@@ -89,36 +90,17 @@ export const MAINSITE_SKILL_FREQUENCY: Array<[PlanSkill, number]> = [
 ];
 
 /**
- * What the planner is told about the athlete's skills. Only what the athlete
- * entered, the meaning of each rating, and the main site counts.
+ * For the planner's instructions: what each rating means and how often each
+ * skill appears on the main site. Nothing here is about a member: their
+ * ratings, goal and equipment are in their file.
  */
-export function buildSkillsBrief(p: {
-  skills?: Record<string, string | null> | null;
-  goalText?: string | null;
-  equipment?: Record<string, boolean> | null;
-}): string {
-  const skills = p.skills ?? {};
-  const lines: string[] = [
-    "ATHLETE'S SKILLS (for THE SKILLS BLOCK: everything you are given about this athlete's skills)",
-    `Their goal, in their own words: ${(p.goalText ?? "").trim() ? `"${(p.goalText ?? "").trim()}"` : "(none given)"}`,
-    "Their own rating of each skill (a rating belongs to that ONE skill and says nothing about any other):",
-  ];
-  const entries = Object.entries(skills);
-  if (entries.length === 0) lines.push("  (no skills rated)");
-  for (const [name, rating] of entries) lines.push(`  - ${name}: ${rating ?? "not rated"}`);
-  lines.push(
-    "What each rating means, in the wording of the athlete's profile:",
-    ...(Object.entries(SKILL_RATING_MEANINGS) as Array<[string, string]>).map(([r, m]) => `  - ${r}: ${m}`),
-    'On the skill list, "Pull-Ups" covers the Kipping Pull-Ups and Butterfly Pull-Ups ratings.',
-  );
-  const lack = Object.entries(p.equipment ?? {}).filter(([, v]) => v === false).map(([k]) => k.replace(/_/g, " "));
-  lines.push(`Equipment they do NOT have: ${lack.length ? lack.join(", ") : "(nothing missing)"}`);
-  lines.push(
-    "How often each skill appears on the CrossFit main site (workouts containing it, of 6,684):",
-    "  " + MAINSITE_SKILL_FREQUENCY.map(([s, n]) => `${s} ${n}`).join(" · "),
-  );
-  return lines.join("\n");
-}
+export const SKILLS_PLANNING_REFERENCE = [
+  "What each rating means, in the wording of the athlete's profile (a rating belongs to that ONE skill and says nothing about any other):",
+  ...(Object.entries(SKILL_RATING_MEANINGS) as Array<[string, string]>).map(([r, m]) => `  - ${r}: ${m}`),
+  'On the skill list, "Pull-Ups" covers the Kipping Pull-Ups and Butterfly Pull-Ups ratings.',
+  "How often each skill appears on the CrossFit main site (workouts containing it, of 6,684):",
+  "  " + MAINSITE_SKILL_FREQUENCY.map(([s, n]) => `${s} ${n}`).join(" · "),
+].join("\n");
 
 interface SkillsDay { day_num: number; block_types?: string[]; skill_names?: unknown }
 /** Skills days that name no skill, or name something off the list. One line

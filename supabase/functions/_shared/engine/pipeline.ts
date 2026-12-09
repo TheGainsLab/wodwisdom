@@ -124,10 +124,7 @@ export async function callSkeletonWriter(
   // pre-seam string byte-for-byte; a variant pack supplies e.g. the class shape).
   const ruleRecap = pack.writer.skeletonRuleRecap(daysPerWeek, tdi);
 
-  const inputBlock = `TRAINING DESIGN INPUT (JSON — the FIXED plan to allocate):\n${JSON.stringify(tdi, null, 2)}`;
-  const body = intentDocument
-    ? `${inputBlock}\n\n${intentDocument}\n\n${ruleRecap}`
-    : `${inputBlock}\n\n${ruleRecap}`;
+  const body = [pack.writer.skeletonInput(tdi), intentDocument, ruleRecap].filter(Boolean).join("\n\n");
   const userMessage = retryViolations ? `${retryViolations}\n\n---\n\n${body}` : body;
 
   const t0 = Date.now();
@@ -328,7 +325,6 @@ export async function callWeekFill(
   const ruleRecap = [
     "=== KEY RULES (re-check before emit) ===",
     `- Emit EXACTLY week ${weekNum}: week_num=${weekNum} with ${daysPerWeek} days (day_num 1..${daysPerWeek}).`,
-    `- All weights in ${units}.`,
     "- Honor THIS WEEK's skeleton: each day's block_types, primary_lift, strength_scheme, metcon time domain, skill_focus are already decided. Fill in movement-level prescriptions only.",
     ...(payload.vocabulary_by_block
       ? [WRITER_RULE_MOVEMENT_LIST]
@@ -410,8 +406,8 @@ export async function callWeekFill(
   // byte-identical to before two-day support. The 5.x path appends the
   // reply-format instruction that replaces the forced tool_choice.
   const systemPrompt = (daysPerWeek === 2
-    ? pack.writer.weekFillSystemPrompt + TWO_DAY_FILL_ADDENDUM
-    : pack.writer.weekFillSystemPrompt) + (WEEK_FILL_FORCED_TOOL_OK ? "" : WEEK_FILL_TOOL_INSTRUCTION);
+    ? pack.writer.weekFillSystemPrompt(units) + TWO_DAY_FILL_ADDENDUM
+    : pack.writer.weekFillSystemPrompt(units)) + (WEEK_FILL_FORCED_TOOL_OK ? "" : WEEK_FILL_TOOL_INSTRUCTION);
   const weekTool = pack.writer.buildWeekTool(daysPerWeek, units, payload.training_context.session_length_minutes ?? null, { metconsAlreadyWritten: hasComposed });
   // Thinking-on models spend part of the budget before the tool call; a full
   // 5-day week is ~10-12K tokens of JSON on its own.

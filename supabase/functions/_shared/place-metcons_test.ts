@@ -9,7 +9,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { buildEmitMetconMonthTool, type ComposedMetcon } from "./metcon-composer.ts";
 import { metconComposerSystemPrompt } from "./metcon-composer-prompt.ts";
 const METCON_COMPOSER_SYSTEM_PROMPT = metconComposerSystemPrompt("lbs");
-import { V2_GENERATE_PROGRAM_SYSTEM_PROMPT } from "./v2-system-prompt.ts";
+import { weekWriterSystemPrompt } from "./v2-system-prompt.ts";
 import { buildEmitWeekTool, buildMovementSchema } from "./v2-output-schema.ts";
 import { metconBlockOf, placeComposedMetcons, slotsWithoutAPiece } from "./place-metcons.ts";
 import { metconFormProblems } from "./compose-metcons.ts";
@@ -108,12 +108,12 @@ Deno.test("the week writer's form offers no metcon when the week's metcons are a
 
 Deno.test("nobody is told to copy a metcon, and nobody is handed a load to work out", () => {
   const pipeline = read("./engine/pipeline.ts");
-  for (const text of [pipeline, V2_GENERATE_PROGRAM_SYSTEM_PROMPT]) {
+  for (const text of [pipeline, weekWriterSystemPrompt("lbs")]) {
     for (const gone of ["PRE-COMPOSED", "transcribe each EXACTLY", "COMPOSED METCONS (2026-08 composer split)", "emit each EXACTLY", "load_class + load_band", "COMPOSED PIECE"]) {
       assert(!text.includes(gone), gone);
     }
   }
-  const w = V2_GENERATE_PROGRAM_SYSTEM_PROMPT;
+  const w = weekWriterSystemPrompt("lbs");
   assert(w.includes("THE METCON IS NOT YOURS TO WRITE"));
   assert(w.includes("Never write a metcon block: your form does not offer one."));
   assert(w.includes("written AROUND that metcon"));
@@ -136,7 +136,7 @@ Deno.test("nobody is told to copy a metcon, and nobody is handed a load to work 
   for (const gone of ["LOADS ARE TYPED, NEVER ADJECTIVES", "the writer works out the exact weight", "load_class", "load_band", "block_scheme carries NO per-movement"]) assert(!c.includes(gone), gone);
   // The composer and the week writer read the SAME text on how a block is written down.
   for (const shared of [SCHEME_FORMAT_RULES, WORK_SPECIFIER_RULES, WEIGHT_FIELD_RULES]) {
-    assert(c.includes(shared) && V2_GENERATE_PROGRAM_SYSTEM_PROMPT.includes(shared));
+    assert(c.includes(shared) && weekWriterSystemPrompt("lbs").includes(shared));
   }
 });
 

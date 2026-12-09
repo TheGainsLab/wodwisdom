@@ -279,7 +279,6 @@ function cohortTrainingDesign(
     do_not_program: config.do_not_program,
     vocabulary: [], // set by the caller path via the shared_payload; tdi copy filled below
     lifts,
-    previous_cycle: null,
   };
 }
 
@@ -340,7 +339,6 @@ export function buildGymCohortEnvelope(
     competition: null,
     performance_grid: null,
     engine_training: null,
-    previous_cycle: null,
     vocabulary,
     profile_evaluation: null,
     rag: opts.rag ?? "",
