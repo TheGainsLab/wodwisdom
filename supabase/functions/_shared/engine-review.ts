@@ -30,7 +30,7 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { restartAtFor, sinceRestart } from "./engine-restart.ts";
-import { engineSettingsOf, type ProfileRow, pullProfileRow } from "./member-record.ts";
+import { type EngineProgramDay, engineSettingsOf, type ProfileRow, pullEngineProgramDays, pullEngineSessions, pullProfileRow } from "./member-record.ts";
 
 // ── What the page is given ───────────────────────────────────────────────────
 
@@ -70,7 +70,7 @@ export interface EngineReview {
 
 // ── The counting ─────────────────────────────────────────────────────────────
 
-export interface EngineMappingRow { program_sequence_order: number; engine_workout_day_number: number | null; week_number: number | null; month: number | null }
+export type EngineMappingRow = EngineProgramDay;
 export interface EngineSessionRow {
   date: string;
   created_at?: string | null;
@@ -234,26 +234,15 @@ export function engineReviewList(mapping: EngineMappingRow[], sessions: EngineSe
 
 // ── The reads ────────────────────────────────────────────────────────────────
 
-const SESSION_COLUMNS =
-  "date, created_at, program_version, sequence_position, program_day_number, day_type, modality, units, actual_pace, target_pace, total_output, " +
-  "performance_ratio, perceived_exertion, average_heart_rate, peak_heart_rate, workout_data";
-
 /** The days of the member's Engine program and the sessions of their current
- *  pass through it. Empty when they have no Engine program chosen. */
+ *  pass through it, both read by the member record. Empty when they have no
+ *  Engine program chosen. */
 async function pullEngineReviewRows(supa: SupabaseClient, userId: string): Promise<{ mapping: EngineMappingRow[]; sessions: EngineSessionRow[] }> {
   const profile = await pullProfileRow(supa, userId);
   const { track } = engineSettingsOf(profile);
   if (!track) return { mapping: [], sessions: [] };
-  const [mapRes, sessRes] = await Promise.all([
-    supa.from("engine_program_mapping").select("program_sequence_order, engine_workout_day_number, week_number, month").eq("engine_program_id", track).order("program_sequence_order").limit(2000),
-    supa.from("engine_workout_sessions").select(SESSION_COLUMNS).eq("user_id", userId).eq("completed", true).order("date").limit(5000),
-  ]);
-  if (mapRes.error) throw new Error(`engine_program_mapping: ${mapRes.error.message}`);
-  if (sessRes.error) throw new Error(`engine_workout_sessions: ${sessRes.error.message}`);
-  return {
-    mapping: (mapRes.data ?? []) as EngineMappingRow[],
-    sessions: currentPassSessions((sessRes.data ?? []) as unknown as EngineSessionRow[], profile),
-  };
+  const [mapping, sessions] = await Promise.all([pullEngineProgramDays(supa, track), pullEngineSessions(supa, userId)]);
+  return { mapping, sessions: currentPassSessions(sessions as unknown as EngineSessionRow[], profile) };
 }
 
 /** The member's finished Engine months. */

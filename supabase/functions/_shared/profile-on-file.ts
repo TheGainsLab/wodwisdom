@@ -103,8 +103,12 @@ export interface MemberProfileRow extends OnFileProfile {
  * with it is said in that reader's own instructions (the chat's
  * MEMBER_PROFILE_RULES below, the writers' reading lines in writer-rules.ts).
  * It is the same text whoever reads it. "" when there is no profile row.
+ *
+ * `tiers` leaves whole tiers out for a reader that is not given them (the
+ * evaluation reads the first two only). The tiers it keeps are word for word
+ * the same.
  */
-export function memberProfileText(profile: MemberProfileRow | null | undefined): string {
+export function memberProfileText(profile: MemberProfileRow | null | undefined, tiers: readonly number[] = [1, 2, 3]): string {
   if (!profile) return "";
   const p = profile;
   const u = p.units === "kg" ? "kg" : "lbs";
@@ -189,9 +193,11 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined):
   }
 
   const tier = (title: string, lines: string[]) => `${title}\n${lines.map((l) => `- ${l}`).join("\n")}`;
-  return tier("TIER 1 — BASICS", t1) + "\n" +
-    tier("TIER 2 — YOUR NUMBERS", t2) + "\n" +
-    tier("TIER 3 — GOALS & SCHEDULE", t3);
+  return [
+    tier("TIER 1 — BASICS", t1),
+    tier("TIER 2 — YOUR NUMBERS", t2),
+    tier("TIER 3 — GOALS & SCHEDULE", t3),
+  ].filter((_, i) => tiers.includes(i + 1)).join("\n");
 }
 
 /** What the chat coach is to do with the profile. This used to be written

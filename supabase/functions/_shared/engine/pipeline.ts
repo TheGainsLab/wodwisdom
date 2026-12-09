@@ -385,7 +385,6 @@ export async function callWeekFill(
   // DECISION-data (athlete_model, competition, evals) is stripped from its payload.
   const {
     profile_evaluation: _pe,
-    training_evaluation: _te,
     athlete_model: _am,
     competition: _comp,
     ...fillPayloadAll

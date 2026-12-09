@@ -76,7 +76,7 @@ Deno.test("every section of the record is read and says it was loaded", async ()
     assertEquals(record.sections[name].status, "loaded", name);
   }
   // No competition link, no Engine track, no evaluation yet: read, and empty.
-  for (const name of ["competition_linked", "competition_logged", "engine", "evaluations", "last_cycle", "signature"] as const) {
+  for (const name of ["competition_linked", "competition_logged", "engine", "evaluations", "signature"] as const) {
     assertEquals(record.sections[name].status, "empty", name);
   }
   assertEquals(record.sections.program.data.days.length, 2);
@@ -183,9 +183,8 @@ Deno.test("the member's file and the loaders it was built from read the database
   // The record saves nothing.
   const record = read("./member-record.ts");
   for (const write of [".insert(", ".update(", ".upsert(", ".delete("]) assert(!record.includes(write), write);
-  // Its two database functions only read: today's question count (the
-  // account) and the summary of the last cycle.
-  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("user_previous_cycle_summary"', '.rpc("get_daily_usage"']);
+  // Its one database function only reads: today's question count (the account).
+  assertEquals(record.match(/\.rpc\("([a-z_]+)"/g), ['.rpc("get_daily_usage"']);
 });
 
 Deno.test("the bundle is worked out from the record alone: it reads nothing and saves nothing", async () => {
@@ -193,7 +192,6 @@ Deno.test("the bundle is worked out from the record alone: it reads nothing and 
     ...full,
     movements: [{ display_name: "Back Squat" }, { display_name: "Burpee" }],
     profile_evaluations: [{ analysis: "PROFILE" }],
-    training_evaluations: [{ analysis: "TRAINING" }],
   });
   const record = await loadMemberRecord(supa, "u", settings);
   const before = asked.length;
@@ -203,7 +201,6 @@ Deno.test("the bundle is worked out from the record alone: it reads nothing and 
   assertEquals(payload.vocabulary, ["Back Squat", "Burpee"]);
   assertEquals(payload.training_context.coach_notes, ["more pulling"]);
   assertEquals(payload.profile_evaluation, "PROFILE");
-  assertEquals(payload.training_evaluation, "TRAINING");
   assertEquals(payload.athlete_model.version, 0);
   // The evaluator's own bundle never carries an evaluation, though the record holds one.
   assertEquals(writerPayloadFromRecord(record, { monthNumber: 2 }).payload.profile_evaluation, null);

@@ -33,6 +33,7 @@
  *     prompt, not a parallel channel.
  */
 
+import { previousCycleOf } from "./previous-cycle.ts";
 import { activeNotes } from "./coach-notes.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -175,7 +176,7 @@ export interface PreviousCycleSummary {
    *  v3 prior cycle; empty for a v1 prior program). logged_* are additive: null
    *  when unlogged → progress normally, never cut. */
   strength: Array<{
-    lift: string;                    // canonical key, e.g. "back_squat"
+    lift: string;                    // the lift it counts toward ("back_squat"), or its written name
     top_pct_1rm: number | null;      // heaviest % prescribed last cycle
     top_weight: number | null;       // heaviest prescribed weight (lb)
     sessions: number;                // # strength/accessory blocks it appeared in
@@ -198,8 +199,7 @@ export interface PreviousCycleSummary {
   }>;
   /** The athlete's own logged block notes from the prior cycle, newest first
    *  (bounded: latest 30, each ≤500 chars). Free text typed at log time —
-   *  qualitative evidence for month_in_review and load decisions. Absent on
-   *  pre-migration RPC results; empty array when nothing was noted. */
+   *  qualitative evidence for load decisions. Empty when nothing was noted. */
   block_notes?: Array<{
     date: string | null;
     block_type: string;
@@ -304,11 +304,6 @@ export interface WriterPayload {
    *  and continuation) — the profile/eval can change between cycles. NULL when the
    *  athlete has no completed evaluation yet, or the read soft-failed. */
   profile_evaluation: string | null;
-  /** Latest training evaluation narrative (training_evaluations.analysis) — the
-   *  coach's read of recent training. Populated only for continuation months
-   *  (month >= 2); month 1 has no training history. Complements previous_cycle
-   *  (structured actuals) with narrative interpretation. NULL otherwise. */
-  training_evaluation: string | null;
   /** Concatenated RAG context (TODO: wire to v1's searchChunks chain). */
   rag: string;
   /** Fitted capability profile (Workout Signatures athlete layer) when one
@@ -855,20 +850,14 @@ export function writerPayloadFromRecord(
   // 3. Vocabulary — display_name list.
   const vocabulary = vocabularyFromRows(sections.movement_list.data);
 
-  // 3b. Previous-cycle summary (Step 27 carry-forward). NULL when the
-  // athlete has no completed logs against any prior program, or it could not
-  // be read — carry-forward is informational, not a hard requirement.
-  const previous_cycle: PreviousCycleSummary | null = sections.last_cycle.data
-    ? sections.last_cycle.data as PreviousCycleSummary
-    : null;
+  // 3b. The month before the one being planned, counted from the record
+  // (previous-cycle.ts). Null for month 1.
+  const previous_cycle = previousCycleOf(sections.program.data, sections.day_blocks.data, sections.trained.data, monthNumber);
 
   // 3c. Coaching evaluations — GENERATOR ONLY (includeEvaluations). A missing
   // evaluation never blocks generation (same contract as previous_cycle).
   //   - profile_evaluation: latest COMPLETE profile eval narrative.
-  //   - training_evaluation: latest training eval narrative — continuation only
-  //     (month >= 2). Month 1 has no training history to review.
   let profile_evaluation: string | null = null;
-  let training_evaluation: string | null = null;
   if (includeEvaluations) {
     profile_evaluation = sections.evaluations.data.profile;
     // A returner's NEW program: no evaluation since the archive is a hard
@@ -878,7 +867,6 @@ export function writerPayloadFromRecord(
         "Run a new evaluation first. (No evaluation since your previous program was archived.)",
       );
     }
-    if (monthNumber >= 2) training_evaluation = sections.evaluations.data.training;
   }
 
   // 3d. Engine training context — GENERATOR ONLY, evidence-gated (see
@@ -1022,7 +1010,6 @@ export function writerPayloadFromRecord(
     previous_cycle,
     vocabulary,
     profile_evaluation,
-    training_evaluation,
     rag,
   };
   return { payload, modelContent, profileStatic, trainingSummary };
