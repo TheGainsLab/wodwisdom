@@ -10,7 +10,7 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { withoutArchivedDays } from "./program-archive.ts";
-import { describeEngineDayPattern } from "./engine-day-text.ts";
+import { describeEngineDayPattern, describeEngineDayWork } from "./engine-day-text.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { pullRecentTraining, type RecentTrainingRows } from "./member-record.ts";
 
@@ -414,16 +414,12 @@ export function formatEngineSession(session: EngineSessionRow): string {
 
   const parts: string[] = [];
 
-  // Duration
-  const wd = session.workout_data;
-  if (wd && wd.total_work_time > 0) {
-    const totalMin = Math.round((wd.total_work_time + wd.total_rest_time) / 60);
-    parts.push(`${totalMin}min`);
-  }
-
-  // The work and rest, as the session was given, with the intensity it asked
-  // for. Never worked out from the saved totals: they do not say how a mixed
-  // day was split (2026-12-09).
+  // How long the work was, then the work and rest as the session was given,
+  // with the intensity it asked for. Both are read from the stored workout
+  // and never worked out from the saved totals: those do not say how a mixed
+  // day was split, and their length counted the rest in (2026-12-09).
+  const work = session.workout ? describeEngineDayWork(session.workout) : "";
+  if (work) parts.push(work);
   const given = session.workout ? describeEngineDayPattern(session.workout, { intensity: true }) : "";
   if (given) parts.push(given);
 
@@ -467,7 +463,7 @@ export function formatEngineSession(session: EngineSessionRow): string {
 }
 
 /** What fetchAndFormatRecentHistory is asked for. */
-export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Program days whose logs are given elsewhere and are left out here. */ withoutDayIds?: string[] }
+export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Program days whose logs are given elsewhere and are left out here. */ withoutDayIds?: string[]; /** Leave out Engine time trials: the member's text lists them in THEIR ENGINE. */ withoutEngineTimeTrials?: boolean }
 
 /**
  * Pure: the member's recent training as the coach reads it, from the rows
@@ -494,7 +490,10 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
 
   let logs: Array<WorkoutLogRow & { source_id?: string | null }> | null =
     inWindow ? rows.logs.filter((l) => l.workout_date >= cutoffStr) : rows.logs;
-  const engineSessions = inWindow ? rows.engineSessions.filter((e) => e.date >= cutoffStr) : rows.engineSessions;
+  const engineInWindow = inWindow ? rows.engineSessions.filter((e) => e.date >= cutoffStr) : rows.engineSessions;
+  const engineSessions = options?.withoutEngineTimeTrials
+    ? (engineInWindow as EngineSessionRow[]).filter((e) => e.day_type !== "time_trial")
+    : engineInWindow;
   if (options?.hideArchivedPrograms && logs && logs.length > 0) {
     logs = withoutArchivedDays(logs, new Set(rows.archivedDayIds));
   }

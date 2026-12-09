@@ -127,7 +127,8 @@ const RECORD_READ_TRIES = 3;
 async function readRecordForBuild(supa: SupabaseClient, userId: string): Promise<MemberRecord> {
   let failed: string[] = [];
   for (let attempt = 1; attempt <= RECORD_READ_TRIES; attempt++) {
-    const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
+    // With the Engine in full: every writer is given THEIR ENGINE (2026-12-09).
+    const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["engine_detail"]);
     // No profile at all is not a failed read: the bundle says so below.
     failed = failedSections(record);
     if (failed.length === 0) return record;

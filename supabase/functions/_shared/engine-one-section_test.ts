@@ -174,7 +174,7 @@ function db(tables: Record<string, unknown[]>) {
   return supa;
 }
 
-Deno.test("8. the section is in the coach's text, read from the record, and not in a builder's", async () => {
+Deno.test("8. the section is in the coach's text and a builder's, in the same words, read from the record", async () => {
   const tables = {
     athlete_profiles: [{ age: 41, gender: "male", units: "lbs", bodyweight: 190, days_per_week: 5, lifts: {}, skills: {}, conditioning: {}, equipment: {}, ...PROFILE }],
     profiles: [{ timezone: "UTC" }],
@@ -194,7 +194,11 @@ Deno.test("8. the section is in the coach's text, read from the record, and not 
   const coach = sectionsText(file, COACH_SECTIONS);
   assert(coach.includes("=== THEIR ENGINE ===\nProgram: Year of the Engine (3-Day). Their next session is Day 19 of 432"), coach.slice(0, 400));
   assert(coach.includes("- echo bike in meters: 635.3 meters/min, 2026-11-24"), coach);
-  assert(!sectionsText(file, BUILDER_SECTIONS).includes("=== THEIR ENGINE ==="));
+  // A program writer is given the same section (2026-12-09), not a one-line note.
+  const builder = memberTextFromRecord(record);
+  assertEquals(builder.sections.find((s) => s.key === "engine"), file.sections.find((s) => s.key === "engine"));
+  assert(sectionsText(builder, BUILDER_SECTIONS).includes("=== THEIR ENGINE ===\nProgram: Year of the Engine (3-Day)."));
+  assert(!builder.text.includes("They also train the Engine"));
   // A record read without the Engine in full has no such section.
   const plain = memberTextFromRecord(await loadMemberRecord(db(tables), "u", settings));
   assert(!plain.sections.some((s) => s.key === "engine"));
