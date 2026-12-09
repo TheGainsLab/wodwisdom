@@ -104,18 +104,11 @@ function memberFileFor(rs: ResumeState): string {
   return file.text;
 }
 
-/** The job's record with one month's stored plan replaced: used when the job
- *  itself re-plans the month, so its record matches what it just saved. */
+/** The job's record with one month's plan set to the plan the job holds: used
+ *  when the job itself plans or re-plans the month, so the text its writers
+ *  read holds that plan (member-record-text.ts recordWithMonthPlan). */
 function withMonthPlan(record: MemberRecord | undefined, month: number, skeleton: SkeletonOutput): MemberRecord | undefined {
-  if (!record) return record;
-  const plans = record.sections.month_plans;
-  return {
-    ...record,
-    sections: {
-      ...record.sections,
-      month_plans: { ...plans, data: plans.data.map((p) => (p.month_number === month ? { ...p, skeleton } : p)) },
-    },
-  };
+  return record ? recordWithMonthPlan(record, month, skeleton) : record;
 }
 
 /** How many times the first stage reads the record before it gives up. */
@@ -472,7 +465,9 @@ async function stageSkeleton(
 
   return {
     next: "metcons",
-    resumeState: { ...rs, skeleton, weeks: [] },
+    // The plan just made goes into the job's record: the week writer reads
+    // it in the member's text and is sent no other copy (2026-12-09).
+    resumeState: { ...rs, memberRecord: withMonthPlan(rs.memberRecord, rs.continuation.monthNumber, skeleton), skeleton, weeks: [] },
     displayStage: "skeleton_done",
     // Mirror to skeleton_json for the admin V3 panel.
     extraPatch: { skeleton_json: skeleton },
@@ -579,6 +574,11 @@ async function stageFillWeek(
   const payload = rs.payload!;
   const skeleton = rs.skeleton!;
   const priorWeeks = rs.weeklyFill ? (rs.priorWrittenWeeks ?? []) : (rs.weeks ?? []);
+  // The week writer reads the weeks already written in the member's text,
+  // which is written from saved rows. A job that writes a second week before
+  // the first is saved has nothing to show it: every program is written one
+  // week at a time (athlete_profiles.programming_weekly, true for everyone).
+  if (!rs.weeklyFill && weekNum > 1) throw new Error(`[generate-program-v3] week ${weekNum}: a job that is not a week job writes week 1 only`);
   const weekMetcons = (rs.composedMetcons ?? []).filter((m) => m.week_num === weekNum);
   // On a send-back the week writer is told, first, what could not be saved.
   const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten) : "";

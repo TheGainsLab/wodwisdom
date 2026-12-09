@@ -20,6 +20,7 @@ import type { WriterPayload } from "../build-writer-payload.ts";
 import type { TrainingDesignInput } from "../training-design-input.ts";
 import type { SkeletonOutput } from "../v3-output-schema.ts";
 import type { WriterOutput, WeekPrescription } from "../v2-output-schema.ts";
+import { MONTH_PLAN_TITLE } from "../training-program.ts";
 import type { SkeletonAuditResult } from "../v3-skeleton-audits.ts";
 import { weekFormProblems } from "../form-check.ts";
 import { pieceAsText } from "../place-metcons.ts";
@@ -325,7 +326,9 @@ export async function callWeekFill(
   const ruleRecap = [
     "=== KEY RULES (re-check before emit) ===",
     `- Emit EXACTLY week ${weekNum}: week_num=${weekNum} with ${daysPerWeek} days (day_num 1..${daysPerWeek}).`,
-    "- Honor THIS WEEK's skeleton: each day's block_types, primary_lift, strength_scheme, metcon time domain, skill_focus are already decided. Fill in movement-level prescriptions only.",
+    memberFile
+      ? `- Honor week ${weekNum} of THE MONTH'S PLAN: each day's blocks, lift, strength scheme, skills, accessory and metcon time domain are already decided. Fill in movement-level prescriptions only.`
+      : "- Honor THIS WEEK's skeleton: each day's block_types, primary_lift, strength_scheme, metcon time domain, skill_focus are already decided. Fill in movement-level prescriptions only.",
     ...(payload.vocabulary_by_block
       ? [WRITER_RULE_MOVEMENT_LIST]
       : []),
@@ -348,7 +351,7 @@ export async function callWeekFill(
     // emitted one. Guidance only — nothing checks or enforces it.
     ...((payload.training_context.session_length_minutes ?? 0) > 0
       ? [
-        "- The skeleton's block_minutes (when present on a day) is that day's time allocation and part of each block's PURPOSE: size the work — interval lengths, set counts, secondary movements, rest — so the block genuinely occupies about its allotted minutes. A large allocation is deliberate: a 28-minute strength slot carries more than a lone 5x5 (add working sets or a secondary movement); working sets plus realistic rest should approach the allocation. The metcon has no allotted minutes: it is transcribed as composed, inside its time domain.",
+        `- ${memberFile ? "The plan's Minutes line" : "The skeleton's block_minutes"} (when present on a day) is that day's time allocation and part of each block's PURPOSE: size the work — interval lengths, set counts, secondary movements, rest — so the block genuinely occupies about its allotted minutes. A large allocation is deliberate: a 28-minute strength slot carries more than a lone 5x5 (add working sets or a secondary movement); working sets plus realistic rest should approach the allocation. The metcon has no allotted minutes: it is transcribed as composed, inside its time domain.`,
         "- PRECEDENCE: skill volume caps beat time-fill. When a block's minutes exceed what tier-appropriate skill volume supports, fill the remainder with monostructural work, rest structure, or low-skill movements — never more reps of a capped skill.",
       ]
       : []),
@@ -356,7 +359,7 @@ export async function callWeekFill(
       ? "- THE WEEK'S METCONS ARE ALREADY WRITTEN (below). Each is put into its day for you exactly as shown. Do NOT write a metcon block: the form does not offer one. Write every other block of the day around it."
       : "- The metcon's EXPECTED completion time must land inside the skeleton's stated metcon_focus window; a time cap may sit above it as a ceiling, never below.",
     priorWeeks.length > 0
-      ? `- PROGRESS from the prior weeks below per the month_plan's arc (add load/volume, advance schemes) — do NOT copy them verbatim. ` +
+      ? `- PROGRESS from ${memberFile ? "the weeks already written, in THEIR PROGRAM, per the plan's arc" : "the prior weeks below per the month_plan's arc"} (add load/volume, advance schemes) — do NOT copy them verbatim. ` +
         `When a WHAT THE ATHLETE ACTUALLY DID block is present above, it OUTRANKS the prior weeks as written: progress from the loads ` +
         `that were lifted and the results that were logged, not from what was planned; do not progress from a day or block that was not done; ` +
         `read each skip reason for what it says; after a layoff of a week or more, ease back in.`
@@ -398,7 +401,14 @@ export async function callWeekFill(
   // the member's lifts stands is in their file (WHERE THEIR NUMBERS STAND),
   // so the writer can find the weak link. Until 2026-12-09 it was sent again
   // here, in a block of its own.
-  const baseMessage = [thisWeekBlock, composedBlock, priorBlock, arcBlock, payloadBlock, ruleRecap]
+  // A member: the plan and the weeks already written are in their file, once,
+  // as plain text (THEIR PROGRAM: every written day in full, then THE MONTH'S
+  // PLAN). Until 2026-12-09 the plan was also sent here twice as JSON and the
+  // written weeks once more as JSON. One line says which week to write.
+  const weekLine = `WRITE WEEK ${weekNum}. Its plan, and the whole month's, is ${MONTH_PLAN_TITLE} in their file, under THEIR PROGRAM: where these instructions say "the skeleton", that plan is meant. The weeks already written are in THEIR PROGRAM, as they stand now.`;
+  const baseMessage = (memberFile
+    ? [weekLine, composedBlock, payloadBlock, ruleRecap]
+    : [thisWeekBlock, composedBlock, priorBlock, arcBlock, payloadBlock, ruleRecap])
     .filter(Boolean).join("\n\n");
   const userMessage = extraContext ? `${extraContext}\n\n---\n\n${baseMessage}` : baseMessage;
 

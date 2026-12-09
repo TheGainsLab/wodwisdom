@@ -186,11 +186,13 @@ function entryAsMovement(e: WorkoutLogEntryRow): MovementRow {
     rep_scheme: null,
     calories: e.calories,
     weight: e.weight,
-    weight_unit: e.weight_unit ?? null,
+    // A logged set keeps its unit when no weight was entered: the unit alone
+    // is not a line the member reads.
+    weight_unit: e.weight != null ? e.weight_unit ?? null : null,
     rpe: null,
     time_seconds: e.hold_seconds,
     distance: e.distance,
-    distance_unit: e.distance_unit,
+    distance_unit: e.distance != null ? e.distance_unit : null,
     scaling_note: null,
     sort_order: e.sort_order ?? 0,
   };

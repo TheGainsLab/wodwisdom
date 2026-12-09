@@ -55,7 +55,7 @@ import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
 import { STANDINGS_TITLE, standingsText } from "./standings.ts";
 import type { RawProfileRow } from "./athlete-model.ts";
 import { localDateAnchor, recentHistoryFromRows } from "./training-history.ts";
-import { programContextFromRows } from "./training-program.ts";
+import { monthPlanText, programContextFromRows } from "./training-program.ts";
 import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow } from "./v3-workout-prose.ts";
 
 /** This month and last: what "numbers and notes in full" is read over. */
@@ -242,15 +242,24 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
 
   const month = currentMonthOf(days);
   const planOf = (m: number) => r.month_plans.data.find((p) => p.month_number === m) ?? null;
-  const programText = from("their program", [r.program, r.month_plans, r.day_blocks], () =>
-    programContextFromRows({
+  const programText = from("their program", [r.program, r.month_plans, r.day_blocks], () => {
+    // One plan is written: the newest month's. It is the current month's
+    // while that month has days. A build holds a newer one between planning
+    // a month and saving its first week: that plan is then written after the
+    // days of the month before it.
+    const newest = [...r.month_plans.data].sort((a, b) => b.month_number - a.month_number)[0] ?? null;
+    const hasDays = newest != null && days.some((d) => (d.month_number ?? 1) === newest.month_number);
+    const written = programContextFromRows({
       program,
       days,
-      skeleton: planOf(month)?.skeleton ?? null,
+      skeleton: hasDays && newest!.month_number === month ? newest!.skeleton : null,
       blocks: r.day_blocks.data.blocks as BlockRow[],
       movements: r.day_blocks.data.movements as MovementRow[],
       openDayId: input.programDay?.trim() ? input.openWorkoutId ?? null : null,
-    }));
+    });
+    const planned = newest != null && !hasDays ? monthPlanText(newest.month_number, newest.skeleton) : "";
+    return [written, planned].filter((t) => t.trim() !== "").join("\n\n");
+  });
 
   const lastMetcons = from("last month's metcons", [r.program, r.month_plans, r.day_blocks], () => {
     if (!position || position.month <= 1) return "";
@@ -316,6 +325,19 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // A member with nothing but today's date has no text for a builder.
   file.text = sections.some((s) => s.key !== "today") ? sectionsText(file, BUILDER_SECTIONS) : "";
   return file;
+}
+
+/** A record with one month's plan set to the plan given: the month's stored
+ *  plan replaced, or the plan added when the month has none stored yet. A
+ *  build uses it when it has just planned or re-planned a month, so the text
+ *  its writers read holds the plan they are writing from. Pure. */
+export function recordWithMonthPlan(record: MemberRecord, month: number, skeleton: unknown): MemberRecord {
+  const plans = record.sections.month_plans;
+  const stored = plans.data.some((p) => p.month_number === month);
+  const data = stored
+    ? plans.data.map((p) => (p.month_number === month ? { ...p, skeleton } : p))
+    : [...plans.data, { id: "", month_number: month, skeleton, composed_metcons: null, written_weeks: null, replan_count: null, built_from: null }];
+  return { ...record, sections: { ...record.sections, month_plans: { ...plans, data } } };
 }
 
 /** The member's record, read with what the file needs to turn it into text. */

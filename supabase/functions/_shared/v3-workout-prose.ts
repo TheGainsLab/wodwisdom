@@ -41,6 +41,8 @@ export interface MovementRow {
   scaling_note: string | null;
   /** The percentage of the athlete's max behind a strength weight. */
   target_pct_1rm?: number | null;
+  /** The machine a cardio movement is done on, when one was set. */
+  cardio_modality?: string | null;
   sort_order: number;
 }
 
@@ -64,37 +66,61 @@ function schemeLabel(scheme: number[] | null | undefined): string | null {
   return valid.every((n) => n === valid[0]) ? `${valid.length}×${valid[0]}` : valid.join("-");
 }
 
-/** One movement on one line, as every reader of a written day is shown it. */
+/** One movement on one line, as every reader of a written day is shown it.
+ *  Every value saved on the row is on the line (2026-12-09): the program
+ *  writers read this text and nothing else about a written day. */
 export function formatMovement(m: MovementRow): string {
   const parts: string[] = [];
   const arr: number[] | null = Array.isArray(m.rep_scheme) ? m.rep_scheme : null;
+  const calScheme: number[] | null = Array.isArray(m.cal_scheme) && m.cal_scheme.length > 0 ? m.cal_scheme : null;
   const calLabel = schemeLabel(m.cal_scheme);
+  // Which of the row's set count and reps the first part already says.
+  let setsSaid = false;
+  let repsSaid = false;
   if (m.max_effort === true) {
     // "As many as possible in the remaining window" — the clock caps it.
     parts.push("max effort in remaining time");
   } else if (calLabel != null) {
     parts.push(`${calLabel} cal`);
-  } else if (m.calories != null && m.calories > 0) {
+    setsSaid = calScheme!.length === m.sets;
+  } else if (m.calories != null) {
     // Per-round calories; sets carries the rounds ("4×15 cal").
-    parts.push(m.sets != null && m.sets > 1 ? `${m.sets}×${m.calories} cal` : `${m.calories} cal`);
+    parts.push(m.sets != null ? `${m.sets}×${m.calories} cal` : `${m.calories} cal`);
+    setsSaid = true;
   } else if (arr && arr.length > 1 && !arr.every((n) => n === arr[0])) {
     parts.push(`${arr.join("-")} reps`);
+    setsSaid = arr.length === m.sets;
+    repsSaid = true;
   } else if (arr && arr.length > 1) {
     parts.push(`${arr.length}×${arr[0]}`);
+    setsSaid = arr.length === m.sets;
+    repsSaid = true;
   } else if (m.sets != null && m.reps != null) {
     parts.push(`${m.sets}×${m.reps}`);
+    setsSaid = true;
+    repsSaid = true;
   } else if (m.sets != null) {
     parts.push(`${m.sets} sets`);
+    setsSaid = true;
   } else if (m.reps != null) {
     parts.push(`${m.reps} reps`);
+    repsSaid = true;
   }
-  if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? "lbs"}`);
+  if (m.sets != null && !setsSaid) parts.push(`${m.sets} sets`);
+  if (!repsSaid && arr && arr.length > 0) parts.push(`${arr.join("-")} reps`);
+  else if (!repsSaid && m.reps != null) parts.push(`${m.reps} reps`);
+  // The unit is the one saved on the row. None is written when none was saved
+  // (until 2026-12-09 this line wrote "lbs" for a weight with no unit).
+  if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? ""}`);
+  else if (m.weight_unit != null) parts.push(`weight unit ${m.weight_unit}`);
   if (typeof m.target_pct_1rm === "number" && m.target_pct_1rm > 0) parts.push(`${m.target_pct_1rm}% of max`);
   if (m.rpe != null) parts.push(`RPE ${m.rpe}`);
   if (m.time_seconds != null) parts.push(`${m.time_seconds}s`);
   const distLabel = schemeLabel(m.distance_scheme);
   if (distLabel != null) parts.push(`${distLabel}${m.distance_unit ?? ""}`);
   else if (m.distance != null) parts.push(`${m.sets != null && m.sets > 1 && m.calories == null && m.reps == null && m.rep_scheme == null ? `${m.sets}×` : ""}${m.distance}${m.distance_unit ?? ""}`);
+  else if (m.distance_unit != null) parts.push(`distance unit ${m.distance_unit}`);
+  if (m.cardio_modality != null) parts.push(`machine: ${m.cardio_modality}`);
   const scheme = parts.length > 0 ? ` — ${parts.join(" · ")}` : "";
   const scaling = m.scaling_note ? ` (${m.scaling_note})` : "";
   return `${m.movement}${scheme}${scaling}`;
@@ -111,6 +137,32 @@ export interface BlockRow {
   stimulus_note?: string | null;
   /** What the plan said this block is for (save-program-v3 buildBlockIntent). */
   block_intent?: Record<string, unknown> | null;
+  /** The writer's own working note on the block. Not shown to the athlete. */
+  block_notes?: string | null;
+  /** The machine a cardio block is done on, when one was set. */
+  cardio_modality?: string | null;
+  /** The expected results worked out for a metcon, as saved. */
+  expected_benchmark?: unknown;
+}
+
+/** A saved value as plain words: every key that holds something, in the
+ *  order saved, with its value. Nothing is left out and nothing is added. */
+function plainWords(v: unknown): string {
+  if (Array.isArray(v)) return v.map(plainWords).join(v.some((x) => x != null && typeof x === "object") ? " | " : ", ");
+  if (v != null && typeof v === "object") {
+    return Object.entries(v as Record<string, unknown>)
+      .filter(([, x]) => x != null)
+      .map(([k, x]) => `${k.replace(/_/g, " ")}${x != null && typeof x === "object" ? ":" : ""} ${plainWords(x)}`)
+      .join("; ");
+  }
+  return String(v);
+}
+
+/** A time cap as written: whole minutes, and the seconds over when there are any. */
+function capText(seconds: number): string {
+  const min = Math.floor(seconds / 60);
+  const sec = seconds % 60;
+  return `cap ${min} min${sec ? ` ${sec} s` : ""}`;
 }
 
 /** What the plan said a block is for, on one line. "" when it said nothing.
@@ -142,7 +194,7 @@ export function formatBlock(b: BlockRow, movements: MovementRow[]): string {
   const header: string[] = [];
   if (b.block_label) header.push(b.block_label);
   if (b.block_scheme) header.push(b.block_scheme);
-  if (b.time_cap_seconds) header.push(`cap ${Math.round(b.time_cap_seconds / 60)} min`);
+  if (b.time_cap_seconds) header.push(capText(b.time_cap_seconds));
   if (header.length) lines.push(header.join(" — "));
   const plan = planLine(b);
   if (plan) lines.push(`Plan: ${plan}`);
@@ -150,7 +202,13 @@ export function formatBlock(b: BlockRow, movements: MovementRow[]): string {
   // was not given it and could contradict what is printed on their screen.
   const purpose = (b.stimulus_note ?? "").trim();
   if (purpose) lines.push(`Purpose (shown to the athlete): ${purpose}`);
-  // block_notes is the writer's working, not shown to the athlete or the coach.
+  if (b.cardio_modality != null) lines.push(`Machine: ${b.cardio_modality}`);
+  // The writer's working note. The athlete is not shown it. A metcon's note
+  // is the same words as its purpose line (place-metcons.ts): those are
+  // written once, above.
+  const note = (b.block_notes ?? "").trim();
+  if (note && note !== purpose) lines.push(`Writer's working note (not shown to the athlete): ${note}`);
+  if (b.expected_benchmark != null) lines.push(`Expected results worked out for this metcon: ${plainWords(b.expected_benchmark)}`);
   for (const m of movements) lines.push(formatMovement(m));
   return lines.join("\n");
 }

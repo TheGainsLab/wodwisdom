@@ -14,7 +14,7 @@
 import { assert, assertEquals } from "jsr:@std/assert";
 import { formatBlock, MOVEMENT_COLUMNS, BLOCK_COLUMNS, planLine, v3DaysFromRows } from "./v3-workout-prose.ts";
 import { pullDayBlocks } from "./member-record.ts";
-import { formatV3ProgramMonth, outlineWeeksText } from "./training-program.ts";
+import { formatV3ProgramMonth, monthPlanText } from "./training-program.ts";
 import { PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
 import { MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
 
@@ -97,16 +97,16 @@ Deno.test("the coach reads every written day of the month in full, then the plan
       { day_num: 2, primary_lift: "Snatch", strength_scheme: "6x2 @75%", skill_focus: "L-sit holds", metcon_time_domain: "long" },
     ] },
   ] };
-  const outline = outlineWeeksText([2], skeleton);
-  assert(outline.startsWith("PLANNED, NOT YET WRITTEN"));
-  assert(outline.includes("Week 2 (build):"));
-  assert(outline.includes("  Day 1: Strength: Bench Press, 4x4 @80% · Skills: Muscle-Ups · Accessory: Bench Press — triceps · Metcon: medium"));
-  assert(outline.includes("  Day 2: Strength: Snatch, 6x2 @75% · Skills: L-sit holds · Metcon: long"));
-  const older = outlineWeeksText([2], { weeks: [{ week_num: 2, days: [{ day_num: 1, primary_lift: "Deadlift", metcon_focus: "short · build, high-output · anaerobic_capacity" }] }] });
-  assert(older.includes("  Day 1: Strength: Deadlift · Metcon: short"));
-  assert(!older.includes("anaerobic_capacity"));
-  assertEquals(outlineWeeksText([2], null), "");
-  assertEquals(outlineWeeksText([], skeleton), "");
+  // The plan is written in full, every week (2026-12-09): the week writer
+  // reads it here and is sent no other copy.
+  const outline = monthPlanText(3, skeleton);
+  assert(outline.startsWith("THE MONTH'S PLAN — month 3"));
+  assert(outline.includes("Week 1 (build):") && outline.includes("Week 2 (build):"));
+  for (const line of ["  Day 1", "    Strength: Bench Press, 4x4 @80%", "    Skills: Muscle-Ups", "    Skill focus: linked sets", "    Accessory: Bench Press — triceps", "    Metcon time domain: medium", "    Strength: Snatch, 6x2 @75%", "    Skill focus: L-sit holds", "    Metcon time domain: long"]) assert(outline.split("\n").includes(line), line);
+  // An older plan's metcon line is written as it stands.
+  const older = monthPlanText(1, { weeks: [{ week_num: 2, days: [{ day_num: 1, primary_lift: "Deadlift", metcon_focus: "short · build, high-output · anaerobic_capacity" }] }] });
+  assert(older.includes("    Metcon line: short · build, high-output · anaerobic_capacity"));
+  assertEquals(monthPlanText(1, null), "");
   const long = "Strength\n5 x 5\nBack Squat — 5×5 · 300lbs · 75% of max\n\nMetcon\nAMRAP 18\n" + "Movement line that is longer than one hundred and twenty characters when everything on the day is written out in full for the coach";
   const text = formatV3ProgramMonth({ id: "p", name: "My Program" } as Any, 3, [
     { id: "d2", week_num: 1, day_num: 2, sort_order: 2 }, { id: "d1", week_num: 1, day_num: 1, sort_order: 1 },

@@ -86,7 +86,7 @@ import { blockFormProblems, formSendBack, weekFormProblems } from "../_shared/fo
 import { readChatEvents } from "../_shared/chat-dry-run.ts";
 import { savedRequestsBlock } from "../_shared/coach-notes.ts";
 import { trainedDayLogs } from "../_shared/day-trained.ts";
-import { loadMemberText, loadRecordForText, memberTextFromRecord } from "../_shared/member-record-text.ts";
+import { loadMemberText, loadRecordForText, memberTextFromRecord, recordWithMonthPlan } from "../_shared/member-record-text.ts";
 import { programTextFromRecord } from "../_shared/training-program.ts";
 import {
   askJson, buildCompareMessage, buildJudgeMessage, buildMemberMessage, COMPARE_SYSTEM,
@@ -538,7 +538,10 @@ Deno.serve(async (req) => {
       const sentBack = sb && Array.isArray(sb.problems) && sb.problems.length > 0 && sb.as_written
         ? formSendBack(sb.problems, withoutComposedMetcons(sb.as_written, composedDaysForSendBack))
         : "";
-      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, (await loadMemberText(supa, userId)).text);
+      // The plan the week is written from is the one passed in: it is put in
+      // the record, so the member's text shows it as a build's text does.
+      const writerFile = memberTextFromRecord(recordWithMonthPlan(await loadRecordForText(supa, userId), build.monthNumber, skeleton)).text;
+      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, writerFile);
       // What the week writer itself returned for a metcon (its form offers none).
       const writerWroteMetcon = (wk.days ?? []).filter((d) => (d.blocks ?? []).some((b) => b.block_type === "metcon")).map((d) => d.day_num);
       placeComposedMetcons(wk, pieces, (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null);
