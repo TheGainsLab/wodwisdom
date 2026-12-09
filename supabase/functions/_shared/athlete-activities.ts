@@ -2,12 +2,10 @@
  * athlete-activities.ts — shared read layer for athlete-logged outside
  * training (athlete_activities) + observed benchmarks (athlete_benchmarks).
  *
- * One fetch, three consumers at three speeds:
+ * One fetch, two consumers:
  *   - chat (immediate): buildActivityChatContext — whole-history aggregates
  *     (exact counts the model can cite without counting rows) + recent
  *     detail + benchmarks with previous-value trend.
- *   - the chat's block changes (same-day): buildRecentLoadLine — compact last-7-days
- *     line for the edit context.
  *   - monthly generation (boundary): buildOutsideTrainingFacts — facts-only
  *     slice for the Athlete Model's outside_training section (Step 1
  *     evidence; CoachState judges what it means).
@@ -144,24 +142,10 @@ export function buildActivityChatContext(ot: OutsideTraining | null): string {
   return parts.join("\n");
 }
 
-/** What the Coach does with LOGGED ACTIVITIES and RECENT OUTSIDE TRAINING (the text holds facts only). */
+/** What the Coach does with LOGGED ACTIVITIES (the text holds facts only). */
 export const ACTIVITY_RULES_COACH =
   "\n\nUSING THE LOGGED ACTIVITIES: They are context for coaching and load. Cite the exact totals for \"how many\" questions. " +
-  "For per-activity details older than the recent list, point the athlete to their Training Log calendar. " +
-  "Where RECENT OUTSIDE TRAINING is given, account for that load.";
-
-/** AI-Edit line: compact last-7-days load so a "make this easier, I rode hard
- *  yesterday" request is grounded. Null when nothing in the window. */
-export function buildRecentLoadLine(ot: OutsideTraining | null): string | null {
-  if (!ot) return null;
-  const cutoff = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
-  const week = ot.recent.filter((r) => r.date >= cutoff);
-  if (week.length === 0) return null;
-  const items = week.map((r) =>
-    `${r.date}: ${r.workout_type && r.workout_type !== "other" ? r.workout_type : (r.activity_type ?? "activity")}${r.duration_minutes != null ? ` ${r.duration_minutes}min` : ""}${r.score ? ` ${r.score}` : ""}${r.rpe != null ? ` RPE${r.rpe}` : ""}`,
-  );
-  return `Outside training last 7 days: ${items.join("; ")}`;
-}
+  "For per-activity details older than the recent list, point the athlete to their Training Log calendar.";
 
 /** Facts-only slice for the Athlete Model's outside_training section. */
 export interface OutsideTrainingFacts {

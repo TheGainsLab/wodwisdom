@@ -15,6 +15,7 @@
  *   saved_requests     what they have asked the coach to keep, still in force
  *   position           which days of their program are trained, and which are not
  *   program            the month's plan and every week written
+ *   program_day        the program day page open on their screen (the chat only)
  *   last_month_metcons the metcons of the month before
  *   did                what they did on their written program days
  *   logged             what else they logged, this month and last
@@ -75,7 +76,7 @@ export interface MemberText {
 export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
-export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
+export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "program_day", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
 
 /** Pure: the named sections of a member's text, in reading order, as one text. */
 export function sectionsText(file: MemberText, keys: readonly string[]): string {
@@ -90,6 +91,10 @@ export interface MemberTextInput {
   reader?: "builder" | "coach";
   /** The program day open on the member's screen, marked among their days. */
   openWorkoutId?: string | null;
+  /** The program day open on their screen, written out ("" or absent when
+   *  none is). It is then a section of its own, and THEIR PROGRAM names that
+   *  day without writing it a second time. */
+  programDay?: string;
   /** The Engine day page open on the member's screen ("" when none), and its day number. */
   engineDay?: string;
   engineOpenDay?: number | null;
@@ -248,6 +253,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
       skeleton: planOf(month)?.skeleton ?? null,
       blocks: r.day_blocks.data.blocks as BlockRow[],
       movements: r.day_blocks.data.movements as MovementRow[],
+      openDayId: input.programDay?.trim() ? input.openWorkoutId ?? null : null,
     }));
 
   const lastMetcons = from("last month's metcons", [r.program, r.month_plans, r.day_blocks], () => {
@@ -297,6 +303,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
     { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
+    { key: "program_day", title: "THE PROGRAM DAY OPEN ON THEIR SCREEN", text: input.programDay ?? "" },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
     { key: "did", title: EVIDENCE_HEADING, text: did },
     { key: "logged", title: did.trim() ? "WHAT ELSE THEY LOGGED (this month and last)" : "WHAT THEY LOGGED (this month and last)", text: logged },

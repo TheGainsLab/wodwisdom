@@ -112,7 +112,8 @@ Deno.test("the chat carries one profile block: the two older ones and the JSON e
   for (const gone of ["buildAthleteContext", "buildProfileOnFileBlock", "ATHLETE EDIT CONTEXT", "promptContext"]) {
     assert(!chat.includes(gone), gone);
   }
-  assert(chat.includes("RECENT OUTSIDE TRAINING: ${ctx.recentOutsideTraining}"));
+  // Their outside training is in the member's text, once (2026-12-09): the chat adds no second copy.
+  assert(!chat.includes("RECENT OUTSIDE TRAINING"));
   const edit = Deno.readTextFileSync(new URL("./block-edit.ts", import.meta.url));
   assert(!edit.includes("promptContext"));
 });

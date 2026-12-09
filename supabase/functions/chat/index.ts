@@ -30,7 +30,7 @@ import {
   sameWork,
 } from "../_shared/block-edit.ts";
 import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES } from "../_shared/engine-chat-context.ts";
-import { ACTIVITY_RULES_COACH, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
+import { ACTIVITY_RULES_COACH } from "../_shared/athlete-activities.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
@@ -124,7 +124,7 @@ const COACH_SPINE =
   "- When the RELEVANT ARTICLES section below contains material that directly supports your answer, weave it in naturally with attribution to the article and author. Do not list sources at the end — work them into the prose.\n" +
   "- When that section is empty, weak, or doesn't address the question, answer from CrossFit methodology and your coaching expertise. Speak as the coach: \"standard programming is…\", \"the methodology calls for…\", \"in my experience…\". Do NOT name a specific article, journal, author, guide, or publication. Do NOT invent quotations. Do NOT attribute claims to \"the articles,\" \"the journal,\" \"the materials,\" \"the sources,\" or any specific publication unless that exact content appears in the RELEVANT ARTICLES section below.\n" +
   "- Never mention retrieval, your knowledge base, your training, your access to information, your limitations, or what you do or don't have. Never break character. You are a coach answering a coach.\n" +
-  "- PROGRAM CONTENT CLAIMS: only state that a specific movement, block, variant, or week is in the athlete's program when that content appears in your context (today's training, blocks list, program text). Without it, speak to the plan's intent and priorities — never assert program specifics from memory, and never invent a supporting detail (e.g. claiming a movement 'is in your warm-ups') to strengthen an otherwise sound explanation. A true story with one invented detail reads as a lie the moment the athlete opens the day and looks.\n\n" +
+  "- PROGRAM CONTENT CLAIMS: only state that a specific movement, block, variant, or week is in the athlete's program when that content appears in your context (the day open on their screen, their program). Without it, speak to the plan's intent and priorities — never assert program specifics from memory, and never invent a supporting detail (e.g. claiming a movement 'is in your warm-ups') to strengthen an otherwise sound explanation. A true story with one invented detail reads as a lie the moment the athlete opens the day and looks.\n\n" +
   "DATES & SESSION RECAPS:\n" +
   "- When training history appears in your context, the athlete's local date is stated with it and sessions are marked [TODAY]/[YESTERDAY]. Those labels are the ONLY source of truth for what day it is — use them verbatim and never do your own date arithmetic (your clock is not the athlete's).\n" +
   "- When asked how a session went, open by naming the session you're describing — its date and day type — so any mismatch is instantly visible to the athlete.\n" +
@@ -191,7 +191,7 @@ const ALL_SYSTEM_PROMPT =
 
 const WORKOUT_COACHING_PROMPT =
   COACH_SPINE +
-  "\n\nFOCUS: You are coaching an athlete through a specific training session described below. Be specific to the movements, loads, and time domains in the session. Answer questions about today's workout using the context provided." +
+  "\n\nFOCUS: You are coaching an athlete through the training session open on their screen: THE PROGRAM DAY OPEN ON THEIR SCREEN or THE ENGINE DAY OPEN ON THEIR SCREEN, below. Be specific to the movements, loads, and time domains in the session." +
   "\n\nPACING ARITHMETIC: whenever you give a pace or rate, ALWAYS show the per-piece arithmetic in the athlete's units alongside it — e.g. \"10.8 cal/min ≈ 81 cal over a 7:30 piece\" or \"9 cal/min ≈ 3 cal per 20-second interval\" — and convert between rate forms (cal/min, cal/hr, min/1000m, /500m splits) on request, showing the conversion. Athletes execute against per-piece numbers, not rates; a rate alone forces them to do the math mid-workout.";
 
 // Canned quick-action chip questions → stable cache keys. Only these (sent with
@@ -328,9 +328,6 @@ Deno.serve(async (req) => {
     if (profileSection.status === "failed") console.error("[chat] profile could not be read:", profileSection.error);
     // deno-lint-ignore no-explicit-any
     const athleteProfile = profileSection.data as any;
-
-    // Their outside training, from the record's rows.
-    const outside = outsideTrainingFromRows(R.outside_training.data.activities, R.outside_training.data.benchmarks);
 
     let dailyCount = 0;
     let totalCount = 0;
@@ -546,7 +543,10 @@ Deno.serve(async (req) => {
     }
 
     // Fetch workout context if this is a coaching conversation
-    let workoutContext = "";
+    // The program day page open on their screen, written out. It is a section
+    // of the member's text (member-record-text.ts, "program_day"), where it is
+    // said once: THEIR PROGRAM names that day and does not write it again.
+    let programDay = "";
     let contextType: string | null = null;
     let contextId: string | null = null;
     // context_id is a uuid — Engine day numbers go in context_day instead.
@@ -597,7 +597,7 @@ Deno.serve(async (req) => {
             .then((rows) => v3DaysFromRows(rows.blocks as any, rows.movements as any).get(workout!.id) ?? null, () => null);
         }
         if (workoutText) {
-          workoutContext = `\n\nTODAY'S TRAINING (Week ${workout.week_num}, Day ${workout.day_num}):\n${workoutText}`;
+          programDay = `Week ${workout.week_num}, Day ${workout.day_num}:\n${workoutText}`;
         }
       }
     }
@@ -611,14 +611,14 @@ Deno.serve(async (req) => {
     // chat of a Programming member is given the facts; the change tool is
     // mounted in the Chat tab and the day chat, never in the Engine day chat.
     // The coach names the days a change is for; the day writer reads each of
-    // them whole (day-writer.ts). Kept out of workoutContext so the Chat tab
+    // them whole (day-writer.ts). Kept out of the day's own text so the Chat tab
     // keeps its own base prompt.
     let editBlocksContext = "";
     if (userTier === "ai_programming" || userTier === "all_access") {
       try {
         const openWorkoutId = contextType === "workout" ? contextId : null;
         const view = editViewFromRecord(record, openWorkoutId);
-        const ctx = engineCoachingMode ? null : blockEditContextOf(profileSection.data, outside);
+        const ctx = engineCoachingMode ? null : blockEditContextOf(profileSection.data);
         editPosition = view.position;
         // Mounted whenever they have a program: with no written day left to
         // change, a request can still be kept for the weeks to come.
@@ -628,8 +628,7 @@ Deno.serve(async (req) => {
           editTool = buildChangeBlocksTool();
           editBlocksContext =
             `\n\nWHAT A CHANGE CAN REACH: the days marked not trained in THEIR PROGRAM DAYS${openWorkoutId ? ", and the day open on their screen now" : ""}. No others: a day they have trained is finished, and a week not written yet has nothing to change (a request can be kept for it: change_blocks with keep and request_to_keep).` +
-            "\n\nCONSTRAINTS FOR ANY CHANGE: THEIR PROFILE holds them, once — the units, their 1RM lifts, the equipment they don't have, the movements not to program, and the injury note." +
-            (ctx.recentOutsideTraining ? `\nRECENT OUTSIDE TRAINING: ${ctx.recentOutsideTraining}` : "");
+            "\n\nCONSTRAINTS FOR ANY CHANGE: THEIR PROFILE holds them, once — the units, their 1RM lifts, the equipment they don't have, the movements not to program, and the injury note.";
         }
       } catch (err) {
         console.error("[chat] block-edit context failed (edits disabled this turn):", err);
@@ -926,7 +925,7 @@ Deno.serve(async (req) => {
     // which change per question and must stay OUTSIDE the cached prefix.
     const systemShared =
           // Base prompt (persona + mode focus)
-          (workoutContext || engineCoachingMode
+          (programDay || engineCoachingMode
             ? WORKOUT_COACHING_PROMPT
             : questionType === "methodology"
               ? ALL_SYSTEM_PROMPT
@@ -967,6 +966,7 @@ Deno.serve(async (req) => {
     const file = memberTextFromRecord(record, {
       reader: "coach",
       openWorkoutId: contextType === "workout" ? contextId : null,
+      programDay,
       // The Engine day page open on their screen, when the request comes from one.
       engineDay: engineContext,
       engineOpenDay: engineSeq,
@@ -986,8 +986,6 @@ Deno.serve(async (req) => {
     const has = (k: string) => read.includes(k as typeof read[number]) && file.sections.some((sec) => sec.key === k);
     const systemAthlete =
           "\n\n" + sectionsText(file, read) +
-          // Workout coaching context (specific day)
-          workoutContext +
           // The blocks the coach may change + how it proposes changes
           editBlocksContext +
           editPromptAddendum +
@@ -1001,7 +999,7 @@ Deno.serve(async (req) => {
           (has("evaluation") ? EVALUATION_RULES_COACH : "") +
           // What to do with their program days, logged activities and competition history (each holds facts only)
           (has("position") ? PROGRAM_DAYS_RULES : "") +
-          (has("outside") || editBlocksContext.includes("RECENT OUTSIDE TRAINING:") ? ACTIVITY_RULES_COACH : "") +
+          (has("outside") ? ACTIVITY_RULES_COACH : "") +
           (has("competition") ? COMPETITION_RULES : "") +
           // What to do with THEIR ENGINE (the section holds facts only)
           (has("engine") ? ENGINE_SECTION_RULES : "") +
