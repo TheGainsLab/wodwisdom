@@ -10,6 +10,8 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { withoutArchivedDays } from "./program-archive.ts";
+import { describeEngineDayPattern } from "./engine-day-text.ts";
+import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { pullRecentTraining, type RecentTrainingRows } from "./member-record.ts";
 
 export interface WorkoutLogRow {
@@ -387,6 +389,9 @@ export interface EngineSessionRow {
     avg_work_rest_ratio: number | null;
     intervals_completed: number;
   } | null;
+  /** The stored workout this session was (member-record.ts
+   *  engineWorkoutOfSession); null when the session points at none. */
+  workout?: CatalogEngineDay | null;
 }
 
 function formatModality(modality: string): string {
@@ -416,12 +421,10 @@ export function formatEngineSession(session: EngineSessionRow): string {
     parts.push(`${totalMin}min`);
   }
 
-  // Interval structure for non-continuous sessions
-  if (wd && wd.total_intervals > 1) {
-    const workSec = Math.round(wd.total_work_time / wd.total_intervals);
-    const restSec = wd.total_rest_time > 0 ? Math.round(wd.total_rest_time / wd.total_intervals) : 0;
-    parts.push(`${wd.intervals_completed}x${workSec}s/${restSec}s`);
-  }
+  // The work and rest, as the session was given. Never worked out from the
+  // saved totals: they do not say how a mixed day was split (2026-12-09).
+  const given = session.workout ? describeEngineDayPattern(session.workout) : "";
+  if (given) parts.push(given);
 
   // Output
   if (session.total_output) {
