@@ -110,7 +110,6 @@ export function programContextFromRows(input: {
     const month = Math.max(1, ...allRows.map((r) => r.month_number ?? 1));
     const inMonth = allRows.filter((r) => (r.month_number ?? 1) === month);
     const written = inMonth.filter((r) => r.status !== "outline");
-    const outline = inMonth.filter((r) => r.status === "outline");
     const writtenIds = new Set(written.map((w) => w.id));
     const blocks = input.blocks.filter((b) => b.program_workout_id != null && writtenIds.has(b.program_workout_id));
     const blockIds = new Set(blocks.map((b) => b.id));
@@ -119,7 +118,7 @@ export function programContextFromRows(input: {
       month,
       written,
       v3DaysFromRows(blocks, input.movements.filter((m) => blockIds.has(m.block_id))),
-      outlineWeeksText([...new Set(outline.map((o) => o.week_num))].sort((a, b) => a - b), outline.length ? input.skeleton : null),
+      monthPlanText(month, input.skeleton),
       openDayId,
     ) + outlineNote;
   }
@@ -144,35 +143,52 @@ export function programTextFromRecord(record: MemberRecord): string {
   });
 }
 
-/** What the plan says an unwritten week will train, one line per day. Read
- *  from the month's stored plan: the lift and scheme, the skills, what the
- *  accessory supports and the metcon's time domain. "" when there is no plan
- *  to read. Pure. */
-export function outlineWeeksText(weeks: number[], skeleton: unknown): string {
+/** The heading of a month's plan in the member's text. */
+export const MONTH_PLAN_TITLE = "THE MONTH'S PLAN";
+
+/** A month's stored plan, in full, as plain lines: the month's notes, then
+ *  every week and every day with everything the planner decided for it.
+ *  Every field the plan holds is written (2026-12-09): the week writer reads
+ *  the plan here and nowhere else. "" when there is no plan to read. Pure. */
+export function monthPlanText(month: number, skeleton: unknown): string {
   // deno-lint-ignore no-explicit-any
   const sk = skeleton as any;
-  if (!weeks.length || !Array.isArray(sk?.weeks)) return "";
-  const lines: string[] = ["PLANNED, NOT YET WRITTEN (the plan for each day; movements, sets and weights are decided when the week is written, and the plan can still change):"];
-  for (const wn of weeks) {
-    // deno-lint-ignore no-explicit-any
-    const wk = sk.weeks.find((w: any) => w?.week_num === wn);
-    if (!wk) continue;
-    lines.push(`Week ${wn}${wk.weekly_intent ? ` (${wk.weekly_intent})` : ""}:`);
+  if (!Array.isArray(sk?.weeks)) return "";
+  const said = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+  const lines: string[] = [`${MONTH_PLAN_TITLE} — month ${month} (the planner's plan for every day. A week not yet written gets its movements, sets and weights when it is written, and the plan for it can still change):`];
+  const mp = sk.month_plan ?? {};
+  if (Array.isArray(mp.weekly_intent) && mp.weekly_intent.length) lines.push(`Weekly intent, week by week: ${mp.weekly_intent.join(", ")}`);
+  if (said(mp.strength_progression)) lines.push(`Strength progression: ${mp.strength_progression}`);
+  if (said(mp.deload_placement)) lines.push(`Deload placement: ${mp.deload_placement}`);
+  if (said(mp.programming_priorities)) lines.push(`Programming priorities: ${mp.programming_priorities}`);
+  if (said(mp.for_the_member)) lines.push(`The planner's words to the member: ${mp.for_the_member}`);
+  // deno-lint-ignore no-explicit-any
+  for (const wk of [...sk.weeks].sort((a: any, b: any) => (a?.week_num ?? 0) - (b?.week_num ?? 0)) as any[]) {
+    lines.push(`Week ${wk.week_num}${said(wk.weekly_intent) ? ` (${wk.weekly_intent})` : ""}:`);
     // deno-lint-ignore no-explicit-any
     for (const d of (wk.days ?? []) as any[]) {
-      const bits: string[] = [];
-      if (d.primary_lift) bits.push(`Strength: ${d.primary_lift}${d.strength_scheme ? `, ${d.strength_scheme}` : ""}`);
-      const skills = Array.isArray(d.skill_names) && d.skill_names.length ? d.skill_names.join(" + ") : (d.skill_focus ?? "");
-      if (skills) bits.push(`Skills: ${skills}`);
-      if (d.accessory_focus) bits.push(`Accessory: ${d.accessory_focus}`);
-      // The typed time domain; an older plan holds it as the first part of a line.
-      const first = String(d.metcon_focus ?? "").split("·")[0].trim().toLowerCase();
-      const domain = d.metcon_time_domain ?? (["short", "medium", "long"].includes(first) ? first : "");
-      if (domain) bits.push(`Metcon: ${domain}`);
-      if (bits.length) lines.push(`  Day ${d.day_num}: ${bits.join(" · ")}`);
+      lines.push(`  Day ${d.day_num}${said(d.day_intent) ? `: ${d.day_intent}` : ""}`);
+      if (Array.isArray(d.block_types) && d.block_types.length) lines.push(`    Blocks, in order: ${d.block_types.join(", ")}`);
+      if (said(d.primary_lift) || said(d.strength_scheme)) lines.push(`    Strength: ${[d.primary_lift, d.strength_scheme].filter(said).join(", ")}`);
+      if (Array.isArray(d.skill_names) && d.skill_names.length) lines.push(`    Skills: ${d.skill_names.join(" + ")}`);
+      if (said(d.skill_focus)) lines.push(`    Skill focus: ${d.skill_focus}`);
+      if (said(d.accessory_focus)) lines.push(`    Accessory: ${d.accessory_focus}`);
+      if (said(d.metcon_time_domain)) lines.push(`    Metcon time domain: ${d.metcon_time_domain}`);
+      // A plan from 2026-11-27 on holds the time domain here a second time; an
+      // older plan holds a longer line. The same words are written once.
+      if (said(d.metcon_focus) && d.metcon_focus !== d.metcon_time_domain) lines.push(`    Metcon line: ${d.metcon_focus}`);
+      if (Array.isArray(d.block_minutes) && d.block_minutes.length) {
+        // deno-lint-ignore no-explicit-any
+        lines.push(`    Minutes: ${d.block_minutes.map((m: any) => `${m.block_type} ${m.minutes}`).join(", ")}`);
+      }
+      // deno-lint-ignore no-explicit-any
+      for (const bi of (Array.isArray(d.block_intents) ? d.block_intents : []) as any[]) {
+        const bits = [said(bi.focus) ? `focus ${bi.focus}` : "", said(bi.purpose) ? `purpose ${bi.purpose}` : "", bi.source_priority_rank != null ? `priority rank ${bi.source_priority_rank}` : ""].filter(Boolean);
+        lines.push(`    Intent of ${bi.block_type}: ${bits.join(", ")}`);
+      }
     }
   }
-  return lines.length > 1 ? lines.join("\n") : "";
+  return lines.join("\n");
 }
 
 /** The current month of a v3 program as the coach reads it: every written
