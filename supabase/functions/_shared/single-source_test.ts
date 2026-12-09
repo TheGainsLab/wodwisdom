@@ -15,8 +15,6 @@
 // fact fails this test, and so does a fixed one until its line is removed.
 // When the work is done the list is empty.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { blockEditContextOf } from "./block-edit.ts";
-import { outsideTrainingFromRows } from "./athlete-activities.ts";
 import { computeMergedAvoidance, writerPayloadFromRecord } from "./build-writer-payload.ts";
 import { buildComposerInputs } from "./compose-metcons.ts";
 import { buildDayWriterMessage, dayWriterSystemPrompt } from "./day-writer.ts";
@@ -205,9 +203,7 @@ async function allFindings(): Promise<{ found: string[]; messages: Record<string
   // text is the coach's sections; the one block it works out for itself from
   // the member's rows is built here the same way.
   const coachText = sectionsText(memberTextFromRecord(record, { reader: "coach" }), COACH_SECTIONS);
-  const outside = outsideTrainingFromRows(record.sections.outside_training.data.activities as Any, record.sections.outside_training.data.benchmarks as Any);
-  const ctx = blockEditContextOf(record.sections.profile.data as Any, outside);
-  messages["chat coach"] = coachText + (ctx.recentOutsideTraining ? `\nRECENT OUTSIDE TRAINING: ${ctx.recentOutsideTraining}` : "");
+  messages["chat coach"] = coachText;
 
   const texts: Record<string, string[]> = {
     planner: [memberText], "week writer": [memberText], composer: [memberText], "day writer": [memberText],
@@ -285,12 +281,6 @@ Deno.test("what is added beside the member's text inside a request: the list onl
 });
 
 /** STILL TO FIX. Each line is one member fact sent outside the member's text. */
-const EXPECTED: string[] = [
-  "chat coach: an outside activity's score — repeated outside the member's text (1x)",
-];
+const EXPECTED: string[] = [];
 
-const EXPECTED_IN_A_REQUEST: string[] = [
-  "chat coach: the open day, written out again as TODAY'S TRAINING",
-  "chat coach: the last 7 days of outside training, as RECENT OUTSIDE TRAINING",
-  "briefing: code decides what kind of session a block is, and adds coaching instructions to match",
-];
+const EXPECTED_IN_A_REQUEST: string[] = [];

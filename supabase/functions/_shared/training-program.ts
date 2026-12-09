@@ -18,6 +18,7 @@ interface ProgramRow {
 }
 
 interface ProgramWorkoutRow {
+  id?: string;
   week_num: number;
   day_num: number;
   workout_text: string | null;
@@ -36,12 +37,18 @@ function compressWorkoutText(text: string | null): string {
   return oneLine.length > 120 ? oneLine.slice(0, 117) + "..." : oneLine;
 }
 
+/** What stands in a day's place in the program text when that day is the
+ *  one open on their screen: the day is then written once, in its own
+ *  section of the member's text (member-record-text.ts, "program_day"). */
+export const OPEN_DAY_LINE = "the day page open on their screen now";
+
 /**
  * Format program workouts into a compact text block.
  */
 export function formatProgramContext(
   program: ProgramRow,
-  workouts: ProgramWorkoutRow[]
+  workouts: ProgramWorkoutRow[],
+  openDayId: string | null = null,
 ): string {
   if (workouts.length === 0) return "";
 
@@ -55,7 +62,7 @@ export function formatProgramContext(
   ];
 
   for (const w of sorted) {
-    lines.push(`Week ${w.week_num}, Day ${w.day_num}: ${compressWorkoutText(w.workout_text)}`);
+    lines.push(`Week ${w.week_num}, Day ${w.day_num}: ${openDayId && w.id === openDayId ? OPEN_DAY_LINE : compressWorkoutText(w.workout_text)}`);
   }
 
   return lines.join("\n");
@@ -69,6 +76,8 @@ export function formatProgramContext(
  *   - skeleton: the stored plan of the current month (read only for the
  *     weeks not written yet).
  *   - blocks, movements: the saved blocks of the written days, in sort order.
+ *   - openDayId: the day open on their screen, when it is written out in its
+ *     own section: here it is named and not written a second time.
  */
 export function programContextFromRows(input: {
   program: (ProgramRow & { program_version?: string | null }) | null;
@@ -76,8 +85,10 @@ export function programContextFromRows(input: {
   skeleton: unknown;
   blocks: BlockRow[];
   movements: MovementRow[];
+  openDayId?: string | null;
 }): string {
   const { program } = input;
+  const openDayId = input.openDayId ?? null;
   if (!program) return "";
   const allRows = input.days;
 
@@ -109,10 +120,11 @@ export function programContextFromRows(input: {
       written,
       v3DaysFromRows(blocks, input.movements.filter((m) => blockIds.has(m.block_id))),
       outlineWeeksText([...new Set(outline.map((o) => o.week_num))].sort((a, b) => a - b), outline.length ? input.skeleton : null),
+      openDayId,
     ) + outlineNote;
   }
 
-  return formatProgramContext(program, workouts) + outlineNote;
+  return formatProgramContext(program, workouts, openDayId) + outlineNote;
 }
 
 /** Pure: the member's program as the coach reads it, from the member record:
@@ -172,11 +184,12 @@ export function formatV3ProgramMonth(
   written: Array<{ id: string; week_num: number; day_num: number; sort_order: number }>,
   dayText: Map<string, string>,
   outlineText: string,
+  openDayId: string | null = null,
 ): string {
   const sorted = [...written].sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num || a.sort_order - b.sort_order);
   const parts: string[] = [`TRAINING PROGRAM: "${program.name}" — month ${month}. Every written day in full:`];
   for (const w of sorted) {
-    const text = dayText.get(w.id);
+    const text = openDayId && w.id === openDayId ? `${OPEN_DAY_LINE[0].toUpperCase()}${OPEN_DAY_LINE.slice(1)}.` : dayText.get(w.id);
     if (!text) continue;
     parts.push(`=== Week ${w.week_num}, Day ${w.day_num} ===\n${text}`);
   }

@@ -31,7 +31,6 @@ import {
   type MovementPrescription,
 } from "./v2-output-schema.ts";
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
-import { buildRecentLoadLine, type OutsideTraining } from "./athlete-activities.ts";
 import { computeBlockBenchmark } from "./compute-block-benchmark.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
 import { normalizeGender } from "./metcon-workcalc.ts";
@@ -374,22 +373,14 @@ export interface BlockEditContext {
   gender: string | null;
   doNotProgram: string[];
   injuryNotes: string;
-  /** The last week of training logged outside the program, as one line; null
-   *  when there is none. The rest of what a change must respect (lifts,
-   *  equipment, the avoid list, the injury note) is in the member profile
-   *  block, said once (2026-12-04; it used to be repeated here as JSON). */
-  recentOutsideTraining: string | null;
 }
 
-/** Pure: what a change must respect that the member profile block does not
- *  say, from the profile row and their outside training (both from the
- *  member record). */
+/** Pure: what the code that makes a change reads from the profile row (from
+ *  the member record). Nothing here is sent to the coach: what a change must
+ *  respect is in the member's text, said once. */
 export function blockEditContextOf(
   profile: Record<string, unknown> | null,
-  outside: OutsideTraining | null,
 ): BlockEditContext {
-  let recentLoad: string | null = null;
-  try { recentLoad = buildRecentLoadLine(outside); } catch { recentLoad = null; }
   const prof = (profile ?? {}) as EditProfileRow;
   const units = (prof.units === "kg" ? "kg" : "lbs") as "lbs" | "kg";
   const avoidance = computeMergedAvoidance(prof);
@@ -400,7 +391,6 @@ export function blockEditContextOf(
     gender: prof.gender ?? null,
     doNotProgram,
     injuryNotes,
-    recentOutsideTraining: recentLoad,
   };
 }
 

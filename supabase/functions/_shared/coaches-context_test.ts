@@ -203,14 +203,15 @@ Deno.test("the coach can change blocks in the Chat tab and the day chat, never t
   const chat = read("../chat/index.ts");
   // Every chat of a Programming member is given the facts about their days; the tool is not mounted in the Engine day chat.
   assert(chat.includes('if (userTier === "ai_programming" || userTier === "all_access") {'));
-  assert(chat.includes("const ctx = engineCoachingMode ? null : blockEditContextOf(profileSection.data, outside);"));
+  assert(chat.includes("const ctx = engineCoachingMode ? null : blockEditContextOf(profileSection.data);"));
   assert(chat.includes("if (view.position && ctx) {"));
   assert(chat.includes("const view = editViewFromRecord(record, openWorkoutId);"));
   assert(chat.includes("WHAT A CHANGE CAN REACH"));
-  // The block list rides outside the day context, so the Chat tab keeps its own base prompt.
+  // The open day is a section of the member's text (2026-12-09); what a
+  // change can reach rides after the member's text, in every chat.
   const shared = chat.slice(chat.indexOf("const systemShared ="), chat.indexOf("COACH_SCOPE;"));
-  assert(shared.indexOf("workoutContext +") > 0 && shared.indexOf("editBlocksContext +") > shared.indexOf("workoutContext +"));
-  assert(!/workoutContext \+= [^\n]*WHAT A CHANGE CAN REACH/.test(chat));
+  assert(shared.indexOf("sectionsText(file, read) +") > 0 && shared.indexOf("editBlocksContext +") > shared.indexOf("sectionsText(file, read) +"));
+  assert(!chat.includes("workoutContext"));
 });
 
 Deno.test("the coach is told to decide and make the change itself: no approval, no asking the athlete to pick a replacement", () => {
@@ -412,7 +413,6 @@ Deno.test("the chat, the briefing and the rehearsal read the member record once 
   for (const from of [
     "const profileSection = R.profile;",
     "editViewFromRecord(record, openWorkoutId)",
-    "outsideTrainingFromRows(R.outside_training.data.activities, R.outside_training.data.benchmarks)",
     "memberTextFromRecord(record, {",
   ]) assert(chat.includes(from), from);
   // The sections themselves are written in one place, from the record alone.
