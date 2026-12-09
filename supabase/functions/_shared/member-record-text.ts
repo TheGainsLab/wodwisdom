@@ -271,7 +271,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   });
 
   const logged = from("what they logged", [r.recent_training], () =>
-    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_TEXT_LOG_DAYS, maxLines: MEMBER_TEXT_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutDayIds: didDayIds, withoutEngineTimeTrials: true }));
+    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_TEXT_LOG_DAYS, maxLines: MEMBER_TEXT_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutDayIds: didDayIds }));
 
   const outside = from("their outside training", [r.outside_training], () =>
     buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));

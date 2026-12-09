@@ -92,8 +92,8 @@ Deno.test("1. where they are", () => {
 });
 
 Deno.test("2. time trials by machine and unit", () => {
-  assertEquals(lineWith("- echo bike in meters"), "- echo bike in meters: 635.3 meters/min, 2026-11-24; before it 601 (2026-11-08)");
-  assertEquals(lineWith("- c2 ski erg in meters"), "- c2 ski erg in meters: 225.4 meters/min, 2026-10-28");
+  assertEquals(lineWith("- echo bike in meters"), "- echo bike in meters: 635.3 meters/min, from 2026-11-24");
+  assertEquals(lineWith("- c2 ski erg in meters"), "- c2 ski erg in meters: 225.4 meters/min, from 2026-10-28");
   // A machine trained on with no time trial is said to have none.
   const more = engineSectionText(PROFILE, { ...ENGINE, sessions: [...ENGINE.sessions, session({ id: "s6", modality: "rower" })] });
   assert(more.includes("- rower: none"), more);
@@ -106,8 +106,8 @@ Deno.test("3. each session type on each machine, with its arithmetic", () => {
   );
   // Sessions on an earlier program count too.
   assert(lineWith("- Interval on c2 ski erg").includes("1 session; last-five average 1.04; best pace 232.3 meters/min"), TEXT);
-  // A time trial is in the time trials, not here.
-  assert(!TEXT.includes("- Time Trial on"), TEXT);
+  // A time trial is a session type like any other (2026-12-09): counted here, with no target.
+  assert(/^- time trial on echo bike: 1 session; no target; best pace 601 meters\/min/im.test(TEXT), TEXT);
 });
 
 Deno.test("4. a session type with no target says so", () => {
@@ -193,7 +193,7 @@ Deno.test("8. the section is in the coach's text and a builder's, in the same wo
   const file = memberTextFromRecord(record, { reader: "coach" });
   const coach = sectionsText(file, COACH_SECTIONS);
   assert(coach.includes("=== THEIR ENGINE ===\nProgram: Year of the Engine (3-Day). Their next session is Day 19 of 432"), coach.slice(0, 400));
-  assert(coach.includes("- echo bike in meters: 635.3 meters/min, 2026-11-24"), coach);
+  assert(coach.includes("- echo bike in meters: 635.3 meters/min, from 2026-11-24"), coach);
   // A program writer is given the same section (2026-12-09), not a one-line note.
   const builder = memberTextFromRecord(record);
   assertEquals(builder.sections.find((s) => s.key === "engine"), file.sections.find((s) => s.key === "engine"));

@@ -6,10 +6,10 @@
 //      stored workout: "15:00 of work", where it used to say "19min" (work
 //      and rest together, from the saved totals);
 //   2. a session that points at no stored workout has no length written;
-//   3. a time trial's line in THEIR ENGINE carries the effort and heart rate
-//      they logged for it, from the session saved with it;
-//   4. a time trial is written once: in THEIR ENGINE, and not in what they
-//      logged;
+//   3. a time trial is a session like any other: it is in what they logged,
+//      with its effort and heart rate, and nothing fetches those from elsewhere;
+//   4. THEIR ENGINE says of a time trial only what it alone does: the pace in
+//      force on each machine. Earlier ones are counted like any session type;
 //   5. a program writer is given THEIR ENGINE, the coach's own section, in
 //      place of the one-line note;
 //   6. the builds read the Engine in full, and the metcon writer's Engine
@@ -20,7 +20,7 @@ import { engineSectionText } from "./engine-section.ts";
 import { BUILDER_SECTIONS, COACH_SECTIONS, memberTextFromRecord, sectionsText } from "./member-record-text.ts";
 import { loadMemberRecord } from "./member-record.ts";
 import { METCON_COMPOSER_ENGINE_ADDENDUM } from "./metcon-composer-prompt.ts";
-import { formatEngineSession, recentHistoryFromRows } from "./training-history.ts";
+import { formatEngineSession } from "./training-history.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -90,12 +90,10 @@ Deno.test("2. a session that points at no stored workout has no length written",
   assert(line.includes("3487 meters") && line.includes("RPE 7"), line);
 });
 
-// A time trial and the session the day page saved with it, two seconds apart.
-const TRIAL_AT = `${daysAgo(5)}T18:21:12Z`;
+// Two time trials on the rower, each saved by the day page as a session too, and one on the bike.
 const TRIALS = [
-  { modality: "c2_row_erg", units: "meters", calculated_rpm: 251.4, total_output: 2514, date: daysAgo(5), is_current: true, created_at: TRIAL_AT },
+  { modality: "c2_row_erg", units: "meters", calculated_rpm: 251.4, total_output: 2514, date: daysAgo(5), is_current: true, created_at: `${daysAgo(5)}T18:21:12Z` },
   { modality: "c2_row_erg", units: "meters", calculated_rpm: 244, total_output: 2440, date: daysAgo(40), is_current: false, created_at: `${daysAgo(40)}T09:00:03Z` },
-  // No session was saved with this one.
   { modality: "echo_bike", units: "cal", calculated_rpm: 14.2, total_output: 142, date: daysAgo(9), is_current: true, created_at: `${daysAgo(9)}T07:00:00Z` },
 ];
 const TRIAL_SESSION = session({
@@ -106,8 +104,6 @@ const OLD_TRIAL_SESSION = session({
   id: "tt0", date: daysAgo(40), created_at: `${daysAgo(40)}T09:00:01Z`, day_type: "time_trial", target_pace: null, performance_ratio: null,
   actual_pace: "244", total_output: "2440", perceived_exertion: 8, workout_data: null,
 });
-// A time-trial session on the bike saved an hour before the bike trial: not the trial's own.
-const OTHER = session({ id: "tt9", date: daysAgo(9), created_at: `${daysAgo(9)}T06:00:00Z`, day_type: "time_trial", modality: "echo_bike", units: "cal", actual_pace: "13", total_output: "130", perceived_exertion: 6, workout_data: null });
 
 const PROFILE = {
   age: 41, gender: "male", units: "lbs", bodyweight: 190, days_per_week: 5, session_length_minutes: 60,
@@ -118,7 +114,7 @@ const TABLES = {
   athlete_profiles: [PROFILE],
   profiles: [{ timezone: "UTC" }],
   user_entitlements: [{ id: "e1", feature: "engine", expires_at: null }],
-  engine_workout_sessions: [session(), TRIAL_SESSION, OTHER, OLD_TRIAL_SESSION],
+  engine_workout_sessions: [session(), TRIAL_SESSION, OLD_TRIAL_SESSION],
   engine_time_trials: TRIALS,
   engine_programs: [{ id: "main_5day", name: "Year of the Engine", total_days: 720 }],
   movements: [{ display_name: "Back Squat" }],
@@ -127,27 +123,27 @@ const settings = { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMN
 const record = await loadMemberRecord(db(TABLES), "u", settings, ["engine_detail"]);
 const count = (text: string, what: string) => text.split(what).length - 1;
 
-Deno.test("3. a time trial's line carries the effort and heart rate logged for it, from the session saved with it", () => {
-  const text = engineSectionText(PROFILE as Any, record.sections.engine_detail!.data);
-  const line = (start: string) => text.split("\n").find((l) => l.startsWith(start)) ?? "";
-  assertEquals(
-    line("- c2 row erg in meters"),
-    `- c2 row erg in meters: 251.4 meters/min, ${daysAgo(5)}, RPE 9, HR avg 171/peak 184; before it 244 (${daysAgo(40)}, RPE 8)`,
-  );
-  // No session was saved with the bike's trial: the line says only what the trial holds.
-  assertEquals(line("- echo bike in cal"), `- echo bike in cal: 14.2 cal/min, ${daysAgo(9)}`);
-});
-
-Deno.test("4. a time trial is written once: in THEIR ENGINE, and not in what they logged", () => {
+Deno.test("3. a time trial is a session like any other: it is in what they logged, with its effort and heart rate", () => {
   const file = memberTextFromRecord(record, { reader: "coach" });
   const logged = file.sections.find((s) => s.key === "logged")!.text;
-  assert(!/Time Trial/i.test(logged), logged);
-  // Their other sessions are still there.
-  assert(/Engine Interval: C2 Row Erg[^\n]*3487 meters/.test(logged), logged);
-  const coach = sectionsText(file, COACH_SECTIONS);
-  assertEquals(count(coach, "251.4"), 1, "the time trial's pace is in the coach's text once");
-  // A reader that asks for the plain list, outside the member's text, still gets them.
-  assert(/Time Trial/i.test(recentHistoryFromRows(record.sections.recent_training.data, { days: 14 })));
+  const line = logged.split("\n").find((l) => /Engine Time Trial: C2 Row Erg/.test(l)) ?? "";
+  assert(line.includes("2514 meters") && line.includes("@251.4 meters/min") && line.includes("HR avg 171/peak 184") && line.includes("RPE 9"), logged);
+  // The text has no rule that fetches a time trial's effort from somewhere else.
+  const section = read("./engine-section.ts");
+  for (const gone of ["perceived_exertion", "heart_rate", "created_at", "SAVED_TOGETHER"]) assert(!section.includes(gone), gone);
+  assert(!read("./training-history.ts").includes("withoutEngineTimeTrials"));
+});
+
+Deno.test("4. THEIR ENGINE says of a time trial only what it alone does: the pace in force on each machine", () => {
+  const text = engineSectionText(PROFILE as Any, record.sections.engine_detail!.data);
+  const lines = text.split("\n");
+  const at = lines.indexOf("The time-trial pace in force, by machine and unit (it sets every target on that machine and unit):");
+  assert(at > 0, text);
+  assertEquals(lines.slice(at + 1, at + 3).sort(), [`- c2 row erg in meters: 251.4 meters/min, from ${daysAgo(5)}`, `- echo bike in cal: 14.2 cal/min, from ${daysAgo(9)}`].sort());
+  // Earlier time trials are not listed again here: like any session type, they are counted and averaged.
+  assert(!text.includes("before it") && !text.includes("244 ("), text);
+  const counted = lines.find((l) => l.startsWith("- Time Trial on c2 row erg:") || l.startsWith("- time trial on c2 row erg:")) ?? "";
+  assert(counted.includes("2 sessions; no target; best pace 251.4 meters/min; average pace 247.7 meters/min"), text);
 });
 
 Deno.test("5. a program writer is given THEIR ENGINE, the coach's own section, in place of the one-line note", () => {

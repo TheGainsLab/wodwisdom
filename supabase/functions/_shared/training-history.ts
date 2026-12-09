@@ -463,7 +463,7 @@ export function formatEngineSession(session: EngineSessionRow): string {
 }
 
 /** What fetchAndFormatRecentHistory is asked for. */
-export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Program days whose logs are given elsewhere and are left out here. */ withoutDayIds?: string[]; /** Leave out Engine time trials: the member's text lists them in THEIR ENGINE. */ withoutEngineTimeTrials?: boolean }
+export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Program days whose logs are given elsewhere and are left out here. */ withoutDayIds?: string[] }
 
 /**
  * Pure: the member's recent training as the coach reads it, from the rows
@@ -490,10 +490,7 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
 
   let logs: Array<WorkoutLogRow & { source_id?: string | null }> | null =
     inWindow ? rows.logs.filter((l) => l.workout_date >= cutoffStr) : rows.logs;
-  const engineInWindow = inWindow ? rows.engineSessions.filter((e) => e.date >= cutoffStr) : rows.engineSessions;
-  const engineSessions = options?.withoutEngineTimeTrials
-    ? (engineInWindow as EngineSessionRow[]).filter((e) => e.day_type !== "time_trial")
-    : engineInWindow;
+  const engineSessions = inWindow ? rows.engineSessions.filter((e) => e.date >= cutoffStr) : rows.engineSessions;
   if (options?.hideArchivedPrograms && logs && logs.length > 0) {
     logs = withoutArchivedDays(logs, new Set(rows.archivedDayIds));
   }

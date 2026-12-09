@@ -5,11 +5,13 @@
  * is read here.
  *
  * Founder, 2026-12-09: "info should be in one place, one time." Each fact is
- * written once: where they are in the program, their time trials, each
- * session type and machine with its numbers, and the days ahead. The other
- * sessions are in what they logged; a time trial is here only, with the
- * effort and heart rate they logged for it. How a target is worked out is
- * the same for every member and is in the chat's product facts.
+ * written once: where they are in the program, the time-trial pace in force
+ * on each machine, each session type and machine with its numbers, and the
+ * days ahead. The sessions themselves are in what they logged, a time trial
+ * among them: it is a session like any other (founder, 2026-12-09), and what
+ * is said of it here is the one thing only it does, which is set the targets.
+ * How a target is worked out is the same for every member and is in the
+ * chat's product facts.
  *
  * Facts and arithmetic only (counts, averages, the best). Nothing here says
  * what a number means: the reader judges.
@@ -25,11 +27,6 @@ type Day = CatalogEngineDay & { id?: string };
 
 /** How many days ahead are written out. */
 export const ENGINE_SECTION_DAYS_AHEAD = 10;
-/** How many earlier time trials are listed after the current one. */
-const EARLIER_TRIALS = 5;
-/** A time trial and its session are saved by the day page one after the
- *  other: the session saved within this many seconds of the trial is its own. */
-const SAVED_TOGETHER_SECONDS = 10;
 
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === "") return null;
@@ -111,34 +108,17 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     const key = `${t.modality}|${str(t.units) ?? ""}`;
     byMachine.set(key, [...(byMachine.get(key) ?? []), t]);
   }
-  // The effort and heart rate logged for a time trial are on its session: the
-  // completed time-trial session on that machine and unit that was saved with it.
-  const trialSessions = sessions.filter((s) => s.day_type === "time_trial");
-  const savedAt = (r: Row) => Date.parse(String(r.created_at ?? ""));
-  const felt = (t: Row): string => {
-    const s = trialSessions.find((x) => x.modality === t.modality && (str(x.units) ?? "") === (str(t.units) ?? "") &&
-      Math.abs(savedAt(x) - savedAt(t)) <= SAVED_TOGETHER_SECONDS * 1000);
-    if (!s) return "";
-    const rpe = num(s.perceived_exertion), avg = num(s.average_heart_rate), peak = num(s.peak_heart_rate);
-    const hr = [avg ? `avg ${avg}` : "", peak ? `peak ${peak}` : ""].filter(Boolean).join("/");
-    return [rpe ? `RPE ${rpe}` : "", hr ? `HR ${hr}` : ""].filter(Boolean).map((x) => `, ${x}`).join("");
-  };
   for (const [key, rows] of byMachine) {
     const [modality, units] = key.split("|");
-    // The record holds them newest first.
     const current = rows.find((t) => t.is_current === true);
-    const earlier = rows.filter((t) => t !== current).slice(0, EARLIER_TRIALS)
-      .map((t) => `${one(num(t.calculated_rpm)!)} (${t.date}${felt(t)})`).join("; ");
     const head = `- ${words(modality)}${units ? ` in ${units}` : ""}: `;
-    trialLines.push(current
-      ? `${head}${one(num(current.calculated_rpm)!)} ${paceUnit(units)}, ${current.date}${felt(current)}${earlier ? `; before it ${earlier}` : ""}`
-      : `${head}none in force; before ${earlier}`);
+    trialLines.push(current ? `${head}${one(num(current.calculated_rpm)!)} ${paceUnit(units)}, from ${current.date}` : `${head}none`);
   }
   const trialMachines = new Set(trials.map((t) => String(t.modality)));
   const untested = [...new Set(sessions.map((s) => str(s.modality)).filter((m): m is string => !!m && !trialMachines.has(m)))];
   for (const m of untested) trialLines.push(`- ${words(m)}: none`);
   if (trialLines.length) {
-    out.push("", "Time trials, by machine and unit (the one in force sets every target on that machine and unit; newest first):", ...trialLines);
+    out.push("", "The time-trial pace in force, by machine and unit (it sets every target on that machine and unit):", ...trialLines);
   }
 
   // ── The days ahead ────────────────────────────────────────────────────────
@@ -158,8 +138,7 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
   const groups = new Map<string, Row[]>();
   for (const s of sessions) {
     const type = str(s.day_type), modality = str(s.modality);
-    // A time trial is in the list above.
-    if (!type || !modality || type === "time_trial") continue;
+    if (!type || !modality) continue;
     const key = `${type}|${modality}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
