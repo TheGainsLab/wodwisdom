@@ -499,90 +499,6 @@ export interface RegionSummary {
   trend: "up" | "flat" | "down" | "unknown";
 }
 
-/**
- * Where a MEASURED band stands against balanced (M = 1.0), as a label.
- *
- * WHY (2026-11-26): given only the number, an AI read the same band (0.93,
- * measured, solid evidence) as "the only measured weakness" in one run and "a
- * proven, repeatable weapon" in the next. Code states where the number
- * stands; the AI judges what matters. Same division of work as the athlete
- * model's normative positions.
- *
- * THE LINES ARE SET BY JUDGMENT, not from data: only 305 sessions move the
- * curve at all, and the middle bands have one or two members with five or
- * more. Change them HERE and nowhere else. Revisit when a middle band has
- * about ten members with five or more curve-moving sessions.
- *   - BEHIND_BELOW matches the GLYCOLYTIC_BELOW_BALANCED flag's 0.90.
- *   - the ±5% balanced range matches the athlete model's "at or near".
- */
-export const BAND_POSITION_LINES = {
-  /** M at or above this: ahead of balanced. */
-  AHEAD_FROM: 1.05,
-  /** M below this (and not behind): slightly behind. At or above, up to AHEAD_FROM: balanced. */
-  BALANCED_FROM: 0.95,
-  /** M below this: behind. */
-  BEHIND_BELOW: 0.90,
-} as const;
-
-export type BandPosition = "ahead" | "balanced" | "slightly behind" | "behind";
-
-/** The label for a band, or null when it is not MEASURED: a floor is a lower
- *  bound and a blank is nothing, so neither has a position. */
-export function bandPosition(m: number | null, state: NodeState): BandPosition | null {
-  if (state !== "measured" || m == null) return null;
-  if (m >= BAND_POSITION_LINES.AHEAD_FROM) return "ahead";
-  if (m >= BAND_POSITION_LINES.BALANCED_FROM) return "balanced";
-  if (m >= BAND_POSITION_LINES.BEHIND_BELOW) return "slightly behind";
-  return "behind";
-}
-
-/**
- * What each flag on the curve means, in one place. Every AI that is shown the
- * flags is shown these meanings (2026-11-26: the chat coach was sent the bare
- * flag words — "TRIAL_STALE:echo_bike|cal" — with no explanation, while the
- * sequencer and the assessment were each given their own).
- */
-export const FLAG_MEANINGS: Record<string, string> = {
-  AEROBIC_SIDE_BEHIND_SPRINT:
-    "short all-out efforts sit well above the curve relative to the time trial. The brackets after the flag give how the trial has moved: a trial that is flat or falling means the aerobic side is the gap; a trial that is rising means a fast athlete whose level is catching up, not an aerobic problem.",
-  GLYCOLYTIC_BELOW_BALANCED: "short hard work (about 30 seconds) is the gap.",
-  TRIAL_LOW: "the athlete held trial pace for longer than a balanced athlete would, so the time-trial baseline understates them and targets may be too easy.",
-  "TRIAL_STALE:<machine|unit>": "that machine's time trial is over 40 days old and the machine is still being trained on. Targets may no longer fit.",
-  "UNCALIBRATED:<machine|unit>": "the athlete trains on that machine, in that unit, and has NO time trial on it. Its targets are not personal yet. A time trial on it fixes this.",
-  AWAITING_RIGHT_ANCHOR: "the athlete retested recently, so the readings for the shortest efforts are provisional until their next all-out short session.",
-};
-
-/** What a reader does about the flags (their meanings are FLAG_MEANINGS; the curve text carries only the flags and how the trial moved). */
-export const FLAG_RULES =
-  "AEROBIC_SIDE_BEHIND_SPRINT with one trial so far: read it again after the next retest. With a flat or falling trial: bias toward 4–20 min work, consider an early retest. " +
-  "TRIAL_LOW and TRIAL_STALE: a retest is justified.";
-
-/** The flag meanings as prompt lines. */
-export function flagGuide(): string {
-  return Object.entries(FLAG_MEANINGS).map(([k, v]) => `  - ${k}: ${v}`).join("\n");
-}
-
-/**
- * What the words in the curve block mean. Shown under the curve wherever a
- * coach (the chat, the briefing) is given it. Meanings only: what the coach
- * does with them is CURVE_RULES_COACH, in the coach's instructions.
- */
-export const CURVE_KEY = [
-  "WHAT THE WORDS IN THE CURVE MEAN:",
-  "  - state \"measured\": an all-out effort proved it. \"floor\": only sub-maximal work has landed in that range, so the athlete can do AT LEAST this; it is not a weakness. \"blank\": nothing has landed there; it is unknown, not a weakness.",
-  "  - n: how much evidence there is. A small n is one or two sessions.",
-  "  - position (measured ranges only): \"ahead\", \"balanced\", \"slightly behind\" or \"behind\", worked out by the app from fixed lines. \"slightly behind\" is a mild gap and never a strength; \"balanced\" is neither a gap nor a standout strength. A range shown as \"—\" is not measured and has no position.",
-  "  - Flags (\"Flags: none\" means none apply):",
-  flagGuide(),
-  "  Each machine and unit is its own ruler.",
-].join("\n");
-
-/** What a coach talking to the athlete does with the curve. */
-export const CURVE_RULES_COACH =
-  "\n\nUSING THE ATHLETE CONDITIONING CURVE: The curve and the meanings under it are for you: never say \"M\", \"n\", a state word or a flag name to the athlete; " +
-  "say what it means in plain words. A small n: say it tentatively or not at all. Use the position words for where a range stands and do not re-judge the " +
-  "number yourself. Never compare a pace on one machine or unit with a pace on another. " + FLAG_RULES;
-
 /** Effort-duration bands, short on the right as on the chart. */
 export const REGIONS: Array<[number, number | null, string]> = [
   [1200, 2400, "20–40 min"],
@@ -646,7 +562,7 @@ function mean(xs: number[]): number {
 }
 
 /** The prompt block the sequencer receives (spec §5). */
-export function formatCurveForPrompt(curve: EngineCurve, regions: RegionSummary[], trials: TrialInput[], opts?: { trialsShown?: number; positions?: boolean }): string {
+export function formatCurveForPrompt(curve: EngineCurve, regions: RegionSummary[], trials: TrialInput[], opts?: { trialsShown?: number }): string {
   const shown = opts?.trialsShown ?? 6;
   const lines: string[] = [];
   lines.push("ATHLETE CONDITIONING CURVE (by effort duration — the bout a balanced athlete sustains at the pace the athlete actually delivered; M = ceiling vs a balanced athlete at your level, 1.0 = balanced; efforts of 40 min+ are zone 2: dose, not scored)");
@@ -654,11 +570,6 @@ export function formatCurveForPrompt(curve: EngineCurve, regions: RegionSummary[
   lines.push("M:      " + regions.map((x) => (x.m == null ? "—" : x.m.toFixed(2)).padEnd(11)).join(""));
   lines.push("state:  " + regions.map((x) => x.state.padEnd(11)).join(""));
   lines.push("n:      " + regions.map((x) => String(x.n).padEnd(11)).join(""));
-  // Asked for by the Engine assessment only, for now: each measured band's
-  // position by the fixed lines above ("—" = not measured, so no position).
-  if (opts?.positions) {
-    lines.push("position: " + regions.map((x) => `${x.label}: ${bandPosition(x.m, x.state) ?? "—"}`).join(" | "));
-  }
   // No trend row (dropped 2026-11-17): ceilings are too sparse per band for a
   // 4-week comparison to hold anything but "?", and a retest inside the window
   // made the one populated cell misleading. Revisit with a cycle of landings.
