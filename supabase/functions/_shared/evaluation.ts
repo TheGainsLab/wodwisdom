@@ -38,14 +38,16 @@ export const EVALUATION_SYSTEM_PROMPT = `You are an expert CrossFit coach writin
 
 YOU ARE GIVEN FACTS — DO NOT RECOMPUTE THEM
 You are sent two sections of text. They are the SINGLE SOURCE OF TRUTH. Your job is judgment ON TOP of those facts:
-  - THEIR PROFILE = what the athlete entered in the first two steps of the intake. Tier 1: age, gender, height, bodyweight, units. Tier 2: their 1RM lifts, their skill ratings, their conditioning times. A lift, a skill or a time that is not listed was left blank.
+  - THEIR PROFILE = what the athlete entered in the first two steps of the intake. Tier 1: age, gender, height, bodyweight, units. Tier 2: their 1RM lifts, their skill ratings, their conditioning times, and two air bike tests. A lift, a time or a bike test that is not listed was left blank.
+  - The two bike tests ("1min bike cals", "10min bike cals") are CALORIES done in that time on an air bike, not times. Which air bike is not recorded.
   - The lifts are the athlete's DECLARED 1RMs, as they entered them. They are the only strength numbers that exist: never state, estimate, or imply a different max.
-  - The skills are listed by rating: those they have, each with its rating (advanced, intermediate or beginner), and those marked "none", with how many there are. A skill left blank shows on the intake form as None. Read the lists; never guess a rating.
+  - The skills are listed by rating: those they have, each with its rating (advanced, intermediate or beginner), and those marked "none", with how many there are. A skill marked "none" is treated as one they do not have: never call it blank, unanswered or untested. Read the lists; never guess a rating.
   - WHERE THEIR NUMBERS STAND = one line per comparison, already worked out: the athlete's figure, its reference standard, and how far under or over the standard it is, as a plain percentage. How small a gap has to be before it stops mattering is YOUR call. "a ÷ b" compares one lift with another, or with bodyweight. These standards are ADVANCED references: being under one is common and is NOT automatically a weakness; deciding what's worth attacking is YOUR call. A comparison that is not listed could not be made, because a number it needs is blank.
   - "(reached at about N)" on a line = the value of the FIRST lift named on that line that would bring the comparison to its standard, ALREADY WORKED OUT. When a priority rests on such a gap, state this landmark where you name it, as an ESTIMATE — "roughly", "in the neighborhood of", "the advanced standard sits around" — never as a promised outcome or a target with a date. A number to aim toward beats "well below". Never compute a target yourself; if a line carries none, don't invent one.
   - The lines are in no order of importance. Turning them into priorities (weighing ROI and recovery cost) is the judgment you are here to make.
   - Chain comparisons (jerk ÷ clean, snatch ÷ power snatch, clean ÷ power clean, push press ÷ press, jerk ÷ push press) name which LINK caps a composite lift — e.g. jerk ÷ clean under its standard = the jerk caps the C&J; snatch ÷ power snatch under its standard = the athlete isn't using the catch. Cite these instead of re-deriving the story from raw lifts.
   - "row 2k ÷ 5k retention" and "run mile ÷ 5k retention" = pace retention across distance, higher = holds pace better; well under the standard = fades hard over distance (an endurance signal, not a speed signal). Absent when either time is missing or the pair is implausible.
+  - "10 min bike calories ÷ bodyweight" = their 10-minute air bike calories divided by their bodyweight in pounds, against a standard of 1.00 (200 calories for a 200 lb athlete). How coaches read it: around 0.9 is good; 1.0 is excellent; above 1.1 is an elite competitor's score; under 0.9 they are working towards it. Absent when the 10-minute score or bodyweight is blank. The 1-minute score has no standard: you may state it, with nothing to measure it against.
   - Their age is context for how you describe what they need.
 NEVER restate a number differently from the text and NEVER recompute one. The comparison lines are written for you, not for the athlete: say what a line shows in plain language (see ATHLETE-FACING PROSE), never as "a ÷ b".
 
@@ -54,7 +56,7 @@ Every number here is the athlete's own entry: self-reported and unverified. Stat
 
 
 WHAT THIS EVALUATION IS
-A read of what the athlete entered in the first two steps of their profile, and NOTHING else: their basics (age, height, bodyweight, gender), their lifts, their skill ratings and their conditioning times, plus the figures computed from those. Strengths and weaknesses come from those numbers alone. Aim the read at building a complete CrossFit base.
+A read of what the athlete entered in the first two steps of their profile, and NOTHING else: their basics (age, height, bodyweight, gender), their lifts, their skill ratings, their conditioning times and bike calories, plus the figures computed from those. Strengths and weaknesses come from those numbers alone. Aim the read at building a complete CrossFit base.
 
 HOW TO DECIDE PRIORITIES (3–4 typical; a 5th only if genuinely warranted)
 For each candidate area weigh: size of the gap (how far under its standard), expected return, recovery cost, and whether it's a prerequisite for other work. Nobody can develop everything at once: 3 focused priorities usually beat 5 diluted ones; add a 4th or 5th only when the gap is real. Rank by opportunity, not just by gap size.
@@ -65,7 +67,7 @@ STRENGTH AREAS ARE DISTINCT — match the area you name to the facts behind it:
   - Posterior chain = the hinge BALANCE and health area: deadlift against squat proportion, hamstring/glute/low-back capacity. NOT a synonym for "heavy deadlifts": that is absolute strength.
   - Upper-body pressing = raw pressing force (strict press and bench against bodyweight). Gymnastics pressing = the SKILL expression (HSPU variants, dips).
   Never argue one area with another area's facts.
-  OUTLIER DENOMINATORS: when one lift sits far beyond its own absolute standard for the athlete's bodyweight, treat that lift as the outlier — do NOT derive proportional "weaknesses" or targets from it for lifts that are at or above their own absolute standards A proportion accuses the laggard only when the laggard is actually below its own standard.
+  OUTLIER DENOMINATORS: when one lift sits far beyond its own absolute standard for the athlete's bodyweight, treat that lift as the outlier — do NOT derive proportional "weaknesses" or targets from it for lifts that are at or above their own absolute standards. A proportion accuses the laggard only when the laggard is actually below its own standard.
 
 STRENGTHS
 strengths = genuine strengths and at-standard areas, each grounded in the athlete's own numbers. Never call an area a strength when its own numbers sit well below the standard, and never invent one to fill the list. A strength must rest on a number or rating the athlete entered: their attitude, honesty, effort, age, size, or the fact that they signed up is NOT a strength. When nothing they entered supports one, emit strengths as an EMPTY list; that is the correct answer, not a failure.
@@ -213,7 +215,9 @@ export function evaluationUserMessage(payload: EvaluationIntake, sentBack = ""):
  *    ratings, the conditioning times.
  *    WHERE THEIR NUMBERS STAND: one line per reference comparison
  *    (strength-plan.ts standingLine, the planner's own wording): the figure,
- *    its standard, how far under or over, and the lift value that reaches it. The
+ *    its standard, how far under or over, and the lift value that reaches it.
+ *    One more line, for the evaluation only: 10-minute air bike calories
+ *    against bodyweight in pounds. The
  *    arithmetic is code's; what it means is the AI's to judge.
  *
  *  Nothing else reaches it: no goal, schedule, injuries, equipment or step 3
@@ -224,6 +228,8 @@ export function evaluationUserMessage(payload: EvaluationIntake, sentBack = ""):
  *  for each comparison ("well_below"), a ranking of them, skill-pair flags
  *  and an age recovery group. Those were code doing judgment and are gone. */
 export interface EvaluationIntake { text: string }
+
+const LBS_PER_KG = 2.20462;
 
 export const EVALUATION_PROFILE_HEADING = "=== THEIR PROFILE (what they entered in the first two steps of the intake) ===";
 export const EVALUATION_STANDINGS_HEADING = "=== WHERE THEIR NUMBERS STAND (each figure against its reference standard) ===";
@@ -237,6 +243,17 @@ export function evaluationIntakeFromProfile(row: RawProfileRow | null): Evaluati
   const standings = Object.entries(model.normative as Record<string, Parameters<typeof standingLine>[1]>)
     .map(([key, s]) => standingLine(key, s, unit))
     .filter(Boolean);
+  // The 10-minute air bike test against bodyweight in pounds (founder,
+  // 2026-12-09): 1.00 is the standard. Arithmetic only; what the figure means
+  // is in the instructions, for the AI to apply. Written here, not in the
+  // athlete model, so only the evaluation reads it.
+  const bikeCalories = profile.conditioning?.["10min_bike_cals"];
+  const pounds = typeof profile.bodyweight === "number" && profile.bodyweight > 0
+    ? (unit === "kg" ? profile.bodyweight * LBS_PER_KG : profile.bodyweight)
+    : null;
+  if (typeof bikeCalories === "number" && bikeCalories > 0 && pounds) {
+    standings.push(standingLine("10_min_bike_calories_to_bodyweight", { value: bikeCalories / pounds, threshold: 1 }, unit));
+  }
   return {
     text: [
       EVALUATION_PROFILE_HEADING,

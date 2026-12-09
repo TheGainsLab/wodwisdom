@@ -13,6 +13,7 @@
  *   - A movement's lift or skill is its tag (counts_toward). Its name is not
  *     read to decide either; an untagged lift is listed under its written name.
  *   - A set marked not done, or skipped, is not counted.
+ *   - A lift's top weight is in the member's own unit, and says which.
  */
 import type { PreviousCycleSummary } from "./build-writer-payload.ts";
 import { skillCountedToward } from "./counts-toward.ts";
@@ -43,6 +44,8 @@ export function previousCycleOf(
   trained: TrainedRows,
   /** The month being planned. */
   monthNumber: number,
+  /** The unit the member's weights are written in (their profile's). */
+  unit: "lbs" | "kg",
 ): PreviousCycleSummary | null {
   const header = program.program;
   if (!header || monthNumber < 2) return null;
@@ -64,7 +67,9 @@ export function previousCycleOf(
     const have = written.get(lift) ?? { top_pct_1rm: null, top_weight: null, sessions: 0 };
     written.set(lift, {
       top_pct_1rm: higher(have.top_pct_1rm, m.target_pct_1rm),
-      top_weight: higher(have.top_weight, m.weight_unit === "lbs" ? m.weight : null),
+      // In the member's own unit (founder, 2026-12-09). Until then only lbs
+      // weights were read, so a kg member never had a top weight.
+      top_weight: higher(have.top_weight, m.weight_unit === unit ? m.weight : null),
       sessions: have.sessions + 1,
     });
   }
@@ -108,6 +113,7 @@ export function previousCycleOf(
       return {
         lift,
         ...w,
+        top_weight_unit: w.top_weight == null ? null : unit,
         logged_avg_rpe: l && l.efforts.length > 0
           ? Math.round((l.efforts.reduce((a, b) => a + b, 0) / l.efforts.length) * 10) / 10
           : null,

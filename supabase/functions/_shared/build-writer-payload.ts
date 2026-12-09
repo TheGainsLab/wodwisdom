@@ -178,7 +178,8 @@ export interface PreviousCycleSummary {
   strength: Array<{
     lift: string;                    // the lift it counts toward ("back_squat"), or its written name
     top_pct_1rm: number | null;      // heaviest % prescribed last cycle
-    top_weight: number | null;       // heaviest prescribed weight (lb)
+    top_weight: number | null;       // heaviest prescribed weight, in the member's unit
+    top_weight_unit: "lbs" | "kg" | null; // that unit; null when there is no top weight
     sessions: number;                // # strength/accessory blocks it appeared in
     logged_avg_rpe: number | null;   // null = unlogged
     logged_hit_rate: number | null;  // % sets actual ≥ prescribed; null = unlogged
@@ -852,7 +853,10 @@ export function writerPayloadFromRecord(
 
   // 3b. The month before the one being planned, counted from the record
   // (previous-cycle.ts). Null for month 1.
-  const previous_cycle = previousCycleOf(sections.program.data, sections.day_blocks.data, sections.trained.data, monthNumber);
+  const previous_cycle = previousCycleOf(
+    sections.program.data, sections.day_blocks.data, sections.trained.data, monthNumber,
+    sections.profile.data?.units === "kg" ? "kg" : "lbs",
+  );
 
   // 3c. Coaching evaluations — GENERATOR ONLY (includeEvaluations). A missing
   // evaluation never blocks generation (same contract as previous_cycle).
