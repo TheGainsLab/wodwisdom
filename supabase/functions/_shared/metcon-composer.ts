@@ -41,7 +41,6 @@ import {
   metconComposerSystemPrompt,
   TWO_DAY_COMPOSER_ADDENDUM,
 } from "./metcon-composer-prompt.ts";
-import type { EngineTrainingPayload } from "./build-writer-payload.ts";
 import { memberFileBlock } from "./writer-rules.ts";
 import { buildMovementSchema, buildSchemeFormatSchema, type MovementPrescription, type SchemeFormat } from "./v2-output-schema.ts";
 import { movementAsText, pieceHeader } from "./place-metcons.ts";
@@ -147,9 +146,9 @@ export interface MetconComposerInputs {
   examples: string;
   /** The reference articles (metcon-library.ts). "" = none loaded. */
   articles: string;
-  /** The athlete's completed Engine sessions, or null for everyone without
-   *  Engine. Non-null adds the Engine section and the Engine add-on. */
-  engine_training: EngineTrainingPayload | null;
+  /** The member trains the Engine (WriterPayload.engine_active). True adds
+   *  the Engine add-on to the instructions. */
+  engine_active: boolean;
 }
 
 // ============================================================
@@ -366,25 +365,6 @@ export function buildComposerUserMessage(inputs: MetconComposerInputs): string {
   // Who the month is written for: their file, and how to read it. The same
   // text the week writer, the rewriter and the change writer are sent.
   parts.push(memberFileBlock(inputs.member_file));
-  if (inputs.engine_training) {
-    const et = inputs.engine_training;
-    const z = (m: Record<string, number>) =>
-      `base ${m.base} · tempo ${m.tempo} · aerobic power ${m.aerobic_power} · anaerobic ${m.anaerobic}`;
-    parts.push(
-      [
-        `ENGINE WEEK CONTEXT (completed-session evidence from the athlete's separate daily conditioning program — see ENGINE-AWARE COMPOSITION in the system prompt):`,
-        `  trailing 28 days: ${et.trailing_28_days.sessions} completed sessions (~${et.trailing_28_days.cadence_per_week}/week, ${et.trailing_28_days.minutes_counted} min counted) — minutes in zone: ${z(et.trailing_28_days.time_in_zone_minutes)}`,
-        et.upcoming_4_weeks.sequenced
-          ? `  upcoming: the Engine is SEQUENCED — only its current generated block is known (${et.upcoming_4_weeks.projected_sessions} sessions; it fits around this program's week from there) — known minutes in zone: ${z(et.upcoming_4_weeks.time_in_zone_minutes)}`
-          : `  upcoming 4 weeks (fixed catalog at observed cadence, ${et.upcoming_4_weeks.projected_sessions} sessions) — planned minutes in zone: ${z(et.upcoming_4_weeks.time_in_zone_minutes)}`,
-        `  upcoming day types: ${
-          et.upcoming_4_weeks.days.length
-            ? et.upcoming_4_weeks.days.map((d) => `${d.day_type} (${d.zones.join("/") || "?"})`).join(", ")
-            : "(none resolved)"
-        }`,
-      ].join("\n"),
-    );
-  }
   // Guidance, not a fence (founder, 2026-11-26): the composer names movements
   // itself and uses these spellings when a movement is on the list.
   parts.push(`MOVEMENT LIST (the movements we use in metcons, and how each is spelled. Your guide: use these spellings when a movement is on it; you may use a movement that is not):\n${inputs.vocabulary.join(" · ")}`);
@@ -448,7 +428,7 @@ export async function callMetconComposer(
       // Add-ons: Engine only with completed Engine sessions; two-day only
       // on 2-slot weeks.
       system: metconComposerSystemPrompt(inputs.units === "kg" ? "kg" : "lbs") +
-        (inputs.engine_training ? METCON_COMPOSER_ENGINE_ADDENDUM : "") +
+        (inputs.engine_active ? METCON_COMPOSER_ENGINE_ADDENDUM : "") +
         (slotsPerWeekMax <= 2 ? TWO_DAY_COMPOSER_ADDENDUM : ""),
       tools: [buildEmitMetconMonthTool(inputs.units === "kg" ? "kg" : "lbs")],
       tool_choice: { type: "tool", name: "emit_metcon_month" },

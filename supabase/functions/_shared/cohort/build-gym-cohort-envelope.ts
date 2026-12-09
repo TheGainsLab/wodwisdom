@@ -338,7 +338,7 @@ export function buildGymCohortEnvelope(
     athlete_model,
     competition: null,
     performance_grid: null,
-    engine_training: null,
+    engine_active: false,
     vocabulary,
     profile_evaluation: null,
     rag: opts.rag ?? "",

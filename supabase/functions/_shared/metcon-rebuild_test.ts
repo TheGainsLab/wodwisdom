@@ -175,7 +175,7 @@ const INPUTS: MetconComposerInputs = {
   vocabulary: ["Thruster", "Row"],
   examples: renderExamples([{ text: "Fran\n21-15-9 reps for time of:\n95-lb thrusters\nPull-ups" }]),
   articles: renderArticles([{ key: "template", text: "The template text." }]),
-  engine_training: null,
+  engine_active: false,
 };
 
 Deno.test("the composer is given the athlete's own profile, the examples, the articles, the month so far and last month", () => {
