@@ -144,7 +144,7 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   assert(!wr.includes('from("athlete_profiles")'), "the briefing reads the profile table for itself");
   assert(!wr.includes("loadArchiveCutoff"), "the briefing reads the archive date a second time");
   // One profile block, the chat's (2026-12-04): the briefing no longer builds its own.
-  assert(wr.includes('const file = memberTextFromRecord(record, { reader: "coach", engine: conditioning.text.trim() });'));
+  assert(wr.includes('const file = memberTextFromRecord(record, { reader: "coach" });'));
   assert(wr.includes("sectionsText(file, COACH_SECTIONS)"));
   for (const gone of ["formatAthleteProfile", "buildProfileOnFileBlock"]) assert(!wr.includes(gone), `the briefing still has ${gone}`);
   for (const own of ["savedRequestsBlock(", "recentHistoryFromRows(", "renderSavedEvaluationForCoach(", "buildMemberProfileBlock("]) assert(!wr.includes(own), `the briefing still writes a section itself: ${own}`);

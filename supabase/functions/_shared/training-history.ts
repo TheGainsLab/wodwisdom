@@ -421,9 +421,10 @@ export function formatEngineSession(session: EngineSessionRow): string {
     parts.push(`${totalMin}min`);
   }
 
-  // The work and rest, as the session was given. Never worked out from the
-  // saved totals: they do not say how a mixed day was split (2026-12-09).
-  const given = session.workout ? describeEngineDayPattern(session.workout) : "";
+  // The work and rest, as the session was given, with the intensity it asked
+  // for. Never worked out from the saved totals: they do not say how a mixed
+  // day was split (2026-12-09).
+  const given = session.workout ? describeEngineDayPattern(session.workout, { intensity: true }) : "";
   if (given) parts.push(given);
 
   // Output

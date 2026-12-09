@@ -54,7 +54,8 @@ export function describeEngineDay(day: CatalogEngineDay): string {
 
 /** The day's work and rest only, as it was given: "10 x (1:30 Work, 1:30 Rest)".
  *  Every segment is written, however many. For a logged session's line,
- *  which carries its own target and result. */
-export function describeEngineDayPattern(day: CatalogEngineDay): string {
-  return dayParts(resolveSegments(day), false, true).join("; then ");
+ *  which carries its own target and result. `intensity` adds the intensity
+ *  the day asked for: "10 x (1:30 Work @ 85–105%, 1:30 Rest)". */
+export function describeEngineDayPattern(day: CatalogEngineDay, opts: { intensity?: boolean } = {}): string {
+  return dayParts(resolveSegments(day), opts.intensity === true, true).join("; then ");
 }

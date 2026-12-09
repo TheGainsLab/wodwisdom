@@ -146,17 +146,18 @@ Deno.test("every reader is given the same section in the same words: the coach a
   const { supa } = db(full);
   const record = await loadMemberRecord(supa, "u", settings);
   const builder = memberTextFromRecord(record);
-  const coach = memberTextFromRecord(record, { reader: "coach", engine: "ENGINE ATHLETE CONTEXT: x" });
+  const coach = memberTextFromRecord(record, { reader: "coach", engineDay: "They have the page of Day 3 open." });
   const of = (f: typeof builder, k: string) => f.sections.find((s) => s.key === k);
   // The same heading and the same words, whoever reads (saved requests apart: the coach's list is longer).
   for (const k of ["profile", "position", "program", "did", "logged", "outside", "add_ons", "today"]) {
     assertEquals(of(coach, k), of(builder, k), k);
   }
   assert(of(builder, "today")!.title === "TODAY'S DATE (the athlete's local date)");
-  // A builder's text has no evaluation and no Engine section; the coach's has the Engine text it was handed.
-  assert(!(BUILDER_SECTIONS as readonly string[]).includes("evaluation") && !(BUILDER_SECTIONS as readonly string[]).includes("engine"));
-  assert(!builder.text.includes("=== THEIR ENGINE ==="));
-  assert(sectionsText(coach, COACH_SECTIONS).includes("=== THEIR ENGINE ===\nENGINE ATHLETE CONTEXT: x"));
+  // A builder's text has no evaluation and no Engine section; the chat's has the Engine day open on the member's
+  // screen, under its own heading (THEIR ENGINE itself is written from the record: engine-one-section_test.ts).
+  assert(!(BUILDER_SECTIONS as readonly string[]).includes("evaluation") && !(BUILDER_SECTIONS as readonly string[]).some((k) => k.startsWith("engine")));
+  assert(!builder.text.includes("THEIR ENGINE ==="));
+  assert(sectionsText(coach, COACH_SECTIONS).includes("=== THE ENGINE DAY OPEN ON THEIR SCREEN ===\nThey have the page of Day 3 open."));
   assertEquals(builder.text, sectionsText(builder, BUILDER_SECTIONS));
   // Both are told their competition history when there is one.
   for (const list of [BUILDER_SECTIONS, COACH_SECTIONS]) assert((list as readonly string[]).includes("competition"));

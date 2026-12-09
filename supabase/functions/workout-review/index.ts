@@ -1,10 +1,9 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { coachConditioning } from "../_shared/conditioning-state.ts";
 import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shared/rag.ts";
 import { callClaude, warmClaudeCache } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
-import { engineMemberOf, featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
 import { MEMBER_PROFILE_RULES_BRIEFING } from "../_shared/profile-on-file.ts";
 import { STANDINGS_RULES_COACH } from "../_shared/standings.ts";
 import { SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
@@ -789,16 +788,13 @@ Deno.serve(async (req) => {
     if (R.profile.status === "failed") console.error("[workout-review] profile could not be read:", R.profile.error);
     const athleteRow = R.profile.data;
     const account = R.account!.data;
-    // The Engine text holds facts only; what the briefing is to do with it
-    // is in its rules.
-    const conditioning = coachConditioning(engineMemberOf(record), { history: false });
 
     const athleteProfile = athleteRow as AthleteProfileData | null;
     // THE MEMBER'S TEXT (2026-12-07): the same sections the chat reads,
     // written by the one function every AI reads a member through
     // (member-record-text.ts), then the briefing's own lines on what to do
     // with them.
-    const file = memberTextFromRecord(record, { reader: "coach", engine: conditioning.text.trim() });
+    const file = memberTextFromRecord(record, { reader: "coach" });
     const has = (k: string) => file.sections.some((sec) => sec.key === k);
     const NO_PROFILE = "=== THEIR PROFILE ===\nNo profile data.\n\n";
     const memberText = (has("profile") ? "" : NO_PROFILE) +
@@ -806,7 +802,6 @@ Deno.serve(async (req) => {
       (has("profile") ? "\n" + MEMBER_PROFILE_RULES_BRIEFING : "") +
       (has("standings") ? STANDINGS_RULES_COACH : "") +
       (has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "") +
-      conditioning.rules +
       BRIEFING_MEMBER_TEXT_RULES;
 
     if (dryRun) {
