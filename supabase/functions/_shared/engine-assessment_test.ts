@@ -164,7 +164,7 @@ function member(profile: Record<string, unknown> | null, o: { sessions?: number;
     userId: "u", profile,
     engine: {
       sessions: Array.from({ length: o.sessions ?? 0 }, (_, i) => ({ id: `s${i}`, date: "2026-11-05", created_at: "2026-11-05T10:00:00Z", day_type: "endurance", modality: "row", units: "cal" })),
-      timeTrials: o.trials ?? [], pacing: [], preferences: [], assessments: o.assessments ?? [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [],
+      timeTrials: o.trials ?? [], pacing: [], preferences: [], assessments: o.assessments ?? [], dayOverrides: [], dayOverridesRetired: [], catalogDays: [], sequencedDays: [],
     },
   };
 }

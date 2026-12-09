@@ -25,7 +25,7 @@ function engine(over: Partial<EngineDetailRows> = {}): EngineDetailRows {
       { program_version: "other", sequence_position: 12, engine_workout_id: "x12", reason: null },
       { program_version: "main", sequence_position: 14, engine_workout_id: "w14", reason: null },
     ],
-    dayOverridesRetired: [],
+    dayOverridesRetired: [], catalogDays: [],
     sequencedDays: [],
     ...over,
   };
@@ -82,14 +82,18 @@ Deno.test("the two Engine blocks read no member table themselves", async () => {
 
 Deno.test("session history: one line per day type per machine, newest first, older sessions summarised", async () => {
   const { formatSessionHistory, sessionHistory } = await import("./engine-analytics.ts");
+  const { sessionStructure } = await import("./conditioning-state.ts");
+  // The stored workout of the 2026-11-20 session: four 4:00 intervals, 4:00 between.
+  const workout = { day_number: 8, day_type: "anaerobic", phase: 1, month: 1, block_count: 1, set_rest_seconds: null, block_1_params: { rounds: 4, workDuration: 240, restDuration: 240, paceRange: [0.9, 1] }, block_2_params: null, block_3_params: null, block_4_params: null, total_duration_minutes: 28 };
   const s = (date: string, pace: number, day_type = "anaerobic", modality = "echo_bike") =>
-    ({ date, day_type, modality, units: "cal", actual_pace: pace, total_output: pace * 4, performance_ratio: 1.1, perceived_exertion: 7, workout_data: date === "2026-11-20" ? { total_intervals: 4, intervals_completed: 4, total_work_time: 960, total_rest_time: 720 } : date === "2026-11-01" ? { total_intervals: 6, intervals_completed: 5, total_work_time: 125 } : null });
+    // The saved totals of 2026-11-20 are wrong on purpose: nothing is worked out from them.
+    ({ date, day_type, modality, units: "cal", actual_pace: pace, total_output: pace * 4, performance_ratio: 1.1, perceived_exertion: 7, workout_data: { total_intervals: 6, intervals_completed: 5, total_work_time: 125, total_rest_time: 999 }, workout: date === "2026-11-20" ? workout : null });
   const sessions = [s("2026-11-01", 20), s("2026-11-20", 24), s("2026-10-01", 18), s("2026-09-01", 16), s("2026-11-10", 30, "endurance", "c2_row_erg"), s("2026-11-11", 99, "time_trial")];
-  const groups = sessionHistory(sessions);
+  const groups = sessionHistory(sessions, sessionStructure);
   assertEquals(groups.map((g) => `${g.modality}/${g.day_type}/${g.sessions.length}`), ["c2_row_erg/endurance/1", "echo_bike/anaerobic/4"], "time trials are not in it");
   assertEquals(groups[1].sessions.map((x) => x.date), ["2026-11-20", "2026-11-01", "2026-10-01", "2026-09-01"]);
   const text = formatSessionHistory(groups, 2);
-  assert(text.includes("- echo bike / anaerobic (4): 2026-11-20 96.0 cal 24.0/min ratio 1.10 RPE 7, 4 x 4:00 work, 4:00 rest between (work:rest 1:1); 2026-11-01 80.0 cal 20.0/min ratio 1.10 RPE 7, 5 of 6 intervals, 2:05 work; and 2 earlier (2026-09-01 to 2026-10-01): avg 17.0/min, best 18.0/min"), text);
+  assert(text.includes("- echo bike / anaerobic (4): 2026-11-20 96.0 cal 24.0/min ratio 1.10 RPE 7, 4 x (4:00 Work, 4:00 Rest); 2026-11-01 80.0 cal 20.0/min ratio 1.10 RPE 7; and 2 earlier (2026-09-01 to 2026-10-01): avg 17.0/min, best 18.0/min"), text);
   assert(text.includes("- c2 row erg / endurance (1): 2026-11-10 120.0 cal 30.0/min ratio 1.10 RPE 7\n"), "a group with nothing older has no summary");
   assertEquals(formatSessionHistory([]), "");
 });
@@ -104,26 +108,22 @@ Deno.test("only the chat coach is given the session history", async () => {
   assert(!cs.includes("history: true"));
 });
 
-Deno.test("work-to-rest of a past session is worked out for the coach", async () => {
-  const { totalsRatio } = await import("./engine-analytics.ts");
-  assertEquals(totalsRatio(960, 720), "4:3");
-  assertEquals(totalsRatio(900, 900), "1:1");
-  assertEquals(totalsRatio(540, 510), "about 1:1");
-  assertEquals(totalsRatio(200, 900), "1:4.5");
-  assertEquals(totalsRatio(180, 675), "about 1:4");
-  assertEquals(totalsRatio(900, 720), "5:4");
-});
-
-Deno.test("a past session is written per interval only where every interval is alike", async () => {
-  const { sessionStructure } = await import("./engine-analytics.ts");
-  const s = (day_type: string, wd: Record<string, number>) => sessionStructure({ date: "2026-11-26", day_type, modality: "echo_bike", units: "cal", actual_pace: 1, total_output: 1, performance_ratio: 1, workout_data: wd });
-  // The saved rest is the rest between intervals: 4 intervals, 3 rests.
-  assertEquals(s("max_aerobic_power", { total_intervals: 4, intervals_completed: 4, total_work_time: 960, total_rest_time: 720 }), "4 x 4:00 work, 4:00 rest between (work:rest 1:1)");
-  assertEquals(s("anaerobic", { total_intervals: 10, intervals_completed: 10, total_work_time: 200, total_rest_time: 900 }), "10 x 0:20 work, 1:40 rest between (work:rest 1:5)");
-  // A ladder's totals can divide evenly by chance: its day type is never written per interval.
-  assertEquals(s("devour", { total_intervals: 4, intervals_completed: 4, total_work_time: 600, total_rest_time: 180 }), "4 intervals, 10:00 work / 3:00 rest in total");
-  assertEquals(s("max_aerobic_power", { total_intervals: 4, intervals_completed: 3, total_work_time: 720, total_rest_time: 480 }), "3 of 4 intervals, 12:00 work / 8:00 rest in total");
-  assertEquals(s("endurance", { total_intervals: 1, intervals_completed: 1, total_work_time: 1260 }), "1 interval, 21:00 work");
+Deno.test("a past session is written as it was given, never worked out from its saved totals", async () => {
+  const { sessionStructure } = await import("./conditioning-state.ts");
+  const day = (over: Record<string, unknown>) => ({ day_number: 1, day_type: "x", phase: 1, month: 1, block_count: 1, set_rest_seconds: null, block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null, total_duration_minutes: null, ...over });
+  const s = (workout: unknown, wd: Record<string, number>) => sessionStructure({ date: "2026-11-26", day_type: "x", modality: "echo_bike", units: "cal", actual_pace: 1, total_output: 1, performance_ratio: 1, workout_data: wd, workout } as never);
+  const equal = day({ block_1_params: { rounds: 10, workDuration: 20, restDuration: 100, paceRange: "max_effort" } });
+  // Whatever the saved totals say, the session is its stored workout.
+  assertEquals(s(equal, { total_intervals: 10, intervals_completed: 10, total_work_time: 200, total_rest_time: 900 }), "10 x (0:20 Max Effort, 1:40 Rest)");
+  assertEquals(s(equal, { total_intervals: 4, intervals_completed: 3, total_work_time: 720, total_rest_time: 480 }), "10 x (0:20 Max Effort, 1:40 Rest)");
+  // A mixed day, block by block.
+  const mixed = day({ block_count: 2, set_rest_seconds: 120, block_1_params: { rounds: 2, workDuration: 60, restDuration: 60, paceRange: [0.8, 1] }, block_2_params: { rounds: 1, workDuration: 300, restDuration: 0, paceRange: [0.8, 1] } });
+  assertEquals(s(mixed, { total_intervals: 3, intervals_completed: 3, total_work_time: 420, total_rest_time: 180 }), "2 x (1:00 Work, 1:00 Rest); then 2:00 rest between blocks; then 5:00 Work");
+  // A session that points at no stored workout: nothing is said of its work and rest.
+  assertEquals(s(null, { total_intervals: 4, intervals_completed: 4, total_work_time: 960, total_rest_time: 720 }), null);
+  // No code that divides the saved totals is left in the history.
+  const src = await Deno.readTextFile(new URL("./engine-analytics.ts", import.meta.url));
+  for (const gone of ["totalsRatio", "EVEN_INTERVAL_DAY_TYPES", "rest between (work:rest", "rest in total"]) assert(!src.includes(gone), gone);
 });
 
 Deno.test("the record's Engine reads: programs trained on, months unlocked, reset and restart", async () => {
