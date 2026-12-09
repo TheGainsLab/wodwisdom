@@ -62,25 +62,25 @@ const trained = {
 } as unknown as TrainedRows;
 
 Deno.test("last cycle: month 1 has none, and neither does a month whose blocks the record does not hold", () => {
-  assertEquals(previousCycleOf(program, dayBlocks, trained, 1), null);
-  assertEquals(previousCycleOf(program, dayBlocks, trained, 5), null);
-  assertEquals(previousCycleOf({ program: null, days: [] }, dayBlocks, trained, 3), null);
+  assertEquals(previousCycleOf(program, dayBlocks, trained, 1, "lbs"), null);
+  assertEquals(previousCycleOf(program, dayBlocks, trained, 5, "lbs"), null);
+  assertEquals(previousCycleOf({ program: null, days: [] }, dayBlocks, trained, 3, "lbs"), null);
 });
 
 Deno.test("last cycle: only the month before the one being planned", () => {
-  const got = previousCycleOf(program, dayBlocks, trained, 3)!;
+  const got = previousCycleOf(program, dayBlocks, trained, 3, "lbs")!;
   assertEquals(got.program_id, "p");
   // Month 1's deadlift is not in it. The two squats share a tag; the row has
   // no lift tag and is listed under its written name.
   assertEquals(got.strength, [
-    { lift: "back_squat", top_pct_1rm: 80, top_weight: 245, sessions: 2, logged_avg_rpe: 8, logged_hit_rate: 50 },
-    { lift: "Dumbbell Row", top_pct_1rm: null, top_weight: 50, sessions: 1, logged_avg_rpe: null, logged_hit_rate: null },
+    { lift: "back_squat", top_pct_1rm: 80, top_weight: 245, top_weight_unit: "lbs", sessions: 2, logged_avg_rpe: 8, logged_hit_rate: 50 },
+    { lift: "Dumbbell Row", top_pct_1rm: null, top_weight: 50, top_weight_unit: "lbs", sessions: 1, logged_avg_rpe: null, logged_hit_rate: null },
   ]);
   assertEquals(got.conditioning, { metcons: 2, time_domains: { short: 1, medium: 0, long: 0, untimed: 1 } });
 });
 
 Deno.test("last cycle: what was logged counts by the trained-day rule and by tag", () => {
-  const got = previousCycleOf(program, dayBlocks, trained, 3)!;
+  const got = previousCycleOf(program, dayBlocks, trained, 3, "lbs")!;
   // l2 is still in progress and counts; l3 saved a block with nothing in it and does not.
   assertEquals(got.logged, true);
   assertEquals(got.last_completed_date, "2026-11-03");
@@ -90,10 +90,26 @@ Deno.test("last cycle: what was logged counts by the trained-day rule and by tag
 });
 
 Deno.test("last cycle: nothing logged still gives what was written", () => {
-  const got = previousCycleOf(program, dayBlocks, { logs: [], savedBlocks: [], blocks: [], entries: [] }, 3)!;
+  const got = previousCycleOf(program, dayBlocks, { logs: [], savedBlocks: [], blocks: [], entries: [] }, 3, "lbs")!;
   assertEquals(got.logged, false);
   assertEquals(got.last_completed_date, null);
-  assertEquals(got.strength[0], { lift: "back_squat", top_pct_1rm: 80, top_weight: 245, sessions: 2, logged_avg_rpe: null, logged_hit_rate: null });
+  assertEquals(got.strength[0], { lift: "back_squat", top_pct_1rm: 80, top_weight: 245, top_weight_unit: "lbs", sessions: 2, logged_avg_rpe: null, logged_hit_rate: null });
   assertEquals(got.skill_volume, {});
   assertEquals(got.block_notes, []);
+});
+
+Deno.test("last cycle: a kg member's top weight is read in kg, and says so", () => {
+  const kg: DayBlockRows = {
+    blocks: dayBlocks.blocks,
+    movements: [
+      { block_id: "w2", movement: "Back Squat", weight: 100, weight_unit: "kg", target_pct_1rm: 75, counts_toward: "back_squat" },
+      { block_id: "w4", movement: "Back Squat", weight: 110, weight_unit: "kg", target_pct_1rm: 80, counts_toward: "back_squat" },
+      { block_id: "w6", movement: "Plank", weight: null, weight_unit: null, target_pct_1rm: null, counts_toward: "none" },
+    ],
+  };
+  const got = previousCycleOf(program, kg, trained, 3, "kg")!;
+  assertEquals([got.strength[0].top_weight, got.strength[0].top_weight_unit], [110, "kg"]);
+  assertEquals([got.strength[1].top_weight, got.strength[1].top_weight_unit], [null, null]);
+  // Read as lbs, as it was until now, the same weights give no top weight.
+  assertEquals(previousCycleOf(program, kg, trained, 3, "lbs")!.strength[0].top_weight, null);
 });
