@@ -23,7 +23,7 @@
  *   competition        their official competition history, when linked
  *   evaluation         the evaluation they were last shown (coach only)
  *   engine             their Engine: program, time trials, each session type, the days ahead (coach only)
- *   engine_coach       the older Engine text, until it is removed (coach only)
+ *   engine_day         the Engine day page open on their screen (the chat only)
  *   today              today's date where they are
  *   library            for a writer: the metcon samples and articles
  *
@@ -75,7 +75,7 @@ export interface MemberText {
 export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
-export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_coach", "today"] as const;
+export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
 
 /** Pure: the named sections of a member's text, in reading order, as one text. */
 export function sectionsText(file: MemberText, keys: readonly string[]): string {
@@ -90,8 +90,9 @@ export interface MemberTextInput {
   reader?: "builder" | "coach";
   /** The program day open on the member's screen, marked among their days. */
   openWorkoutId?: string | null;
-  /** The older Engine text ("" when none). THEIR ENGINE is written here, from the record. */
-  engine?: string;
+  /** The Engine day page open on the member's screen ("" when none), and its day number. */
+  engineDay?: string;
+  engineOpenDay?: number | null;
   now?: Date;
 }
 
@@ -280,7 +281,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
 
   // Their Engine, when the record was read with the Engine in full.
   const engineDetail = r.engine_detail;
-  const engine = engineDetail ? from("their Engine", [r.profile, engineDetail], () => engineSectionText(r.profile.data, engineDetail.data)) : "";
+  const engine = engineDetail ? from("their Engine", [r.profile, engineDetail], () => engineSectionText(r.profile.data, engineDetail.data, { openDay: input.engineDay ? input.engineOpenDay : null })) : "";
 
   // Today where they are: the zone their logs were read in.
   const today = `${localDateAnchor(r.recent_training.data?.timezone || "UTC").todayLine}.`;
@@ -304,7 +305,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     { key: "competition", title: "THEIR COMPETITION HISTORY", text: competition },
     { key: "evaluation", title: "THEIR EVALUATION", text: evaluation },
     { key: "engine", title: "THEIR ENGINE", text: engine },
-    { key: "engine_coach", title: "MORE ON THEIR ENGINE", text: input.engine ?? "" },
+    { key: "engine_day", title: "THE ENGINE DAY OPEN ON THEIR SCREEN", text: input.engineDay ?? "" },
     { key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today },
     { key: "library", title: "METCON SAMPLES AND ARTICLES", text: input.library ?? "" },
   ].filter((s) => s.text.trim() !== "");

@@ -6,8 +6,9 @@
  *
  * Founder, 2026-12-09: "info should be in one place, one time." Each fact is
  * written once: where they are in the program, their time trials, each
- * session type and machine with its numbers, the days ahead, and how a
- * target is worked out. The sessions themselves are in what they logged.
+ * session type and machine with its numbers, and the days ahead. The
+ * sessions themselves are in what they logged; how a target is worked out is
+ * the same for every member and is in the chat's product facts.
  *
  * Facts and arithmetic only (counts, averages, the best). Nothing here says
  * what a number means: the reader judges.
@@ -41,7 +42,7 @@ const paceUnit = (units: string) => (units === "watts" ? "watts" : `${units}/min
 
 /** The member's Engine as one text. "" when they have no Engine program, no
  *  completed session and no time trial. */
-export function engineSectionText(profile: ProfileRow | null, engine: EngineDetailRows): string {
+export function engineSectionText(profile: ProfileRow | null, engine: EngineDetailRows, opts: { openDay?: number | null } = {}): string {
   const p = (profile ?? {}) as Row;
   const { track } = engineSettingsOf(profile);
   const sessions = engine.sessions as Row[];
@@ -135,7 +136,7 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     return { day: own ?? (d.engine_workout_day_number != null ? catalogDay.get(d.engine_workout_day_number) : undefined), sequenced: !!own, reason: own ? str(o!.reason) : null };
   };
   const nextTrial = ahead.find((d) => dayAt(d).day?.day_type === "time_trial");
-  if (nextTrial) out.push(`Next scheduled time trial: Day ${nextTrial.program_sequence_order}. They can also re-do a time trial at any time from the dashboard.`);
+  if (nextTrial) out.push(`Next scheduled time trial: Day ${nextTrial.program_sequence_order}.`);
 
   // ── Each session type on each machine ─────────────────────────────────────
   const groups = new Map<string, Row[]>();
@@ -177,6 +178,11 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
   if (next.length) {
     out.push("", `Their next ${count(next.length, "day")}, as their day pages show them (the first is their next session):`);
     for (const d of next) {
+      // The day page open on their screen is written once, in its own section.
+      if (d.program_sequence_order === opts.openDay) {
+        out.push(`- Day ${d.program_sequence_order} (Month ${d.month}, Week ${d.week_number}): the day page open on their screen now`);
+        continue;
+      }
       const { day, sequenced, reason } = dayAt(d);
       const what = day ? describeEngineDay(day) : "";
       out.push(
@@ -186,16 +192,5 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     }
   }
 
-  // ── How a target is worked out ────────────────────────────────────────────
-  out.push(
-    "",
-    "How a target pace is worked out (the exact number is on the day's screen):",
-    p.engine_targets_v2 === true
-      ? "- Target = their time-trial pace in force on that machine and unit, scaled to the length of the effort, then to the share of effort the day asks for, then by their own conditioning curve at that effort. It is never set below about 97% of what they have recently delivered on that session type and machine."
-      : "- Target = their time-trial pace in force on that machine and unit × the day's intensity (the middle of the range shown for the work, so 85–105% means 95%) × their last-five average for that session type on that machine. On a day the AI sequencer wrote, the last-five average is not applied.",
-    "- Max-effort work has no target: it is all-out.",
-    "- A machine and unit with no time trial in force has no target of its own.",
-    "- A new time trial changes every target on that machine from the next session.",
-  );
   return out.join("\n");
 }

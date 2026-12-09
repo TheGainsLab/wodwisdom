@@ -40,7 +40,7 @@ function member(): Any {
       sessions,
       timeTrials: [{ modality: "echo_bike", units: "cal", date: day(30), created_at: `${day(30)}T10:00:00Z`, calculated_rpm: 13, total_output: 130, is_current: true }],
       pacing: [{ day_type: "interval", modality: "echo_bike", rolling_avg_ratio: 1.02, rolling_count: 4, last_5_ratios: [1.0, 1.02, 1.03, 1.02], learned_max_pace: 14 }],
-      preferences: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [], catalogDays: [],
+      preferences: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [], program: { programs: [{ id: "main_5day", name: "Year of the Engine", total_days: 720 }], days: [], daysAhead: [], dayTypes: [] },
       assessments: [{
         created_at: `${day(3)}T10:00:00Z`,
         basis: { sessions: 8, latest_trial_at: `${day(30)}T10:00:00Z`, goal: "get fitter", program: "main_5day", reset_at: "", builder_version: "v1.3" },
@@ -50,11 +50,12 @@ function member(): Any {
   };
 }
 
-/** What a coach (the chat with the history, the briefing without) is given
- *  about the member's conditioning, and the rules that go with it. */
-async function coach(history: boolean): Promise<{ text: string; rules: string }> {
-  const cs: Any = await import("./conditioning-state.ts");
-  return cs.coachConditioning(member(), { history });
+/** What the chat and the briefing are given about the member's Engine: THEIR
+ *  ENGINE of the member's text. */
+async function coach(): Promise<string> {
+  const { engineSectionText } = await import("./engine-section.ts");
+  const m = member();
+  return engineSectionText(m.profile, m.engine);
 }
 
 const GONE = [
@@ -63,28 +64,27 @@ const GONE = [
 ];
 
 Deno.test("1. the chat is given no Engine assessment and no curve", async () => {
-  const { text } = await coach(true);
-  assert(text.includes("ENGINE CONDITIONING SIGNALS"), "the fixture must produce the signals, or this check proves nothing");
-  assert(text.includes("ENGINE SESSION HISTORY"), "the chat still has the session history");
+  const text = await coach();
+  assert(text.includes("interval on echo bike: 4 sessions; last-five average 1.02"), "the fixture must produce the section, or this check proves nothing");
   for (const g of GONE) assert(!g.test(text), `the chat is still given ${g}`);
 });
 
 Deno.test("2. the briefing is given no Engine assessment and no curve", async () => {
-  const { text } = await coach(false);
-  assert(text.includes("ENGINE CONDITIONING SIGNALS"), "the fixture must produce the signals, or this check proves nothing");
-  for (const g of GONE) assert(!g.test(text), `the briefing is still given ${g}`);
+  // The briefing reads the same section, through the member's text.
+  const src = await read("../workout-review/index.ts");
+  assert(src.includes(`memberTextFromRecord(record, { reader: "coach" })`) && src.includes("sectionsText(file, COACH_SECTIONS)"));
+  for (const g of GONE) assert(!g.test(src), `the briefing still has ${g}`);
 });
 
 Deno.test("3. neither is told what to do with an assessment or a curve", async () => {
-  for (const history of [true, false]) {
-    const { rules } = await coach(history);
-    assert(rules.includes("USING THE ENGINE CONDITIONING SIGNALS"));
-    for (const g of [/ASSESSMENT/, /\bcurve\b/i, /\bflag/i, /position/i]) assert(!g.test(rules), `the rules still speak of ${g}`);
+  const { ENGINE_SECTION_RULES, ENGINE_DAY_RULES } = await import("./engine-chat-context.ts");
+  for (const rules of [ENGINE_SECTION_RULES, ENGINE_DAY_RULES]) {
+    for (const g of [/ASSESSMENT/, /\bcurve\b/i, /\bflag/i]) assert(!g.test(rules), `the rules still speak of ${g}`);
   }
   // The chat's and the briefing's own files name neither.
-  for (const f of ["../chat/index.ts", "../workout-review/index.ts", "./engine-chat-context.ts"]) {
+  for (const f of ["../chat/index.ts", "../workout-review/index.ts", "./engine-chat-context.ts", "./engine-section.ts"]) {
     const src = await read(f);
-    for (const g of [/engine-assessment/, /Engine assessment/, /refreshAssessment/, /loadCurves/]) assert(!g.test(src), `${f} still has ${g}`);
+    for (const g of [/engine-assessment/, /Engine assessment/, /refreshAssessment/, /loadCurves/, /engine_curve/]) assert(!g.test(src), `${f} still has ${g}`);
   }
 });
 

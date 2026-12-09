@@ -13,7 +13,7 @@
 //   4. a session type with no target says so, and gives no average of targets;
 //   5. the days ahead as given, a sequenced day with its day-page reason, and
 //      the next time trial;
-//   6. how a target is worked out, once;
+//   6. how a target is worked out is not in it (it is the same for every member);
 //   7. no fact is written twice, no number is unrounded, nothing is judged;
 //   8. the section is in the member's text the chat and the briefing read,
 //      and not in a builder's;
@@ -125,10 +125,12 @@ Deno.test("5. the days ahead, and the next time trial", () => {
   assert(!TEXT.includes("- Day 18 "), TEXT);
 });
 
-Deno.test("6. how a target is worked out, once", () => {
-  assertEquals(TEXT.split("Target = ").length - 1, 1, TEXT);
-  assert(TEXT.includes("× the day's intensity"), TEXT);
-  assert(TEXT.includes("Max-effort work has no target"), TEXT);
+Deno.test("6. how a target is worked out is not in the section", () => {
+  assert(!/Target = |How a target|Max-effort work has no target/.test(TEXT), TEXT);
+  // The day page open on their screen is written in its own section, not here.
+  const open = engineSectionText(PROFILE, ENGINE, { openDay: 19 });
+  assert(open.includes("- Day 19 (Month 2, Week 7): the day page open on their screen now"), open);
+  assert(!open.includes("Efforts of a minute or two"), open);
 });
 
 Deno.test("7. each fact once, rounded, and nothing judged", () => {

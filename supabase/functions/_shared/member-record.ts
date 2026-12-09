@@ -726,7 +726,7 @@ async function rowsOf(
 
 /** The Engine in full: every completed session, every time trial, the pacing
  *  history per day type and machine, the machine and unit preferences, the
- *  saved assessments, the days the sequencer rewrote that are still in force,
+ *  days the sequencer rewrote that are still in force,
  *  the ones an Engine reset retired, and what each of those days prescribes.
  *  Nothing is cut at a reset: engine_reset_at is on the profile section
  *  and the reader applies it. */
@@ -738,8 +738,6 @@ export interface EngineDetailRows {
   dayOverridesRetired: Rows;
   /** What each of the sequencer's days (in force or retired) prescribes. */
   sequencedDays: Rows;
-  /** The catalog days the sessions name. */
-  catalogDays: Rows;
   /** The Engine catalog for THIS member: their program, its days, and the days ahead of them. */
   program: EngineProgramRows;
 }
@@ -820,31 +818,17 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string, pro
   const groups: string[][] = [];
   for (let i = 0; i < dayIds.length; i += DAYS_PER_READ) groups.push(dayIds.slice(i, i + DAYS_PER_READ));
   const dayReads = await Promise.all(groups.map((ids) => supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).in("id", ids)));
-  const dayNumbers = [...new Set(sessions.map((s) => s.program_day_number).filter((n): n is number => typeof n === "number"))];
   const { track, startPos } = engineSettingsOf(profile);
   const sessionPrograms = [...new Set(sessions.map((s) => s.program_version).filter((v): v is string => typeof v === "string" && v !== ""))];
-  const [catalogRes, program] = await Promise.all([
-    supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).eq("program_type", "main_5day").in("day_number", dayNumbers),
-    pullEngineProgram(supa, track, startPos, sessionPrograms),
-  ]);
+  const program = await pullEngineProgram(supa, track, startPos, sessionPrograms);
   return {
     sessions,
     timeTrials, pacing, preferences,
     dayOverrides: overrides.filter((o) => o.archived_at == null),
     dayOverridesRetired: overrides.filter((o) => o.archived_at != null),
     sequencedDays: dayReads.flatMap((r) => (must(r, "engine_workouts") ?? []) as unknown as Rows),
-    catalogDays: (must(catalogRes, "engine_workouts") ?? []) as unknown as Rows,
     program,
   };
-}
-
-/** The member's completed Engine sessions, each with the stored workout it
- *  was (engineWorkoutOfSession). */
-export function engineSessionsWithWorkouts(engine: EngineDetailRows): Rows {
-  const sequenced = [...engine.dayOverrides, ...engine.dayOverridesRetired] as unknown as EngineSequencedDayLink[];
-  const workoutsById = new Map((engine.sequencedDays as unknown as Array<CatalogEngineDay & { id: string }>).map((w) => [w.id, w]));
-  const catalogByDay = new Map((engine.catalogDays as unknown as CatalogEngineDay[]).map((w) => [w.day_number, w]));
-  return engine.sessions.map((s) => ({ ...s, workout: engineWorkoutOfSession(s as unknown as EngineSessionLink, sequenced, workoutsById, catalogByDay) }));
 }
 
 /** A member's Engine facts: their profile row and the Engine in full. */
@@ -869,7 +853,7 @@ export function loadMemberProfile(supa: SupabaseClient, userId: string): Promise
   return section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
 }
 
-const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [], catalogDays: [], program: NO_ENGINE_PROGRAM };
+const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [], program: NO_ENGINE_PROGRAM };
 const engineDetailIsEmpty = (v: EngineDetailRows) =>
   v.sessions.length === 0 && v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.dayOverrides.length === 0;
 

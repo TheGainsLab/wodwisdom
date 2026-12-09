@@ -7,7 +7,7 @@
 // fell through to the 5-day program at day 1. A failed read is now an error.
 // A member who really has no profile, or no program, is treated as before.
 import { assert, assertEquals, assertRejects, assertThrows } from "jsr:@std/assert";
-import { coachConditioning } from "./conditioning-state.ts";
+import { engineSectionText } from "./engine-section.ts";
 import { engineMemberOf, loadMemberRecord } from "./member-record.ts";
 import { curveIsFresh } from "./engine-continuum-io.ts";
 import { loadEffectFacts } from "./profile-effect.ts";
@@ -53,7 +53,7 @@ Deno.test("a failed profile read is an error for every Engine reader, not 'no pr
 Deno.test("a member with no profile, or no Engine program, is treated as before", async () => {
   for (const profile of [null, { engine_program_version: null }]) {
     const member = engineMemberOf(await loadMemberRecord(fake(profile).supa, "u", { blockColumns: "id", movementColumns: "block_id" }, ["engine_detail"]));
-    assertEquals(coachConditioning(member, { history: true }), { text: "", rules: "" });
+    assertEquals(engineSectionText(member.profile, member.engine), "");
     assertEquals(await curveIsFresh(fake(profile).supa, "u"), false);
   }
   // The resequencer also reads a blank program as none chosen.

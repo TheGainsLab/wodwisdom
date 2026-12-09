@@ -1,8 +1,8 @@
 // deno test supabase/functions/_shared/engine-analytics_test.ts --no-check
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
-  calculatePace, computeEngineAnalytics, energySystemPaces, formatEngineAnalytics, formatWorkRestRatio,
-  heartRate, overview, personalRecords, targetsVsActual, workRest, type AnalyticsSession, type AnalyticsTrial,
+  calculatePace, energySystemPaces, formatWorkRestRatio,
+  heartRate, overview, personalRecords, workRest, type AnalyticsSession, type AnalyticsTrial,
 } from "./engine-analytics.ts";
 
 const S = (p: Partial<AnalyticsSession>): AnalyticsSession => ({
@@ -54,20 +54,11 @@ Deno.test("personal records: best output per day type, sorted by pace", () => {
   assertEquals(r[1].output, 237);
 });
 
-Deno.test("targets vs actual and work:rest and heart rate per modality", () => {
-  assertEquals(targetsVsActual(sessions, "echo_bike").find((t) => t.day_type === "max_aerobic_power")?.avg_ratio, 1.01);
+Deno.test("work:rest and heart rate per modality", () => {
   const wr = workRest(sessions, "echo_bike");
   assertEquals(wr, [{ ratio: "1:1", count: 2, avg_pace: 14.5, units: "cal" }]);
   const hr = heartRate(sessions, trials, "echo_bike");
   assertEquals(hr.length, 1);
   assertEquals(hr[0].avg_hr, 169);
   assertEquals(hr[0].max_peak_hr, 182);
-});
-
-Deno.test("the prompt block carries every section and is empty with no data", () => {
-  const text = formatEngineAnalytics(computeEngineAnalytics(sessions, trials));
-  for (const needle of ["ENGINE ANALYTICS", "Overview: 4 workouts, 2 time trials", "echo bike:", "anaerobic÷trial 1.40", "personal records", "pace by work:rest", "heart rate (when logged)"]) {
-    if (!text.includes(needle)) throw new Error(`missing "${needle}" in:\n${text}`);
-  }
-  assertEquals(formatEngineAnalytics(computeEngineAnalytics([], [])), "");
 });

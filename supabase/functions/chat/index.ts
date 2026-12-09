@@ -4,7 +4,7 @@ import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, NOTE_TTL_DAYS, SAVED_REQU
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
-import { featuresInForce, loadMemberRecord, type MemberRecord, programmingCadenceOf, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
@@ -29,7 +29,7 @@ import {
   applyBlockProposal,
   sameWork,
 } from "../_shared/block-edit.ts";
-import { buildEngineAthleteCard, buildEngineCoachingContext, ENGINE_CARD_RULES, ENGINE_DAY_RULES, type EngineMemberReads, recordReads } from "../_shared/engine-chat-context.ts";
+import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES } from "../_shared/engine-chat-context.ts";
 import { ACTIVITY_RULES_COACH, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
@@ -105,7 +105,7 @@ const PRODUCT_KNOWLEDGE =
   "- YOUR abilities: you can see the athlete context provided to you and coach. For an AI Programming athlete, when you see WHAT A CHANGE CAN REACH, you can CHANGE the training on those days (the written days they have not trained yet) from the Chat tab or from a program day with change_blocks; the change is saved at once and the athlete gets an Undo under your message. Proposals and edits have no limit of their own, but every message the athlete sends counts toward their DAILY MESSAGE CAP of " + DAILY_LIMIT + " across all chats — never call anything 'unlimited'; if they have a lot to change, suggest putting several requests in one message. In ANY chat you can PROPOSE a profile update (propose_profile_update: days per week, session length, a goal addition, injuries/constraints, equipment they have or don't have) when the athlete states a durable change — it renders as an Apply / Not now card and nothing changes unless they tap Apply. Beyond change_blocks and the proposal cards you CANNOT edit programs, logs, settings, or accounts — never claim you made a change or promise to make one. A block change exists only when change_blocks answered that it was saved in this message.\n" +
   "- Engine navigation: the Engine dashboard shows a 'Start Day N' button for the athlete's current day and, below it, a Months section with one card per month ('View days'). Tapping a month card opens that month's day list, where every day shows its type, minutes, and structure (rounds, work/rest) — the place to see what's coming. Every day in an unlocked month is tappable, past or future (browsing ahead is fine — a banner shows when viewing a non-current day). Opening a day shows its structure at the top, then the equipment picker; 'See workout' shows the full plan with pace targets WITHOUT starting anything — only 'Start Workout' on that next screen begins the session. There is no day grid on the dashboard itself. Day numbers are program positions (Day 1..N).\n" +
   "- Engine setup & the assessment month: a new Engine subscriber sets up with two answers — days per week (3, 4 or 5) and one free-text goal (shared with AI Programming; the latest edit anywhere prevails). MONTH ONE IS AN ASSESSMENT MONTH, identical for every goal: Day 1 is the time trial, then the month's stimulus types — which types depends on the cadence; the Engine month view lists them from the actual program, so point there rather than naming them. Setup is two answers (days per week, goal) and Start Day 1 — there is no briefing screen. Pace targets adapt from the very first sessions (the rolling multiplier). The AI sequencer begins with MONTH TWO, right after the month-two time trial, and from then on chooses each week's days from the types the athlete has demonstrated readiness for. Say this plainly when asked whether the program adapts; never deny the sequencer exists. The sequencer is a per-athlete setting: the USER TIER block says whether it is ON or OFF for this athlete. When it is OFF, say their days follow the program's written order and that they can turn on 'AI Sequencing' in Settings — never tell an athlete with it OFF that their days are being chosen for them.\n" +
-  "- Engine pacing: target = time-trial baseline × the day's intended intensity × a rolling recent-performance multiplier. Scheduled monthly time trials recalibrate. To RE-DO a time trial anytime: open any completed time-trial day from the dashboard and train it again — the new result automatically becomes the current baseline.\n" +
+  "- Engine pacing: target = the time-trial pace in force on that machine and unit × the day's intensity (the middle of the range shown for the work, so 85–105% means 95%) × the average of their last five actual pace ÷ target pace for that session type on that machine. So beating targets on a session type raises the next target for it, and falling short eases it. On a day the AI sequencer wrote, that average is not applied. Max-effort work has no target: it is all-out. A machine and unit with no time trial has no target of its own. A new time trial changes every target on that machine from the next session; the exact number is always the one on the day's screen. Scheduled monthly time trials recalibrate. To RE-DO a time trial anytime: open any completed time-trial day from the dashboard and train it again — the new result automatically becomes the current baseline.\n" +
   "- Engine equipment & modalities: every Engine day starts with an equipment pick, and the program is NOT tied to one machine. Available: rowing ergs, bikes (Echo/Assault/AirDyne/C2, including Outdoor Ride), C2 ski erg, treadmills, and RUNNING — Outdoor Run, Road Run, Track Run, Trail Run, and Assault Runner. Time-trial baselines and pace targets are PER MODALITY: to train a modality with calibrated targets, pick it on the day screen and complete a time trial on that equipment — from then on the athlete's targets are calibrated to it. An athlete who prefers running can do their Engine days running (outside included) with real targets; never tell them their numbers only work on one machine or steer them back to a machine for calibration reasons. Any machine the athlete has is a good machine to start on — never call a machine's numbers useless, unreliable or uncalibrated. Never raise the stakes of the time trial ('drives every target for months', 'a soft result hurts you'): it is a starting estimate, targets adjust from the first sessions, and it can be redone any day. ONE machine is enough to start — never tell a new athlete to baseline several machines before they begin training. Asked which machine to use: the one they will use most this month, in a sentence.\n" +
   "- Engine start-over: tap the GEAR icon at the top right of the Engine dashboard (it has no label). That opens the program screen — titled 'Switch Program', or 'Days per week' for an athlete with AI Sequencing ON. On that screen, 'Restart current program from Day 1' archives program progress and pacing calibration for a true fresh start; training history and PRs are kept; unlocked months are unaffected. Switching program variants keeps per-program progress — switch back anytime. Months unlock one at a time with each monthly payment.\n" +
   "- AI Programming is WEEKLY (from 2026-11): a month's plan (the skeleton) is set when the athlete builds, week 1 is written in full, and weeks 2-4 show as an OUTLINE — every block by rule, the lift, the metcon focus — each written one at a time, from how the week before actually went (loads lifted, days skipped) and from the athlete's notes. The next week is written within the hour once EITHER every day of the current week has something logged (one logged set or a metcon result is enough; a day does not need to be finished) OR 7 days per week have passed since the month was built (week 2 at day 7, week 3 at day 14, week 4 at day 21) — the whole month always arrives inside the month, whatever the athlete does; training only brings a week forward. There is no button to write the next week early. A note that changes what the month's plan owns (which lifts, how much lifting, the metcon focus) RE-PLANS the remaining weeks; notes about what goes inside a day (loads, a movement, equipment for a week) shape the next fill. Written weeks don't change — to adjust a written day, open it and ask the coach. A program generated before this (all four weeks written at once) finishes as written and the athlete's next month is weekly. When the NEXT MONTH is built depends on how the athlete PAYS — NOT on finishing the current month. MONTHLY: when the subscription renews, one month per payment. QUARTERLY: one payment covers three months, released one at a time — the first at payment, then one every 30 days from the start of the paid quarter; a quarterly athlete does NOT wait for renewal. Use the 'NEXT MONTH for this athlete' line when it is present; if it is absent, give both rules and do not guess which applies. Finishing a month early does not bring the next one forward, and falling behind does not delay it: a new month can arrive while the athlete is still in the previous one, and they simply carry on in order. Never say the next month comes 'on completion' or 'within 24 hours'. Only if a month is more than a day overdue BY THE RULE THAT APPLIES TO THEM, send them to the 'Message a human coach' button. Profile changes to days per week, goal or session length RE-PLAN the remaining (unwritten) weeks when the next week is written — written weeks don't change; equipment and injury changes apply to every week written from then on (you can propose either as a profile update). The Tell-your-coach note never changes the number of days — that is the profile's (the coach can propose it as a profile update). Session length = target minutes per session, one number, 30 to 120 — when the athlete says how long they can train, propose it as a profile update (session_length_minutes), never as goal text. When the athlete asks how long a session takes, answer from the plan: add each block's 'planned N min' (on its Plan line) and the metcon's own length. Those minutes are the plan's allocation, not a measurement, so say 'planned'. A day with no planned minutes was planned without a session length: say the plan set no times for that day. To change a specific day's training, the athlete opens that day and asks the coach in chat — the coach proposes a revised block (Apply / Keep), edits have no limit of their own (messages are capped at " + DAILY_LIMIT + " a day), and an applied edit becomes part of the program. There is NO 'AI Edit' button — that button was retired; the chat replaced it.\n" +
@@ -202,16 +202,6 @@ const ENGINE_CHIP_KEYS: Record<string, string> = {
   "how should i pace this?": "pace",
 };
 
-/** What the two Engine blocks read about the member, from the member record
- *  (the profile row and the Engine section). */
-function engineReadsFromRecord(userId: string, programVersion: string, record: MemberRecord): Promise<EngineMemberReads> {
-  const profile = record.sections.profile, detail = record.sections.engine_detail!;
-  for (const [name, sec] of [["profile", profile], ["engine_detail", detail]] as const) {
-    if (sec.status === "failed") throw new Error(`member record: ${name} could not be read (${sec.error ?? "no reason given"})`);
-  }
-  return Promise.resolve(recordReads(userId, profile.data, detail.data, programVersion));
-}
-
 Deno.serve(async (req) => {
   const cors = getCorsHeaders(req);
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -300,7 +290,7 @@ Deno.serve(async (req) => {
     const isEngineDayRequest = engineSeqParam != null || engineLegacyCatalogDay != null;
     // The app-computed target pace for the scoped engine day (what the athlete
     // sees on screen). Client-supplied; bounds-checked and only ever used as
-    // coaching context text. See buildEngineCoachingContext.
+    // coaching context text. See buildEngineDayOnScreen.
     const engineTargetPace =
       typeof engine_target_pace === "number" && isFinite(engine_target_pace) &&
       engine_target_pace > 0 && engine_target_pace < 10000
@@ -652,9 +642,6 @@ Deno.serve(async (req) => {
     // explicitly scopes to a day via engine_program_day (the Engine review
     // page). General /chat questions from Engine users no longer carry
     // engine context unless they ask from the review page.
-    // The Engine's reads of the member record, made once for whichever Engine block is built.
-    let engineReadsOnce: Promise<EngineMemberReads> | null = null;
-    const engineReads = () => engineReadsOnce ??= engineReadsFromRecord(user.id, athleteProfile.engine_program_version, record);
     let engineContext = "";
     if (engineCoachingMode && engineSeq != null && athleteProfile?.engine_program_version) {
       // Persist the scoping (even if the dossier build fails below) so
@@ -663,15 +650,14 @@ Deno.serve(async (req) => {
       contextType = "engine_day";
       contextDay = engineSeq;
       try {
-        engineContext = await buildEngineCoachingContext(
+        engineContext = await buildEngineDayOnScreen(
           supa,
-          await engineReads(),
+          record.sections.engine_detail!.data,
           athleteProfile.engine_program_version,
           engineSeq,
           typeof engine_modality === "string" ? engine_modality : null,
           typeof engine_units === "string" ? engine_units : null,
           engineTargetPace,
-          (profile?.timezone as string | null) || "UTC",
           engineAthleteCurrentDay,
           engineScreenTargets,
         );
@@ -761,25 +747,13 @@ Deno.serve(async (req) => {
     // Linked competition history (Tier 4) — available to ALL linked users, free
     // tier included. Fetched in parallel below (zero added latency); skipped for
     // meta questions where it's noise.
-    // Engine athlete card: user-level Engine context (position, baselines,
-    // conditioning state) for Engine-tier athletes in every NON-day-scoped
-    // mode — INCLUDING meta-routed questions: the router misclassifies some
-    // first-person questions as meta, and the card (cheap parallel indexed
-    // lookups) is what keeps those answers grounded. Day-scoped requests get
-    // the full dossier instead; non-Engine users never build it (prompt
-    // unchanged). The expensive meta skips (embedding, RAG, competition
-    // fetch) stay — those are latency, not grounding.
-    const shouldBuildEngineCard =
-      !engineCoachingMode &&
-      (userTier === "engine" || userTier === "all_access") &&
-      !!athleteProfile?.engine_program_version;
     // Logged outside activities: a coach capability for Programming AND
     // Engine tiers (gap #5 v1 — Engine roll-your-own athletes log the
     // strength work the coach helps them improvise). Schema stays
     // product-agnostic for the future AI Logger; the gate is UI/tier only.
     const shouldFetchActivities =
       userTier === "ai_programming" || userTier === "all_access" || userTier === "engine";
-    const [embData, engineAthleteCard, engineProgramCatalog] = await Promise.all([
+    const [embData, engineProgramCatalog] = await Promise.all([
       isMeta
         ? Promise.resolve(null)
         : fetchWithTimeout("https://api.openai.com/v1/embeddings", {
@@ -793,20 +767,6 @@ Deno.serve(async (req) => {
               input: searchQuery,
             }),
           }, 10_000).then((r) => r.json()),
-      shouldBuildEngineCard
-        ? engineReads().then((reads) => buildEngineAthleteCard(
-            supa,
-            reads,
-            athleteProfile.engine_program_version,
-            (athleteProfile?.engine_current_day as number | null) ?? null,
-            typeof athleteProfile?.engine_goal === "string" && athleteProfile.engine_goal.trim() !== ""
-              ? athleteProfile.engine_goal.trim()
-              : null,
-          )).catch((e) => {
-            console.error("[chat] engine athlete card failed:", e);
-            return "";
-          })
-        : Promise.resolve(""),
       // Engine program catalog — live from engine_programs so program-selection
       // consults (a recurring, high-intent question pattern) are answered from
       // real facts and can never drift as programs change. All tiers: prospects
@@ -828,11 +788,6 @@ Deno.serve(async (req) => {
           );
         }, () => ""),
     ]);
-    // What the coach does with the Engine signals and session history, when
-    // either Engine block was built: for the instructions, not the member's text.
-    const engineRules = (engineContext || engineAthleteCard)
-      ? await engineReads().then((reads) => reads.conditioningRules()).catch(() => "")
-      : "";
     const queryEmb = embData?.data?.[0]?.embedding;
 
     // Retrieve matching chunks from vector store, filtered by category. Skipped for META.
@@ -1012,9 +967,9 @@ Deno.serve(async (req) => {
     const file = memberTextFromRecord(record, {
       reader: "coach",
       openWorkoutId: contextType === "workout" ? contextId : null,
-      // The full day-scoped dossier when the request scopes to an Engine day,
-      // else the Engine card (exactly one of these is ever non-empty).
-      engine: (engineContext + engineAthleteCard).trim(),
+      // The Engine day page open on their screen, when the request comes from one.
+      engineDay: engineContext,
+      engineOpenDay: engineSeq,
     });
     const read = COACH_SECTIONS.filter((k) =>
       k === "position" ? programmingTier
@@ -1048,10 +1003,8 @@ Deno.serve(async (req) => {
           (has("position") ? PROGRAM_DAYS_RULES : "") +
           (has("outside") || editBlocksContext.includes("RECENT OUTSIDE TRAINING:") ? ACTIVITY_RULES_COACH : "") +
           (has("competition") ? COMPETITION_RULES : "") +
-          // What to do with the Engine signals and session history (the text holds facts only)
-          engineRules +
-          // What to do with the Engine card (the card holds facts only)
-          (engineAthleteCard ? ENGINE_CARD_RULES : "") +
+          // What to do with THEIR ENGINE (the section holds facts only)
+          (has("engine") ? ENGINE_SECTION_RULES : "") +
           // What to do with the Engine day open on their screen (the day's text holds facts only)
           (engineContext ? ENGINE_DAY_RULES : "") +
           // Profile-update behavior — mounted in every signed-in chat
