@@ -7,6 +7,7 @@ import Nav from '../components/Nav';
 import {
   loadWorkoutForDay,
   loadTimeTrialBaselines,
+  timeTrialPositionInMonth,
   loadModalityPreference,
   saveModalityPreference,
   saveWorkoutSession,
@@ -109,8 +110,6 @@ interface DayTargetsResponse {
   machine_curve?: boolean;
   snapshot?: TargetSnapshot;
 }
-/** The time-trial day, for a calibration trial on a machine with no baseline. */
-const TIME_TRIAL_BLOCK = { rounds: 1, paceRange: 'max_effort', restDuration: 0, workDuration: 600, workProgression: 'single' };
 
 // ── Equipment taxonomy (matches mobile app) ──
 
@@ -589,9 +588,11 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // Continuum Phase 2: the targets function's answer for this day on this
   // machine. null until loaded or when it failed (→ legacy math, as today).
   const [dayTargets, setDayTargets] = useState<DayTargetsResponse | null>(null);
-  // A calibration time trial run in place of today's day (machine with no
-  // baseline). Saved out of sequence: the scheduled day stays next up.
-  const [calibrationTrial, setCalibrationTrial] = useState(false);
+  // The position of this month's time-trial day. A member on a machine with
+  // no baseline is sent there: a time trial is that day done again, saved as
+  // one more session on it (2026-12-09). Until then a button turned today's
+  // day into a time trial and saved it with no position.
+  const [timeTrialPosition, setTimeTrialPosition] = useState<number | null>(null);
   const { hasFeature, hasEngineAccess } = useEntitlements(session.user.id);
   const hasAccess = hasEngineAccess;
 
@@ -672,6 +673,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         setCatalogDay(catDay);
         setDayMonth(mapRow?.month ?? null);
         setProgramLength(mapping.length > 0 ? mapping.length : null);
+        setTimeTrialPosition(mapRow?.month != null ? await timeTrialPositionInMonth(version, mapRow.month) : null);
 
         const override = await loadDayOverride(dayNumber).catch(() => null);
         const wk = override ?? (catDay != null ? await loadWorkoutForDay(catDay) : null);
@@ -744,7 +746,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // Only before the session starts — from Start on, the snapshot in state is
   // the one the session is scored against (frozen).
   useEffect(() => {
-    if (!workout?.id || !modality || !selectedUnit || calibrationTrial) { setDayTargets(null); return; }
+    if (!workout?.id || !modality || !selectedUnit) { setDayTargets(null); return; }
     if (stage !== 'equipment' && stage !== 'preview') return;
     let active = true;
     (async () => {
@@ -759,7 +761,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     })();
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workout?.id, modality, selectedUnit, calibrationTrial, stage === 'equipment' || stage === 'preview']);
+  }, [workout?.id, modality, selectedUnit, stage === 'equipment' || stage === 'preview']);
 
   // Curve mode: the athlete is switched (engine_targets_v2) and the snapshot
   // loaded. Per-segment paces keyed by block, label and the segment's ordinal
@@ -822,13 +824,12 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
       blockRestSeconds: workout?.set_rest_seconds ?? null,
     });
 
-  /** Run a 10-minute time trial on this machine in place of today's day. */
-  const startCalibrationTrial = () => {
-    if (!workout) return;
-    setCalibrationTrial(true);
-    setWorkout({ ...workout, day_type: 'time_trial', block_count: 1, block_1_params: TIME_TRIAL_BLOCK, block_2_params: null, block_3_params: null, block_4_params: null, total_duration_minutes: 10 });
-    setDayReason(null);
+  /** Open this month's time-trial day. The machine and unit just chosen are
+   *  the last ones saved, so the day opens on them. */
+  const openTimeTrialDay = () => {
+    if (timeTrialPosition == null) return;
     track('engine_calibration_trial_started', { kind: 'engine' });
+    navigate(`/engine/training/${timeTrialPosition}`);
   };
 
   // Sync refs
@@ -1183,9 +1184,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         date: localDateString(),
         program_day: catalogDay ?? dayNumber,
         program_day_number: catalogDay ?? dayNumber,
-        // A calibration trial is saved OUT of sequence (null position): the
-        // scheduled day stays next up and the pointer does not move.
-        sequence_position: calibrationTrial ? null : dayNumber,
+        sequence_position: dayNumber,
         // Continuum Phase 2: the target snapshot frozen when the session started.
         targets: curveMode && dayTargets?.snapshot ? (dayTargets.snapshot as unknown as Record<string, unknown>) : null,
         day_type: workout.day_type,
@@ -1249,8 +1248,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
 
       // Advance the pointer if the athlete trained at or past it. Sequence
       // identity: advancement is position + 1, clamped to the program length.
-      // A calibration trial does not advance anything.
-      if (!calibrationTrial && dayNumber >= currentDay) {
+      if (dayNumber >= currentDay) {
         const next = programLength != null ? Math.min(dayNumber + 1, programLength) : dayNumber + 1;
         await advanceCurrentDay(next).catch(() => {});
       }
@@ -1432,12 +1430,14 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                   <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5 }}>
                     No time trial baseline for <strong>{selectedMod?.label}</strong> with <strong>{SCORE_UNITS.find(u => u.value === selectedUnit)?.label}</strong>.
                     Complete a time trial to see pace targets.
-                    <div style={{ marginTop: 8 }}>
-                      <button type="button" className="engine-btn engine-btn-secondary" onClick={startCalibrationTrial} style={{ fontSize: 13, padding: '6px 12px' }}>
-                        Do a 10-minute time trial on this machine instead
-                      </button>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>Today's session stays next up for when you come back.</div>
-                    </div>
+                    {timeTrialPosition != null && (
+                      <div style={{ marginTop: 8 }}>
+                        <button type="button" className="engine-btn engine-btn-secondary" onClick={openTimeTrialDay} style={{ fontSize: 13, padding: '6px 12px' }}>
+                          Do the time trial on this machine (Day {timeTrialPosition})
+                        </button>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>Today's session stays next up for when you come back.</div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
