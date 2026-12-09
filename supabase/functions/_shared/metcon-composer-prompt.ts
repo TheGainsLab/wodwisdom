@@ -111,7 +111,7 @@ EMIT via emit_metcon_month: exactly one metcon per slot, matching each slot's we
 export const METCON_COMPOSER_ENGINE_ADDENDUM = `
 
 THIS ATHLETE ALSO TRAINS THE ENGINE
-The Engine is a separate conditioning program done on a machine or as running. Their Engine sessions are in what they logged, in their file.
+The Engine is a separate conditioning program done on a machine or as running. It is in their file: THEIR ENGINE, with its sessions in what they logged.
   - EVERY SLOT STILL GETS ITS METCON, at full intent. The Engine never reduces this program's conditioning presence or dose — it changes what the conditioning should BE. Less redundancy, not less conditioning.
   - Rule 6's MONOSTRUCTURAL BUDGET IS ZERO this month: compose NO monostructural-only pieces. Machines remain welcome INSIDE mixed pieces (rule 8 unchanged).
   - BIAS toward what the Engine does not provide: loading, skills, and mixed-modal movement expressed under fatigue.`;

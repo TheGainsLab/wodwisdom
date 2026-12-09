@@ -10,7 +10,7 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { withoutArchivedDays } from "./program-archive.ts";
-import { describeEngineDayPattern } from "./engine-day-text.ts";
+import { describeEngineDayPattern, describeEngineDayWork } from "./engine-day-text.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { pullRecentTraining, type RecentTrainingRows } from "./member-record.ts";
 
@@ -414,16 +414,12 @@ export function formatEngineSession(session: EngineSessionRow): string {
 
   const parts: string[] = [];
 
-  // Duration
-  const wd = session.workout_data;
-  if (wd && wd.total_work_time > 0) {
-    const totalMin = Math.round((wd.total_work_time + wd.total_rest_time) / 60);
-    parts.push(`${totalMin}min`);
-  }
-
-  // The work and rest, as the session was given, with the intensity it asked
-  // for. Never worked out from the saved totals: they do not say how a mixed
-  // day was split (2026-12-09).
+  // How long the work was, then the work and rest as the session was given,
+  // with the intensity it asked for. Both are read from the stored workout
+  // and never worked out from the saved totals: those do not say how a mixed
+  // day was split, and their length counted the rest in (2026-12-09).
+  const work = session.workout ? describeEngineDayWork(session.workout) : "";
+  if (work) parts.push(work);
   const given = session.workout ? describeEngineDayPattern(session.workout, { intensity: true }) : "";
   if (given) parts.push(given);
 

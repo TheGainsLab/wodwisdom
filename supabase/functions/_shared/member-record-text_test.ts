@@ -4,7 +4,8 @@ import { addOnsSection, assembleMemberText, savedRequestsSection } from "./membe
 Deno.test("add-ons are stated only when the member is on them", () => {
   assertEquals(addOnsSection({ days_per_week: 4 }), "");
   assert(addOnsSection({ days_per_week: 2 }).includes("two days a week"));
-  assert(addOnsSection({ engine_program_version: "5-day", engine_current_day: 12 }).includes('"5-day", on day 12'));
+  // The Engine is not an add-on line any more (2026-12-09): it is THEIR ENGINE, for every reader.
+  assertEquals(addOnsSection({ engine_program_version: "5-day", days_per_week: 4 } as never), "");
 });
 
 Deno.test("empty sections are left out of the file", () => {

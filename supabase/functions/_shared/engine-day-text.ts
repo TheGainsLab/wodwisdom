@@ -44,12 +44,20 @@ function dayParts(segs: ResolvedSegment[], withIntensity: boolean, whole = false
   return parts;
 }
 
+const workSeconds = (segs: ResolvedSegment[]) => segs.filter((s) => s.type === "work").reduce((sum, s) => sum + s.duration_seconds, 0);
+
 /** The whole day. "" when the day has no playable segments. */
 export function describeEngineDay(day: CatalogEngineDay): string {
   const segs = resolveSegments(day);
   if (segs.length === 0) return "";
-  const work = segs.filter((s) => s.type === "work").reduce((sum, s) => sum + s.duration_seconds, 0);
-  return `${dayParts(segs, true).join("; then ")}; ${clock(work)} of work`;
+  return `${dayParts(segs, true).join("; then ")}; ${clock(workSeconds(segs))} of work`;
+}
+
+/** How long the day's work is, rest left out: "16:00 of work". Added up from
+ *  the stored workout's own segments. "" when the day has no playable segments. */
+export function describeEngineDayWork(day: CatalogEngineDay): string {
+  const segs = resolveSegments(day);
+  return segs.length === 0 ? "" : `${clock(workSeconds(segs))} of work`;
 }
 
 /** The day's work and rest only, as it was given: "10 x (1:30 Work, 1:30 Rest)".

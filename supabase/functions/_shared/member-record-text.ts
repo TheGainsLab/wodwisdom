@@ -20,10 +20,10 @@
  *   did                what they did on their written program days
  *   logged             what else they logged, this month and last
  *   outside            training they logged outside the program
- *   add_ons            the Engine, two days a week
+ *   add_ons            two days a week
  *   competition        their official competition history, when linked
  *   evaluation         the evaluation they were last shown (coach only)
- *   engine             their Engine: program, time trials, each session type, the days ahead (coach only)
+ *   engine             their Engine: program, time trials, each session type, the days ahead
  *   engine_day         the Engine day page open on their screen (the chat only)
  *   today              today's date where they are
  *   library            for a writer: the metcon samples and articles
@@ -35,7 +35,7 @@
  * and has one heading, whoever reads it. Three things differ by reader, on
  * purpose: the coach is shown a saved request a written week has already
  * used (marked as used), the day open on the member's screen is marked for
- * the chat, and the evaluation and the Engine sections are the coach's only.
+ * the chat, and the evaluation and the open-day sections are the coach's only.
  *
  * It reads nothing from the database and saves nothing.
  */
@@ -73,7 +73,7 @@ export interface MemberText {
 }
 
 /** The sections a program builder reads. */
-export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "today", "library"] as const;
+export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "engine", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
 export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "program_day", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
@@ -112,16 +112,12 @@ type NumbersRow = OnFileProfile & {
   conditioning?: Record<string, unknown> | null;
   gender?: string | null;
   age?: number | null;
-  engine_current_day?: number | null;
 };
 
 /** Pure: the add-ons a member is on, as plain facts. */
 export function addOnsSection(p: NumbersRow | null): string {
   if (!p) return "";
   const lines: string[] = [];
-  if (p.engine_program_version) {
-    lines.push(`They also train the Engine (conditioning program "${p.engine_program_version}"${p.engine_current_day != null ? `, on day ${p.engine_current_day}` : ""}). Its sessions are in what they logged.`);
-  }
   if (p.days_per_week === 2) lines.push("They train two days a week.");
   return lines.map((l) => `- ${l}`).join("\n");
 }
@@ -324,7 +320,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
 
 /** The member's record, read with what the file needs to turn it into text. */
 export function loadRecordForText(supa: SupabaseClient, userId: string): Promise<MemberRecord> {
-  return loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
+  return loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["engine_detail"]);
 }
 
 /** Read the member's record and write their file from it. */

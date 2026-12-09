@@ -153,9 +153,11 @@ Deno.test("every reader is given the same section in the same words: the coach a
     assertEquals(of(coach, k), of(builder, k), k);
   }
   assert(of(builder, "today")!.title === "TODAY'S DATE (the athlete's local date)");
-  // A builder's text has no evaluation and no Engine section; the chat's has the Engine day open on the member's
-  // screen, under its own heading (THEIR ENGINE itself is written from the record: engine-one-section_test.ts).
-  assert(!(BUILDER_SECTIONS as readonly string[]).includes("evaluation") && !(BUILDER_SECTIONS as readonly string[]).some((k) => k.startsWith("engine")));
+  // A builder's text has no evaluation and no open-day section; the chat's has the Engine day open on the member's
+  // screen, under its own heading. THEIR ENGINE is every reader's (engine-one-section_test.ts); this record was
+  // read without the Engine in full, so it has none.
+  assert(!(BUILDER_SECTIONS as readonly string[]).includes("evaluation") && !(BUILDER_SECTIONS as readonly string[]).includes("engine_day"));
+  assert((BUILDER_SECTIONS as readonly string[]).includes("engine") && (COACH_SECTIONS as readonly string[]).includes("engine"));
   assert(!builder.text.includes("THEIR ENGINE ==="));
   assert(sectionsText(coach, COACH_SECTIONS).includes("=== THE ENGINE DAY OPEN ON THEIR SCREEN ===\nThey have the page of Day 3 open."));
   assertEquals(builder.text, sectionsText(builder, BUILDER_SECTIONS));

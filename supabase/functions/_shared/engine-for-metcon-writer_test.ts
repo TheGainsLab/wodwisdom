@@ -5,7 +5,8 @@
 // code-based interpretation of it").
 //
 // Four checks, on a made-up member who trains the Engine:
-//   1. the metcon writer's message holds their logged Engine sessions;
+//   1. the metcon writer's message holds their logged Engine sessions, and
+//      THEIR ENGINE, the same section the coach reads (2026-12-09);
 //   2. it holds no minutes worked out per zone, and no Engine block of its own;
 //   3. the metcon writer's Engine instruction names nothing it is not sent;
 //   4. the rule "no machine-only metcons for an Engine member" is switched on
@@ -76,7 +77,7 @@ function tables(opts: { sessions: unknown[]; program?: string | null; entitled?:
 }
 
 async function build(t: Record<string, unknown[]>) {
-  const record = await loadMemberRecord(db(t), "u", { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
+  const record = await loadMemberRecord(db(t), "u", { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["engine_detail"]);
   const memberText = memberTextFromRecord(record).text;
   const { payload } = writerPayloadFromRecord(record, { monthNumber: 1, includeEngineTraining: true });
   const inputs = { ...buildComposerInputs(payload as Any, plannerInputFor(payload as Any), { examples: "", articles: "", memberFile: memberText }), slots: [] };
@@ -88,7 +89,9 @@ const ENGINE_MEMBER = tables({ sessions: [session(1), session(3, 3391), session(
 Deno.test("1. the metcon writer is sent the member's logged Engine sessions", async () => {
   const { message } = await build(ENGINE_MEMBER);
   assert(/Engine Threshold: C2 Row Erg[^\n]*3487 meters/.test(message), "the logged Engine session is not in the metcon writer's message");
-  assert(message.includes("They also train the Engine"), "the line saying they train the Engine is not in the metcon writer's message");
+  // Their Engine is the one section every reader is given, in place of a one-line note.
+  assert(message.includes("=== THEIR ENGINE ===\nProgram: "), "THEIR ENGINE is not in the metcon writer's message");
+  assert(!message.includes("They also train the Engine"), "the one-line Engine note is still in the metcon writer's message");
 });
 
 Deno.test("2. the metcon writer is sent no zone minutes and no Engine block of its own", async () => {
