@@ -8,7 +8,8 @@
 // 3:00 of rest for a session of 4:00 rests and invented an interval on a
 // mixed day. The line now carries the stored workout the session was.
 //
-//   1. a day of equal intervals is written "5 x (3:00 Work, 1:00 Rest)";
+//   1. a day of equal intervals is written "5 x (3:00 Work @ 80–110%, 1:00 Rest)",
+//      with the intensity the day asked for;
 //   2. a mixed day is written block by block, every segment;
 //   3. the work and rest are not worked out from the saved totals (the
 //      session's length in minutes still is: work plus rest);
@@ -51,12 +52,12 @@ const session = (over: Any = {}): Any => ({
 
 Deno.test("1. a day of equal intervals is written as it was given", () => {
   const line = formatEngineSession({ ...session(), workout: EQUAL });
-  assert(line.includes("5 x (3:00 Work, 1:00 Rest)"), line);
+  assert(line.includes("5 x (3:00 Work @ 80–110%, 1:00 Rest)"), line);
 });
 
 Deno.test("2. a mixed day is written block by block, every segment", () => {
   const line = formatEngineSession({ ...session({ day_type: "atomic" }), workout: MIXED });
-  assert(line.includes("5 x (0:08 Max Effort, 0:52 Rest); then 2:00 rest between blocks; then 4 x (2:00 Work, 1:00 Rest)"), line);
+  assert(line.includes("5 x (0:08 Max Effort @ MAX, 0:52 Rest); then 2:00 rest between blocks; then 4 x (2:00 Work @ 75–100%, 1:00 Rest)"), line);
   // Eleven segments that do not repeat are all written.
   const ladder = day({ block_count: 4, block_1_params: { rounds: 1, workDuration: 60, restDuration: 0, paceRange: [0.8, 1] }, block_2_params: { rounds: 1, workDuration: 120, restDuration: 0, paceRange: [0.8, 1] }, block_3_params: { rounds: 1, workDuration: 180, restDuration: 0, paceRange: [0.8, 1] }, block_4_params: { rounds: 1, workDuration: 240, restDuration: 0, paceRange: [0.8, 1] } });
   const pattern = describeEngineDayPattern(ladder);
@@ -69,7 +70,7 @@ Deno.test("3. the work and rest are not worked out from the saved totals", () =>
   const a = formatEngineSession({ ...session(), workout: EQUAL });
   const b = formatEngineSession({ ...session({ workout_data: { total_intervals: 7, total_rest_time: 999, total_work_time: 900, avg_work_rest_ratio: 1, intervals_completed: 3 } }), workout: EQUAL });
   const pattern = (l: string) => l.slice(l.indexOf("5 x"), l.indexOf(")") + 1);
-  assertEquals(pattern(a), "5 x (3:00 Work, 1:00 Rest)");
+  assertEquals(pattern(a), "5 x (3:00 Work @ 80–110%, 1:00 Rest)");
   assertEquals(pattern(b), pattern(a));
   // The old divided figure, "5x180s/48s", is gone, with or without a workout.
   for (const l of [a, b, formatEngineSession({ ...session(), workout: null })]) assert(!/\d+x\d+s\/\d+s/.test(l), l);
@@ -128,5 +129,5 @@ Deno.test("5. the pattern reaches the member's text", async () => {
     movements: [{ display_name: "Back Squat" }],
   }), "u", { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
   const text = memberTextFromRecord(record).text;
-  assert(/Engine Interval: C2 Row Erg[^\n]*5 x \(3:00 Work, 1:00 Rest\)[^\n]*3487 meters/.test(text), text.split("\n").filter((l) => l.includes("Engine")).join("\n"));
+  assert(/Engine Interval: C2 Row Erg[^\n]*5 x \(3:00 Work @ 80–110%, 1:00 Rest\)[^\n]*3487 meters/.test(text), text.split("\n").filter((l) => l.includes("Engine")).join("\n"));
 });

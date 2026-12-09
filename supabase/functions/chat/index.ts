@@ -1024,6 +1024,8 @@ Deno.serve(async (req) => {
       // Skipped for small talk about the app, where it is noise.
       : k === "competition" ? !isMeta
       : k === "evaluation" ? userTier !== "free_trial"
+      // The Engine is theirs to hear about when they pay for it and are on a program.
+      : k === "engine" ? (userTier === "engine" || userTier === "all_access") && !!athleteProfile?.engine_program_version
       : true
     );
     const has = (k: string) => read.includes(k as typeof read[number]) && file.sections.some((sec) => sec.key === k);

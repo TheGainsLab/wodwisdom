@@ -153,10 +153,11 @@ Deno.test("every reader is given the same section in the same words: the coach a
     assertEquals(of(coach, k), of(builder, k), k);
   }
   assert(of(builder, "today")!.title === "TODAY'S DATE (the athlete's local date)");
-  // A builder's text has no evaluation and no Engine section; the coach's has the Engine text it was handed.
-  assert(!(BUILDER_SECTIONS as readonly string[]).includes("evaluation") && !(BUILDER_SECTIONS as readonly string[]).includes("engine"));
-  assert(!builder.text.includes("=== THEIR ENGINE ==="));
-  assert(sectionsText(coach, COACH_SECTIONS).includes("=== THEIR ENGINE ===\nENGINE ATHLETE CONTEXT: x"));
+  // A builder's text has no evaluation and no Engine section; the coach's has the older Engine text it was handed,
+  // under its own heading (THEIR ENGINE itself is written from the record: engine-one-section_test.ts).
+  assert(!(BUILDER_SECTIONS as readonly string[]).includes("evaluation") && !(BUILDER_SECTIONS as readonly string[]).some((k) => k.startsWith("engine")));
+  assert(!builder.text.includes("THEIR ENGINE ==="));
+  assert(sectionsText(coach, COACH_SECTIONS).includes("=== MORE ON THEIR ENGINE ===\nENGINE ATHLETE CONTEXT: x"));
   assertEquals(builder.text, sectionsText(builder, BUILDER_SECTIONS));
   // Both are told their competition history when there is one.
   for (const list of [BUILDER_SECTIONS, COACH_SECTIONS]) assert((list as readonly string[]).includes("competition"));

@@ -22,7 +22,8 @@
  *   add_ons            the Engine, two days a week
  *   competition        their official competition history, when linked
  *   evaluation         the evaluation they were last shown (coach only)
- *   engine             their Engine, written by the Engine's own writers (coach only)
+ *   engine             their Engine: program, time trials, each session type, the days ahead (coach only)
+ *   engine_coach       the older Engine text, until it is removed (coach only)
  *   today              today's date where they are
  *   library            for a writer: the metcon samples and articles
  *
@@ -48,6 +49,7 @@ import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
 import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
+import { engineSectionText } from "./engine-section.ts";
 import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
 import { STANDINGS_TITLE, standingsText } from "./standings.ts";
 import type { RawProfileRow } from "./athlete-model.ts";
@@ -73,7 +75,7 @@ export interface MemberText {
 export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
-export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "today"] as const;
+export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_coach", "today"] as const;
 
 /** Pure: the named sections of a member's text, in reading order, as one text. */
 export function sectionsText(file: MemberText, keys: readonly string[]): string {
@@ -88,7 +90,7 @@ export interface MemberTextInput {
   reader?: "builder" | "coach";
   /** The program day open on the member's screen, marked among their days. */
   openWorkoutId?: string | null;
-  /** Their Engine, as the Engine's own writers wrote it ("" when none). */
+  /** The older Engine text ("" when none). THEIR ENGINE is written here, from the record. */
   engine?: string;
   now?: Date;
 }
@@ -276,6 +278,10 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
 
   const evaluation = from("their evaluation", [r.evaluations], () => renderSavedEvaluationForCoach(r.evaluations.data.shown));
 
+  // Their Engine, when the record was read with the Engine in full.
+  const engineDetail = r.engine_detail;
+  const engine = engineDetail ? from("their Engine", [r.profile, engineDetail], () => engineSectionText(r.profile.data, engineDetail.data)) : "";
+
   // Today where they are: the zone their logs were read in.
   const today = `${localDateAnchor(r.recent_training.data?.timezone || "UTC").todayLine}.`;
 
@@ -297,7 +303,8 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile) },
     { key: "competition", title: "THEIR COMPETITION HISTORY", text: competition },
     { key: "evaluation", title: "THEIR EVALUATION", text: evaluation },
-    { key: "engine", title: "THEIR ENGINE", text: input.engine ?? "" },
+    { key: "engine", title: "THEIR ENGINE", text: engine },
+    { key: "engine_coach", title: "MORE ON THEIR ENGINE", text: input.engine ?? "" },
     { key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today },
     { key: "library", title: "METCON SAMPLES AND ARTICLES", text: input.library ?? "" },
   ].filter((s) => s.text.trim() !== "");
