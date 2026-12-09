@@ -88,10 +88,10 @@ Deno.test("the evaluation is given text: tiers 1 and 2 of the profile text and o
   assert(profile.includes("back squat 300 lbs") && profile.includes("strict pull ups: advanced") && profile.includes("2k row: 7:30"));
   assert(profile.includes('Skills marked "none" (3): butterfly pull ups, bar muscle ups, strict hspu'));
   // The comparisons: the figure, its bar, how far off, and the lift value at the bar.
-  assert(standings.includes("  - back squat ÷ bodyweight: 1.50 against a bar of 1.90 (the bar is about 380 lbs) — 21% under the bar"));
-  assert(standings.includes("  - row 2k ÷ 5k retention: 0.92 against a bar of 0.95 — at the bar"));
+  assert(standings.includes("  - back squat ÷ bodyweight: 1.50 against a standard of 1.90 (reached at about 380 lbs) — 21% under the standard"));
+  assert(standings.includes("  - row 2k ÷ 5k retention: 0.92 against a standard of 0.95 — 4% under the standard"));
   // Code's own labels, ranking, flags and age group are not sent.
-  for (const gone of ["well_below", "at_or_near", "ranked", "masters", "ahead_of", "self_reported", "confidence", "{", "_to_"]) {
+  for (const gone of ["at the bar", "well_below", "at_or_near", "ranked", "masters", "ahead_of", "self_reported", "confidence", "{", "_to_"]) {
     assert(!intake.text.includes(gone), `the evaluation is still given "${gone}"`);
   }
   // Nothing from step 3, competition, or anything else on the row.

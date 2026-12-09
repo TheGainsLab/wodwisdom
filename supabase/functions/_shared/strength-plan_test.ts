@@ -53,11 +53,11 @@ Deno.test("an individual program's planner input holds the member's training con
 
 Deno.test("a reference comparison is stated as a plain fact, for a strong lift as well as a weak one", () => {
   assertEquals(standingLine("bench_to_bodyweight", { value: 1.111, threshold: 1.46, target_estimate: 330 }, "lbs"),
-    "  - bench ÷ bodyweight: 1.11 against a bar of 1.46 (the bar is about 330 lbs) — 24% under the bar");
+    "  - bench ÷ bodyweight: 1.11 against a standard of 1.46 (reached at about 330 lbs) — 24% under the standard");
   assertEquals(standingLine("deadlift_to_bodyweight", { value: 2.378, threshold: 2.5, target_estimate: 565 }, "lbs"),
-    "  - deadlift ÷ bodyweight: 2.38 against a bar of 2.50 (the bar is about 565 lbs) — at the bar");
+    "  - deadlift ÷ bodyweight: 2.38 against a standard of 2.50 (reached at about 565 lbs) — 5% under the standard");
   assertEquals(standingLine("overhead_squat_to_snatch", { value: 1.085, threshold: 0.95 }, "kg"),
-    "  - overhead squat ÷ snatch: 1.08 against a bar of 0.95 — 14% over the bar");
+    "  - overhead squat ÷ snatch: 1.08 against a standard of 0.95 — 14% over the standard");
   assertEquals(standingLine("x", { value: null, threshold: 1 }, "lbs"), "");
   assertEquals(standingLine("x", null, "lbs"), "");
 });
@@ -82,10 +82,10 @@ Deno.test("the planner is given the athlete's goal, every max, each lift's stand
     'Their notes for their coach: "more squatting please"',
     "  - back squat: 400",
     "No max entered for: push jerk",
-    "The bars are ADVANCED standards: being under one is common.",
-    "A lift at or over its bar is a strength:",
-    "— 24% under the bar",
-    "  - snatch ÷ back squat: 0.59 against a bar of 0.60 (the bar is about 240 lbs) — at the bar",
+    "The standards are ADVANCED: being under one is common.",
+    "A lift at or over its standard is a strength:",
+    "— 24% under the standard",
+    "  - snatch ÷ back squat: 0.59 against a standard of 0.60 (reached at about 240 lbs) — 2% under the standard",
   ]) assert(brief.includes(want), want);
   assert(!brief.includes("retention")); // conditioning comparisons are not lifting facts
   for (const label of ["well_below", "position", "priority"]) assert(!brief.includes(label), label);
