@@ -13,11 +13,11 @@
  * pure and unit-tested in conditioning-state_test.ts.
  *
  * Two audiences (Phase 1 of the continuum, 2026-11-17):
- *   - the Coach / workout review: this block + the analytics + the athlete's
- *     CONDITIONING CURVE (buildConditioningState);
+ *   - the Coach / workout review: this block + the analytics, and for the
+ *     chat the session history (coachConditioning). No curve (2026-12-09);
  *   - the sequencer: the curve + days-since + adherence ONLY — the per-type
  *     ratio table and the analytics dump were dropped from its prompt
- *     (buildSequencerConditioning). See docs/conditioning_continuum_phase1_plan.md.
+ *     (sequencerConditioning). See docs/conditioning_continuum_phase1_plan.md.
  *
  * See docs/engine_competency_graph.md.
  */
@@ -25,11 +25,11 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { describeEngineDayPattern } from "./engine-day-text.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
-import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics, formatSessionHistory, HISTORY_SESSIONS_PER_GROUP, sessionHistory } from "./engine-analytics.ts";
+import { type AnalyticsSession, type AnalyticsTrial, computeEngineAnalytics, formatEngineAnalytics, formatSessionHistory, HISTORY_SESSIONS_PER_GROUP, SESSION_HISTORY_RULES, sessionHistory } from "./engine-analytics.ts";
 import { computeAthleteContinuum, type PdCurves, type StoredCurve } from "./engine-continuum-io.ts";
 import { resetCutoff, sinceReset } from "./engine-reset.ts";
-import { CURVE_KEY, ECHO_BIKE_CAL_CURVE_V1, type EngineCurve, formatCurveForPrompt, type PdCurvePoint, type ReplayResult, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
-import type { EngineMember } from "./member-record.ts";
+import { ECHO_BIKE_CAL_CURVE_V1, type EngineCurve, formatCurveForPrompt, type PdCurvePoint, type ReplayResult, summarizeCurve, type TrialInput } from "./engine-continuum.ts";
+import { type EngineMember, engineSessionsWithWorkouts } from "./member-record.ts";
 
 // ─── Competency-graph metadata (taxonomy, not judgment) ──────────────────────
 
@@ -260,19 +260,12 @@ export function computeConditioningDiagnosis(inputs: ConditioningInputs): Condit
 
 // ─── Format (raw signals — no labels) ────────────────────────────────────────
 
-/** What a reader does with ENGINE CONDITIONING SIGNALS when it has no stored
- *  Engine assessment. It goes in the reader's instructions; the signals hold
- *  only the numbers and what each one means. */
+/** What a reader does with ENGINE CONDITIONING SIGNALS. It goes in the
+ *  reader's instructions; the signals hold only the numbers and what each one
+ *  means. */
 export const SIGNALS_RULES_RAW =
   "\n\nUSING THE ENGINE CONDITIONING SIGNALS: They are raw — interpret them yourself. No labels are applied — judge each system's state, " +
   "its trend, recovery, and any need to recalibrate from the numbers yourself. The Engine does not train phosphagen/sprint power — do not infer it.";
-/** The same when the reader has also been given the stored Engine assessment:
- *  the numbers are then the detail behind that read, not something to form a
- *  different read from. */
-export const SIGNALS_RULES_UNDER_ASSESSMENT =
-  "\n\nUSING THE ENGINE CONDITIONING SIGNALS: They are the detail behind the ENGINE ASSESSMENT — use them for specifics and for anything newer " +
-  "than it; do not form a different overall read from them. The overall read of these numbers is the ENGINE ASSESSMENT. Use the numbers to " +
-  "answer specific questions and to talk about sessions logged since it was written. The Engine does not train phosphagen/sprint power — do not infer it.";
 
 const METRIC_EXPLAINER =
   "rolling_avg_ratio = mean of the athlete's last up-to-5 (actual_pace ÷ target_pace) for that day_type+modality; " +
@@ -371,12 +364,12 @@ function trialsWithPace(member: EngineMember): StoredCurveTrial[] {
 
 /**
  * The athlete's conditioning curve as the prompt block (band table, trials,
- * flags), from the member's Engine facts. `refresh: true` (the sequencer, the
- * assessment) recomputes the curve first, so a session logged this morning is
+ * flags), from the member's Engine facts. `refresh: true` (the sequencer)
+ * recomputes the curve first, so a session logged this morning is
  * folded in, and writes it unless `write` is false; if that fails it uses the
  * stored curve (logged loudly), never "". `refresh: false` reads what is stored.
  */
-export async function continuumBlock(supa: SupabaseClient, member: EngineMember, curves: PdCurves, opts: { refresh: boolean; write?: boolean; positions?: boolean }): Promise<ContinuumBlock> {
+export async function continuumBlock(supa: SupabaseClient, member: EngineMember, curves: PdCurves, opts: { refresh: boolean; write?: boolean }): Promise<ContinuumBlock> {
   let refreshFailed = false;
   if (opts.refresh) {
     try {
@@ -384,7 +377,7 @@ export async function continuumBlock(supa: SupabaseClient, member: EngineMember,
       const r = await computeAthleteContinuum(supa, member, curves, { write: opts.write !== false });
       if (!r) return EMPTY_CONTINUUM;
       const primary = primaryMachine(r.trials, r.results.map((x) => `${x.modality}|${x.units ?? ""}`), curves);
-      return { text: formatCurveForPrompt(r.curve, r.regions, r.trials, { positions: opts.positions }), ...primary };
+      return { text: formatCurveForPrompt(r.curve, r.regions, r.trials), ...primary };
     } catch (err) {
       refreshFailed = true;
       console.error(JSON.stringify({ tag: "continuum_refresh_failed", user: member.userId, error: err instanceof Error ? err.message : String(err) }));
@@ -395,7 +388,7 @@ export async function continuumBlock(supa: SupabaseClient, member: EngineMember,
     member.engine.sessions as unknown as StoredCurveSession[],
     trialsWithPace(member),
     curves,
-    { positions: opts.positions, refreshFailed },
+    { refreshFailed },
   );
 }
 
@@ -413,7 +406,7 @@ export function storedContinuumFromRows(
   sess: StoredCurveSession[],
   tts: StoredCurveTrial[],
   loaded: PdCurves,
-  opts: { positions?: boolean; refreshFailed?: boolean } = {},
+  opts: { refreshFailed?: boolean } = {},
 ): ContinuumBlock {
   const refreshFailed = opts.refreshFailed === true;
   const stored = prof?.engine_curve ?? null;
@@ -442,7 +435,7 @@ export function storedContinuumFromRows(
   const curve: EngineCurve = { version: stored.version, nodes: stored.nodes, flags: storedFlags, as_of: stored.as_of ?? null, awaiting_right_anchor: stored.awaiting_right_anchor ?? false };
   const regions = summarizeCurve(curve, results);
   const primary = primaryMachine(trials, machines, loaded);
-  const text = formatCurveForPrompt(curve, regions, trials, { positions: opts.positions }) + (refreshFailed ? "\n(stored curve — inline refresh failed; see the function log)" : "");
+  const text = formatCurveForPrompt(curve, regions, trials) + (refreshFailed ? "\n(stored curve — inline refresh failed; see the function log)" : "");
   return { text, ...primary };
 }
 
@@ -466,30 +459,33 @@ function primaryMachine(trials: TrialInput[], sessionMachines: string[], curves:
   return { primaryCurve: ECHO_BIKE_CAL_CURVE_V1, primaryMachine: null };
 }
 
-// ─── The assessment's facts ──────────────────────────────────────────────────
+// ─── What a coach is given ───────────────────────────────────────────────────
 
 /**
- * What the Engine assessment is written from: the signals, the analytics and
- * the curve recomputed now (stored unless `write` is false). Every member row
- * comes from the member's Engine facts. "" for a member with no data.
+ * What the chat coach and the briefing are given about an Engine member's
+ * conditioning: the signals and the analytics, from the member's Engine facts.
+ * Nothing is read. `history` adds the session-by-session history (the chat).
+ * `rules` is what the coach does with the text: it goes in the coach's
+ * instructions, and is "" when `text` is.
+ *
+ * Neither is given the conditioning curve: it was built to feed the sequencer,
+ * and only the sequencer reads it (founder, 2026-12-09). There is no stored
+ * Engine assessment: each reader judges from the member's own facts.
  */
-export async function conditioningForAssessment(
-  supa: SupabaseClient,
-  member: EngineMember,
-  curves: PdCurves,
-  opts: { daysPerWeek: number | null; write: boolean },
-): Promise<string> {
-  const head = signalsAndAnalytics(
+export function coachConditioning(member: EngineMember, opts: { history: boolean }): { text: string; rules: string } {
+  const text = signalsAndAnalytics(
     member.engine.pacing as unknown as PerfMetricRow[],
     // The record holds time trials newest first; the signals read them oldest first.
     [...(member.engine.timeTrials as unknown as TimeTrialRow[])].reverse(),
-    member.engine.sessions as unknown as AnalyticsSession[],
-    { recentDays: 90, daysPerWeek: opts.daysPerWeek },
+    // The history says what each session was, from its stored workout.
+    (opts.history ? engineSessionsWithWorkouts(member.engine) : member.engine.sessions) as unknown as AnalyticsSession[],
+    {
+      recentDays: 90, daysPerWeek: null, history: opts.history,
+      currentProgram: (member.profile as { engine_program_version?: string | null } | null)?.engine_program_version ?? null,
+    },
   );
-  // Position labels, but not the coach's guide to the curve: the assessment's
-  // own instructions carry it.
-  const continuum = await continuumBlock(supa, member, curves, { refresh: true, write: opts.write, positions: true });
-  return head + (continuum.text ? "\n\n" + continuum.text : "");
+  if (!text) return { text: "", rules: "" };
+  return { text, rules: SIGNALS_RULES_RAW + (opts.history ? SESSION_HISTORY_RULES : "") };
 }
 
 /** What a past session was: its work and rest as it was given, from the
@@ -524,36 +520,6 @@ function signalsAndAnalytics(
   // "how am I doing on anaerobic days?" can be answered in the chat (2026-12-04).
   const history = opts.history && analytics ? formatSessionHistory(sessionHistory(allSessions, sessionStructure), HISTORY_SESSIONS_PER_GROUP, { currentProgram: opts.currentProgram }) : "";
   return signals + analytics + history;
-}
-
-export interface ConditioningRows {
-  metrics: PerfMetricRow[];
-  /** Every time trial, oldest first. */
-  timeTrials: Array<TimeTrialRow & { created_at?: string | null }>;
-  /** Every completed session, newest first. */
-  sessions: Array<AnalyticsSession & StoredCurveSession>;
-  profile: StoredCurveProfile | null;
-  curves: PdCurves;
-}
-
-/**
- * The signals, the analytics and the STORED curve for a coach,
- * from rows already read (the member record). No database read.
- */
-export function conditioningStateFromRows(rows: ConditioningRows, opts: { history: boolean; recentDays?: number; daysPerWeek?: number | null }): { text: string; curve: boolean } {
-  const head = signalsAndAnalytics(rows.metrics, rows.timeTrials, rows.sessions, {
-    recentDays: opts.recentDays ?? 90, daysPerWeek: opts.daysPerWeek ?? null, history: opts.history,
-    currentProgram: (rows.profile as { engine_program_version?: string | null } | null)?.engine_program_version ?? null,
-  });
-  const continuum = storedContinuumFromRows(
-    rows.profile,
-    rows.sessions,
-    rows.timeTrials.filter((t) => t.calculated_rpm != null).map((t) => ({ modality: t.modality, units: t.units ?? null, calculated_rpm: Number(t.calculated_rpm), date: t.date, created_at: t.created_at ?? null })),
-    rows.curves,
-    { positions: true },
-  );
-  // `curve` says the curve is in the text: the reader's instructions then say how to use it.
-  return { text: head + (continuum.text ? "\n\n" + continuum.text + "\n" + CURVE_KEY : ""), curve: !!continuum.text };
 }
 
 /**

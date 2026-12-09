@@ -311,7 +311,7 @@ verify_jwt = false
 [functions.sync-resend-audiences]
 verify_jwt = false
 
-# LEFT ON, on purpose (no entry): metcon-dry-run,
-# clean-mainsite-examples and engine-assessment trust a role written inside
+# LEFT ON, on purpose (no entry): metcon-dry-run and
+# clean-mainsite-examples trust a role written inside
 # the token, which is only safe while the platform verifies that token;
 # score-program answers one request (selftest) before it checks the caller.

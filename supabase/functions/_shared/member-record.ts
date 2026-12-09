@@ -731,7 +731,7 @@ async function rowsOf(
  *  Nothing is cut at a reset: engine_reset_at is on the profile section
  *  and the reader applies it. */
 export interface EngineDetailRows {
-  sessions: Rows; timeTrials: Rows; pacing: Rows; preferences: Rows; assessments: Rows;
+  sessions: Rows; timeTrials: Rows; pacing: Rows; preferences: Rows;
   /** The sequencer's days still in force. */
   dayOverrides: Rows;
   /** The sequencer's days an Engine reset retired: they still explain the sessions trained on them. */
@@ -749,10 +749,6 @@ export const ENGINE_SESSION_COLUMNS =
 /** What is read of a day the sequencer wrote. */
 export const SEQUENCED_DAY_COLUMNS =
   "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, base_intensity_percent, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
-/** The member's saved Engine assessments, newest first. */
-export function pullEngineAssessments(supa: SupabaseClient, userId: string): Promise<Rows> {
-  return rowsOf(supa, "engine_assessments", userId, { order: "created_at", limit: 5 });
-}
 /** Every completed Engine session of the member, newest first. The ONE read
  *  of them: the Analytics page, the coach's analytics and the Engine month
  *  in review are all worked out from these. */
@@ -770,7 +766,7 @@ export async function pullEngineProgramDays(supa: SupabaseClient, track: string)
   return (must(res, "engine_program_mapping") ?? []) as EngineProgramDay[];
 }
 export async function pullEngineDetail(supa: SupabaseClient, userId: string): Promise<EngineDetailRows> {
-  const [sessions, timeTrials, pacing, preferences, assessments, overridesRes] = await Promise.all([
+  const [sessions, timeTrials, pacing, preferences, overridesRes] = await Promise.all([
     pullEngineSessions(supa, userId),
     // Newest first, and on one date the one saved last first: which machine is
     // the member's primary one is decided by this order.
@@ -779,7 +775,6 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string): Pr
       .then((res) => (must(res, "engine_time_trials") ?? []) as Rows),
     rowsOf(supa, "engine_user_performance_metrics", userId, { order: "day_type", limit: 500 }),
     rowsOf(supa, "engine_user_modality_preferences", userId, { order: "user_id", limit: 50 }),
-    pullEngineAssessments(supa, userId),
     supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, reason, created_at, archived_at")
       .eq("user_id", userId).order("sequence_position"),
   ]);
@@ -793,7 +788,7 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string): Pr
   const catalogRes = await supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).eq("program_type", "main_5day").in("day_number", dayNumbers);
   return {
     sessions,
-    timeTrials, pacing, preferences, assessments,
+    timeTrials, pacing, preferences,
     dayOverrides: overrides.filter((o) => o.archived_at == null),
     dayOverridesRetired: overrides.filter((o) => o.archived_at != null),
     sequencedDays: dayReads.flatMap((r) => (must(r, "engine_workouts") ?? []) as unknown as Rows),
@@ -832,9 +827,9 @@ export function loadMemberProfile(supa: SupabaseClient, userId: string): Promise
   return section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
 }
 
-const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], assessments: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [], catalogDays: [] };
+const NO_ENGINE_DETAIL: EngineDetailRows = { sessions: [], timeTrials: [], pacing: [], preferences: [], dayOverrides: [], dayOverridesRetired: [], sequencedDays: [], catalogDays: [] };
 const engineDetailIsEmpty = (v: EngineDetailRows) =>
-  v.sessions.length === 0 && v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.assessments.length === 0 && v.dayOverrides.length === 0;
+  v.sessions.length === 0 && v.timeTrials.length === 0 && v.pacing.length === 0 && v.preferences.length === 0 && v.dayOverrides.length === 0;
 
 /** How far back the food log is read: the same window as the training logs. */
 export const FOOD_LOG_DAYS = 62;

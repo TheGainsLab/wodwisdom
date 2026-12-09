@@ -7,7 +7,7 @@
 // fell through to the 5-day program at day 1. A failed read is now an error.
 // A member who really has no profile, or no program, is treated as before.
 import { assert, assertEquals, assertRejects, assertThrows } from "jsr:@std/assert";
-import { basisOf, buildEngineAssessmentInputs } from "./engine-assessment.ts";
+import { coachConditioning } from "./conditioning-state.ts";
 import { engineMemberOf, loadMemberRecord } from "./member-record.ts";
 import { curveIsFresh } from "./engine-continuum-io.ts";
 import { loadEffectFacts } from "./profile-effect.ts";
@@ -41,7 +41,7 @@ function fake(profile: Record<string, unknown> | null | "fails") {
 }
 
 Deno.test("a failed profile read is an error for every Engine reader, not 'no program'", async () => {
-  // The assessment and the sequencer read the member record: one that could
+  // The sequencer reads the member record: one that could
   // not be read stops them.
   const unread = await loadMemberRecord(fake("fails").supa, "u", { blockColumns: "id", movementColumns: "block_id" }, ["engine_detail"]);
   assertThrows(() => engineMemberOf(unread), Error, "could not be read: profile");
@@ -53,8 +53,7 @@ Deno.test("a failed profile read is an error for every Engine reader, not 'no pr
 Deno.test("a member with no profile, or no Engine program, is treated as before", async () => {
   for (const profile of [null, { engine_program_version: null }]) {
     const member = engineMemberOf(await loadMemberRecord(fake(profile).supa, "u", { blockColumns: "id", movementColumns: "block_id" }, ["engine_detail"]));
-    assertEquals(basisOf(member), null);
-    assertEquals(await buildEngineAssessmentInputs(fake(profile).supa, member), "");
+    assertEquals(coachConditioning(member, { history: true }), { text: "", rules: "" });
     assertEquals(await curveIsFresh(fake(profile).supa, "u"), false);
   }
   // The resequencer also reads a blank program as none chosen.
@@ -67,8 +66,8 @@ Deno.test("a member with no profile, or no Engine program, is treated as before"
 
 Deno.test("the Engine readers name no profile columns of their own", () => {
   const files: Array<[string, string]> = [
-    // The assessment, the conditioning text and the sequencer are handed the member's facts from the record.
-    ["./engine-assessment.ts", "member: EngineMember"], ["./conditioning-state.ts", "member: EngineMember"], ["./run-resequence.ts", "loadMemberRecord("],
+    // The conditioning text and the sequencer are handed the member's facts from the record.
+    ["./conditioning-state.ts", "member: EngineMember"], ["./run-resequence.ts", "loadMemberRecord("],
     ["./engine-continuum-io.ts", "pullProfileRow("], ["./profile-effect.ts", "pullProfileRow("], ["../engine-day-targets/index.ts", "pullProfileRow("],
   ];
   for (const [f, how] of files) {

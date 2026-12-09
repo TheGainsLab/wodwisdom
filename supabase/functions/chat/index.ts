@@ -29,7 +29,7 @@ import {
   applyBlockProposal,
   sameWork,
 } from "../_shared/block-edit.ts";
-import { buildEngineAthleteCard, buildEngineCoachingContext, ENGINE_CARD_RULES, ENGINE_DAY_RULES, type EngineMemberReads, recordReadsForChat } from "../_shared/engine-chat-context.ts";
+import { buildEngineAthleteCard, buildEngineCoachingContext, ENGINE_CARD_RULES, ENGINE_DAY_RULES, type EngineMemberReads, recordReads } from "../_shared/engine-chat-context.ts";
 import { ACTIVITY_RULES_COACH, outsideTrainingFromRows } from "../_shared/athlete-activities.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
@@ -203,14 +203,13 @@ const ENGINE_CHIP_KEYS: Record<string, string> = {
 };
 
 /** What the two Engine blocks read about the member, from the member record
- *  (the profile row and the Engine section). A dry run never starts the
- *  background assessment rewrite: it saves nothing. */
-function engineReadsFromRecord(supa: SupabaseClient, userId: string, programVersion: string, dryRun: boolean, record: MemberRecord): Promise<EngineMemberReads> {
+ *  (the profile row and the Engine section). */
+function engineReadsFromRecord(userId: string, programVersion: string, record: MemberRecord): Promise<EngineMemberReads> {
   const profile = record.sections.profile, detail = record.sections.engine_detail!;
   for (const [name, sec] of [["profile", profile], ["engine_detail", detail]] as const) {
     if (sec.status === "failed") throw new Error(`member record: ${name} could not be read (${sec.error ?? "no reason given"})`);
   }
-  return recordReadsForChat(supa, userId, profile.data, detail.data, programVersion, { refresh: !dryRun });
+  return Promise.resolve(recordReads(userId, profile.data, detail.data, programVersion));
 }
 
 Deno.serve(async (req) => {
@@ -655,7 +654,7 @@ Deno.serve(async (req) => {
     // engine context unless they ask from the review page.
     // The Engine's reads of the member record, made once for whichever Engine block is built.
     let engineReadsOnce: Promise<EngineMemberReads> | null = null;
-    const engineReads = () => engineReadsOnce ??= engineReadsFromRecord(supa, user.id, athleteProfile.engine_program_version, dryRun, record);
+    const engineReads = () => engineReadsOnce ??= engineReadsFromRecord(user.id, athleteProfile.engine_program_version, record);
     let engineContext = "";
     if (engineCoachingMode && engineSeq != null && athleteProfile?.engine_program_version) {
       // Persist the scoping (even if the dossier build fails below) so
@@ -829,7 +828,7 @@ Deno.serve(async (req) => {
           );
         }, () => ""),
     ]);
-    // What the coach does with the Engine assessment, signals and curve, when
+    // What the coach does with the Engine signals and session history, when
     // either Engine block was built: for the instructions, not the member's text.
     const engineRules = (engineContext || engineAthleteCard)
       ? await engineReads().then((reads) => reads.conditioningRules()).catch(() => "")
@@ -1047,7 +1046,7 @@ Deno.serve(async (req) => {
           (has("position") ? PROGRAM_DAYS_RULES : "") +
           (has("outside") || editBlocksContext.includes("RECENT OUTSIDE TRAINING:") ? ACTIVITY_RULES_COACH : "") +
           (has("competition") ? COMPETITION_RULES : "") +
-          // What to do with the Engine assessment, signals and curve (the text holds facts only)
+          // What to do with the Engine signals and session history (the text holds facts only)
           engineRules +
           // What to do with the Engine card (the card holds facts only)
           (engineAthleteCard ? ENGINE_CARD_RULES : "") +
