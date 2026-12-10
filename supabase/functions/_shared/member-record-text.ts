@@ -42,6 +42,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
 import { activeNotes, type CoachNote, type NoteReaderPosition, recurringNotes, savedRequestsText } from "./coach-notes.ts";
+import { COACH_CHANGES_TITLE, coachChangesText } from "./coach-changes-text.ts";
 import { competitionHistoryText } from "./competition-text.ts";
 import { renderSavedEvaluationForCoach } from "./evaluation.ts";
 import { trainedDayLogs } from "./day-trained.ts";
@@ -52,6 +53,7 @@ import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } fro
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { engineSectionText } from "./engine-section.ts";
 import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
+import { SCHEDULE_TITLE, scheduleText } from "./schedule-text.ts";
 import { STANDINGS_TITLE, standingsText } from "./standings.ts";
 import type { RawProfileRow } from "./athlete-model.ts";
 import { localDateAnchor, recentHistoryFromRows } from "./training-history.ts";
@@ -76,7 +78,7 @@ export interface MemberText {
 export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "engine", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
-export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "program_day", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
+export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "schedule", "program", "program_day", "coach_changes", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
 
 /** Pure: the named sections of a member's text, in reading order, as one text. */
 export function sectionsText(file: MemberText, keys: readonly string[]): string {
@@ -229,9 +231,11 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // trained, and on what date, and which are not. Nothing says which day
   // they are "on" (founder, 2026-12-03).
   const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.savedBlocks);
+  // Today where they are: the zone their logs were read in.
+  const anchor = localDateAnchor(r.recent_training.data?.timezone || "UTC");
   const view = r.program.status === "failed" || r.trained.status === "failed"
     ? null
-    : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null);
+    : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null, anchor.todayIso);
   const position = view?.position ?? null;
 
   const at = position ? { programId: position.programId, month: position.month } : null;
@@ -260,6 +264,13 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     const planned = newest != null && !hasDays ? monthPlanText(newest.month_number, newest.skeleton) : "";
     return [written, planned].filter((t) => t.trim() !== "").join("\n\n");
   });
+
+  // The changes the coach made to the written blocks above, when the record
+  // was read with them (the chat and the briefing).
+  const coachChanges = r.coach_changes
+    ? from("the changes the coach made", [r.coach_changes, r.program, r.day_blocks, r.recent_training], () =>
+      coachChangesText(r.coach_changes!.data, days, r.day_blocks.data.blocks, r.recent_training.data.timezone || "UTC"))
+    : "";
 
   const lastMetcons = from("last month's metcons", [r.program, r.month_plans, r.day_blocks], () => {
     if (!position || position.month <= 1) return "";
@@ -294,8 +305,13 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   const engineDetail = r.engine_detail;
   const engine = engineDetail ? from("their Engine", [r.profile, engineDetail], () => engineSectionText(r.profile.data, engineDetail.data, { openDay: input.engineDay ? input.engineOpenDay : null })) : "";
 
-  // Today where they are: the zone their logs were read in.
-  const today = `${localDateAnchor(r.recent_training.data?.timezone || "UTC").todayLine}.`;
+  // What they put on their calendar, when the record was read with it.
+  const scheduled = r.schedule
+    ? from("what they have scheduled", [r.schedule, r.program, ...(engineDetail ? [engineDetail] : [])], () =>
+      scheduleText(r.schedule!.data, days, engineDetail?.data.program ?? null, anchor.todayIso))
+    : "";
+
+  const today = `${anchor.todayLine}.`;
 
   const sections: MemberTextSection[] = [
     // The one profile text (profile-on-file.ts memberProfileText): the same
@@ -307,8 +323,10 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     { key: "standings", title: STANDINGS_TITLE, text: standingsText(profile as RawProfileRow | null) },
     { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
     { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
+    { key: "schedule", title: SCHEDULE_TITLE, text: scheduled },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
     { key: "program_day", title: "THE PROGRAM DAY OPEN ON THEIR SCREEN", text: input.programDay ?? "" },
+    { key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
     { key: "did", title: EVIDENCE_HEADING, text: did },
     { key: "logged", title: did.trim() ? "WHAT ELSE THEY LOGGED (this month and last)" : "WHAT THEY LOGGED (this month and last)", text: logged },

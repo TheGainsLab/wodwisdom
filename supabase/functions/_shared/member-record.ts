@@ -886,6 +886,18 @@ export function pullCoachChanges(supa: SupabaseClient, userId: string): Promise<
   return rowsOf(supa, "ai_edit_log", userId, { order: "created_at", limit: 100 });
 }
 
+/** What they put on their calendar (the Calendar page), from yesterday on:
+ *  a program day or an Engine day on a date. Read from the day before today
+ *  in UTC so the member's own today is always inside it; the text keeps what
+ *  is on or after their local date. */
+export async function pullSchedule(supa: SupabaseClient, userId: string): Promise<Rows> {
+  const since = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
+  const res = await supa.from("training_schedule")
+    .select("scheduled_date, program_workout_id, engine_workout_id, engine_workouts(day_type, day_number)")
+    .eq("user_id", userId).gte("scheduled_date", since).order("scheduled_date").limit(200);
+  return (must(res, "training_schedule") ?? []) as unknown as Rows;
+}
+
 /** What their fitted profile was fitted from: the results ledger (the latest
  *  500, as the fit reads it) and which gated movements they have. */
 export interface SignatureEvidenceRows { evidence: Rows; gates: Rows }
@@ -968,7 +980,7 @@ export async function pullProgramDay(supa: SupabaseClient, userId: string, worko
 }
 
 /** The sections read only when named. */
-export const ASKED_SECTIONS = ["account", "engine_detail", "nutrition", "workout_reviews", "chat_history", "coach_changes", "signature_evidence"] as const;
+export const ASKED_SECTIONS = ["account", "engine_detail", "nutrition", "workout_reviews", "chat_history", "coach_changes", "schedule", "signature_evidence"] as const;
 export type AskedSection = typeof ASKED_SECTIONS[number];
 
 // ── The record ───────────────────────────────────────────────────────────────
@@ -1036,6 +1048,8 @@ export interface MemberRecord {
     chat_history?: Section<Rows>;
     /** The changes the coach made to their program. */
     coach_changes?: Section<Rows>;
+    /** What they put on their calendar, from today on. */
+    schedule?: Section<Rows>;
     /** What their fitted profile was fitted from. */
     signature_evidence?: Section<SignatureEvidenceRows>;
   };
@@ -1118,6 +1132,7 @@ export async function loadMemberRecord(
     workout_reviews: () => rows(() => pullWorkoutReviews(supa, userId)),
     chat_history: () => rows(() => pullChatHistory(supa, userId)),
     coach_changes: () => rows(() => pullCoachChanges(supa, userId)),
+    schedule: () => rows(() => pullSchedule(supa, userId)),
     signature_evidence: () => section<SignatureEvidenceRows>({ evidence: [], gates: [] }, (v) => v.evidence.length === 0 && v.gates.length === 0, () => pullSignatureEvidence(supa, userId)),
   };
   const askedNames = [...new Set(also)].filter((n) => (ASKED_SECTIONS as readonly string[]).includes(n));

@@ -140,7 +140,7 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   const wr = read("../workout-review/index.ts");
   // The profile comes from the member record, read once (2026-12-04), not
   // from a read of its own; the archive date comes off that same row.
-  assert(wr.includes('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"])'));
+  assert(wr.includes('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes"])'));
   assert(!wr.includes('from("athlete_profiles")'), "the briefing reads the profile table for itself");
   assert(!wr.includes("loadArchiveCutoff"), "the briefing reads the archive date a second time");
   // One profile block, the chat's (2026-12-04): the briefing no longer builds its own.
@@ -234,7 +234,9 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
     // No cardio block is added for anyone (founder, 2026-12-01): the coach points to Engine.
     "The program does not add cardio sessions or cardio blocks: when the athlete asks for one to be added, tell them Year of the Engine is the program for that.",
     "do not defend what you did",
-    "NEVER say a change is made unless change_blocks answered in this message that it was saved.",
+    // The record of each change is in their text (founder, 2026-12-10).
+    "NEVER say a change is made unless change_blocks answered in this message that it was saved, or it is listed in CHANGES THE COACH MADE TO THEIR PROGRAM.",
+    "A change listed there as in force is made: do not make it again.",
   ]) assert(chat.includes(must), `chat is missing: ${must}`);
   for (const gone of [
     "tell the athlete to open that day and ask you there",
@@ -276,7 +278,8 @@ Deno.test("the coach always knows today's date and which days are trained; it is
   assert(text.includes(`{ key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today }`));
   // The facts (block-edit.ts programDaysFacts), and the rule that goes with them.
   assert(text.includes('{ key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained }'));
-  assert(chat.includes("NEVER state a 'current day' or 'next session' as a fact."));
+  // What is next is answered from counted facts (what-is-next_test.ts); the 2026-12-03 "never name a next session" is gone.
+  assert(chat.includes("They may train any written day, in any order, and skip days.") && !chat.includes("NEVER state a 'current day' or 'next session' as a fact."));
   const athlete = chat.slice(chat.indexOf("const systemAthlete ="), chat.indexOf("COACH_SCOPE;"));
   assert(athlete.includes("sectionsText(file, read)") && athlete.includes('(has("position") ? PROGRAM_DAYS_RULES : "")'));
   // Both guesses are gone: the "AI PROGRAM ... Current" block and the training-week line.

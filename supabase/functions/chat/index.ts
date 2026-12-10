@@ -69,7 +69,22 @@ const KEEP_WORDS: Record<string, string> = {
 /** What the Coach does with THEIR PROGRAM DAYS (the text holds facts only). */
 const PROGRAM_DAYS_RULES =
   "\n\nUSING THEIR PROGRAM DAYS: These are facts from their own logs: a day is trained once it has a log in which a set was logged or a metcon result was given, on the date shown. " +
-  "The app does not record which day they are \"on\": they may train any written day, in any order, and skip days. NEVER state a 'current day' or 'next session' as a fact. Asked where they are or what is next, say which days are trained and which are not; you may point to 'the first day you have not trained' in those words, never as 'your next session' or 'the day you are on'.";
+  "They may train any written day, in any order, and skip days.";
+
+/** What the Coach does when asked what is today's, tomorrow's or next
+ *  (founder, 2026-12-10). It replaces the 2026-12-03 rule that no "next
+ *  session" was ever named: members ask what they are doing today, and a list
+ *  of untrained days is not an answer. The facts it reads are counted for it:
+ *  the days after the furthest one trained (block-edit.ts programDaysFacts),
+ *  the next Engine session (engine-section.ts) and their calendar
+ *  (schedule-text.ts). */
+const WHAT_IS_NEXT_RULES =
+  "\n\nWHAT IS NEXT. Show them what is upcoming; when to train it is theirs to decide. They may train any day, in any order, and skip days. There is no fixed schedule unless they set one themselves (WHAT THEY HAVE SCHEDULED).\n" +
+  "- Answer from what is in their file. With THEIR PROGRAM only, the program. With THEIR ENGINE only, the Engine. With both, give both: what is next in the program, and what is next in the Engine.\n" +
+  "- In the program, \"next\" is the day after the furthest day they have trained, as WHICH DAYS THEY HAVE TRAINED gives it. Do not send them back to a day they skipped unless they ask about it. In the Engine, \"next\" is the next session THEIR ENGINE names.\n" +
+  "- Asked about today: a day scheduled for today is the answer. With none, show what is next. If they have already trained it today, say so, then name what follows.\n" +
+  "- Asked about tomorrow: a day scheduled for tomorrow is the answer. With none: if they have trained today, show what is next. If they have not, show two: what is next as today's, and the one after it as tomorrow's.\n" +
+  "- Show each day you name in full. Call it \"next up\", never \"scheduled\". If the day after is not written yet, say so.";
 
 /**
  * PRODUCT KNOWLEDGE — verified facts about The Gains Lab, injected into every
@@ -253,7 +268,7 @@ Deno.serve(async (req) => {
     // THE MEMBER RECORD, read once per message (2026-12-06). Everything this
     // function says about the member comes from it: nothing below reads a
     // member's rows for itself.
-    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"]);
+    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes", "schedule"]);
     const R = record.sections;
     const accountRead = R.account!;
     if (accountRead.status === "failed") {
@@ -876,7 +891,11 @@ Deno.serve(async (req) => {
         "- YOU DECIDE WHAT AND ON WHICH DAYS; THE PROGRAM'S WRITER DOES THE REST: in request, say what the athlete wants changed, in a sentence or two, as you would tell another coach. Name the replacement when it matters; otherwise say what it has to do and leave the choice to the writer. You do NOT pick blocks and you do NOT write sets, reps or loads. The writer is given each day you name, whole (warm-up, skills, strength, accessory, metcon, cardio and cool-down alike), changes what the request touches on each, leaves the rest, and change_blocks tells you exactly what it changed on which day. A change can alter anything inside a block that exists, including adding work to it. The one thing it cannot do is create a new block or a new day, or delete one. The program does not add cardio sessions or cardio blocks: when the athlete asks for one to be added, tell them Year of the Engine is the program for that. A change to cardio that is already in their program, or to a metcon, is made as usual.\n" +
         "- Keep each block's purpose unless the athlete asks to change it: same intent, time domain and stimulus. Shrink primary work rather than delete it.\n" +
         "- AFTER the change, tell them in ONE or two plain sentences what is now different: which week and days, what replaced what (as change_blocks reports it, not as you planned it), and whether later weeks follow it. Name the days ('Week 2 Days 2 to 5') so they can see which days you took them to mean. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
-        "- NEVER say a change is made unless change_blocks answered in this message that it was saved. If you did not call it, or it answered with an error, say plainly that nothing has changed yet.\n" +
+        // The record of each change is in their text (founder, 2026-12-10:
+        // the coach, shown its own words alone, said "I haven't actually
+        // saved it yet" of a change that was saved, and made it again).
+        "- NEVER say a change is made unless change_blocks answered in this message that it was saved, or it is listed in CHANGES THE COACH MADE TO THEIR PROGRAM. If neither, say plainly that nothing has changed yet.\n" +
+        "- A change listed there as in force is made: do not make it again. One listed as undone was put back by the athlete.\n" +
         // One rule for every case where what they ask for goes against what is
         // on file (founder, 2026-12-01). It was two: one for the avoid list and
         // one for equipment, and none for a request they had saved earlier.
@@ -972,7 +991,9 @@ Deno.serve(async (req) => {
       engineOpenDay: engineSeq,
     });
     const read = COACH_SECTIONS.filter((k) =>
-      k === "position" ? programmingTier
+      k === "position" || k === "coach_changes" ? programmingTier
+      // Their calendar holds program days and Engine days: theirs to hear about with either.
+      : k === "schedule" ? programmingTier || userTier === "engine" || userTier === "all_access"
       : k === "program" || k === "last_month_metcons" ? shouldFetchProgram
       : k === "did" || k === "logged" ? shouldFetchHistory
       : k === "outside" ? shouldFetchActivities
@@ -999,6 +1020,8 @@ Deno.serve(async (req) => {
           (has("evaluation") ? EVALUATION_RULES_COACH : "") +
           // What to do with their program days, logged activities and competition history (each holds facts only)
           (has("position") ? PROGRAM_DAYS_RULES : "") +
+          // What to do when asked what is today's, tomorrow's or next
+          (has("position") || has("engine") ? WHAT_IS_NEXT_RULES : "") +
           (has("outside") ? ACTIVITY_RULES_COACH : "") +
           (has("competition") ? COMPETITION_RULES : "") +
           // What to do with THEIR ENGINE (the section holds facts only)

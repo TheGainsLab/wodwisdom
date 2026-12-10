@@ -134,6 +134,9 @@ export function programDaysFacts(
   rows: OpenDayRow[],
   trained: Map<string, { workout_date?: string | null }>,
   openWorkoutId?: string | null,
+  /** The member's local date today (YYYY-MM-DD). With it the facts also say
+   *  what comes after the furthest day trained, and which day was trained today. */
+  today?: string | null,
 ): string {
   if (rows.length === 0) return "";
   const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
@@ -167,6 +170,26 @@ export function programDaysFacts(
   // Counted here so the coach never does the arithmetic.
   const trainedCount = written.filter((r) => trained.has(r.id)).length;
   lines.push(`Trained: ${trainedCount} of ${written.length} written days.`);
+  if (today) {
+    // What comes after the furthest day they have trained, by position: a
+    // day they skipped is not gone back to (founder, 2026-12-10: "next should
+    // be the next day not done, rather than a look back at incomplete days").
+    // Counted here so the coach never works out an order.
+    const name = (r: OpenDayRow) => `Week ${r.week_num} Day ${r.day_num}`;
+    let furthest = -1;
+    written.forEach((r, i) => { if (trained.has(r.id)) furthest = i; });
+    const after = written.slice(furthest + 1, furthest + 3).map(name);
+    if (after.length < 2) {
+      const lastWeek = written.length ? written[written.length - 1].week_num : 0;
+      const nextUnwritten = unwritten.find((w) => w > lastWeek);
+      after.push(nextUnwritten != null ? `Week ${nextUnwritten}, which is not written yet` : `nothing more in Month ${month}`);
+    }
+    lines.push(furthest < 0
+      ? `No day of Month ${month} trained yet. In order from the start: ${after.join(", then ")}.`
+      : `Furthest day trained: ${name(written[furthest])}. In order after it: ${after.join(", then ")}.`);
+    const todays = written.filter((r) => trained.get(r.id)?.workout_date?.slice(0, 10) === today).map(name);
+    lines.push(`Program day trained today (${today}): ${todays.length ? todays.join(", ") : "none"}.`);
+  }
   const openDay = openWorkoutId ? written.find((r) => r.id === openWorkoutId) : undefined;
   if (openDay) {
     const left = written.filter((r) => r.week_num === openDay.week_num && (!trained.has(r.id) || r.id === openDay.id)).map((r) => r.day_num);
@@ -187,6 +210,7 @@ export function editViewFromRows(
   all: OpenDayRow[],
   trained: Map<string, { workout_date?: string | null }>,
   openWorkoutId?: string | null,
+  today?: string | null,
 ): { days: ChangeDay[]; position: ProgramPosition | null; facts: string } {
   if (!programId) return { days: [], position: null, facts: "" };
   const position = programPosition(programId, all);
@@ -196,7 +220,7 @@ export function editViewFromRows(
   const days = open
     .sort((x, y) => x.week_num - y.week_num || x.day_num - y.day_num)
     .map((d) => ({ id: d.id, week_num: d.week_num, day_num: d.day_num, ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}) }));
-  return { days, position, facts: programDaysFacts(all, trained, openWorkoutId) };
+  return { days, position, facts: programDaysFacts(all, trained, openWorkoutId, today) };
 }
 
 /** Pure: the same, from the member record. `openWorkoutId` is the day open

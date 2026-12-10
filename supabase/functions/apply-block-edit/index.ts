@@ -93,9 +93,10 @@ Deno.serve(async (req) => {
         if (!(await loadOwnedBlock(supa, row.block_id, user.id))) { skipped.push({ ai_edit_log_id: row.id, reason: "block not found" }); continue; }
         try {
           await applyBlockProposal(supa, row.block_id, row.original as BlockPrescription);
-          // The log's outcome column allows only accepted / refused: an
-          // undone change reads as refused.
-          await supa.from("ai_edit_log").update({ outcome: "refused", resolved_at: new Date().toISOString() }).eq("id", row.id);
+          // An Undo is recorded as one (2026-12-10), with when: the coach
+          // is told of it (coach-changes-text.ts). Until then it was saved
+          // as "refused", the same as a change that never applied.
+          await supa.from("ai_edit_log").update({ outcome: "undone", resolved_at: new Date().toISOString() }).eq("id", row.id);
           undone.push(row.id);
           restored.push({ block_id: row.block_id, block: row.original as BlockPrescription });
         } catch (e) {

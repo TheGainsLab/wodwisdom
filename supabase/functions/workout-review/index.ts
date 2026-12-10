@@ -618,7 +618,7 @@ Deno.serve(async (req) => {
     // THE MEMBER RECORD, read once (2026-12-06). Everything the briefing says
     // about the member comes from it: the profile, what they logged, the
     // evaluation they were shown, their saved requests and their account.
-    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"]);
+    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes"]);
     const R = record.sections;
     if (R.profile.status === "failed") console.error("[workout-review] profile could not be read:", R.profile.error);
     const account = R.account!.data;
