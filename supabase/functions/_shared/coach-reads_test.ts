@@ -70,7 +70,7 @@ Deno.test("an account that could not be read is marked failed, never 'pays for n
 
 Deno.test("the chat stops on a failed account read, before it decides the member's tier", () => {
   const s = src("../chat/index.ts");
-  const read = s.indexOf('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"])');
+  const read = s.indexOf('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes"])');
   const failed = s.indexOf('accountRead.status === "failed"');
   assert(read > 0 && failed > read);
   const after = s.slice(failed, failed + 520);

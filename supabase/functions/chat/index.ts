@@ -253,7 +253,7 @@ Deno.serve(async (req) => {
     // THE MEMBER RECORD, read once per message (2026-12-06). Everything this
     // function says about the member comes from it: nothing below reads a
     // member's rows for itself.
-    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"]);
+    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes"]);
     const R = record.sections;
     const accountRead = R.account!;
     if (accountRead.status === "failed") {
@@ -876,11 +876,11 @@ Deno.serve(async (req) => {
         "- YOU DECIDE WHAT AND ON WHICH DAYS; THE PROGRAM'S WRITER DOES THE REST: in request, say what the athlete wants changed, in a sentence or two, as you would tell another coach. Name the replacement when it matters; otherwise say what it has to do and leave the choice to the writer. You do NOT pick blocks and you do NOT write sets, reps or loads. The writer is given each day you name, whole (warm-up, skills, strength, accessory, metcon, cardio and cool-down alike), changes what the request touches on each, leaves the rest, and change_blocks tells you exactly what it changed on which day. A change can alter anything inside a block that exists, including adding work to it. The one thing it cannot do is create a new block or a new day, or delete one. The program does not add cardio sessions or cardio blocks: when the athlete asks for one to be added, tell them Year of the Engine is the program for that. A change to cardio that is already in their program, or to a metcon, is made as usual.\n" +
         "- Keep each block's purpose unless the athlete asks to change it: same intent, time domain and stimulus. Shrink primary work rather than delete it.\n" +
         "- AFTER the change, tell them in ONE or two plain sentences what is now different: which week and days, what replaced what (as change_blocks reports it, not as you planned it), and whether later weeks follow it. Name the days ('Week 2 Days 2 to 5') so they can see which days you took them to mean. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
-        // The app sends each receipt back with the conversation (founder,
-        // 2026-12-10: the coach, shown its own words alone, said "I haven't
-        // actually saved it yet" of a change that was saved, and made it again).
-        "- NEVER say a change is made unless change_blocks answered in this message that it was saved, or the conversation holds the app's receipt for it. If neither, say plainly that nothing has changed yet.\n" +
-        "- THE APP'S RECEIPT: a line that begins \"[The app's receipt\" was written by the app, not by you. It stands where the athlete saw the receipt of a change that was saved, and says so if they then tapped Undo. That change is made: do not make it again. You never write such a line yourself.\n" +
+        // The record of each change is in their text (founder, 2026-12-10:
+        // the coach, shown its own words alone, said "I haven't actually
+        // saved it yet" of a change that was saved, and made it again).
+        "- NEVER say a change is made unless change_blocks answered in this message that it was saved, or it is listed in CHANGES THE COACH MADE TO THEIR PROGRAM. If neither, say plainly that nothing has changed yet.\n" +
+        "- A change listed there as in force is made: do not make it again. One listed as undone was put back by the athlete.\n" +
         // One rule for every case where what they ask for goes against what is
         // on file (founder, 2026-12-01). It was two: one for the avoid list and
         // one for equipment, and none for a request they had saved earlier.
@@ -976,7 +976,7 @@ Deno.serve(async (req) => {
       engineOpenDay: engineSeq,
     });
     const read = COACH_SECTIONS.filter((k) =>
-      k === "position" ? programmingTier
+      k === "position" || k === "coach_changes" ? programmingTier
       : k === "program" || k === "last_month_metcons" ? shouldFetchProgram
       : k === "did" || k === "logged" ? shouldFetchHistory
       : k === "outside" ? shouldFetchActivities

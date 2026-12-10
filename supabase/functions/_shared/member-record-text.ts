@@ -42,6 +42,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
 import { activeNotes, type CoachNote, type NoteReaderPosition, recurringNotes, savedRequestsText } from "./coach-notes.ts";
+import { COACH_CHANGES_TITLE, coachChangesText } from "./coach-changes-text.ts";
 import { competitionHistoryText } from "./competition-text.ts";
 import { renderSavedEvaluationForCoach } from "./evaluation.ts";
 import { trainedDayLogs } from "./day-trained.ts";
@@ -76,7 +77,7 @@ export interface MemberText {
 export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "engine", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
-export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "program_day", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
+export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "program_day", "coach_changes", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
 
 /** Pure: the named sections of a member's text, in reading order, as one text. */
 export function sectionsText(file: MemberText, keys: readonly string[]): string {
@@ -261,6 +262,13 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     return [written, planned].filter((t) => t.trim() !== "").join("\n\n");
   });
 
+  // The changes the coach made to the written blocks above, when the record
+  // was read with them (the chat and the briefing).
+  const coachChanges = r.coach_changes
+    ? from("the changes the coach made", [r.coach_changes, r.program, r.day_blocks, r.recent_training], () =>
+      coachChangesText(r.coach_changes!.data, days, r.day_blocks.data.blocks, r.recent_training.data.timezone || "UTC"))
+    : "";
+
   const lastMetcons = from("last month's metcons", [r.program, r.month_plans, r.day_blocks], () => {
     if (!position || position.month <= 1) return "";
     const composed = ((planOf(position.month - 1)?.composed_metcons ?? []) as ComposedMetcon[]).map(describeComposedPiece);
@@ -309,6 +317,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
     { key: "program_day", title: "THE PROGRAM DAY OPEN ON THEIR SCREEN", text: input.programDay ?? "" },
+    { key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
     { key: "did", title: EVIDENCE_HEADING, text: did },
     { key: "logged", title: did.trim() ? "WHAT ELSE THEY LOGGED (this month and last)" : "WHAT THEY LOGGED (this month and last)", text: logged },

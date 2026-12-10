@@ -16,7 +16,7 @@ import ProfileUpdateCard, { type ProfileProposalData, type ProfileCardStatus } f
 import CoachNoteCard, { type NoteProposalData, type NoteCardStatus } from '../components/CoachNoteCard';
 import { addCoachNote } from '../lib/coachNotes';
 import ChangeReceipt from '../components/ChangeReceipt';
-import { changeReceiptForCoach, changeReceiptFromEvent, type ChangeReceiptData, type ChangeUndone } from '../lib/coachCards';
+import { changeReceiptFromEvent, type ChangeReceiptData } from '../lib/coachCards';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -32,8 +32,6 @@ interface Message {
   /** When set, this message renders as the change receipt: the blocks the
    *  coach changed, with Undo. */
   changeCard?: ChangeReceiptData;
-  /** What the member's Undo did to that change. */
-  changeUndone?: ChangeUndone;
   sources?: { title: string; author: string; source: string }[];
   message_id?: string;
   bookmarked?: boolean;
@@ -176,13 +174,7 @@ export default function ChatPage({ session }: { session: Session }) {
       const resp = await fetch(CHAT_ENDPOINT, {
         method: 'POST',
         headers: await getAuthHeaders(),
-        // A change receipt goes back as the line the member saw (and
-        // what Undo did to it), so the coach knows the change is saved.
-        body: JSON.stringify({
-          question,
-          history: [...messages, userMsg].slice(-10).map((m) =>
-            m.changeCard ? { role: m.role, content: changeReceiptForCoach(m.changeCard, m.changeUndone) } : m),
-        }),
+        body: JSON.stringify({ question, history: [...messages, userMsg].slice(-10) }),
       });
 
       const contentType = resp.headers.get('Content-Type') || '';
@@ -474,7 +466,7 @@ export default function ChatPage({ session }: { session: Session }) {
         ) : (
           <div className="messages" ref={messagesRef}>
             {messages.map((m, i) => m.changeCard ? (
-              <ChangeReceipt key={m.changeCard.items[0]?.ai_edit_log_id ?? m.changeCard.note_id ?? i} data={m.changeCard} onUndone={(how) => setMessages(prev => prev.map((x, j) => (j === i ? { ...x, changeUndone: how } : x)))} />
+              <ChangeReceipt key={m.changeCard.items[0]?.ai_edit_log_id ?? m.changeCard.note_id ?? i} data={m.changeCard} />
             ) : m.noteProposal ? (
               <CoachNoteCard
                 key={i}

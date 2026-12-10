@@ -13,11 +13,11 @@
  */
 import { useState } from 'react';
 import { APPLY_BLOCK_EDIT_ENDPOINT, getAuthHeaders } from '../lib/supabase';
-import { changeReceiptText, type ChangeReceiptData, type ChangeUndone } from '../lib/coachCards';
+import { changeReceiptText, type ChangeReceiptData } from '../lib/coachCards';
 
 type Status = 'changed' | 'undoing' | 'undone' | 'partly' | 'error';
 
-export default function ChangeReceipt({ data, onChanged, onUndone }: { data: ChangeReceiptData; onChanged?: () => void; /** Told what the Undo did, so the coach can be told on the next message. */ onUndone?: (how: ChangeUndone) => void }) {
+export default function ChangeReceipt({ data, onChanged }: { data: ChangeReceiptData; onChanged?: () => void }) {
   const [status, setStatus] = useState<Status>('changed');
 
   const undo = async () => {
@@ -34,11 +34,9 @@ export default function ChangeReceipt({ data, onChanged, onUndone }: { data: Cha
       if (undone.length > 0) onChanged?.();
       // With no block changed, the Undo was the saved request alone.
       const noteOnly = data.items.length === 0;
-      const next: Status = noteOnly
+      setStatus(noteOnly
         ? (body?.note_removed ? 'undone' : 'error')
-        : undone.length === data.items.length ? 'undone' : undone.length > 0 ? 'partly' : 'error';
-      setStatus(next);
-      if (next === 'undone' || next === 'partly') onUndone?.(next);
+        : undone.length === data.items.length ? 'undone' : undone.length > 0 ? 'partly' : 'error');
     } catch {
       setStatus('error');
     }

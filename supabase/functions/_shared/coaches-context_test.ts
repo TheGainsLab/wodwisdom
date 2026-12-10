@@ -140,7 +140,7 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   const wr = read("../workout-review/index.ts");
   // The profile comes from the member record, read once (2026-12-04), not
   // from a read of its own; the archive date comes off that same row.
-  assert(wr.includes('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"])'));
+  assert(wr.includes('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes"])'));
   assert(!wr.includes('from("athlete_profiles")'), "the briefing reads the profile table for itself");
   assert(!wr.includes("loadArchiveCutoff"), "the briefing reads the archive date a second time");
   // One profile block, the chat's (2026-12-04): the briefing no longer builds its own.
@@ -234,11 +234,9 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
     // No cardio block is added for anyone (founder, 2026-12-01): the coach points to Engine.
     "The program does not add cardio sessions or cardio blocks: when the athlete asks for one to be added, tell them Year of the Engine is the program for that.",
     "do not defend what you did",
-    // The app's receipt counts too: it goes back with the conversation (founder, 2026-12-10).
-    "NEVER say a change is made unless change_blocks answered in this message that it was saved, or the conversation holds the app's receipt for it.",
-    "[The app's receipt",
-    "was written by the app, not by you.",
-    "That change is made: do not make it again.",
+    // The record of each change is in their text (founder, 2026-12-10).
+    "NEVER say a change is made unless change_blocks answered in this message that it was saved, or it is listed in CHANGES THE COACH MADE TO THEIR PROGRAM.",
+    "A change listed there as in force is made: do not make it again.",
   ]) assert(chat.includes(must), `chat is missing: ${must}`);
   for (const gone of [
     "tell the athlete to open that day and ask you there",

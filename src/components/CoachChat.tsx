@@ -5,13 +5,13 @@ import ProfileUpdateCard, { type ProfileProposalData, type ProfileCardStatus, ty
 import type { NoteProposalData } from './CoachNoteCard';
 import { NoteCardHost } from './CoachCards';
 import HumanCoachButton from './HumanCoachButton';
-import { changeReceiptForCoach, changeReceiptFromEvent, noteProposalFromEvent, type ChangeReceiptData, type ChangeUndone } from '../lib/coachCards';
+import { changeReceiptFromEvent, noteProposalFromEvent, type ChangeReceiptData } from '../lib/coachCards';
 import ChangeReceipt from './ChangeReceipt';
 
 type CoachMessage =
   | { kind: 'text'; role: 'user' | 'assistant'; content: string; streaming?: boolean }
   // What the coach changed, with Undo (components/ChangeReceipt.tsx).
-  | { kind: 'change'; data: ChangeReceiptData; undone?: ChangeUndone }
+  | { kind: 'change'; data: ChangeReceiptData }
   | { kind: 'profile_proposal'; data: ProfileProposalData; status: ProfileCardStatus; effect?: string; error?: string }
   // The note card (2026-11-24): this chat used to drop it, so the coach asked
   // the member to tap Save on a card that was not there. See lib/coachCards.ts.
@@ -125,14 +125,11 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
     setInput('');
     setIsLoading(true);
 
-    // History for the model: the text turns, and each change receipt as the
-    // line the member saw (and what Undo did to it), so the coach knows the
-    // change is saved. The profile and note cards are not sent.
+    // History for the model: text turns only (proposal cards ride the day, not
+    // the transcript — the coach already narrated them in text).
     const historyForModel = [...messages, userMsg]
-      .flatMap((m): { role: 'user' | 'assistant'; content: string }[] =>
-        m.kind === 'text' ? [{ role: m.role, content: m.content }]
-          : m.kind === 'change' ? [{ role: 'assistant', content: changeReceiptForCoach(m.data, m.undone) }]
-            : [])
+      .filter((m): m is Extract<CoachMessage, { kind: 'text' }> => m.kind === 'text')
+      .map(m => ({ role: m.role, content: m.content }))
       .slice(-10);
 
     try {
@@ -323,7 +320,7 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
               <div dangerouslySetInnerHTML={{ __html: formatMarkdown(m.content || '...') }} />
             </div>
           ) : (
-            <ChangeReceipt key={m.data.items[0]?.ai_edit_log_id ?? m.data.note_id ?? i} data={m.data} onChanged={onDayChanged} onUndone={(how) => setMessages(prev => prev.map((x, j) => (j === i && x.kind === 'change' ? { ...x, undone: how } : x)))} />
+            <ChangeReceipt key={m.data.items[0]?.ai_edit_log_id ?? m.data.note_id ?? i} data={m.data} onChanged={onDayChanged} />
           ))}
           <div ref={messagesEndRef} />
         </div>
