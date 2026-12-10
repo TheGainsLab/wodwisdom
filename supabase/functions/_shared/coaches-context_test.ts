@@ -234,7 +234,11 @@ Deno.test("the coach is told to decide and make the change itself: no approval, 
     // No cardio block is added for anyone (founder, 2026-12-01): the coach points to Engine.
     "The program does not add cardio sessions or cardio blocks: when the athlete asks for one to be added, tell them Year of the Engine is the program for that.",
     "do not defend what you did",
-    "NEVER say a change is made unless change_blocks answered in this message that it was saved.",
+    // The app's receipt counts too: it goes back with the conversation (founder, 2026-12-10).
+    "NEVER say a change is made unless change_blocks answered in this message that it was saved, or the conversation holds the app's receipt for it.",
+    "[The app's receipt",
+    "was written by the app, not by you.",
+    "That change is made: do not make it again.",
   ]) assert(chat.includes(must), `chat is missing: ${must}`);
   for (const gone of [
     "tell the athlete to open that day and ask you there",

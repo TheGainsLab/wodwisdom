@@ -109,3 +109,19 @@ export function changeReceiptText(data: Pick<ChangeReceiptData, 'items' | 'kept'
   const kept = data.kept ? `Saved for ${KEPT_LABEL[data.kept]}` : '';
   return `✓ ${[changed, kept].filter(Boolean).join('. ')}`;
 }
+
+/** What became of a receipt after the member tapped Undo. */
+export type ChangeUndone = 'undone' | 'partly';
+
+/** The receipt as the coach is given it on the member's next message. The
+ *  conversation used to go back as text alone, so the coach could not tell a
+ *  change it had made was saved: it said "I haven't actually saved it yet"
+ *  and made it again (founder, 2026-12-10). */
+export function changeReceiptForCoach(data: Pick<ChangeReceiptData, 'items' | 'kept'>, undone?: ChangeUndone | null): string {
+  const after = undone === 'undone'
+    ? ' The athlete then tapped Undo: it was put back to how it was.'
+    : undone === 'partly'
+      ? ' The athlete then tapped Undo: it was partly put back; a block that was changed again since was left as it is.'
+      : '';
+  return `[The app's receipt, shown to the athlete here: ${changeReceiptText(data)}. This was saved.${after}]`;
+}
