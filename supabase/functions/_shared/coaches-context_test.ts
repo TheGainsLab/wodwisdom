@@ -278,7 +278,8 @@ Deno.test("the coach always knows today's date and which days are trained; it is
   assert(text.includes(`{ key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today }`));
   // The facts (block-edit.ts programDaysFacts), and the rule that goes with them.
   assert(text.includes('{ key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained }'));
-  assert(chat.includes("NEVER state a 'current day' or 'next session' as a fact."));
+  // What is next is answered from counted facts (what-is-next_test.ts); the 2026-12-03 "never name a next session" is gone.
+  assert(chat.includes("They may train any written day, in any order, and skip days.") && !chat.includes("NEVER state a 'current day' or 'next session' as a fact."));
   const athlete = chat.slice(chat.indexOf("const systemAthlete ="), chat.indexOf("COACH_SCOPE;"));
   assert(athlete.includes("sectionsText(file, read)") && athlete.includes('(has("position") ? PROGRAM_DAYS_RULES : "")'));
   // Both guesses are gone: the "AI PROGRAM ... Current" block and the training-week line.

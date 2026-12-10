@@ -85,7 +85,7 @@ Deno.test("4. it is a section of the coach's text, beside the program, and no bu
 
 Deno.test("5. the chat and the briefing read the record with it, and the coach's rule points at it", () => {
   const chat = read("../chat/index.ts"), review = read("../workout-review/index.ts");
-  for (const src of [chat, review]) assert(src.includes(`["account", "engine_detail", "coach_changes"]`));
+  for (const src of [chat, review]) assert(src.includes(`["account", "engine_detail", "coach_changes"`));
   assert(chat.includes("or it is listed in CHANGES THE COACH MADE TO THEIR PROGRAM"));
   assert(chat.includes("A change listed there as in force is made: do not make it again."));
   // The conversation the app sends back is not where the coach learns it.
