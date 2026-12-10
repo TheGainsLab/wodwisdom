@@ -95,6 +95,10 @@ Deno.test("the evaluation is given text: tiers 1 and 2 of the profile text and o
   const bike: Any = ev.evaluationIntakeFromProfile({ ...ROW, conditioning: { ...ROW.conditioning, "1min_bike_cals": 20, "10min_bike_cals": 150 } });
   assert(bike.text.includes("1min bike cals: 20, 10min bike cals: 150"));
   assert(bike.text.includes("- 10 min bike calories ÷ bodyweight: 0.75 against a standard of 1.00 — 25% under the standard"));
+  // How coaches read the line is on the line, once, for every reader of the
+  // member's text (2026-12-10); the evaluation's instructions no longer say it.
+  assertEquals(bike.text.split("How coaches read it: around 0.9 is good; 1.0 is excellent; above 1.1 is an elite competitor's score; under 0.9 they are working towards it.").length - 1, 1);
+  assert(!Deno.readTextFileSync(new URL("./evaluation.ts", import.meta.url)).includes("around 0.9 is good"));
   // A kg bodyweight is converted: 100 kg is 220.46 lb.
   const kg: Any = ev.evaluationIntakeFromProfile({ ...ROW, units: "kg", bodyweight: 100, conditioning: { "10min_bike_cals": 220 } });
   assert(kg.text.includes("- 10 min bike calories ÷ bodyweight: 1.00 against a standard of 1.00 — level with the standard"));
@@ -314,9 +318,11 @@ Deno.test("the instructions point whole-sheet and group claims about skills at t
   assert(!p.includes("unrated"));
   assert(p.includes('A skill marked "none" is treated as one they do not have: never call it blank, unanswered or untested.'));
   assert(!p.includes("A skill left blank"));
-  // The bike tests are calories, and the 10-minute one has the founder's scale.
+  // The bike tests are calories.
   assert(p.includes("are CALORIES done in that time on an air bike, not times"));
-  assert(p.includes("around 0.9 is good; 1.0 is excellent; above 1.1 is an elite competitor's score; under 0.9 they are working towards it"));
+  // The founder's scale is on the bike line in the member's text, not here (2026-12-10).
+  assert(!p.includes("around 0.9 is good"));
+  assert(p.includes('The "10 min bike calories ÷ bodyweight" line says on the line itself what it is and how coaches read it.'));
   assert(p.includes("their own absolute standards. A proportion accuses"));
   // Lift-to-bodyweight comparisons stay; remarks on bodyweight or size do not.
   assert(p.includes("NEVER comment on the athlete's bodyweight, height, size or build itself"));

@@ -25,6 +25,12 @@ import { buildAthleteModel, profileStaticFromRow, type RawProfileRow } from "./a
 export const STANDINGS_TITLE = "WHERE THEIR NUMBERS STAND (each figure against its reference standard; the standards are advanced)";
 
 const LBS_PER_KG = 2.20462;
+
+/** What the bike line is and how coaches read it (founder's scale). It is on
+ *  the line itself, so every reader of the member's text has it (2026-12-10).
+ *  Until then only the evaluation's instructions said it. */
+export const BIKE_LINE_READING =
+  "(Their 10-minute air bike calories divided by their bodyweight in pounds. How coaches read it: around 0.9 is good; 1.0 is excellent; above 1.1 is an elite competitor's score; under 0.9 they are working towards it.)";
 const words = (key: string) => key.replace(/_to_/g, " ÷ ").replace(/_/g, " ");
 
 interface Standing { value?: number | null; threshold?: number | null; target_estimate?: number | null }
@@ -66,7 +72,7 @@ export function standingsText(row: RawProfileRow | null | undefined): string {
     ? (unit === "kg" ? profile.bodyweight * LBS_PER_KG : profile.bodyweight)
     : null;
   if (typeof bikeCalories === "number" && bikeCalories > 0 && pounds) {
-    lines.push(standingLine("10_min_bike_calories_to_bodyweight", { value: bikeCalories / pounds, threshold: 1 }, unit));
+    lines.push(`${standingLine("10_min_bike_calories_to_bodyweight", { value: bikeCalories / pounds, threshold: 1 }, unit)}. ${BIKE_LINE_READING}`);
   }
   return lines.join("\n");
 }

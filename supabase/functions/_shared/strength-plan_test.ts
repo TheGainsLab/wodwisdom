@@ -4,7 +4,7 @@
  * the coach state's ranking (founder, 2026-11-28).
  */
 import { assert, assertEquals } from "jsr:@std/assert";
-import { standingLine, standingsText, STANDINGS_TITLE } from "./standings.ts";
+import { BIKE_LINE_READING, standingLine, standingsText, STANDINGS_TITLE } from "./standings.ts";
 import { BUILDER_SECTIONS, COACH_SECTIONS } from "./member-record-text.ts";
 import { plannerDocument } from "./planner-inputs.ts";
 import { buildTrainingDesignInput } from "./training-design-input.ts";
@@ -93,7 +93,7 @@ Deno.test("where their numbers stand: every comparison the member's numbers allo
     "back squat ÷ bodyweight", "deadlift ÷ bodyweight", "press ÷ bodyweight", "bench ÷ bodyweight",
     "row 2k ÷ 5k retention", "run mile ÷ 5k retention", "10 min bike calories ÷ bodyweight",
   ]) assertEquals(lines.filter((l) => l.startsWith(`- ${name}: `)).length, 1, name);
-  assert(lines.includes("- 10 min bike calories ÷ bodyweight: 0.90 against a standard of 1.00 — 10% under the standard"));
+  assert(lines.includes(`- 10 min bike calories ÷ bodyweight: 0.90 against a standard of 1.00 — 10% under the standard. ${BIKE_LINE_READING}`));
   // Facts only: no label and no ranking from code.
   for (const label of ["well_below", "position", "priority", "at the bar", "weak", "strength"]) assert(!standingsText(ROW).includes(label), label);
   // A line is written when both of its numbers are entered, and not otherwise.
