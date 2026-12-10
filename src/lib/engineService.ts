@@ -326,6 +326,23 @@ export async function getProgramMapping(
   return data ?? [];
 }
 
+/** The position of the time-trial day in one month of a program: the day a
+ *  member is sent to when they want a time trial on a machine. null when the
+ *  month has none. */
+export async function timeTrialPositionInMonth(programId: string, month: number): Promise<number | null> {
+  const days = (await getProgramMapping(programId)).filter((m) => m.month === month);
+  if (days.length === 0) return null;
+  const { data, error } = await supabase
+    .from('engine_workouts')
+    .select('day_number')
+    .eq('program_type', 'main_5day')
+    .eq('day_type', 'time_trial')
+    .in('day_number', days.map((m) => m.engine_workout_day_number));
+  if (error) throw error;
+  const trials = new Set((data ?? []).map((w) => w.day_number as number));
+  return days.find((m) => trials.has(m.engine_workout_day_number))?.program_sequence_order ?? null;
+}
+
 /**
  * SEQUENCE IDENTITY: engine_current_day, sessions' sequence_position, the
  * /engine/training/:day route, and override positions are all PROGRAM

@@ -116,22 +116,10 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
         ]);
         setWorkouts(wk);
         setSessionsAllPrograms(allSessions.length);
-        // Sequence identity: completion is tracked by SEQUENCE position.
-        // Fallback for sessions without one (written by pre-refactor bundles
-        // in the deploy window): earliest position matching their catalog day.
-        const seqByCatalog = new Map<number, number>();
-        for (const w of wk) {
-          if (w.sequence_position != null && !seqByCatalog.has(w.day_number)) {
-            seqByCatalog.set(w.day_number, w.sequence_position);
-          }
-        }
-        setCompletedDays(
-          new Set(
-            sessions
-              .map((s) => s.sequence_position ?? (s.program_day_number != null ? seqByCatalog.get(s.program_day_number) : null))
-              .filter((n): n is number => n != null),
-          ),
-        );
+        // A day is ticked when a session was logged at its position, and
+        // only then (2026-12-09). The fallback that stood here looked a
+        // position-less session up by its catalog day and ticked that day.
+        setCompletedDays(new Set(sessions.map((s) => s.sequence_position).filter((n): n is number => n != null)));
       }
     } catch {
       // silently degrade — user sees empty state
