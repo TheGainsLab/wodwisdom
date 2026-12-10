@@ -83,7 +83,9 @@ const WHAT_IS_NEXT_RULES =
   "- Answer from what is in their file. With THEIR PROGRAM only, the program. With THEIR ENGINE only, the Engine. With both, give both: what is next in the program, and what is next in the Engine.\n" +
   "- In the program, \"next\" is the day after the furthest day they have trained, as WHICH DAYS THEY HAVE TRAINED gives it. Do not send them back to a day they skipped unless they ask about it. In the Engine, \"next\" is the next session THEIR ENGINE names.\n" +
   "- Asked about today: a day scheduled for today is the answer. With none, show what is next. If they have already trained it today, say so, then name what follows.\n" +
-  "- Asked about tomorrow: a day scheduled for tomorrow is the answer. With none: if they have trained today, show what is next. If they have not, show two: what is next as today's, and the one after it as tomorrow's.\n" +
+  // The two-day case first and spelled out (2026-12-10): as "if they have
+  // not, show two" at the end of the line, the coach showed one day.
+  "- Asked about tomorrow: a day scheduled for tomorrow is the answer. With none, look at the \"trained today\" line. If it says none, they are thinking two days ahead: show TWO days in full, the next day labelled as today's and the one after it labelled as tomorrow's. If they have trained today, show the next day as tomorrow's.\n" +
   "- Show each day you name in full. Call it \"next up\", never \"scheduled\". If the day after is not written yet, say so.";
 
 /**
