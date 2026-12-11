@@ -15,6 +15,7 @@ import { coachNotesWeeks, weekArrivalText } from '../lib/weekSchedule';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
 import { noteReadBy } from '../../supabase/functions/_shared/note-readers.ts';
 import { UNCOUNTED_BLOCK_TYPES_FILTER } from '../../supabase/functions/_shared/day-block-count.ts';
+import { loggedHead, loggedLines, benchmarkLine, loggedOneLine } from '../lib/loggedBlockSummary';
 import BlockLog, { type DayLogController, type SavedBlockSnapshot, loggedMovementNames, blockFullyLogged, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
 import { nextProgramDay } from '../lib/nextProgramDay';
@@ -1851,6 +1852,7 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
   // (rendered outside the dimmed wrapper). Editing un-dims so fields are clear.
   const savedSnap = logging?.savedSnapshot?.(block.sort_order) ?? null;
   const loggedNames = loggedMovementNames(savedSnap);
+  const loggedLine = savedSnap ? loggedOneLine(savedSnap, logging?.userUnits ?? 'lbs') : '';
   const fullyLogged = !!logging && logging.isSaved(block.sort_order) && blockFullyLogged(block, savedSnap);
   // View only: a logged block stays open so its results can be read.
   const isLogged = fullyLogged && !editing && !readOnly;
@@ -1914,15 +1916,20 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
           onClick={() => setLogExpanded(true)}
           aria-expanded={false}
           aria-label={`Show logged ${displayLabel} block`}
-          style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: 'var(--text)' }}
+          style={{ display: 'block', width: '100%', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: 'var(--text)' }}
         >
-          <span className="workout-block-label" data-block={block.block_type} style={{ marginBottom: 0 }}>{displayLabel}</span>
-          {block.block_label && <span style={{ ...labelStyle, opacity: 0.6 }}>{block.block_label}</span>}
-          <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--text-dim)' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-            Logged
-            <span style={{ fontSize: 10 }}>▼</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="workout-block-label" data-block={block.block_type} style={{ marginBottom: 0 }}>{displayLabel}</span>
+            {block.block_label && <span style={{ ...labelStyle, opacity: 0.6 }}>{block.block_label}</span>}
+            <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--text-dim)' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+              Logged
+              <span style={{ fontSize: 10 }}>▼</span>
+            </span>
           </span>
+          {loggedLine && (
+            <span className="logged-block-line" style={{ display: 'block', marginTop: 6, fontSize: 12.5, color: 'var(--text-dim)' }}>{loggedLine}</span>
+          )}
         </button>
       </div>
     );
@@ -2044,7 +2051,7 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
 
       {showLog && <BlockLog block={block} controller={logging!} coaching={coaching ?? null} open={logPanelOpen} onOpenChange={setLogPanelOpen} />}
 
-      {readOnly && savedSnap && <LoggedResultSummary snap={savedSnap} units={logging?.userUnits ?? 'lbs'} />}
+      {savedSnap && (readOnly || (!logPanelOpen && !editing)) && <LoggedResultSummary snap={savedSnap} units={logging?.userUnits ?? 'lbs'} />}
 
       {showCoach && coachOpen && (
         <div className="block-coach-body" style={{ marginTop: 10 }}>
@@ -2063,29 +2070,18 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
   );
 }
 
-/** What was logged for a block, as plain text — the view-only rendering used
- *  for a day of an archived program (no log panel, nothing to edit). */
+/** What was logged for a block, as plain text. Shown under an opened, logged
+ *  block on a live day, and on a day of an archived program (view only). */
 function LoggedResultSummary({ snap, units }: { snap: SavedBlockSnapshot; units: 'lbs' | 'kg' }) {
-  const head: string[] = [];
-  if (snap.score) head.push(`Score: ${snap.score}${snap.capped ? ' (capped)' : ''}`);
-  if (snap.rx) head.push('Rx');
-  if (snap.rpe != null) head.push(`RPE ${snap.rpe}`);
-  const lines = snap.entries.map((e) => {
-    if (e.completed === false) return `${e.movement}: not done${e.skip_reason ? ` (${e.skip_reason})` : ''}`;
-    const parts: string[] = [];
-    if (e.reps != null) parts.push(`${e.reps} reps`);
-    if (e.hold_seconds != null) parts.push(`${e.hold_seconds}s`);
-    if (e.distance != null) parts.push(`${e.distance}`);
-    if (e.calories != null) parts.push(`${e.calories} cal`);
-    if (e.weight != null) parts.push(`${e.weight} ${units}`);
-    if (e.rpe != null) parts.push(`RPE ${e.rpe}`);
-    return `${e.movement}${e.set_number != null ? ` · set ${e.set_number}` : ''}${parts.length ? `: ${parts.join(' · ')}` : ''}`;
-  });
-  if (head.length === 0 && lines.length === 0 && !snap.notes) return null;
+  const head = loggedHead(snap);
+  const lines = loggedLines(snap, units);
+  const bench = benchmarkLine(snap);
+  if (!head && lines.length === 0 && !snap.notes && !bench) return null;
   return (
     <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--text-dim)', lineHeight: 1.55 }}>
       <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.5, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 4 }}>What you logged</div>
-      {head.length > 0 && <div style={{ color: 'var(--text)' }}>{head.join(' · ')}</div>}
+      {head && <div style={{ color: 'var(--text)' }}>{head}</div>}
+      {bench && <div>{bench}</div>}
       {lines.map((l, i) => <div key={i}>{l}</div>)}
       {snap.notes && <div style={{ fontStyle: 'italic', marginTop: 4 }}>{snap.notes}</div>}
     </div>

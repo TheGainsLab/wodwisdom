@@ -120,13 +120,13 @@ export default function DayPage(_props: { session: Session }) {
         // reload — re-save replaces the whole block record, so reopening
         // without the earlier assertions would silently erase them.
         const [{ data: savedBlocks }, { data: savedEntries }] = await Promise.all([
-          supabase.from('workout_log_blocks').select('id, sort_order, rx, rpe, notes, score, capped').eq('log_id', ipLog.id),
+          supabase.from('workout_log_blocks').select('id, sort_order, rx, rpe, notes, score, capped, percentile, median_benchmark, excellent_benchmark').eq('log_id', ipLog.id),
           supabase.from('workout_log_entries')
             .select('block_id, movement, set_number, reps, hold_seconds, distance, weight, rpe, calories, faults_observed, completed, skip_reason')
             .eq('log_id', ipLog.id),
         ]);
         if (active && savedBlocks) {
-          const rows = savedBlocks as { id: string; sort_order: number; rx: boolean | null; rpe: number | null; notes: string | null; score: string | null; capped: boolean | null }[];
+          const rows = savedBlocks as { id: string; sort_order: number; rx: boolean | null; rpe: number | null; notes: string | null; score: string | null; capped: boolean | null; percentile?: number | null; median_benchmark?: string | null; excellent_benchmark?: string | null }[];
           const entryRows = ((savedEntries as (SavedEntrySnapshot & { block_id: string | null })[] | null) ?? []);
           const byBlockId = new Map<string, SavedEntrySnapshot[]>();
           for (const e of entryRows) {
@@ -142,6 +142,7 @@ export default function DayPage(_props: { session: Session }) {
               rx: b.rx === true, rpe: b.rpe ?? null, notes: b.notes ?? null,
               score: b.score ?? null, capped: b.capped === true,
               entries: byBlockId.get(b.id) ?? [],
+              percentile: b.percentile ?? null, median_benchmark: b.median_benchmark ?? null, excellent_benchmark: b.excellent_benchmark ?? null,
             } satisfies SavedBlockSnapshot,
           ])));
         }
@@ -169,6 +170,10 @@ export default function DayPage(_props: { session: Session }) {
           notes: block.notes ?? null,
           score: block.score ?? null,
           capped: block.capped,
+          // The server drops the percentile of a capped result; so does this.
+          percentile: block.capped ? null : block.percentile ?? null,
+          median_benchmark: block.median_benchmark ?? null,
+          excellent_benchmark: block.excellent_benchmark ?? null,
           entries: block.entries.map(e => ({
             movement: e.movement, set_number: e.set_number, reps: e.reps,
             hold_seconds: e.hold_seconds, distance: e.distance, weight: e.weight,

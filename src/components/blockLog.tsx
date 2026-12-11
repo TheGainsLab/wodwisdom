@@ -109,6 +109,10 @@ export interface SavedBlockSnapshot {
   score: string | null;
   capped: boolean;
   entries: SavedEntrySnapshot[];
+  /** A metcon's place against its benchmarks, as worked out at save time. */
+  percentile?: number | null;
+  median_benchmark?: string | null;
+  excellent_benchmark?: string | null;
 }
 
 /** Movement names carrying at least one saved entry — the parent card's ✓s. */
