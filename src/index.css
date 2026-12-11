@@ -779,6 +779,8 @@ body.landing-body{overflow:auto;height:auto}
 
 /* ── Bottom Tab Bar ──────────────────────────────────── */
 .bottom-tab-bar{display:none}
+/* Engine timer counting down or running: no tab bar to tap by accident. */
+body.engine-timer-live .bottom-tab-bar{display:none}
 
 @media(max-width:640px){
   .bottom-tab-bar{
