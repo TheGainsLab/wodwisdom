@@ -1,0 +1,147 @@
+# User testing notes
+
+Member-perspective walkthrough of the app in a real browser at phone size
+(iPhone 13 viewport, Chromium), run against the live backend from a local dev
+build. Scope for this block: programming and Engine.
+
+Severity: **Broken** (member is blocked or data is lost), **Confusing** (member
+can continue but is misled or has to guess), **Polish**.
+
+Status: findings only. No fix is made until agreed.
+
+## Test accounts
+
+| Account | State | Used for |
+|---|---|---|
+| `machinetest@test.com` | Created fresh 2026-12-10, all five features granted | First-run pass |
+| `walkthrough.allaccess@example.com` | Past tester, has profile and program | Not used yet |
+
+Persona for the first-run pass: male, 34, 70 in, 185 lb, intermediate. Enters
+most lifts, some skills, three conditioning numbers, skips the rest.
+
+## Pass 1 — first run (2026-12-11)
+
+### Home, before any profile
+
+Works well. The "Your program is paid for — let's build it" card states the
+three steps and the time needed, and "Start my profile" lands on the profile.
+
+- **P1-01 · Polish · Install banner covers the page until dismissed.** The
+  "Install GAINS" banner sits over the lower third of every screen, hiding the
+  bottom of the home card and the Step 2 header on the profile. Dismissing with
+  the X works and stays dismissed after reload.
+
+### Profile step 1 — Basics
+
+- **P1-02 · Confusing · "Save Basics" with nothing entered does nothing.**
+  Tapping it on an empty form gives no message and no change. A member can't
+  tell whether the tap registered or what is missing.
+- **P1-03 · Polish · After saving, step 1 stays open and step 2 stays closed.**
+  The button turns to "Saved ✓" and the banner says "One step left", but the
+  member has to scroll past the open step 1 and tap step 2 themselves.
+
+### Profile step 2 — Your Numbers
+
+- **P1-04 · Broken · A mistyped time is thrown away with no message.** Entered
+  `710` for the 1 Mile Run (meaning 7:10). The field gets a red outline but no
+  text saying what is wrong. Tapping "Section complete" showed "Saved ✓" with
+  `710` still in the field. Nothing was stored for the mile, and after reload
+  the field is empty. The member believes the number is in their profile and it
+  is not, so the evaluation and program are built without it.
+- **P1-05 · Polish · The "Save work in progress" pill covers the field being
+  filled in.** It floats over the lower rows of the form (it sat on top of
+  "1 Min Cals" while that was the field in use). Corrected 2026-12-11: an
+  earlier version of this note said the pill did not exist. It appears once
+  something has been typed; the help text that names it is visible before that.
+- **P1-06 · Polish · Time fields open the letter keyboard.** The MM:SS fields
+  are plain text inputs with no numeric hint, so a phone shows the full
+  alphabet keyboard for entering `7:10`. The example text in those fields is
+  also cut off by the field width ("e.g. 22", "e.g. 3:").
+
+### Free evaluation
+
+Ran in well under a minute when left alone on the page.
+
+- **P1-07 · Confusing · Leaving during the evaluation shows "used", with
+  nothing to see and the next step locked.** Tapped "Run Evaluation", left the
+  page about 25 seconds in (as a member does when the phone locks or they
+  switch apps), and came back. The profile showed "FREE AI EVALUATION · USED —
+  You've used your free evaluation", no link to any evaluation, step 3 still
+  reading "Run your evaluation first", and Generate Program locked. It looks
+  like the free evaluation was spent and lost. A few minutes later, after
+  another reload, it had changed to "Your evaluation is ready" and step 3 was
+  open. There is no "still running" state and the page does not update itself.
+
+- **P1-08 · Polish · The evaluation ends with no next step.** "View
+  Evaluation" scrolls to the evaluation at the bottom of the profile, under a
+  heading "AI Evaluation History — Past AI evaluations grouped by month". After
+  the last recommendation there is nothing pointing on to step 3; the member
+  has to scroll back up and find it. The evaluation itself read well: specific,
+  used the entered numbers correctly, and named the skipped tests.
+
+### Profile step 3 — Make it Personal
+
+The intro and the three sections are clear. Entering 9 training days gives a
+plain message ("Enter a whole number from 2 to 6").
+
+- **P1-09 · Confusing · Saving an empty required field gives no message.**
+  With days per week blank, "Save" does nothing visible. With the required goal
+  blank, "Save" closes the Goals section with no tick and no message. In both
+  cases the member isn't told what is missing.
+
+### Generate Program
+
+- **P1-10 · Broken · Program generation fails for a new member.** After about
+  90 seconds of "Generating..." the page shows "Generation not completed. Tap
+  Generate to try again. Our team has been notified." No program is created.
+  The error from the backend is `recordWithMonthPlan is not defined`.
+  Cause: `supabase/functions/generate-program-v3/index.ts` calls
+  `recordWithMonthPlan` (line 111) but imports only `memberTextFromRecord` from
+  `_shared/member-record-text.ts` (line 62). Introduced by #1084, merged
+  2026-12-09 16:48 EST; the same code is on `main`. Both places that plan a
+  month go through this call, so every program build that plans a month fails
+  the same way, not only this account. A scan of all backend functions found no
+  other name used without an import. The pre-merge checks cover `src/` only, so
+  nothing caught it.
+- **P1-11 · Confusing · "No — I'm ready" does not start generation.** The first
+  tap on Generate opens "Anything else you want to tell us? … Last call before
+  it runs." Tapping "No — I'm ready" only closes that card. Nothing says the
+  member must now tap Generate Program again, and the button is below the
+  screen edge on a phone. I waited nine minutes on the page before checking:
+  nothing had started.
+
+  Fix: PR #1089 (one-line import). Needs `generate-program-v3` deployed, then
+  a real generation followed to a saved program.
+- **P1-12 · Polish · Home still says to enter what is already entered.** With
+  steps 1–3 complete and no program yet, the home card reads "Let's build it —
+  Click below and tell us about your schedule, goals, and equipment — then hit
+  Generate." Schedule, goals and equipment are done; only Generate is left.
+
+## Pass 2 — Engine first run (2026-12-11)
+
+### Engine setup
+
+Clear and short: days per week, and the goal already filled in from the
+profile with a line explaining that it is shared.
+
+- **P2-01 · Confusing · Nothing says how Engine days relate to program days.**
+  The profile asked for training days per week (4 entered). Engine asks again
+  (3, 4 or 5) with no word on whether these are extra days or the same days.
+- **P2-02 · Blocked by test setup, with a confusing message · "Month 1 is
+  locked" straight after "Start Day 1".** Setup accepts the answers, opens Day
+  1, and shows "Day 1 is part of Month 1. You have 0 months unlocked — the next
+  month unlocks with your next monthly payment." Engine months are unlocked by
+  a payment or by an admin override, and this account was given the `engine`
+  entitlement by hand, so it has the feature and zero months. A paying member
+  should not see this. An account comped by hand would, and for them the
+  message is wrong (there is no payment coming) and it arrives only after
+  setup. To continue testing, the account needs `engine_months_unlocked` set.
+
+## Test setup notes (not app findings)
+
+- The dev build must be opened at `http://localhost:5173`. The backend
+  functions reject `http://127.0.0.1:5173` (not on the allowed origins list).
+- The cloud environment must not attach the Supabase service role key to
+  backend requests, or every function call is rejected and database calls run
+  with admin rights. Use the `wodwisdom-user-testing` environment for this
+  work.
