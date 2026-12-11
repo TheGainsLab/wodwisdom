@@ -40,6 +40,7 @@ import { buildBreakdown, breakdownLines, workRowAt, type BreakdownBlock, type Br
 import { describeWorkout } from '../lib/engineStructure';
 import { heartRateProblem } from '../lib/engineHeartRate';
 import { outputProblem, offTargetNote, offBaselineNote, baselineNote } from '../lib/engineOutputCheck';
+import { readEngineTimer, saveEngineTimer, clearEngineTimer } from '../lib/engineTimerStore';
 
 // ── Types & Constants ────────────────────────────────────────────────
 
@@ -620,6 +621,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const finishedRef = useRef(false);
   const stageRef = useRef<Stage>('loading');
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  // A session running on another day (one timer at a time; see engineTimerStore).
+  const [otherTimerDay, setOtherTimerDay] = useState<number | null>(null);
+  const [endAsked, setEndAsked] = useState(false);
 
   // ── Logging state ──
   const [logOutput, setLogOutput] = useState('');
@@ -646,6 +650,41 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const [completedSession, setCompletedSession] = useState<EngineWorkoutSession | null>(null);
   const [completedIsPR, setCompletedIsPR] = useState(false);
   const [showShare, setShowShare] = useState(false);
+
+  // ── Timer engine (wall-clock derived) ──
+  // Recompute elapsed + current segment from the anchor. Safe to call from
+  // anywhere (reads refs only); no-ops unless a workout is live.
+  const syncClock = useCallback(() => {
+    if (stageRef.current !== 'active' || startedAtRef.current == null || finishedRef.current) return;
+    const now = Date.now();
+    const pausedMs = pausedAccumRef.current +
+      (pausedAtRef.current != null ? now - pausedAtRef.current : 0);
+    const elapsedSec = Math.max(0, Math.floor((now - startedAtRef.current - pausedMs) / 1000));
+
+    const segs = segmentsRef.current;
+    let acc = 0;
+    let idx = 0;
+    for (; idx < segs.length; idx++) {
+      if (elapsedSec < acc + segs[idx].duration) break;
+      acc += segs[idx].duration;
+    }
+    if (idx >= segs.length) {
+      // Workout ran to completion (possibly while the screen was off).
+      // Land on the completion interstitial, not the log form — the athlete
+      // just came off a max effort; the form arrives when they ask for it.
+      finishedRef.current = true;
+      setTotalElapsed(acc);
+      setTimeLeft(0);
+      setStage('finished');
+      return;
+    }
+    if (idx !== segIndexRef.current) {
+      segIndexRef.current = idx;
+      setSegIndex(idx);
+    }
+    setTimeLeft(acc + segs[idx].duration - elapsedSec);
+    setTotalElapsed(elapsedSec);
+  }, []);
 
   // ── Load data ──
   useEffect(() => {
@@ -710,7 +749,35 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
           if (pref.primary_unit) setSelectedUnit(pref.primary_unit);
         }
 
-        if (wk) {
+        // A session left running on this device (see engineTimerStore).
+        const saved = readEngineTimer(session.user.id);
+        setOtherTimerDay(saved && saved.dayNumber !== dayNumber ? saved.dayNumber : null);
+        const savedSegs = wk && saved && saved.dayNumber === dayNumber && saved.workoutId === wk.id ? generateSegments(wk) : [];
+        const resumable = saved != null && savedSegs.length > 0
+          && savedSegs.reduce((sum, sg) => sum + sg.duration, 0) === saved.totalSeconds;
+        if (saved && saved.dayNumber === dayNumber && !resumable) clearEngineTimer();
+
+        if (wk && saved && resumable) {
+          // Pick the session up where the real clock says it is.
+          setModality(saved.modality);
+          setSelectedUnit(saved.unit);
+          setDayTargets((saved.dayTargets as DayTargetsResponse | null) ?? null);
+          setSegments(savedSegs);
+          segmentsRef.current = savedSegs;
+          segIndexRef.current = -1;
+          setIntervalScores(savedSegs.filter(sg => sg.type === 'work').map(() => ''));
+          setIntervalsOpen(false);
+          setTotalIsAuto(false);
+          startedAtRef.current = saved.startedAt;
+          pausedAccumRef.current = saved.pausedAccum;
+          pausedAtRef.current = saved.pausedAt;
+          finishedRef.current = false;
+          setIsPaused(saved.pausedAt != null);
+          setEndAsked(false);
+          stageRef.current = 'active';
+          setStage('active');
+          syncClock(); // sets the display; moves on to 'finished' if the session has run out
+        } else if (wk) {
           setStage('equipment');
           track('workout_viewed', { kind: 'engine' });
         } else {
@@ -843,41 +910,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   useEffect(() => { segmentsRef.current = segments; }, [segments]);
   useEffect(() => { stageRef.current = stage; }, [stage]);
 
-  // ── Timer engine (wall-clock derived) ──
-  // Recompute elapsed + current segment from the anchor. Safe to call from
-  // anywhere (reads refs only); no-ops unless a workout is live.
-  const syncClock = useCallback(() => {
-    if (stageRef.current !== 'active' || startedAtRef.current == null || finishedRef.current) return;
-    const now = Date.now();
-    const pausedMs = pausedAccumRef.current +
-      (pausedAtRef.current != null ? now - pausedAtRef.current : 0);
-    const elapsedSec = Math.max(0, Math.floor((now - startedAtRef.current - pausedMs) / 1000));
-
-    const segs = segmentsRef.current;
-    let acc = 0;
-    let idx = 0;
-    for (; idx < segs.length; idx++) {
-      if (elapsedSec < acc + segs[idx].duration) break;
-      acc += segs[idx].duration;
-    }
-    if (idx >= segs.length) {
-      // Workout ran to completion (possibly while the screen was off).
-      // Land on the completion interstitial, not the log form — the athlete
-      // just came off a max effort; the form arrives when they ask for it.
-      finishedRef.current = true;
-      setTotalElapsed(acc);
-      setTimeLeft(0);
-      setStage('finished');
-      return;
-    }
-    if (idx !== segIndexRef.current) {
-      segIndexRef.current = idx;
-      setSegIndex(idx);
-    }
-    setTimeLeft(acc + segs[idx].duration - elapsedSec);
-    setTotalElapsed(elapsedSec);
-  }, []);
-
   // Display refresh while live. The interval only repaints — correctness
   // comes from syncClock's wall-clock math, so suspended ticks cost nothing.
   useEffect(() => {
@@ -931,6 +963,37 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     };
   }, [stage]);
 
+  // ── The timer survives leaving the page ──
+  // Written at Start and at every pause/resume; dropped once the member is on
+  // the results form (or has saved). Restored in the load effect above.
+  const persistTimer = () => {
+    if (!workout || startedAtRef.current == null) return;
+    saveEngineTimer({
+      userId: session.user.id,
+      dayNumber,
+      workoutId: workout.id,
+      modality,
+      unit: selectedUnit,
+      startedAt: startedAtRef.current,
+      pausedAccum: pausedAccumRef.current,
+      pausedAt: pausedAtRef.current,
+      totalSeconds: segmentsRef.current.reduce((sum, sg) => sum + sg.duration, 0),
+      dayTargets,
+    });
+  };
+  useEffect(() => {
+    if (stage !== 'logging' && stage !== 'complete') return;
+    if (readEngineTimer(session.user.id)?.dayNumber === dayNumber) clearEngineTimer();
+  }, [stage, dayNumber, session.user.id]);
+
+  // No tab bar under the countdown or the running timer: one stray tap there
+  // used to leave the session. It is back on the results form.
+  useEffect(() => {
+    if (stage !== 'countdown' && stage !== 'active') return;
+    document.body.classList.add('engine-timer-live');
+    return () => document.body.classList.remove('engine-timer-live');
+  }, [stage]);
+
   // ── 3-2-1-GO countdown ──
   useEffect(() => {
     if (stage !== 'countdown') return;
@@ -942,6 +1005,8 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         pausedAtRef.current = null;
         finishedRef.current = false;
         setIsPaused(false);
+        persistTimer();
+        setOtherTimerDay(null); // starting here replaces a session left on another day
         track('timer_started', { kind: 'engine' });
         setStage('active');
       }, 500);
@@ -1064,11 +1129,11 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
       pausedAtRef.current = Date.now();
       setIsPaused(true);
     }
+    persistTimer();
   };
 
   // Skip to End takes two taps: one tap beside Pause used to end the session
   // and open the results form. The clock keeps running while it is asked.
-  const [endAsked, setEndAsked] = useState(false);
   const handleEndWorkout = () => {
     if (!endAsked) { setEndAsked(true); return; }
     setEndAsked(false);
@@ -2487,6 +2552,14 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         )}
         {hasAccess && !monthLocked && stage === 'loading' && !dayNotFound && (
           <div className="page-loading"><div className="loading-pulse" /></div>
+        )}
+        {hasAccess && !monthLocked && otherTimerDay != null && (stage === 'equipment' || stage === 'preview' || stage === 'ready') && (
+          <div style={{ padding: '12px 16px 0' }}>
+            <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 14 }}>
+              <span style={{ flex: 1 }}>You have a session running on Day {otherTimerDay}. Starting this one ends it.</span>
+              <button className="engine-btn engine-btn-secondary engine-btn-sm" onClick={() => navigate(`/engine/training/${otherTimerDay}`)}>Resume it</button>
+            </div>
+          </div>
         )}
         {hasAccess && !monthLocked && stage === 'equipment' && renderEquipment()}
         {hasAccess && !monthLocked && stage === 'preview' && renderPreview()}
