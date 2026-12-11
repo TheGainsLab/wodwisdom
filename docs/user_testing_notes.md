@@ -401,6 +401,11 @@ your coach" note box under a week, Engine months beyond the first.
   program page opens the week you are in and marks the next day; "No — I'm
   ready" starts the build. The next day is the first written day with no
   training logged (founder's rule).
+- **P2-04** — #1094. The tab bar is hidden while the Engine timer counts down
+  or runs, and the timer is kept on the device: opening the day again picks it
+  up on the real clock (paused stays paused). One timer at a time; a leftover
+  is dropped 30 minutes after the planned finish or after a pause. Not
+  covered: the results form is still lost if the member leaves it unsaved.
 
 ### Closed without a fix
 
