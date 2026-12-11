@@ -130,15 +130,67 @@ profile with a line explaining that it is shared.
 - **P2-01 · Confusing · Nothing says how Engine days relate to program days.**
   The profile asked for training days per week (4 entered). Engine asks again
   (3, 4 or 5) with no word on whether these are extra days or the same days.
-- **P2-02 · Blocked by test setup, with a confusing message · "Month 1 is
-  locked" straight after "Start Day 1".** Setup accepts the answers, opens Day
-  1, and shows "Day 1 is part of Month 1. You have 0 months unlocked — the next
-  month unlocks with your next monthly payment." Engine months are unlocked by
-  a payment or by an admin override, and this account was given the `engine`
-  entitlement by hand, so it has the feature and zero months. A paying member
-  should not see this. An account comped by hand would, and for them the
-  message is wrong (there is no payment coming) and it arrives only after
-  setup. To continue testing, the account needs `engine_months_unlocked` set.
+- **P2-02 · Confusing · Granting Engine from the admin page leaves it locked.**
+  Setup accepts the answers and "Start Day 1", then shows "Month 1 is locked.
+  You have 0 months unlocked — the next month unlocks with your next monthly
+  payment." The Engine needs two things: the `engine` entitlement and
+  `engine_months_unlocked` of at least 1. A payment sets both. The admin
+  "grant Engine" action adds only the entitlement; months are a separate admin
+  control. Checked against live data 2026-12-11: 60 members hold Engine, 58
+  have months unlocked, and the 2 at zero are both test accounts (one granted
+  by SQL, one through the admin page). So no paying member is affected, but
+  anyone comped from admin without the second step is locked out after setup,
+  with a message about a payment that is not coming. Unblocked on the test
+  account by setting the month count by hand.
+- **P2-03 · To check, not verified · The admin "AI suite" grant uses feature
+  names the app does not check.** It adds `ai_chat`, `program_gen`,
+  `workout_review` and `workout_log`; the app checks `programming` for the
+  program. If nothing maps one to the other, that button does not unlock
+  programming.
+
+### Time trial (Day 1) and training days
+
+Works well. Choosing modality, then machine, then units is quick; the page says
+"This time trial will set your first baseline for C2 Rowing Erg in Meters";
+the baseline saved (2550 m in 10:00) and Day 2 opened with the equipment
+remembered and the baseline shown as 255 m/min and 1:58/500m. Day 3 shows a
+target for every round (2:04/500m, about 969 m). A heart rate of 400 is refused
+with "Heart rate must be between 30 and 230."
+
+- **P2-04 · Confusing · Leaving the timer loses it, with no warning.** Ten
+  seconds into the 10-minute effort, a tap on Home in the tab bar leaves the
+  page at once. Coming back shows the setup screen; the timer is gone. During
+  an all-out effort a stray tap on the tab bar is easy.
+- **P2-05 · Confusing · The output field accepts anything, including nothing.**
+  "Save Baseline" is enabled with the field empty, and with 25 metres for a
+  10-minute row. The code saves whatever number is there, or 0. I did not save
+  a bad one. A baseline sets every later target, so a slip here (a missing or
+  extra digit) silently skews the whole program. The heart-rate fields on the
+  same form are checked; this one is not.
+- **P2-06 · Polish · The example in the output field does not fit the unit.**
+  It reads "e.g. 150" whatever the unit; for metres in 10 minutes that is far
+  off.
+- **P2-07 · Polish · Engine offers equipment the member said they don't have.**
+  Ski and Treadmill are offered although both were unticked on the profile.
+- **P2-08 · Polish · The finish screen says nothing about how it went.**
+  After Day 2 it shows "960 metres, 03:00" and nothing against the baseline or
+  the day's purpose. The review page is a blank coach chat.
+- **P2-09 · Polish · "0% · 432 days" on the dashboard.** The headline progress
+  figure counts against 432 days, which reads as a very long road on day one.
+  Month 1 beneath it shows 8% after one session.
+- **P2-10 · Polish · Leaderboard rows with tied ranks share a key.** The page
+  logs "two children with the same key" for ranks 4, 7 and 10; rows can be
+  duplicated or dropped when React hits this.
+
+Two things for you to decide, not findings as such:
+
+- The leaderboard shows members' full names by default, with "Appear as
+  Anonymous in Settings" as the way out.
+- The test account now appears on the live leaderboard (rank 29, 2 days). It
+  can be set to Anonymous in Settings, or left.
+
+Not yet tested in the Engine: a full timed session, interval scores, the
+analytics sub-pages with more than two sessions, changing machine mid-program.
 
 ## Pass 3 — programming, first week (2026-12-11)
 
@@ -183,9 +235,17 @@ are specific to the movements in the block, a saved block collapses to
 - **P3-06 · Polish · RPE starts at 5.** The first tap on + moves RPE from "—"
   to 5, so reaching a typical 7 or 8 takes three or four taps.
 
-Not yet tested: logging all four blocks and finishing a day, the workout
-review, the training log and calendar, asking the coach to change a day, and
-week 2 being written.
+With all four blocks logged, "Done" returns to the program page showing
+"1 / 16 days", "1/4 logged" and "Done" on the day. "Modify" opens one field per
+set, filled in with the prescribed reps. The calendar shows the day completed.
+
+- **P3-07 · Polish · Finishing a day ends without a word.** After the last
+  block and "Done" the member is back on the week list. No summary of the
+  session, no word on the metcon against its benchmark, no pointer to tomorrow.
+  Home still reads "Pick up your program" exactly as before.
+
+Not yet tested: asking the coach to change a day, the block Edit button, the
+per-block coach, the workout review, and week 2 being written.
 
 ## Test setup notes (not app findings)
 
