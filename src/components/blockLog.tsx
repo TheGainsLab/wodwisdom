@@ -95,6 +95,8 @@ export interface SavedEntrySnapshot {
   reps: number | null;
   hold_seconds: number | null;
   distance: number | null;
+  /** 'ft' or 'm', as saved with the entry. */
+  distance_unit?: string | null;
   weight: number | null;
   rpe: number | null;
   calories: number | null;

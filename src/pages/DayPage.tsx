@@ -122,7 +122,7 @@ export default function DayPage(_props: { session: Session }) {
         const [{ data: savedBlocks }, { data: savedEntries }] = await Promise.all([
           supabase.from('workout_log_blocks').select('id, sort_order, rx, rpe, notes, score, capped, percentile, median_benchmark, excellent_benchmark').eq('log_id', ipLog.id),
           supabase.from('workout_log_entries')
-            .select('block_id, movement, set_number, reps, hold_seconds, distance, weight, rpe, calories, faults_observed, completed, skip_reason')
+            .select('block_id, movement, set_number, reps, hold_seconds, distance, distance_unit, weight, rpe, calories, faults_observed, completed, skip_reason')
             .eq('log_id', ipLog.id),
         ]);
         if (active && savedBlocks) {
@@ -176,7 +176,7 @@ export default function DayPage(_props: { session: Session }) {
           excellent_benchmark: block.excellent_benchmark ?? null,
           entries: block.entries.map(e => ({
             movement: e.movement, set_number: e.set_number, reps: e.reps,
-            hold_seconds: e.hold_seconds, distance: e.distance, weight: e.weight,
+            hold_seconds: e.hold_seconds, distance: e.distance, distance_unit: e.distance_unit, weight: e.weight,
             rpe: e.rpe, calories: e.calories, faults_observed: e.faults_observed,
             completed: e.completed, skip_reason: e.skip_reason,
           })),

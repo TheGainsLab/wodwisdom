@@ -26,6 +26,7 @@ const open = () => {
   tables.workout_log_entries = [
     ...[1, 2, 3, 4, 5].map((n) => entry('lb1', 'Back Squat', { set_number: n, reps: 5, weight: 100 })),
     entry('lb2', 'Kettlebell Swing', { reps: 60, weight: 24 }),
+    entry('lb2', 'Run', { distance: 400, distance_unit: 'm' }),
     entry('lb3', 'Wall Ball', { reps: 124, weight: 9 }),
   ] as never;
   return openPage({ data: { userId: USER, tables }, path: '/day/m1w1d1', route: '/day/:workoutId', element: (s) => <DayPage session={s} /> });
@@ -36,7 +37,7 @@ describe('program day: a logged block shows what was logged', () => {
     const page = await open();
     await waitFor(() => expect(page.getAllByText('Logged').length).toBe(3));
     const lines = [...page.container.querySelectorAll('.logged-block-line')].map((n) => n.textContent);
-    expect(lines).toEqual(['5×5 at 100 kg · RPE 7', '60 reps at 24 kg · RPE 8', '6+4 · Rx · RPE 9']);
+    expect(lines).toEqual(['5×5 at 100 kg · RPE 7', '2 movements · RPE 8', '6+4 · Rx · RPE 9']);
     expectNoCrash(page);
   });
 
@@ -53,6 +54,9 @@ describe('program day: a logged block shows what was logged', () => {
     fireEvent.click(metcons[metcons.length - 1]);
     await waitFor(() => expect(page.getByText('Score: 6+4 · Rx · RPE 9')).toBeTruthy());
     expect(page.getByText('61st percentile · median 5+10 · excellent 7+0')).toBeTruthy();
+    // A distance is shown with the unit it was saved with.
+    fireEvent.click(page.getAllByRole('button', { name: /Show logged .* block/i })[0]);
+    await waitFor(() => expect(page.getByText('Run: 400 m')).toBeTruthy());
     expectNoCrash(page);
   });
 

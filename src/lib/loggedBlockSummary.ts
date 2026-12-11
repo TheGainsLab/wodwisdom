@@ -18,7 +18,7 @@ function setText(e: SavedEntrySnapshot, units: Units): string {
   const parts: string[] = [];
   if (e.reps != null) parts.push(`${e.reps} reps`);
   if (e.hold_seconds != null) parts.push(`${e.hold_seconds}s`);
-  if (e.distance != null) parts.push(`${e.distance}`);
+  if (e.distance != null) parts.push(e.distance_unit ? `${e.distance} ${e.distance_unit}` : `${e.distance}`);
   if (e.calories != null) parts.push(`${e.calories} cal`);
   let text = parts.join(' · ');
   if (e.weight != null) text = text ? `${text} at ${e.weight} ${units}` : `${e.weight} ${units}`;

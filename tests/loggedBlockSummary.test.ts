@@ -53,6 +53,15 @@ test('a movement marked not done says so, and is not counted as a set', () => {
   assert.equal(loggedOneLine(s, 'kg'), '2×5 at 100 kg');
 });
 
+test('a distance carries the unit it was saved with', () => {
+  const carry = snap({ entries: [1, 2, 3].map((n) => entry({ movement: 'Farmer Carry', set_number: n, distance: 100, distance_unit: 'ft' })) });
+  assert.deepEqual(loggedLines(carry, 'lbs'), ['Farmer Carry: 3 sets of 100 ft']);
+  assert.equal(loggedOneLine(carry, 'lbs'), '3 sets of 100 ft');
+  assert.deepEqual(loggedLines(snap({ entries: [entry({ movement: 'Run', distance: 400, distance_unit: 'm' })] }), 'lbs'), ['Run: 400 m']);
+  // An old entry saved without a unit still shows its number.
+  assert.deepEqual(loggedLines(snap({ entries: [entry({ movement: 'Run', distance: 400 })] }), 'lbs'), ['Run: 400']);
+});
+
 test('benchmarks: what there is, with the right ordinal', () => {
   assert.equal(benchmarkLine(snap({ percentile: 50, median_benchmark: '8:30', excellent_benchmark: '6:15' })), '50th percentile · median 8:30 · excellent 6:15');
   assert.equal(benchmarkLine(snap({ percentile: 61 })), '61st percentile');
