@@ -44,3 +44,15 @@ export function normalizeTimeStr(v: string): string {
   const m = TIME_RE.exec(v.trim());
   return m ? `${parseInt(m[1], 10)}:${m[2].padStart(2, '0')}` : v.trim();
 }
+
+/** What to tell a member whose typed time cannot be read. */
+export const TIME_MESSAGE = 'Use minutes:seconds, e.g. 7:10';
+
+/** A time typed without its colon, read the way it was meant: "710" is 7:10,
+ *  "1230" is 12:30. Only 3 or 4 digits whose last two are seconds (00 to 59)
+ *  are changed; anything else is returned as typed, for the check to refuse. */
+export function tidyTimeStr(v: string): string {
+  const t = v.trim();
+  const m = /^(\d{1,2})([0-5]\d)$/.exec(t);
+  return m ? `${parseInt(m[1], 10)}:${m[2]}` : t;
+}

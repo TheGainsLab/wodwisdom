@@ -35,3 +35,22 @@ export const METCON_LOG_FIELDS: Record<MetconLogKind, { label: string; placehold
   rounds_reps: { label: 'Result (rounds + reps)', placeholder: 'e.g. 5+18', cap: false, scoreType: 'amrap' },
   open: { label: 'Result (optional)', placeholder: 'e.g. reps or pace per round', cap: false, scoreType: null },
 };
+
+/** The message to show for a typed metcon result, or null when it can be
+ *  saved. An empty result is fine (the result is optional), and the open kind
+ *  takes anything. A time is m:ss or h:mm:ss; an AMRAP is rounds+reps — a bare
+ *  number is refused because it cannot be told whether it is rounds or reps. */
+export function metconResultProblem(kind: MetconLogKind, typed: string): string | null {
+  const t = typed.trim();
+  if (t === '' || kind === 'open') return null;
+  if (kind === 'time') {
+    return /^\d{1,3}:[0-5]\d$/.test(t) || /^\d{1,2}:[0-5]\d:[0-5]\d$/.test(t) ? null : 'Enter your time as minutes:seconds, e.g. 12:34.';
+  }
+  return /^\d{1,3}\s*\+\s*\d{1,4}$/.test(t) ? null : 'Enter rounds+reps, e.g. 5+18. For exactly 5 rounds, enter 5+0.';
+}
+
+/** A result as it is stored: trimmed, and an AMRAP without the spaces. */
+export function tidyMetconResult(kind: MetconLogKind, typed: string): string {
+  const t = typed.trim();
+  return kind === 'rounds_reps' ? t.replace(/\s+/g, '') : t;
+}
