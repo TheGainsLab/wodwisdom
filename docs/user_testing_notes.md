@@ -244,8 +244,113 @@ set, filled in with the prescribed reps. The calendar shows the day completed.
   session, no word on the metcon against its benchmark, no pointer to tomorrow.
   Home still reads "Pick up your program" exactly as before.
 
-Not yet tested: asking the coach to change a day, the block Edit button, the
-per-block coach, the workout review, and week 2 being written.
+## Pass 4 — the rest of programming and Engine (2026-12-11)
+
+### Editing a block and the coach on a day (Week 1 Day 2)
+
+"Today's training intent" loads and is specific to the member (goal, the day's
+snatch weight, the left shoulder). The per-block **Coach** button on the metcon
+gives a short game plan with an expected time. The block **Edit** button opens
+an inline editor; changing the snatch from 125 to 115 lb saved and survived a
+reload.
+
+- **P4-01 · Polish · Training intent is one long paragraph.** Good content, but
+  a single block of text on a phone. Short paragraphs or bullets would read
+  better.
+- **P4-02 · Confusing · A hand-edited weight keeps the old percentage.** After
+  changing the snatch to 115 lb the line reads "6×2 · 115lbs (72%)". 72% was
+  the percentage for 125 lb.
+- **P4-03 · Confusing · The day coach says one thing and writes another.**
+  Asked to swap burpees for something easier on the shoulder, the coach replied
+  "Swapping burpees for box step-overs", then the workout became **Box Jump
+  Over, 24-inch box**. The follow-up line did say "box jump overs".
+- **P4-04 · Confusing · No receipt and no Undo for a change made on the day
+  page.** The main Coach chat shows what was changed with an Undo. The day
+  page's coach shows only text; the workout above changes silently (the member
+  is scrolled down at the chat and does not see it) and there is no way back.
+- **P4-05 · Confusing · The coach forgot its own change one message later.**
+  Asked again to make the swap, it answered that the metcon "is already written
+  with box jump overs … the program writer already accounted for your shoulder
+  note". It had made that change itself a minute earlier.
+
+### Week 2 being written
+
+Logging one block on each of Days 2, 3 and 4 was enough for the week to count
+as trained. Week 2 was written at the next hourly run (about 25 minutes later,
+job complete, no errors). It shows on the program page with four full days, and
+the "next week" line moved on to week 2 / Dec 25.
+
+- **P4-06 · Polish · Nothing tells the member the new week arrived.** Home is
+  unchanged and there is no "new" marker on Week 2.
+- **P4-07 · Polish · The banner still says "Week 1 is written"** after week 2
+  exists.
+- **P4-08 · To decide · One logged block per day counts as "every day
+  logged".** Week 2 was written from a week in which three days had a single
+  skills block logged. That is the rule as written; noting it in case it is
+  looser than intended.
+
+### Workout review (Analyze Workout)
+
+- **P4-09 · Broken · The analysis describes a different workout.** Pasted "4
+  RFT: 20 wall balls, 10 toes to bar, 5 power cleans 135 lb". The result came
+  back in 2 seconds and described a session with "a heavy clean and jerk
+  strength block and ring muscle-up skill work" — that is Week 1 Day 4 of the
+  member's program, not what was pasted — with the pasted triplet worked in as
+  its metcon.
+- **P4-10 · Polish · The page has no title or explanation.** The header says
+  "Coach", the Training tab is lit, and the page is a bare text box.
+
+### Engine — timer, finish, tools (Day 3)
+
+Warm-up and "Pace this" both give good, specific answers. The timer runs with a
+3-2-1 start; interval scores work (filling every round totals it; a partly
+filled set leaves the total alone). Saved Day 3: 3785 m, HR 162/176, RPE 8.
+
+- **P4-11 · Confusing · "Skip to End" has no confirmation and credits the full
+  session.** One tap, right beside Pause, 4 seconds into a 32-minute session,
+  goes straight to the results form showing "Work time: 16:00".
+- **P4-12 · Polish · The Engine coach view has no way back.** Warm-up and
+  "Pace this" open a full-screen chat with no Back button; the only way out is
+  the bottom bar, which loses the workout screen.
+- **P4-13 · Polish · Coach and page disagree on the time-trial pace.** The page
+  says 1:58/500m; the coach says "you went 2:00 avg on the TT".
+- The finish screen again says nothing against the target (3785 m against a
+  goal of about 3876 m) — same as P2-08. It did show "Max Aerobic Power PR".
+
+### Engine — analytics
+
+All eight pages load with no sideways scrolling. Time Trials, Personal Records,
+Targets vs Actual (target 242.3, actual 236.6) and My History show correct
+numbers.
+
+- **P4-14 · Confusing · Most analytics pages look empty until the machine is
+  tapped.** Seven of eight pages open with only "Select Modality · C2 Row Erg".
+  With one machine used, it could be selected already.
+- **P4-15 · Confusing · HR Analytics says "No heart rate data"** although two
+  sessions have heart rate. The numbers appear only after tapping a metric.
+- **P4-16 · Polish · Counts disagree.** The analytics home says "2 workouts,
+  1 time trial"; Overview says "3 sessions" and then lists 2 by equipment and 2
+  by day type.
+- **P4-17 · To check · Work:Rest shows "3:2" for a 4 min on / 4 min off
+  session.** Day 3 is 1:1 on the workout screen.
+- **P4-18 · Polish · HR "Sessions" metric shows "1.00".** A count shown with
+  decimals.
+
+### Engine — changing machine
+
+Works well. Choosing the C2 Bike on Day 4 says there is no baseline for it,
+offers "Do the time trial on this machine (Day 1)" and notes that today's
+session stays next up. The workout can still be opened without targets.
+
+### Admin "AI suite" grant (code read, not run)
+
+- **P2-03 confirmed in code.** The admin "AI suite" grant adds `ai_chat`,
+  `program_gen`, `workout_review` and `workout_log`. Nothing in the app checks
+  the last three; programming is gated on `programming`. So that grant unlocks
+  the coach chat only.
+
+Not tested: checkout and payment, the monthly rollover to month 2, the "Tell
+your coach" note box under a week, Engine months beyond the first.
 
 ## Test setup notes (not app findings)
 
