@@ -35,7 +35,7 @@ import FiberSpectrum from '../components/engine/FiberSpectrum';
 import { localDateString } from '../lib/localDate';
 import EnginePaywall from '../components/engine/EnginePaywall';
 import { useEntitlements } from '../hooks/useEntitlements';
-import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, RotateCcw, AlertTriangle, Share2, Lock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, AlertTriangle, Share2, Lock } from 'lucide-react';
 import { buildBreakdown, breakdownLines, workRowAt, type BreakdownBlock, type BreakdownRow } from '../lib/engineBreakdown';
 import { describeWorkout } from '../lib/engineStructure';
 import { heartRateProblem } from '../lib/engineHeartRate';
@@ -435,6 +435,11 @@ function dayTypeBadge(dayType: string): string {
   }
 }
 
+/** "max_aerobic_power" → "Max Aerobic Power". */
+function titleCase(dayType: string): string {
+  return dayType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 function generateSegments(workout: EngineWorkout): Segment[] {
   const segments: Segment[] = [];
   const blockParams: (Record<string, unknown> | null)[] = [
@@ -580,6 +585,8 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const [catalogDay, setCatalogDay] = useState<number | null>(null);
   // Program length in positions, for clamping advancement.
   const [programLength, setProgramLength] = useState<number | null>(null);
+  // The next position's day type, for the finish screen's "Next: Day 4 · Time Trial".
+  const [nextDayType, setNextDayType] = useState<string | null>(null);
   // Month fence: this day's month (from the program mapping — it owns month
   // truth, not day/20) vs the user's paid entitlement. The route param is an
   // open entry point, so the fence must live here, not just on the dashboard.
@@ -718,6 +725,15 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         setCatalogDay(catDay);
         setDayMonth(mapRow?.month ?? null);
         setProgramLength(mapping.length > 0 ? mapping.length : null);
+        // What comes next, named on the finish screen. Never holds the day up.
+        setNextDayType(null);
+        const nextRow = mapping.find((m) => m.program_sequence_order === dayNumber + 1);
+        if (nextRow) {
+          loadDayOverride(dayNumber + 1).catch(() => null)
+            .then((o) => o ?? (nextRow.engine_workout_day_number != null ? loadWorkoutForDay(nextRow.engine_workout_day_number) : null))
+            .then((w) => setNextDayType(w?.day_type ?? null))
+            .catch(() => {});
+        }
         setTimeTrialPosition(mapRow?.month != null ? await timeTrialPositionInMonth(version, mapRow.month) : null);
 
         const override = await loadDayOverride(dayNumber).catch(() => null);
@@ -2408,19 +2424,35 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               </div>
             </div>
 
-            {/* vs-target / PR readout (programmed days only) */}
-            {!isTimeTrial && completedSession?.performance_ratio != null && (() => {
+            {/* How it went against the day's target (programmed days only):
+                the two numbers, not just a verdict, and the PR beside it —
+                a PR used to replace the comparison. With no target, say why. */}
+            {!isTimeTrial && completedSession && (() => {
               const ratio = completedSession.performance_ratio;
-              const color = completedIsPR || ratio >= 1.05 ? '#4ade80' : ratio >= 0.95 ? 'var(--text)' : '#facc15';
-              const dtLabel = (workout?.day_type ?? 'Engine').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-              const label = completedIsPR
-                ? `${dtLabel} PR`
-                : ratio >= 1.05
-                ? `${Math.round((ratio - 1) * 100)}% above target`
-                : ratio >= 0.95
-                ? 'Held target'
-                : `${Math.round((1 - ratio) * 100)}% below target`;
-              return <div style={{ fontSize: 14, fontWeight: 600, color, marginTop: 4 }}>{label}</div>;
+              const target = completedSession.target_pace;
+              const dtLabel = titleCase(workout?.day_type ?? 'Engine');
+              const pr = completedIsPR ? <div style={{ fontSize: 14, fontWeight: 600, color: '#4ade80', marginTop: 4 }}>{dtLabel} PR</div> : null;
+              if (ratio == null || target == null || !(target > 0)) {
+                return (
+                  <>
+                    <div style={{ fontSize: 13, color: 'var(--text-dim)', marginTop: 4 }}>
+                      {hasMatchingBaseline ? 'This day has no set target.' : 'No time trial on this machine yet, so there was no target.'}
+                    </div>
+                    {pr}
+                  </>
+                );
+              }
+              const color = ratio >= 1.05 ? '#4ade80' : ratio >= 0.95 ? 'var(--text)' : '#facc15';
+              const minutes = (workout ? calculateWorkDurationMinutes(workout) : 0) || Math.max(totalElapsed / 60, 1);
+              const targetOutput = Math.round(isRateUnit(selectedUnit) ? target : target * minutes);
+              return (
+                <>
+                  <div style={{ fontSize: 14, fontWeight: 600, color, marginTop: 4 }}>
+                    {`${Number(parseFloat(logOutput) || 0).toLocaleString()} of ${targetOutput.toLocaleString()} ${selectedUnit} · ${Math.round(ratio * 100)}% of target`}
+                  </div>
+                  {pr}
+                </>
+              );
             })()}
 
             <hr className="engine-divider" style={{ width: '100%' }} />
@@ -2441,13 +2473,14 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
             >
               Back to Dashboard
             </button>
-            {dayNumber < (workout ? 720 : 1) && (
+            {/* Named, and not offered after the program's last day. */}
+            {(programLength != null ? dayNumber < programLength : !!workout) && (
               <button
                 className="engine-btn engine-btn-secondary"
                 onClick={() => navigate(`/engine/training/${dayNumber + 1}`)}
                 style={{ width: '100%' }}
               >
-                Next Day <RotateCcw size={16} />
+                {`Next: Day ${dayNumber + 1}${nextDayType ? ` · ${titleCase(nextDayType)}` : ''}`} <ChevronRight size={16} />
               </button>
             )}
           </div>

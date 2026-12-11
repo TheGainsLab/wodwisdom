@@ -11,6 +11,8 @@ import {
 } from './ProgramDetailPage';
 import type { DayLogController, SaveBlockPayload, SavedBlockSnapshot, SavedEntrySnapshot } from '../components/blockLog';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
+import { dayProgress } from '../lib/dayProgress';
+import { loadNextUp, type NextUp } from '../lib/nextProgramDay';
 
 // DayPage — the single surface for an AI-programming training day. Renders the
 // real V3DayView (colored cards + per-block Edit / Coach ▾ + Session
@@ -98,6 +100,8 @@ export default function DayPage(_props: { session: Session }) {
   const [savedSorts, setSavedSorts] = useState<Set<number>>(new Set());
   const [snapshots, setSnapshots] = useState<Record<number, SavedBlockSnapshot>>({});
   const [savingSort, setSavingSort] = useState<number | null>(null);
+  // What comes after this day, for the Day complete card.
+  const [nextUp, setNextUp] = useState<NextUp | null>(null);
 
   // Resume the day's log (in progress OR completed) + the user's unit
   // preference. Completed too: once the last block auto-completes the log,
@@ -107,6 +111,12 @@ export default function DayPage(_props: { session: Session }) {
   useEffect(() => {
     if (!workoutId) return;
     let active = true;
+    // A different day: the last day's log must not carry over. "Open it" on
+    // the Day complete card moves between days without leaving this page.
+    setLogId(null);
+    setSavedSorts(new Set());
+    setSnapshots({});
+    setNextUp(null);
     (async () => {
       const [{ data: ipLog }, { data: prof }] = await Promise.all([
         supabase.from('workout_logs').select('id').eq('source_id', workoutId).in('status', ['in_progress', 'completed']).order('created_at', { ascending: false }).limit(1).maybeSingle(),
@@ -200,6 +210,21 @@ export default function DayPage(_props: { session: Session }) {
     reopen: (s) => setSavedSorts(prev => { const n = new Set(prev); n.delete(s); return n; }),
     savedSnapshot: (s) => snapshots[s] ?? null,
   }), [workoutDate, userUnits, savedSorts, snapshots, savingSort, saveBlock]);
+
+  // ── Where the day stands (2026-12-11) ──
+  // Finishing a day used to end without a word: "Done" went back to the week
+  // list. The card under the blocks says what was logged and what is next,
+  // or which blocks are still to log.
+  const progress = useMemo(
+    () => dayProgress(blocks, (s) => savedSorts.has(s), (s) => snapshots[s] ?? null, userUnits),
+    [blocks, savedSorts, snapshots, userUnits],
+  );
+  useEffect(() => {
+    if (!progress.complete || meta?.archived) return;
+    let active = true;
+    loadNextUp(supabase, _props.session.user.id).then((n) => { if (active) setNextUp(n); }, () => {});
+    return () => { active = false; };
+  }, [progress.complete, meta?.archived, workoutId, _props.session.user.id]);
 
   // ── Edit handlers (operate on this page's flat blocks state) ──
   const updateMovementField = async (movementId: string, patch: Partial<ProgramMovementV2>) => {
@@ -334,6 +359,50 @@ export default function DayPage(_props: { session: Session }) {
                     </button>
                   }
                 />
+
+                {!archived && progress.logged.length > 0 && (
+                  <div className="settings-card day-progress-card" role="status" style={{ marginTop: 14, textAlign: 'left', ...(progress.complete ? { borderColor: '#34d399' } : null) }}>
+                    {progress.complete ? (
+                      <>
+                        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>
+                          Day complete{meta ? ` · Week ${meta.week_num} · Day ${meta.day_num}` : ''}
+                        </div>
+                        {progress.logged.map((b, i) => (
+                          <div key={i} style={{ display: 'flex', gap: 10, fontSize: 13.5, lineHeight: 1.6 }}>
+                            <span style={{ flex: 'none', width: 84, color: 'var(--text-dim)' }}>{b.label}</span>
+                            <span style={{ flex: 1 }}>{b.line || 'Logged'}</span>
+                          </div>
+                        ))}
+                        {nextUp && nextUp.day && nextUp.day.id !== workoutId && (
+                          <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                            <div style={{ fontSize: 13.5 }}>
+                              <strong>Next up: {nextUp.name}</strong>
+                              {nextUp.summary ? <span style={{ color: 'var(--text-dim)' }}> · {nextUp.summary}</span> : null}
+                            </div>
+                            <button
+                              type="button"
+                              className="auth-btn"
+                              style={{ marginTop: 10, padding: '9px 16px', fontSize: 13 }}
+                              onClick={() => navigate(nextUp.opensDayPage ? `/day/${nextUp.day!.id}` : `/programs/${nextUp.programId}`)}
+                            >
+                              Open it →
+                            </button>
+                          </div>
+                        )}
+                        {nextUp && !nextUp.day && (
+                          <div style={{ marginTop: 10, fontSize: 13, color: 'var(--text-dim)' }}>
+                            You&apos;re up to date. Your next week is written as this one is finished.
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div style={{ fontSize: 13.5, lineHeight: 1.55 }}>
+                        <strong>{progress.logged.length} of {progress.total} blocks logged.</strong>{' '}
+                        Still to log: {progress.left.join(', ')}.
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Ask the AI Coach about this day — the day is passed as context. */}
                 {!archived && (

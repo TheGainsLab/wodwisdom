@@ -302,10 +302,12 @@ function RxModifyChoice({ claim, onRx, onModify }: { claim: Claim; onRx: () => v
   );
 }
 
-// ── Per-exercise RPE stepper — optional, starts unset, first tap lands on 5 ──
+// ── Per-exercise RPE stepper — optional, starts unset. The first tap lands on
+// 7 (2026-12-11): most logged efforts are 7 or 8, and from 5 that was three
+// or four taps. ──
 function RpeStepper({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
   const bump = (d: number) => {
-    if (value == null) { onChange(5); return; }
+    if (value == null) { onChange(7); return; }
     onChange(Math.min(10, Math.max(1, value + d)));
   };
   const stepBtn: React.CSSProperties = {
