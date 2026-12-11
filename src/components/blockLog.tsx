@@ -36,7 +36,7 @@ import type { ReviewBlock } from '../components/reviewCoaching';
 import { scoreMetcon, deriveTimeDomain, type BenchmarkResult } from '../lib/metconScoring';
 import { formatMovementName } from '../lib/movementName';
 import { prescriptionText } from '../lib/formatMovement';
-import { metconLogKind, METCON_LOG_FIELDS } from '../lib/metconLogKind';
+import { metconLogKind, METCON_LOG_FIELDS, metconResultProblem, tidyMetconResult } from '../lib/metconLogKind';
 
 // ── Save payload (the `block` body of save-workout-block) ──
 export interface LogEntry {
@@ -683,13 +683,20 @@ function MetconLog({ block, controller, coaching, onSaved }: {
   const [actuals, setActuals] = useState(initialActuals);
   // The fields come from the block's STORED format, never from its title
   // (src/lib/metconLogKind.ts).
-  const logFields = METCON_LOG_FIELDS[metconLogKind(block.scheme_format?.format)];
+  const logKind = metconLogKind(block.scheme_format?.format);
+  const logFields = METCON_LOG_FIELDS[logKind];
+  // A result that cannot be read is refused with the reason, not saved as typed.
+  const [scoreProblem, setScoreProblem] = useState<string | null>(null);
   const isForTime = logFields.cap;
   const roundSize = metconRoundSize(block);
   const capTotal = capped ? parseCapProgress(cappedReps, roundSize) : null;
   const anythingAsserted = claim != null || score.trim() !== '' || capped || rpe != null ||
     Object.values(checked).some((c) => c.length > 0) || notes.trim() !== '';
   const save = () => {
+    const problem = capped ? null : metconResultProblem(logKind, score);
+    setScoreProblem(problem);
+    if (problem) return;
+    const result = tidyMetconResult(logKind, score);
     const entries: LogEntry[] = block.movements.map((m) => {
       const isCal = m.calories != null && m.calories > 0;
       const f = checked[m.id] ?? [];
@@ -712,12 +719,12 @@ function MetconLog({ block, controller, coaching, onSaved }: {
     // result (a time or rounds + reps); otherwise the result is kept as written.
     const wType = logFields.scoreType;
     const text = [block.block_scheme, block.block_label].filter(Boolean).join('\n');
-    const scoring = !capped && score.trim() && benchmark && wType ? scoreMetcon(score.trim(), wType, benchmark) : null;
+    const scoring = !capped && result && benchmark && wType ? scoreMetcon(result, wType, benchmark) : null;
     const cappedScore = block.time_cap_seconds != null ? formatClock(block.time_cap_seconds) : null;
     setSaveFailed(false);
     controller.saveBlock({
       label: block.block_label || 'Metcon', type: 'metcon', text: blockText(block),
-      score: capped ? cappedScore : (score.trim() || null), rx: claim === 'rx', notes: notes.trim() || null,
+      score: capped ? cappedScore : (result || null), rx: claim === 'rx', notes: notes.trim() || null,
       sort_order: block.sort_order, entries, capped, capped_reps: capped ? capTotal : null,
       rpe,
       block_scheme: block.block_scheme, time_cap_seconds: block.time_cap_seconds,
@@ -731,7 +738,8 @@ function MetconLog({ block, controller, coaching, onSaved }: {
     <div className="block-log">
       <div style={{ margin: '10px 0 8px' }}>
         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>{logFields.label}</div>
-        {!capped && <input style={{ ...inputStyle, textAlign: 'left' }} placeholder={logFields.placeholder} value={score} onChange={e => setScore(e.target.value)} />}
+        {!capped && <input style={{ ...inputStyle, textAlign: 'left', ...(scoreProblem ? { border: '1px solid var(--danger, #e5484d)' } : null) }} placeholder={logFields.placeholder} value={score} aria-invalid={scoreProblem ? true : undefined} onChange={e => { setScore(e.target.value); setScoreProblem(null); }} />}
+        {!capped && scoreProblem && <div role="alert" style={{ color: 'var(--danger, #e5484d)', fontSize: 12, marginTop: 4 }}>{scoreProblem}</div>}
       </div>
       {isForTime && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', marginBottom: 8 }}>

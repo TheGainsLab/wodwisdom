@@ -5,7 +5,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { classifyAthlete } from '../utils/classify-athlete';
 import { getTierStatus, type AthleteProfileInput, type TierSection, type TierStatus } from '../utils/tier-status';
-import { clampLift, maxLift, filterTimeChars, isValidTimeStr, normalizeTimeStr } from '../utils/profileValidation';
+import { clampLift, maxLift, filterTimeChars, isValidTimeStr, normalizeTimeStr, tidyTimeStr, TIME_MESSAGE } from '../utils/profileValidation';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { formatMarkdown } from '../lib/formatMarkdown';
@@ -1457,18 +1457,29 @@ export default function AthletePage({ session }: { session: Session }) {
     const genderVal = gender === '' ? null : gender;
 
     const cleanConditioning: Record<string, string | number> = {};
+    // A time that cannot be read is refused, not silently dropped: the member
+    // sees which one and why, instead of "Saved" over a number that was not kept.
+    let badTime: string | null = null;
     for (const [key, val] of Object.entries(conditioning)) {
       if (val !== '' && val != null) {
         const b = CONDITIONING_GROUPS.flatMap(g => g.benchmarks).find(bm => bm.key === key);
         if (b?.isTime) {
           // Only persist a valid time, normalized to mm:ss — drop garbage so it
           // never reaches the coaching state / benchmark scoring.
-          const s = String(val).trim();
+          const s = tidyTimeStr(String(val));
           if (isValidTimeStr(s)) cleanConditioning[key] = normalizeTimeStr(s);
+          else if (!badTime) badTime = b.label;
         } else {
           cleanConditioning[key] = typeof val === 'number' ? val : parseInt(String(val), 10) || 0;
         }
       }
+    }
+
+    if (badTime) {
+      setSaving(false);
+      setError(`${badTime}: ${TIME_MESSAGE}. Fix it under Conditioning Benchmarks and save again.`);
+      setCondSectionOpen(true);
+      return false;
     }
 
     const tdeeOverrideNum = tdeeOverride === '' ? null : parseFloat(tdeeOverride);
@@ -2288,7 +2299,7 @@ export default function AthletePage({ session }: { session: Session }) {
                           const rawVal = conditioning[bm.key] ?? '';
                           const timeInvalid = !!bm.isTime && typeof rawVal === 'string' && rawVal.trim() !== '' && !isValidTimeStr(rawVal);
                           return (
-                          <div className="lift-item" key={bm.key}>
+                          <div className="lift-item" key={bm.key} style={timeInvalid ? { flexWrap: 'wrap' } : undefined}>
                             <span className="lift-label">{bm.label}</span>
                             <input
                               className="lift-input"
@@ -2298,8 +2309,13 @@ export default function AthletePage({ session }: { session: Session }) {
                               placeholder={bm.placeholder}
                               value={rawVal}
                               onChange={e => setConditioningVal(bm.key, bm.isTime ? filterTimeChars(e.target.value) : (e.target.value === '' ? '' : parseInt(e.target.value, 10) || 0))}
+                              onBlur={bm.isTime ? (e => { const t = tidyTimeStr(e.target.value); if (t !== e.target.value) setConditioningVal(bm.key, t); }) : undefined}
+                              aria-invalid={timeInvalid ? true : undefined}
                               style={timeInvalid ? { borderColor: 'var(--danger, #e5484d)' } : undefined}
                             />
+                            {timeInvalid && (
+                              <div role="alert" style={{ flexBasis: '100%', textAlign: 'right', color: 'var(--danger, #e5484d)', fontSize: 12 }}>{TIME_MESSAGE}</div>
+                            )}
                           </div>
                           );
                         })}

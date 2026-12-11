@@ -39,6 +39,7 @@ import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, Rot
 import { buildBreakdown, breakdownLines, workRowAt, type BreakdownBlock, type BreakdownRow } from '../lib/engineBreakdown';
 import { describeWorkout } from '../lib/engineStructure';
 import { heartRateProblem } from '../lib/engineHeartRate';
+import { outputProblem, offTargetNote, offBaselineNote, baselineNote } from '../lib/engineOutputCheck';
 
 // ── Types & Constants ────────────────────────────────────────────────
 
@@ -633,6 +634,11 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const [logAvgHR, setLogAvgHR] = useState('');
   const [logPeakHR, setLogPeakHR] = useState('');
   const [hrProblem, setHrProblem] = useState<{ avg: string | null; peak: string | null }>({ avg: null, peak: null });
+  // The output check: a refusal (nothing usable typed), or a question the
+  // member answers by tapping save again. Both clear when the number changes.
+  const [outputError, setOutputError] = useState<string | null>(null);
+  const [outputQuestion, setOutputQuestion] = useState<string | null>(null);
+  useEffect(() => { setOutputError(null); setOutputQuestion(null); }, [logOutput]);
   const [logRPE, setLogRPE] = useState(5);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -1146,11 +1152,44 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     return targetPace;
   };
 
+  /** The unit as the results form names it ("Meters"). */
+  const outputUnitLabel = () => SCORE_UNITS.find(u => u.value === selectedUnit)?.label ?? selectedUnit;
+
+  /** The typed output as a rate per work minute (watts are already a rate). */
+  const outputRate = () => {
+    const output = parseFloat(logOutput) || 0;
+    if (isRateUnit(selectedUnit)) return output;
+    return output / ((workout ? calculateWorkDurationMinutes(workout) : 0) || Math.max(totalElapsed / 60, 1));
+  };
+
+  /** That rate as the form shows it: "255.0 meters/min · 1:58/500m". */
+  const outputPaceText = () => {
+    const rate = outputRate();
+    if (isRateUnit(selectedUnit)) {
+      const rpm = echoRpm(rate, 'watts', modality);
+      return `${Math.round(rate)} ${selectedUnit}${rpm ? ` · ${rpm}` : ''}`;
+    }
+    const extra = selectedUnit === 'meters' ? ergSplit(rate, modality)
+      : selectedUnit === 'cal' ? echoRpm(rate, 'cal_min', modality) : null;
+    return `${rate.toFixed(1)} ${selectedUnit}/min${extra ? ` · ${extra}` : ''}`;
+  };
+
   const handleSave = async () => {
     if (!workout) return;
     const hr = { avg: heartRateProblem(logAvgHR), peak: heartRateProblem(logPeakHR) };
     setHrProblem(hr);
-    if (hr.avg || hr.peak) return;
+    const noOutput = outputProblem(logOutput, outputUnitLabel());
+    setOutputError(noOutput);
+    if (hr.avg || hr.peak || noOutput) return;
+    // Asked once per number: the second tap on the same number saves it.
+    if (!outputQuestion) {
+      const target = computeTargetPace(segments);
+      const question = workout.day_type === 'time_trial'
+        ? baselineNote(logOutput, outputUnitLabel(), formatTime(calculateWorkDurationSeconds(workout) || totalElapsed), outputPaceText())
+        : target != null && target > 0 ? offTargetNote(outputRate(), target)
+        : offBaselineNote(outputRate(), baseline?.calculated_rpm ?? null);
+      if (question) { setOutputQuestion(question); return; }
+    }
     setSaving(true);
     try {
       const output = parseFloat(logOutput) || 0;
@@ -2074,8 +2113,10 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                 inputMode="decimal"
                 placeholder="e.g. 150"
                 value={logOutput}
+                aria-invalid={outputError ? true : undefined}
                 onChange={e => { setLogOutput(e.target.value); setTotalIsAuto(false); }}
               />
+              {outputError && <div role="alert" style={{ color: 'var(--danger, #e74c3c)', fontSize: 12, marginTop: 4 }}>{outputError}</div>}
             </div>
 
             {/* Optional per-interval scores — only for days with 2+ work
@@ -2215,18 +2256,13 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text-dim)' }}>
               <span>Work time: {formatTime((workout ? calculateWorkDurationSeconds(workout) : 0) || totalElapsed)}</span>
               {logOutput && (
-                <span>
-                  {isRateUnit(selectedUnit)
-                    ? `Pace: ${Math.round(parseFloat(logOutput))} ${selectedUnit}${echoRpm(parseFloat(logOutput), 'watts', modality) ? ` · ${echoRpm(parseFloat(logOutput), 'watts', modality)}` : ''}`
-                    : (() => {
-                        const rate = parseFloat(logOutput) / ((workout ? calculateWorkDurationMinutes(workout) : 0) || Math.max(totalElapsed / 60, 1));
-                        const extra = selectedUnit === 'meters' ? ergSplit(rate, modality)
-                          : selectedUnit === 'cal' ? echoRpm(rate, 'cal_min', modality) : null;
-                        return `Pace: ${rate.toFixed(1)} ${selectedUnit}/min${extra ? ` · ${extra}` : ''}`;
-                      })()}
-                </span>
+                <span>Pace: {outputPaceText()}</span>
               )}
             </div>
+
+            {outputQuestion && (
+              <div role="alert" style={{ fontSize: 13, lineHeight: 1.45, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--danger, #e74c3c)', color: 'var(--text)' }}>{outputQuestion}</div>
+            )}
 
             <button
               className="engine-btn engine-btn-primary"
@@ -2234,7 +2270,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               disabled={saving}
               style={{ width: '100%' }}
             >
-              {saving ? 'Saving...' : <><Check size={18} /> {isTimeTrial ? 'Save Baseline' : 'Save Session'}</>}
+              {saving ? 'Saving...' : <><Check size={18} /> {outputQuestion ? (isTimeTrial ? 'Yes, save my baseline' : 'Save anyway') : (isTimeTrial ? 'Save Baseline' : 'Save Session')}</>}
             </button>
           </div>
         </div>
