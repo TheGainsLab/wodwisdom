@@ -351,6 +351,16 @@ export default function EngineTrainingDayReviewPage({ session: _session }: { ses
               </p>
             ) : (
               <>
+                {/* The header's back arrow is hidden at phone width, which left
+                    this page with no way back but the tab bar (2026-12-11). */}
+                <button
+                  type="button"
+                  className="engine-btn engine-btn-secondary engine-btn-sm"
+                  onClick={() => navigate(`/engine/training/${programDay}`)}
+                  style={{ marginBottom: 12 }}
+                >
+                  <ChevronLeft size={16} /> Back to Day {programDay}
+                </button>
                 <div className="settings-card">
                   <h2 className="settings-card-title" style={{ marginBottom: 4 }}>
                     Day {programDay}

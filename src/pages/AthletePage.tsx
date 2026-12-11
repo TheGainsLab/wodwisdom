@@ -384,6 +384,11 @@ export function describeGaps(phrases: string[]): string {
   return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : named[0];
 }
 
+/** "age, height and bodyweight". */
+function listWords(words: string[]): string {
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0] ?? '';
+}
+
 const CONDITIONING_GROUPS = [
   {
     title: 'Running',
@@ -804,6 +809,12 @@ export default function AthletePage({ session }: { session: Session }) {
   const [schedExpanded, setSchedExpanded] = useState(false);
   const [equipExpanded, setEquipExpanded] = useState(false);
   const [coachExpanded, setCoachExpanded] = useState(false);
+  // Step 1 is controlled so a complete save can close it and open Step 2.
+  const [t1Expanded, setT1Expanded] = useState(false);
+  // A save that worked but left something the step still needs (2026-12-11):
+  // the line under the button that was tapped. Partial saves are allowed on
+  // purpose, so this informs and never refuses.
+  const [saveNote, setSaveNote] = useState<{ at: 'basics' | 'sched' | 'goal'; text: string } | null>(null);
   const [t3FocusedBox, setT3FocusedBox] = useState<string | null>(null);
   // Qualitative coaching intake (free-text / voice) — its own save (LLM extract).
   const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string>>({});
@@ -1221,7 +1232,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // answers, LLM-extracts the structured coaching_intake (a short LLM call).
   // Goals/injuries alone save without touching the extractor (no NO_ANSWERS).
   const saveIntake = async () => {
-    setIntakeSaving(true); setIntakeError('');
+    setIntakeSaving(true); setIntakeError(''); setSaveNote(null);
     try {
       const savedOk = await saveProfile();
       if (!savedOk) throw new Error('Failed to save your profile');
@@ -1250,7 +1261,10 @@ export default function AthletePage({ session }: { session: Session }) {
       loadedIntakeRef.current = JSON.stringify(intakeAnswers);
       // Save collapses the card to its green summary; if the injury parse
       // comes back needing a sign-off, the show-back effect reopens it.
-      setCoachExpanded(false);
+      // With the goal still blank it stays open and says so: it used to
+      // close with no tick and no word.
+      if (goal.trim() === '') setSaveNote({ at: 'goal', text: 'Saved. Add your goal before building a program.' });
+      else setCoachExpanded(false);
     } catch (e) {
       setIntakeError(e instanceof Error ? e.message : 'Something went wrong');
     } finally {
@@ -2045,7 +2059,8 @@ export default function AthletePage({ session }: { session: Session }) {
                   title="Basics"
                   unlocks="Age, height, weight, gender & units"
                   status={savedStatus.tier1}
-                  defaultExpanded={false}
+                  expanded={t1Expanded}
+                  onToggle={setT1Expanded}
                   highlight={!savedStatus.tier1.complete}
                 >
                   <div className="lift-grid" style={{ marginBottom: 16 }}>
@@ -2132,15 +2147,29 @@ export default function AthletePage({ session }: { session: Session }) {
                   {(() => {
                     const basicsSaved = !isDirty && savedStatus.tier1.complete;
                     return (
+                      <>
                       <button
                         type="button"
                         className="auth-btn"
                         style={{ marginTop: 16, ...(basicsSaved && !saving ? { background: '#2ec486', color: 'white' } : null) }}
                         disabled={saving}
-                        onClick={async () => { await saveProfile(); }}
+                        onClick={async () => {
+                          setSaveNote(null);
+                          if (!(await saveProfile())) return;
+                          const missing = tierStatus.tier1.missing.filter((m) => m !== 'units');
+                          if (missing.length > 0) {
+                            setSaveNote({ at: 'basics', text: `Saved. Add your ${listWords(missing)} to run your free evaluation.` });
+                          } else {
+                            // Complete: close this step and open the next one.
+                            setT1Expanded(false);
+                            if (!tierStatus.tier2.complete) setT2Expanded(true);
+                          }
+                        }}
                       >
                         {saving ? 'Saving...' : basicsSaved ? 'Saved ✓' : 'Save Basics'}
                       </button>
+                      {saveNote?.at === 'basics' && <div role="status" className="save-note" style={{ marginTop: 10, fontSize: 13, color: 'var(--text-dim)' }}>{saveNote.text}</div>}
+                      </>
                     );
                   })()}
                 </TierCard>
@@ -2244,6 +2273,9 @@ export default function AthletePage({ session }: { session: Session }) {
                               className="lift-input"
                               data-number-field={bm.key}
                               type={bm.isTime ? 'text' : 'number'}
+                              // Digits are enough: "710" becomes 7:10 on leaving the
+                              // field. The plain text type opened the letter keyboard.
+                              inputMode={bm.isTime ? 'numeric' : undefined}
                               min={bm.isTime ? undefined : 0}
                               title={timeInvalid ? 'Use mm:ss (e.g. 6:45)' : undefined}
                               placeholder={bm.placeholder}
@@ -2477,11 +2509,17 @@ export default function AthletePage({ session }: { session: Session }) {
                       type="button"
                       className="auth-btn"
                       disabled={saving}
-                      onClick={async () => { const ok = await saveProfile(); if (ok) setSchedExpanded(false); }}
+                      onClick={async () => {
+                        setSaveNote(null);
+                        if (!(await saveProfile())) return;
+                        if (daysPerWeek.trim() === '') setSaveNote({ at: 'sched', text: 'Saved. Add your training days per week before building a program.' });
+                        else setSchedExpanded(false);
+                      }}
                       style={{ marginTop: 16, padding: '8px 16px', fontSize: 13 }}
                     >
                       {saving ? 'Saving…' : 'Save'}
                     </button>
+                    {saveNote?.at === 'sched' && <div role="status" className="save-note" style={{ marginTop: 10, fontSize: 13, color: 'var(--text-dim)' }}>{saveNote.text}</div>}
                     </div>)}
                   </div>
 
@@ -2714,6 +2752,7 @@ export default function AthletePage({ session }: { session: Session }) {
                       {intakeSaving ? 'Saving…' : 'Save'}
                     </button>
                     {intakeError && <div className="auth-error" style={{ display: 'block', marginTop: 12 }}>{intakeError}</div>}
+                    {saveNote?.at === 'goal' && <div role="status" className="save-note" style={{ marginTop: 10, fontSize: 13, color: 'var(--text-dim)' }}>{saveNote.text}</div>}
                     </div>)}
                   </div>
                   {saveEffect.coach.length > 0 && (

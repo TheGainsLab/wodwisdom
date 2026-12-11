@@ -211,7 +211,6 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
   // Sequence identity: the pointer IS the athlete-facing sequence position.
   const currentDay = progress?.engine_current_day ?? 1;
   const currentSeq = currentDay;
-  const totalDays = workouts.length;
 
   // Use engine_months_unlocked from the database — incremented by payment webhooks
   const monthsUnlocked = progress?.engine_months_unlocked ?? 1;
@@ -223,8 +222,6 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
   const isDone = (seq: number | null | undefined) =>
     seq != null && (completedDays.has(seq) || seq < currentDay);
   const completedCount = Math.max(sessionsAllPrograms, completedDays.size);
-  const donePositions = workouts.filter((w) => isDone(w.sequence_position)).length;
-  const pct = totalDays > 0 ? Math.round((donePositions / totalDays) * 100) : 0;
   const monthMap = groupByMonth(workouts);
   const months = Array.from(monthMap.keys()).sort((a, b) => a - b).filter(m => m <= monthsUnlocked);
 
@@ -360,17 +357,10 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
           /* ──────── Overview ──────── */
           <div className="engine-page">
             <div className="engine-section">
-              {/* Progress bar */}
-              <div className="engine-progress">
-                <div className="engine-progress-header">
-                  <span className="engine-progress-label">Overall Progress</span>
-                  <span className="engine-progress-count">{pct}% · {totalDays} days</span>
-                </div>
-                <div className="engine-progress-bar">
-                  <div className="engine-progress-fill" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-
+              {/* The "Overall Progress" bar is gone (2026-12-11): against the whole
+                  program it read "0% · 432 days" for the first sessions and about
+                  5% after a month. The count below and each month's own bar say
+                  the same at a scale where progress shows. */}
               {/* Stats */}
               <div className="engine-grid">
                 <div className="engine-stat">
