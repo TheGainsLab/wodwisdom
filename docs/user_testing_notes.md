@@ -406,6 +406,11 @@ your coach" note box under a week, Engine months beyond the first.
   up on the real clock (paused stays paused). One timer at a time; a leftover
   is dropped 30 minutes after the planned finish or after a pause. Not
   covered: the results form is still lost if the member leaves it unsaved.
+- **P3-04** — #1095. A logged block's collapsed row says what was done
+  ("5×5 at 235 lbs · RPE 5", "5+12 · Rx"); opened, it shows "What you logged"
+  with sets, score, notes and a metcon's benchmarks. Identical sets are
+  written once; distances carry their saved unit. Day page only: the program
+  page's week view has no logging, so nothing changed there.
 
 ### Closed without a fix
 
