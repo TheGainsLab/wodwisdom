@@ -86,6 +86,7 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
     })();
   }, [impBucketKey, uid]);
 
+  // key: tied ranks share a number, so callers pass rank plus row index.
   const renderRow = (rnk: number, name: string, metric: string, isViewer: boolean, key: string | number, sub?: string) => {
     // Insert a divider hint when the viewer's anchored row is detached from the top 10.
     return (
@@ -190,7 +191,7 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {days.length === 0
                   ? <div className="engine-empty-desc">No completed days yet.</div>
-                  : days.map((r) => renderRow(r.rnk, r.display_name, `${r.days} days`, r.is_viewer, r.rnk))}
+                  : days.map((r, i) => renderRow(r.rnk, r.display_name, `${r.days} days`, r.is_viewer, `${r.rnk}-${i}`))}
               </div>
             </div>
           ) : board === 'time_trials' ? (
@@ -221,10 +222,10 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
                       ? <div className="engine-empty-desc">Loading…</div>
                       : ttRows.length === 0
                         ? <div className="engine-empty-desc">Not enough athletes in this bucket yet.</div>
-                        : ttRows.map((r) => renderRow(
+                        : ttRows.map((r, i) => renderRow(
                             r.rnk, r.display_name,
                             `${Number(r.rpm).toFixed(1)} ${bucketKey.split('|')[1]}/min`,
-                            r.is_viewer, r.rnk))}
+                            r.is_viewer, `${r.rnk}-${i}`))}
                   </div>
                 </>
               )}
@@ -251,10 +252,10 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
                   ? <div className="engine-empty-desc">Loading…</div>
                   : impRows.length === 0
                     ? <div className="engine-empty-desc">Not enough athletes with 2+ time trials in this bucket yet.</div>
-                    : impRows.map((r) => renderRow(
+                    : impRows.map((r, i) => renderRow(
                         r.rnk, r.display_name,
                         `+${Number(r.improvement_pct).toFixed(1)}%`,
-                        r.is_viewer, r.rnk,
+                        r.is_viewer, `${r.rnk}-${i}`,
                         `${Number(r.first_rpm).toFixed(0)} → ${Number(r.best_rpm).toFixed(0)} ${impBucketKey.split('|')[1]}/min`))}
               </div>
             </div>

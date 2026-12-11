@@ -1022,7 +1022,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                       </li>
                       <li style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--text-dim)' }}>
                         <strong style={{ color: 'var(--text)' }}>Each training day:</strong>{' '}
-                        ask for changes — the coach proposes, you approve.
+                        ask for changes — the coach makes them, and you can undo any of them.
                       </li>
                       <li style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--text-dim)' }}>
                         <strong style={{ color: 'var(--text)' }}>In the main chat:</strong>{' '}
