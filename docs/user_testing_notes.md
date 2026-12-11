@@ -393,10 +393,60 @@ your coach" note box under a week, Engine months beyond the first.
   check. The app has no way to delete a session; it shows in that account's
   history and on the leaderboard.
 
-### Proposed, waiting for a decision
+### Fixed and merged since
 
-- Group 2: day-page coach change (P4-04), workout analyzer (P4-09), Skip to
-  End (P4-11).
+- **P4-04, P4-11** — #1091. The day page keeps the coach's receipt and Undo;
+  Skip to End asks first.
+- **P3-01, P3-02, P1-11** — #1092. Home opens the next workout in one tap; the
+  program page opens the week you are in and marks the next day; "No — I'm
+  ready" starts the build. The next day is the first written day with no
+  training logged (founder's rule).
+
+### Closed without a fix
+
+- **P2-02 and P2-03 are not faults.** The admin grants (AI suite, Engine,
+  Engine months) are old features that were switched off; no screen calls
+  them. The leftover server code is removed in #1093.
+- **P4-09 (workout analyzer on pasted text)** — left alone. The paste box is
+  only reachable from old-format programs or by typing the address. Options
+  later: remove the paste box, or retire the page.
+
+### Open, small
+
+- The program intro card still says "the coach proposes, you approve". The
+  coach now makes the change and shows Undo. Suggested: "ask for changes — the
+  coach makes them, and you can undo any of them."
+- All Access members see only the Programming card on Home; no Engine
+  shortcut.
+- A member who logs one block and leaves sees Home point at the following
+  day. The program page still shows the unfinished one as "1/4 blocks".
+
+### Setting up a test or comp account by hand
+
+There is no admin screen for this. In the SQL editor of project
+`hsiqzmbfulmfxbvbsdwz` (check the project first: the other one has no
+`user_entitlements` table), after creating the user under Authentication:
+
+```sql
+-- 1. Access. The app checks exactly these five names.
+insert into public.user_entitlements (user_id, feature, source, source_kind)
+select u.id, f, 'manual', 'admin'
+from auth.users u,
+     unnest(array['programming','engine','ai_chat','research_chat','nutrition']) f
+where u.email = 'someone@example.com'
+on conflict do nothing;
+
+-- 2. Engine also needs a month unlocked, or every day reads
+--    "Month 1 is locked". Run this after the member has opened the app once,
+--    so their profile row exists; it changes nothing if it does not.
+update public.athlete_profiles
+set engine_months_unlocked = greatest(coalesce(engine_months_unlocked, 0), 1)
+where user_id = (select id from auth.users where email = 'someone@example.com');
+```
+
+Paying members get both from the payment path. Names such as `program_gen`,
+`workout_review` and `workout_log` are from an older design and unlock
+nothing.
 
 ## Test setup notes (not app findings)
 
