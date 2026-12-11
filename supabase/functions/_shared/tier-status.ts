@@ -5,10 +5,10 @@
  *
  * Tiers:
  *   T1 — Basics (age, height, bodyweight, gender, units)
- *   T2 — Athletic data (required lifts, all skills rated, and the required
- *        conditioning benchmarks: a 2k row plus one run — mile or 5k. The
- *        other benchmarks are optional depth, relaxed Aug '26). Required to
- *        run the free Profile Evaluation.
+ *   T2 — Athletic data (lifts, skills, conditioning). Complete once the
+ *        athlete has saved the section, however sparse (2026-10-05) — no
+ *        particular lift or benchmark is required. Required to run the
+ *        free Profile Evaluation.
  *   T3 — Training context (days/week, injuries text, goal, equipment).
  *        Required to run AI Programming. Session length was dropped as a
  *        requirement in Aug '26 — stored values still feed the writer, but
