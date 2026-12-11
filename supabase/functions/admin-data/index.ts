@@ -1,6 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { resetEngineIfAccessEnded } from "../_shared/engine-reset.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -81,7 +80,10 @@ Deno.serve(async (req) => {
         if (!user_id || !field) {
           return json({ error: "Missing user_id or field" }, 400);
         }
-        if (!["role", "ai_suite", "engine", "engine_months"].includes(field)) {
+        // Only the role can be changed here. The old grants (AI suite, Engine,
+        // Engine months) were switched off in the app and are removed
+        // (2026-12-11): the AI suite one wrote features nothing checks.
+        if (field !== "role") {
           return json({ error: "Invalid field" }, 400);
         }
 
@@ -96,69 +98,6 @@ Deno.serve(async (req) => {
             .from("profiles")
             .update({ role: value })
             .eq("id", user_id);
-          if (updateErr) return json({ error: updateErr.message }, 500);
-        }
-
-        if (field === "ai_suite") {
-          const features = ["ai_chat", "program_gen", "workout_review", "workout_log"];
-          if (value === "grant") {
-            for (const feature of features) {
-              const { error: upsertErr } = await supa.from("user_entitlements").upsert({
-                user_id,
-                feature,
-                source: "admin",
-                source_kind: "admin",
-              }, { onConflict: "user_id,feature,source" });
-              if (upsertErr) return json({ error: upsertErr.message }, 500);
-            }
-          } else if (value === "revoke") {
-            const { error: deleteErr } = await supa.from("user_entitlements")
-              .delete()
-              .eq("user_id", user_id)
-              .eq("source", "admin")
-              .in("feature", features);
-            if (deleteErr) return json({ error: deleteErr.message }, 500);
-          } else {
-            return json({ error: "Invalid value, use grant or revoke" }, 400);
-          }
-        }
-
-        if (field === "engine") {
-          if (value === "grant") {
-            const { error: upsertErr } = await supa.from("user_entitlements").upsert({
-              user_id,
-              feature: "engine",
-              source: "admin",
-              source_kind: "admin",
-            }, { onConflict: "user_id,feature,source" });
-            if (upsertErr) return json({ error: upsertErr.message }, 500);
-          } else if (value === "revoke") {
-            const { error: deleteErr } = await supa.from("user_entitlements")
-              .delete()
-              .eq("user_id", user_id)
-              .eq("source", "admin")
-              .eq("feature", "engine");
-            if (deleteErr) return json({ error: deleteErr.message }, 500);
-            // Engine reset (2026-11-21): if that was their last Engine grant
-            // (no subscription behind it) their access has ended — reset the
-            // Engine, as the billing path does. Checks what they hold now, so
-            // revoking a comp from a paying subscriber resets nothing. Never
-            // throws; a failed reset is logged and the revoke still stands.
-            await resetEngineIfAccessEnded(supa, user_id);
-          } else {
-            return json({ error: "Invalid value, use grant or revoke" }, 400);
-          }
-        }
-
-        if (field === "engine_months") {
-          const months = parseInt(value, 10);
-          if (isNaN(months) || months < 1) {
-            return json({ error: "Invalid months value" }, 400);
-          }
-          const { error: updateErr } = await supa
-            .from("athlete_profiles")
-            .update({ engine_months_unlocked: months })
-            .eq("user_id", user_id);
           if (updateErr) return json({ error: updateErr.message }, 500);
         }
 
