@@ -155,4 +155,33 @@ describe('Engine day: the output a member types', () => {
     expect(sessions()).toEqual([]);
     expect(view.queryByText('Something went wrong')).toBeNull();
   });
+  // 2026-12-11: one tap on Skip to End, beside Pause, ended the session.
+  it('the timer: Skip to End asks first, and the session goes on if they keep going', async () => {
+    holder.fake = fakeSupabase({ userId: USER, tables });
+    const view = render(
+      <MemoryRouter initialEntries={['/engine/training/2']}>
+        <EntitlementsProvider userId={USER}>
+          <ErrorBoundary>
+            <Routes><Route path="/engine/training/:dayNumber" element={<EngineTrainingDayPage session={holder.fake.session as never} />} /></Routes>
+          </ErrorBoundary>
+        </EntitlementsProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await waitFor(() => { const b = view.getByText('See workout').closest('button') as HTMLButtonElement; expect(b.disabled).toBe(false); return b; }, { timeout: 8000 }));
+    fireEvent.click(await waitFor(() => view.getByText('Start Workout'), { timeout: 8000 }));
+    fireEvent.click(await waitFor(() => view.getByText('Start')));
+    fireEvent.click(await waitFor(() => view.getByText('Skip to End'), { timeout: 8000 }));
+    // Asked, not ended: the results form is not open.
+    expect(view.getByText(/End this session now and log your result\?/)).toBeTruthy();
+    expect(view.queryByText('Log Results')).toBeNull();
+    fireEvent.click(view.getByText('Keep going'));
+    await waitFor(() => expect(view.queryByText(/End this session now/)).toBeNull());
+    expect(view.getByText('Skip to End')).toBeTruthy();
+    expect(view.queryByText('Log Results')).toBeNull();
+    // The second tap ends it.
+    fireEvent.click(view.getByText('Skip to End'));
+    fireEvent.click(view.getByText('End session'));
+    await waitFor(() => expect(view.getByText('Log Results')).toBeTruthy());
+    expect(view.queryByText('Something went wrong')).toBeNull();
+  }, 20000);
 });
