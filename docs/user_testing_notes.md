@@ -417,6 +417,26 @@ your coach" note box under a week, Engine months beyond the first.
   gone. Not seen in a browser: the test account has used its evaluation.
   Founder's ruling: program generation with no numbers is not a case to
   guard; nobody pays for it without entering them.
+- **Finish summaries (P3-05, part)** — #1097. A program day shows a "Day
+  complete" card with a line per block and "Next up", or "X of Y blocks
+  logged. Still to log: …" when part done. The Engine finish screen states
+  the result against its target and names the next day. RPE starts at 7 on
+  first tap; a hand-edited weight clears the stale percentage. Seen in a
+  browser: the day card only. "Next up" skips part-logged days because one
+  logged block still counts a day as trained (P4-08, open decision).
+- **Small batch (P1-02, P1-09, P2-09 and others)** — #1098. Saving a profile
+  step with a required field blank now says what to add; a complete Step 1
+  closes and opens Step 2; time fields open the number pad. The Engine
+  dashboard's "Overall Progress" bar ("0% · 432 days") is removed. The
+  leaderboard's duplicate-key error is fixed. The coach view has a visible
+  "Back to Day N" on a phone. Seen in a browser: dashboard, leaderboard,
+  coach view; profile notes by test only.
+- **Out-of-date evaluation requirement** — #1099. The refusal message and one
+  line of the evaluation instructions no longer say a 2k row and a run are
+  required. Needs `profile-analysis`, `profile-analysis-v2` and
+  `metcon-dry-run` deployed.
+- **P2-07 closed by ruling:** Engine offering machines the member didn't tick
+  is acceptable; members ignore them.
 
 ### Closed without a fix
 
