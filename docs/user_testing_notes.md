@@ -411,6 +411,12 @@ your coach" note box under a week, Engine months beyond the first.
   with sets, score, notes and a metcon's benchmarks. Identical sets are
   written once; distances carry their saved unit. Day page only: the program
   page's week view has no logging, so nothing changed there.
+- **Thin profiles at the evaluation** — #1096. The first press on Run
+  Evaluation counts the blank lifts and conditioning times and offers to add
+  them ("Add them first" / "No — run it"). The dialog at Save My Numbers is
+  gone. Not seen in a browser: the test account has used its evaluation.
+  Founder's ruling: program generation with no numbers is not a case to
+  guard; nobody pays for it without entering them.
 
 ### Closed without a fix
 
