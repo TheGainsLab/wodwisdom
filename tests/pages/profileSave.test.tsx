@@ -145,40 +145,85 @@ describe('Profile intake: Step 2, the section button completes the step', () => 
     await expectComplete(page);
   });
 
-  it('blank core numbers: the dialog, then "that\'s everything I have" completes it', async () => {
+  // 2026-12-11: the "Some numbers are still blank" dialog is gone from this
+  // button. The question is asked once, at Run Evaluation (below).
+  it('blank core numbers: it completes the step with what is there, and asks nothing', async () => {
     const page = await openStep2(SPARSE);
+    await editSquat(page, '410');
     fireEvent.click(page.getByText(BUTTON));
-    await waitFor(() => expect(page.getByText('Some numbers are still blank')).toBeTruthy());
-    expect(lastSave(page)).toBeUndefined();
-    fireEvent.click(page.getByText(/that's everything I have/));
     await expectComplete(page);
     expect(page.queryByText('Some numbers are still blank')).toBeNull();
+    expect((lastSave(page)?.lifts as Record<string, number>).back_squat).toBe(410);
+  });
+});
+
+describe('Profile intake: the last call before the evaluation runs', () => {
+  const REVIEWED = { athletic_reviewed_at: '2026-11-20T10:00:00.000Z' };
+  const ALL_LIFTS = Object.fromEntries(['back_squat', 'front_squat', 'overhead_squat', 'deadlift', 'clean', 'power_clean', 'clean_and_jerk', 'jerk', 'snatch', 'power_snatch', 'push_jerk', 'press', 'push_press', 'bench_press'].map((k) => [k, 200]));
+  const ALL_COND = { '1_mile_run': '7:00', '5k_run': '24:00', '1k_row': '3:30', '2k_row': '7:20', '5k_row': '19:30', '1min_bike_cals': 25, '10min_bike_cals': 150 };
+  const openReady = async (profile: Record<string, unknown>) => {
+    const page = await open({ ...STEP1, ...REVIEWED, ...profile });
+    const started: string[] = [];
+    const real = page.fake.client.functions.invoke;
+    page.fake.client.functions.invoke = ((name: string, ...rest: unknown[]) => { started.push(name); return (real as (...a: unknown[]) => unknown)(name, ...rest); }) as never;
+    const run = await waitFor(() => page.getByText(/Run Evaluation/));
+    const evaluations = () => started.filter((n) => n === 'profile-analysis').length;
+    return { page, run, evaluations };
+  };
+
+  it('blank numbers: the first press asks, counts them and names the first three', async () => {
+    const { page, run, evaluations } = await openReady(SPARSE);
+    fireEvent.click(run);
+    await waitFor(() => expect(page.getByText('Anything else you want to tell us?')).toBeTruthy());
+    // 13 of 14 lifts and all 7 conditioning numbers are blank.
+    expect(page.container.textContent).toMatch(/20 numbers are still blank: front squat 1RM, overhead squat 1RM, deadlift 1RM and 17 more\. Blank numbers stay out of your evaluation\. A rough estimate is fine\./);
+    expect(evaluations()).toBe(0);
+    expectNoCrash(page);
   });
 
-  it('blank core numbers: "I\'ll add more later" saves and leaves the step open', async () => {
-    const page = await openStep2(SPARSE);
-    await editSquat(page, '410');
-    fireEvent.click(page.getByText(BUTTON));
-    await waitFor(() => expect(page.getByText('Some numbers are still blank')).toBeTruthy());
-    fireEvent.click(page.getByText(/I'll add more later/));
-    await waitFor(() => expect(lastSave(page)).toBeTruthy());
-    expect(lastSave(page)?.athletic_reviewed_at ?? null).toBeNull();
-    await waitFor(() => expect(page.queryByText('Some numbers are still blank')).toBeNull());
-    expect(completeCount(page)).toBe(1);
-    expect(page.getByText(BUTTON)).toBeTruthy();
+  it('"No — run it" runs the evaluation on what is there', async () => {
+    const { page, run, evaluations } = await openReady(SPARSE);
+    fireEvent.click(run);
+    fireEvent.click(await waitFor(() => page.getByText('No — run it')));
+    await waitFor(() => expect(evaluations()).toBe(1));
+    expect(page.queryByText('Anything else you want to tell us?')).toBeNull();
+    expectNoCrash(page);
   });
 
-  it('after "I\'ll add more later", the pill, then the button and "everything I have": complete', async () => {
-    const page = await openStep2(SPARSE);
-    await editSquat(page, '410');
-    fireEvent.click(page.getByText(BUTTON));
-    fireEvent.click(await waitFor(() => page.getByText(/I'll add more later/)));
-    await waitFor(() => expect(saves(page).length).toBe(1));
-    await editSquat(page, '405');
-    await tapPill(page);
-    fireEvent.click(page.getByText(BUTTON));
-    fireEvent.click(await waitFor(() => page.getByText(/that's everything I have/)));
-    await expectComplete(page);
+  it('"Add them first" opens the numbers at the first blank one and runs nothing', async () => {
+    const { page, run, evaluations } = await openReady(SPARSE);
+    fireEvent.click(run);
+    fireEvent.click(await waitFor(() => page.getByText(/Add them first/)));
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-number-field')).toBe('front_squat'), { timeout: 3000 });
+    expect(page.queryByText('Anything else you want to tell us?')).toBeNull();
+    expect(evaluations()).toBe(0);
+    // Asked again on the next press while numbers are still blank.
+    fireEvent.click(page.getByText(/Run Evaluation/));
+    await waitFor(() => expect(page.getByText('Anything else you want to tell us?')).toBeTruthy());
+    expectNoCrash(page);
+  });
+
+  it('only conditioning blank: "Add them first" lands on the first blank time', async () => {
+    const { page, run } = await openReady({ lifts: ALL_LIFTS, conditioning: { '1_mile_run': '7:00' }, skills: {} });
+    fireEvent.click(run);
+    await waitFor(() => expect(page.container.textContent).toMatch(/6 numbers are still blank: 5k run, 1k row, 2k row and 3 more\./));
+    fireEvent.click(page.getByText(/Add them first/));
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-number-field')).toBe('5k_run'), { timeout: 3000 });
+    expectNoCrash(page);
+  });
+
+  it('one blank number is named on its own', async () => {
+    const { page, run } = await openReady({ lifts: ALL_LIFTS, conditioning: { ...ALL_COND, '5k_row': '' }, skills: {} });
+    fireEvent.click(run);
+    await waitFor(() => expect(page.container.textContent).toMatch(/1 number is still blank: 5k row\. Blank numbers/));
+  });
+
+  it('nothing blank: no card, the evaluation runs on the first press', async () => {
+    const { page, run, evaluations } = await openReady({ lifts: ALL_LIFTS, conditioning: ALL_COND, skills: {} });
+    fireEvent.click(run);
+    await waitFor(() => expect(evaluations()).toBe(1));
+    expect(page.queryByText('Anything else you want to tell us?')).toBeNull();
+    expectNoCrash(page);
   });
 });
 
