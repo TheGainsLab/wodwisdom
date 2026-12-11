@@ -2867,7 +2867,9 @@ export default function AthletePage({ session }: { session: Session }) {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {/* Last call (boarding call, not boarding pass review):
                           the first Generate press opens this instead of
-                          generating. No coach state shown — nothing to
+                          generating. "No — I'm ready" starts the build itself
+                          (2026-12-11): it used to only close this card, and
+                          nothing said to press Generate again. No coach state shown — nothing to
                           inspect or re-request, just the final input door. */}
                       {lastCallOpen && (
                         <div className="settings-card" style={{ textAlign: 'left', borderColor: 'var(--accent)', background: 'var(--accent-glow)' }}>
@@ -2891,7 +2893,7 @@ export default function AthletePage({ session }: { session: Session }) {
                               type="button"
                               className="auth-btn"
                               style={{ padding: '10px 18px', fontSize: 13 }}
-                              onClick={() => { setLastCallOpen(false); setLastCallDone(true); }}
+                              onClick={() => { setLastCallOpen(false); setLastCallDone(true); void handleGenerateProgram(); }}
                             >
                               No — I&apos;m ready
                             </button>
