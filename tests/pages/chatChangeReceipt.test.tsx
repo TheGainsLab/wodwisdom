@@ -10,6 +10,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, waitFor } from '@testing-library/react';
 import ChatPage from '../../src/pages/ChatPage';
 import CoachChat from '../../src/components/CoachChat';
+import DayPage from '../../src/pages/DayPage';
 import { openPage, expectNoCrash, USER, type Opened } from './harness';
 import { programTables } from './fixtures';
 import { APPLY_BLOCK_EDIT_ENDPOINT, CHAT_ENDPOINT } from '../../src/lib/supabase';
@@ -104,6 +105,33 @@ describe('The change receipt', () => {
     await waitFor(() => expect(receipt.textContent).toContain('Undone'));
     expect(calls).toEqual([{ ai_edit_log_ids: ['e1'], note_id: null, action: 'undo' }]);
     expect(refreshed).toHaveBeenCalledTimes(2);
+    expectNoCrash(page);
+  });
+  // 2026-12-11: on the day page itself the receipt never showed. The page
+  // re-read its blocks behind the loading screen, which took the chat down
+  // with it: the receipt, Undo and the reply still arriving were lost.
+  it('Program day page: the receipt, Undo and the reply stay on the page when the change lands', async () => {
+    coachReplies({ ...CHANGE, scope: 'today', note_id: null, kept: null, items: [CHANGE.items[0]] });
+    const page = await openPage({ data: { userId: USER, tables: member() }, path: '/day/m1w1d1', route: '/day/:workoutId', element: (s) => <DayPage session={s} /> });
+    const box = await waitFor(() => page.getByPlaceholderText(/tell me what to change/) as HTMLElement, { timeout: 4000 });
+    // From here the database takes a moment to answer, as the real one does:
+    // the stand-in answers at once, and the loading screen never got to show.
+    const from = page.fake.client.from;
+    page.fake.client.from = ((table: string) => {
+      const q = from(table) as unknown as { then: (...a: unknown[]) => unknown };
+      const then = q.then.bind(q);
+      q.then = (...a: unknown[]) => new Promise((r) => setTimeout(r, 40)).then(() => then(...a));
+      return q;
+    }) as never;
+    fireEvent.change(box, { target: { value: 'no more toes to bar' } });
+    fireEvent.click(box.parentElement!.querySelector('button') as HTMLElement);
+    await waitFor(() => expect(page.container.textContent).toContain('Toes-to-bar is out of Day 1 and Day 3'), { timeout: 4000 });
+    // Let the day's re-read finish, then look again: everything is still there.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(page.getByTestId('change-receipt').textContent).toContain('✓ Changed: Week 1 · Day 1 · Metcon');
+    expect(page.getByText('Undo')).toBeTruthy();
+    expect(page.container.textContent).toContain('no more toes to bar');
+    expect(page.container.textContent).toContain('Toes-to-bar is out of Day 1 and Day 3');
     expectNoCrash(page);
   });
 });

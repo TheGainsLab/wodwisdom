@@ -1066,7 +1066,12 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     }
   };
 
+  // Skip to End takes two taps: one tap beside Pause used to end the session
+  // and open the results form. The clock keeps running while it is asked.
+  const [endAsked, setEndAsked] = useState(false);
   const handleEndWorkout = () => {
+    if (!endAsked) { setEndAsked(true); return; }
+    setEndAsked(false);
     setIsPaused(true);
     setStage('logging');
   };
@@ -2058,20 +2063,35 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         </div>
 
         {/* Controls */}
+        {endAsked && (
+          <div role="alert" style={{ textAlign: 'center', fontSize: 13, color: 'var(--text-dim)', marginBottom: 10 }}>
+            End this session now and log your result? The clock is still running.
+          </div>
+        )}
         <div className="engine-workout-controls" style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
-          <button
-            className="engine-btn engine-btn-secondary"
-            onClick={handleTogglePause}
-            style={{ flex: 1, maxWidth: 200 }}
-          >
-            {isPaused ? <><Play size={18} /> Resume</> : <><Pause size={18} /> Pause</>}
-          </button>
+          {endAsked ? (
+            <button
+              className="engine-btn engine-btn-secondary"
+              onClick={() => setEndAsked(false)}
+              style={{ flex: 1, maxWidth: 200 }}
+            >
+              <Play size={18} /> Keep going
+            </button>
+          ) : (
+            <button
+              className="engine-btn engine-btn-secondary"
+              onClick={handleTogglePause}
+              style={{ flex: 1, maxWidth: 200 }}
+            >
+              {isPaused ? <><Play size={18} /> Resume</> : <><Pause size={18} /> Pause</>}
+            </button>
+          )}
           <button
             className="engine-btn engine-btn-secondary"
             onClick={handleEndWorkout}
             style={{ flex: 1, maxWidth: 200, borderColor: 'rgba(239,68,68,.3)', color: '#f87171' }}
           >
-            <Square size={18} /> Skip to End
+            <Square size={18} /> {endAsked ? 'End session' : 'Skip to End'}
           </button>
         </div>
       </div>

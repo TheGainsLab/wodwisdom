@@ -29,12 +29,18 @@ export default function DayPage(_props: { session: Session }) {
   const [reloadKey, setReloadKey] = useState(0);
   // The coach bar's target: wraps the chat so a tap can scroll + focus it.
   const chatRef = useRef<HTMLDivElement | null>(null);
+  // The day whose blocks are on the page (see the day fetch below).
+  const loadedDay = useRef<string | null>(null);
 
   useEffect(() => {
     if (!workoutId) return;
     let active = true;
     (async () => {
-      setLoading(true);
+      // The loading screen is for opening a day. When the coach has changed
+      // the day that is open, its blocks are read again behind the page: the
+      // loading screen would take the whole page down with it, and the chat
+      // would lose the receipt (with Undo) and the reply still arriving.
+      if (loadedDay.current !== workoutId) setLoading(true);
       const [{ data: wkRow }, { data: blockRows }] = await Promise.all([
         supabase
           .from('program_workouts')
@@ -77,6 +83,7 @@ export default function DayPage(_props: { session: Session }) {
       }
       if (!active) return;
       setBlocks(blks);
+      loadedDay.current = workoutId;
       setLoading(false);
     })();
     return () => { active = false; };
