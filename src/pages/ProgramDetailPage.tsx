@@ -17,6 +17,7 @@ import { noteReadBy } from '../../supabase/functions/_shared/note-readers.ts';
 import { UNCOUNTED_BLOCK_TYPES_FILTER } from '../../supabase/functions/_shared/day-block-count.ts';
 import BlockLog, { type DayLogController, type SavedBlockSnapshot, loggedMovementNames, blockFullyLogged, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
+import { nextProgramDay } from '../lib/nextProgramDay';
 import { formatMovementName } from '../lib/movementName';
 
 interface ProgramBlock {
@@ -340,6 +341,24 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   // the same way one level up (multi-month programs open as Month 1 | 2 | …).
   const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(new Set());
   const [expandedMonths, setExpandedMonths] = useState<Set<number>>(new Set());
+  // The next day: the first written day with no training logged (the rule
+  // Home uses too, lib/nextProgramDay). Its week opens by itself, once per
+  // program, and the day is marked "Next".
+  const nextDay = loading ? null : nextProgramDay(allWorkouts, new Set([
+    ...completedWorkoutIds,
+    ...[...inProgressWorkouts].filter(([, ip]) => ip.savedCount > 0).map(([wid]) => wid),
+  ]));
+  const openedFor = useRef<string | null>(null);
+  const openWeekOf = (d: { month_number?: number | null; week_num: number }) => {
+    const month = d.month_number ?? 1;
+    setExpandedMonths((prev) => new Set(prev).add(month));
+    setExpandedWeeks((prev) => new Set(prev).add((month - 1) * 4 + d.week_num));
+  };
+  useEffect(() => {
+    if (!nextDay || !id || openedFor.current === id) return;
+    openedFor.current = id;
+    openWeekOf(nextDay);
+  }, [nextDay?.id, id]);
   // Generation poll handle — one poller at a time, cleared on unmount.
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [generatingNextMonth, setGeneratingNextMonth] = useState(false);
@@ -375,6 +394,8 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   const markProgramIntroSeen = async () => {
     const nowIso = new Date().toISOString();
     setProgramIntroSeenAt(nowIso);
+    // The button says "show me Week 1": open it (or the week they are in).
+    openWeekOf(nextDay ?? { month_number: 1, week_num: 1 });
     await supabase
       .from('athlete_profiles')
       .upsert({ user_id: session.user.id, program_intro_seen_at: nowIso }, { onConflict: 'user_id' });
@@ -1215,6 +1236,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                                     )}
                                     {done && <span className="program-completed-badge">Done</span>}
                                     {ip && <span className="program-in-progress-badge">{ip.savedCount}/{ip.totalBlocks} blocks</span>}
+                                    {nextDay?.id === w.id && <span className="program-next-badge" style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 999, padding: '1px 8px', marginLeft: 6 }}>Next</span>}
                                   </div>
                                   {!isExpanded && (
                                     <div className="program-day-summary-lines">

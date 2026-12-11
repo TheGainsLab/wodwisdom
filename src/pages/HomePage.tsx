@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { MessageSquare, Trophy, Flame, Dumbbell, Apple, BookOpen, Gauge, User, ChevronRight, Lock, Settings, Shield } from 'lucide-react';
+import { loadNextUp, type NextUp } from '../lib/nextProgramDay';
 import { isSinceArchive } from '../lib/programArchive';
 
 /**
@@ -32,6 +33,8 @@ export default function HomePage({ session }: { session: Session }) {
   const [profileReviewed, setProfileReviewed] = useState(false);
   const [hasEvaluation, setHasEvaluation] = useState(false);
   const [hasProgram, setHasProgram] = useState(false);
+  // Their next program day: the first written day with no training logged.
+  const [nextUp, setNextUp] = useState<NextUp | null>(null);
   const [hasEngineProgram, setHasEngineProgram] = useState(false);
   const [hasCompetitionLink, setHasCompetitionLink] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -72,6 +75,11 @@ export default function HomePage({ session }: { session: Session }) {
         const archivedAt = (profileRes.data as { programs_archived_at?: string | null } | null)?.programs_archived_at ?? null;
         setHasEvaluation(!!latestEval && isSinceArchive(latestEval.created_at, archivedAt));
         setHasProgram(!!(progRes.data && progRes.data.length > 0));
+        if (progRes.data && progRes.data.length > 0) {
+          // Read after the page is up; a failed read leaves the plain card.
+          const next = await loadNextUp(supabase, session.user.id).catch(() => null);
+          if (!cancelled) setNextUp(next);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -95,7 +103,7 @@ export default function HomePage({ session }: { session: Session }) {
   const showWelcomeCard = !hasEvaluation && !engineOnly;
 
   // ── Context card: the single most relevant next action. ──
-  const primary = ((): { kicker?: string; title: string; body: string; cta: string; to: string } | null => {
+  const primary = ((): { kicker?: string; title: string; body: string; cta: string; to: string; also?: { label: string; to: string } } | null => {
     if (showWelcomeCard) return null; // the welcome card is the hero
     if (hasProgramming && !hasProgram) {
       // The most expensive stall in the funnel: paid, evaluated, never
@@ -105,6 +113,19 @@ export default function HomePage({ session }: { session: Session }) {
       return { kicker: 'AI Programming', title: "Let's build it", body: "Click below and tell us about your schedule, goals, and equipment — then hit Generate.", cta: 'Build my program', to: '/profile' };
     }
     if (hasProgram) {
+      // One tap to the workout (2026-12-11): the card used to open the list
+      // of programs, five taps from the day.
+      if (nextUp?.day) {
+        return {
+          kicker: 'AI Programming', title: `Next up: ${nextUp.name}`,
+          body: nextUp.summary ?? 'Your next training day is written and ready.',
+          cta: 'Open the workout', to: nextUp.opensDayPage ? `/day/${nextUp.day.id}` : `/programs/${nextUp.programId}`,
+          also: { label: 'See the whole program', to: `/programs/${nextUp.programId}` },
+        };
+      }
+      if (nextUp) {
+        return { kicker: 'AI Programming', title: "You're up to date", body: 'Every written day has training logged. Your next week is written from what you logged and what you tell your coach.', cta: 'Open my program', to: `/programs/${nextUp.programId}` };
+      }
       return { title: "Today's training", body: 'Pick up your program — view your calendar, start a session, and log your results.', cta: 'Open My Programs', to: '/programs' };
     }
     if (hasEngine && !hasEngineProgram) {
@@ -194,6 +215,11 @@ export default function HomePage({ session }: { session: Session }) {
                     <span className="auth-btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', fontSize: 13 }}>
                       {primary.cta} <ChevronRight size={16} />
                     </span>
+                  </button>
+                )}
+                {primary?.also && (
+                  <button type="button" onClick={() => navigate(primary.also!.to)} style={{ background: 'none', border: 'none', padding: '2px 4px', margin: '-6px 0 4px', fontSize: 13, color: 'var(--text-dim)', textDecoration: 'underline', cursor: 'pointer', textAlign: 'left' }}>
+                    {primary.also.label}
                   </button>
                 )}
 
