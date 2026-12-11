@@ -110,8 +110,11 @@ plain message ("Enter a whole number from 2 to 6").
   screen edge on a phone. I waited nine minutes on the page before checking:
   nothing had started.
 
-  Fix: PR #1089 (one-line import). Needs `generate-program-v3` deployed, then
-  a real generation followed to a saved program.
+  **Fixed and proven 2026-12-11.** PR #1089 merged and `generate-program-v3`
+  deployed. A fresh first program then built end to end on the test account in
+  169 seconds (plan at 80s, metcons 101s, week 1 written 159s, saved 169s) and
+  the app opened the new program page. Still to do: generate month 2 again for
+  the member whose job failed on 2026-12-10; a failed job is not retried.
 - **P1-12 · Polish · Home still says to enter what is already entered.** With
   steps 1–3 complete and no program yet, the home card reads "Let's build it —
   Click below and tell us about your schedule, goals, and equipment — then hit
@@ -136,6 +139,53 @@ profile with a line explaining that it is shared.
   should not see this. An account comped by hand would, and for them the
   message is wrong (there is no payment coming) and it arrives only after
   setup. To continue testing, the account needs `engine_months_unlocked` set.
+
+## Pass 3 — programming, first week (2026-12-11)
+
+The program fits the profile: handstand work starts from wall walks and pike
+push-ups, ring muscle-up transitions on day 4, back squat at 75% of the entered
+max, and nothing uses the equipment that was unticked. The day page is clear:
+warm-up, each block with its prescription, and Edit, Coach and Log on each.
+
+### Finding today's workout
+
+- **P3-01 · Confusing · Home does not show today's workout.** With a program in
+  place, Home reads "Today's training — Pick up your program" with one button,
+  "Open My Programs". Reaching Day 1 takes: Home → Open My Programs → My GAINS
+  Program → (first time) the intro → Week 1 → Day 1. Nothing on Home, the
+  Training tab or the program page marks which day is next.
+- **P3-02 · Polish · "Got it — show me Week 1" does not show week 1.** The
+  intro closes and all four weeks stay collapsed; the member taps Week 1
+  themselves.
+
+### Logging a day
+
+Works well: Save is disabled until Rx or Modify is chosen, the notes offered
+are specific to the movements in the block, a saved block collapses to
+"Logged", and "Edit log" reopens it with the earlier entries.
+
+- **P3-03 · Broken · A metcon score of `abc` is saved.** For an AMRAP asking
+  "Result (rounds + reps)", typing `abc` and saving shows "Logged". The stored
+  score is `abc`, next to the computed benchmarks (median 5+10, excellent
+  5+11). No message. Anything that reads the score (percentiles, the coach, the
+  week writer) gets text it cannot use.
+- **P3-04 · Confusing · A logged block does not show what was logged.** The
+  collapsed block says "Logged"; opened, it shows the prescription with ticks.
+  The score, the RPE and the notes are only visible by tapping "Edit log".
+  The benchmarks worked out for the metcon are not shown either.
+- **P3-05 · Confusing · "Done" gives no feedback, and a part-logged day counts
+  as nothing.** With two of four blocks logged, "Done" returns to the program
+  page, which still reads "0 / 16 days" and "0/4 logged". Inside the week the
+  day does say "2/4 blocks". Nothing on the day page says the day only counts
+  when every block is logged, or which blocks are left. Skills and accessory
+  blocks are easy to skip and would leave every day uncounted, which also
+  holds back next week being written early.
+- **P3-06 · Polish · RPE starts at 5.** The first tap on + moves RPE from "—"
+  to 5, so reaching a typical 7 or 8 takes three or four taps.
+
+Not yet tested: logging all four blocks and finishing a day, the workout
+review, the training log and calendar, asking the coach to change a day, and
+week 2 being written.
 
 ## Test setup notes (not app findings)
 
