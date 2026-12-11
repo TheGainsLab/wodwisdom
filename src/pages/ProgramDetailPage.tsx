@@ -2257,14 +2257,16 @@ function V3MovementEditRow({ movement, onUpdate, onRemove }: {
     const next = trimmed === '' ? null : Number(trimmed);
     if (next != null && Number.isNaN(next)) { setWeight(movement.weight != null ? String(movement.weight) : ''); return; }
     if (next === (movement.weight ?? null)) return;
-    try { await onUpdate(movement.id, { weight: next }); }
+    // The percentage of 1RM was worked out for the old weight; a weight typed
+    // by hand no longer matches it, so it goes (it used to stay: "115 lb (72%)").
+    try { await onUpdate(movement.id, { weight: next, target_pct_1rm: null }); }
     catch { setWeight(movement.weight != null ? String(movement.weight) : ''); }
   };
 
   const commitUnit = async (nextUnit: 'lbs' | 'kg') => {
     setUnit(nextUnit);
     if (nextUnit === (movement.weight_unit ?? 'lbs')) return;
-    try { await onUpdate(movement.id, { weight_unit: nextUnit }); }
+    try { await onUpdate(movement.id, { weight_unit: nextUnit, target_pct_1rm: null }); }
     catch { setUnit((movement.weight_unit as 'lbs' | 'kg') ?? 'lbs'); }
   };
 
