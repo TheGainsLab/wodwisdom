@@ -363,8 +363,8 @@ const SKILL_LEVEL_LEGEND: Array<[string, string]> = [
   ['Advanced', 'big unbroken sets even under fatigue.'],
 ];
 
-/** Athlete-voice names for blank benchmarks, used by the pre-run checkpoint's
- *  "would sharpen the read" line (bike labels need the machine spelled out). */
+/** Athlete-voice names for blank benchmarks, used by the last call before the
+ *  evaluation runs (bike labels need the machine spelled out). */
 const CONDITIONING_GAP_PHRASES: Record<string, string> = {
   '1_mile_run': '1-mile run',
   '5k_run': '5k run',
@@ -375,13 +375,13 @@ const CONDITIONING_GAP_PHRASES: Record<string, string> = {
   '10min_bike_cals': '10-min bike cals',
 };
 
-/** "your 5k row and 1-min bike cals (and 3 more)" — names the first two
+/** "back squat 1RM, 2k row, 1-mile run and 6 more" — names the first three
  *  blanks, counts the rest. Callers guarantee at least one phrase. */
-function describeGaps(phrases: string[]): string {
-  const named = phrases.slice(0, 2);
+export function describeGaps(phrases: string[]): string {
+  const named = phrases.slice(0, 3);
   const rest = phrases.length - named.length;
-  const base = named.length === 1 ? `your ${named[0]}` : `your ${named[0]} and ${named[1]}`;
-  return rest > 0 ? `${base} (and ${rest} more)` : base;
+  if (rest > 0) return `${named.join(', ')} and ${rest} more`;
+  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : named[0];
 }
 
 const CONDITIONING_GROUPS = [
@@ -754,15 +754,12 @@ export default function AthletePage({ session }: { session: Session }) {
   // used to feed v1's evaluation_id). Setter kept for the eval-complete flow.
   const [, setAnalysisResult] = useState<{ kind: 'profile'; text: string; evaluationId?: string | null } | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState<'profile' | null>(null);
-  // Pre-run checkpoint on the eval button (Aug '26 relaxed conditioning gate):
-  // 'required' blocks the run (no 2k row / no run time yet); 'soft' nudges when
-  // the required numbers are in but optional athletic fields are still blank.
-  const [evalCheckpoint, setEvalCheckpoint] = useState<null | 'required' | 'soft'>(null);
-  // Sparse Step-2 choice (founder, 2026-10-08): replaces the window.confirm
-  // whose OK/Cancel semantics nobody could guess. Two labeled saves instead —
-  // "I'll add more later" persists without completing Step 2; "that's
-  // everything I have" completes it with what's there.
-  const [sparseModalOpen, setSparseModalOpen] = useState(false);
+  // Last call before the evaluation (2026-12-11, founder): the first Run press
+  // opens a card that counts the blank lifts and conditioning times and offers
+  // to go back and add them; "No — run it" runs on what is there. It replaces
+  // the "Some numbers are still blank" dialog at Save My Numbers, so the
+  // member is asked once, at the moment the free evaluation is spent.
+  const [evalLastCallOpen, setEvalLastCallOpen] = useState(false);
   // Tier 2 card + conditioning section expansion is controlled so the
   // checkpoint's "Add benchmarks" button can open them and scroll there.
   const [t2Expanded, setT2Expanded] = useState(false);
@@ -773,6 +770,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // for users who already saw it — the real value hydrates with the profile.
   const [t3IntroSeenAt, setT3IntroSeenAt] = useState<string | null>('pending');
   const [condSectionOpen, setCondSectionOpen] = useState(false);
+  const [liftSectionOpen, setLiftSectionOpen] = useState(false);
   const [generateLoading, setGenerateLoading] = useState(false);
   // What happened to the last first-build attempt, in member words, shown
   // beside the Generate button (never the raw server error).
@@ -1700,41 +1698,30 @@ export default function AthletePage({ session }: { session: Session }) {
   // computed from live form state so the flag reflects what's on screen). ---
   const isCondFilled = (v: string | number | null | undefined): boolean =>
     v != null && (typeof v === 'number' ? v > 0 : String(v).trim() !== '');
-  const condRequiredMissing =
-    !isCondFilled(conditioning['2k_row']) ||
-    !(isCondFilled(conditioning['1_mile_run']) || isCondFilled(conditioning['5k_run']));
-  // Sparse = any core lift blank, no 2k row, or no run — the same shape the
-  // old save-time confirm checked, computed from live form state so the
-  // Save My Numbers button can route through the two-choice modal first.
-  const step2Sparse =
-    ['back_squat', 'deadlift', 'bench_press', 'snatch', 'clean_and_jerk'].some((k) => !(lifts[k] > 0)) ||
-    condRequiredMissing;
-  /** THE Step 2 save (Save My Numbers): the two-choice dialog first when
-   *  core numbers are blank, otherwise a save that completes Step 2. The
-   *  floating pill is a PARTIAL save by design (founder, 2026-11-25): it
+  /** THE Step 2 save (Save My Numbers): completes Step 2 with whatever is
+   *  entered. The blank-numbers question is asked once, at Run Evaluation.
+   *  The floating pill is a PARTIAL save by design (founder, 2026-11-25): it
    *  stores what is typed and never completes a step. */
   const saveNumbers = async () => {
-    if (!athleticReviewedAt && step2Sparse) { setSparseModalOpen(true); return; }
     await saveProfile({ review: true });
   };
-  // Blank optional athletic fields, most-valuable first (conditioning depth,
-  // then the non-required lifts), for the soft checkpoint's specifics line.
-  const softGapPhrases: string[] = [];
-  for (const group of CONDITIONING_GROUPS) {
-    for (const bm of group.benchmarks) {
-      if (!isCondFilled(conditioning[bm.key])) {
-        softGapPhrases.push(CONDITIONING_GAP_PHRASES[bm.key] ?? bm.label.toLowerCase());
-      }
-    }
-  }
+  // Blank lifts and conditioning times, in the order they sit on the page —
+  // the last call names the first few and jumps to the first. Skills are not
+  // counted: "none" is an answer.
+  const evalGaps: Array<{ key: string; kind: 'lift' | 'cond'; phrase: string }> = [];
   for (const group of LIFT_GROUPS) {
     for (const lift of group.lifts) {
-      if (!(lifts[lift.key] > 0)) softGapPhrases.push(`${lift.label.toLowerCase()} 1RM`);
+      if (!(lifts[lift.key] > 0)) evalGaps.push({ key: lift.key, kind: 'lift', phrase: `${lift.label.toLowerCase()} 1RM` });
+    }
+  }
+  for (const group of CONDITIONING_GROUPS) {
+    for (const bm of group.benchmarks) {
+      if (!isCondFilled(conditioning[bm.key])) evalGaps.push({ key: bm.key, kind: 'cond', phrase: CONDITIONING_GAP_PHRASES[bm.key] ?? bm.label.toLowerCase() });
     }
   }
 
   const proceedWithEval = async () => {
-    setEvalCheckpoint(null);
+    setEvalLastCallOpen(false);
     if (isDirty) {
       const ok = await saveProfile();
       if (!ok) return;
@@ -1760,13 +1747,20 @@ export default function AthletePage({ session }: { session: Session }) {
       goalBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
   };
-  const jumpToConditioning = () => {
-    setEvalCheckpoint(null);
+  // "Add them first": open Step 2 and the section holding the first blank
+  // number, and put the member on that field.
+  const jumpToFirstGap = () => {
+    const first = evalGaps[0];
+    setEvalLastCallOpen(false);
     setT2Expanded(true);
-    setCondSectionOpen(true);
-    requestAnimationFrame(() => {
-      tier2Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    if (first?.kind === 'lift') setLiftSectionOpen(true); else setCondSectionOpen(true);
+    const land = (triesLeft: number) => {
+      const field = first ? document.querySelector<HTMLInputElement>(`[data-number-field="${first.key}"]`) : null;
+      if (field) { field.scrollIntoView({ behavior: 'smooth', block: 'center' }); field.focus({ preventScroll: true }); return; }
+      if (triesLeft > 0) requestAnimationFrame(() => land(triesLeft - 1));
+      else tier2Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    requestAnimationFrame(() => land(10));
   };
 
   return (
@@ -1790,44 +1784,6 @@ export default function AthletePage({ session }: { session: Session }) {
           >
             Save work in progress
           </button>
-        )}
-        {/* Sparse Step-2 save: two honest choices instead of OK/Cancel.
-            Both persist everything entered; only the second completes
-            Step 2 (stamps athletic_reviewed_at → eval unlocks). Tapping
-            the backdrop just closes — nothing saves without a label. */}
-        {sparseModalOpen && (
-          <div
-            style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
-            onClick={() => setSparseModalOpen(false)}
-          >
-            <div className="settings-card" style={{ maxWidth: 440, width: '100%' }} onClick={(e) => e.stopPropagation()}>
-              <h2 className="settings-card-title" style={{ marginBottom: 8 }}>Some numbers are still blank</h2>
-              <p style={{ fontSize: 13.5, color: 'var(--text-dim)', lineHeight: 1.6, margin: '0 0 16px' }}>
-                We can only work with what you give us — whatever stays blank stays out of your
-                evaluation and your programming. Estimates count, and whenever you test something
-                new, enter it and every future evaluation and program will include it.
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <button
-                  type="button"
-                  className="auth-btn"
-                  disabled={saving}
-                  onClick={async () => { setSparseModalOpen(false); await saveProfile({ review: true }); }}
-                >
-                  Save — that's everything I have
-                </button>
-                <button
-                  type="button"
-                  className="auth-btn"
-                  style={{ background: 'var(--surface2)', color: 'var(--text)', border: '1px solid var(--border)' }}
-                  disabled={saving}
-                  onClick={async () => { setSparseModalOpen(false); await saveProfile(); }}
-                >
-                  Save — I'll add more later
-                </button>
-              </div>
-            </div>
-          </div>
         )}
         <div className="page-body">
           {/* Room below the last card so anything can be scrolled clear of
@@ -2000,8 +1956,6 @@ export default function AthletePage({ session }: { session: Session }) {
                   // had already entered.
                   void onlyCondBlocking;
                   if (canRun) {
-                    const showRequired = evalCheckpoint === 'required' && condRequiredMissing;
-                    const showSoft = evalCheckpoint === 'soft' && !condRequiredMissing && softGapPhrases.length > 0;
                     return (
                       <>
                         <div className="settings-card" style={{ borderColor: 'var(--accent)', background: 'var(--accent-glow)' }}>
@@ -2026,19 +1980,11 @@ export default function AthletePage({ session }: { session: Session }) {
                               className="auth-btn"
                               style={{ padding: '10px 20px', fontSize: 14, background: 'var(--accent)', color: 'white' }}
                               onClick={async () => {
-                                // Step 2 signed off = the gap conversation already
-                                // happened at Save My Numbers. One press, one run —
-                                // no second interrogation (founder, 2026-10-08).
-                                if (athleticReviewedAt) {
-                                  await proceedWithEval();
-                                  return;
-                                }
-                                if (condRequiredMissing) {
-                                  setEvalCheckpoint('required');
-                                  return;
-                                }
-                                if (softGapPhrases.length > 0) {
-                                  setEvalCheckpoint('soft');
+                                // The first press is the last call when lifts or
+                                // conditioning times are blank; with none blank,
+                                // or once the card is open, it runs.
+                                if (evalGaps.length > 0 && !evalLastCallOpen) {
+                                  setEvalLastCallOpen(true);
                                   return;
                                 }
                                 await proceedWithEval();
@@ -2049,41 +1995,33 @@ export default function AthletePage({ session }: { session: Session }) {
                             </button>
                           </div>
                         </div>
-                        {showRequired && (
-                          <div className="settings-card" style={{ borderColor: 'var(--text-dim)' }}>
-                            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.8px', color: 'var(--accent)', marginBottom: 8 }}>
-                              Almost there
+                        {evalLastCallOpen && evalGaps.length > 0 && (
+                          <div className="settings-card" style={{ textAlign: 'left', borderColor: 'var(--accent)', background: 'var(--accent-glow)' }}>
+                            <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>
+                              Anything else you want to tell us?
                             </div>
-                            <p style={{ margin: '0 0 6px', fontSize: 14, lineHeight: 1.55 }}>
-                              <strong>Two benchmarks anchor your conditioning read:</strong> a 2k row, and one run — your mile or your 5k, whichever you do.
+                            <p style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.55, margin: '0 0 14px' }}>
+                              {evalGaps.length === 1 ? '1 number is still blank: ' : `${evalGaps.length} numbers are still blank: `}
+                              {describeGaps(evalGaps.map((g) => g.phrase))}. Blank numbers stay out of your
+                              evaluation. A rough estimate is fine.
                             </p>
-                            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-dim)' }}>
-                              An estimate is fine. Add those and your evaluation is ready to run.
-                            </p>
-                            <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
-                              <button type="button" className="auth-btn" style={{ padding: '10px 18px', fontSize: 13, background: 'var(--accent)', color: 'white' }} onClick={jumpToConditioning}>
-                                Add benchmarks
+                            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="auth-btn"
+                                style={{ padding: '10px 18px', fontSize: 13, background: 'var(--surface2)', color: 'var(--text)', border: '1px solid var(--border)' }}
+                                onClick={jumpToFirstGap}
+                              >
+                                Add them first →
                               </button>
-                            </div>
-                          </div>
-                        )}
-                        {showSoft && (
-                          <div className="settings-card" style={{ borderColor: 'var(--text-dim)' }}>
-                            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.8px', color: 'var(--accent)', marginBottom: 8 }}>
-                              Before you run it
-                            </div>
-                            <p style={{ margin: '0 0 6px', fontSize: 14, lineHeight: 1.55 }}>
-                              <strong>This is your free evaluation</strong> — one letter, built from everything you've entered.
-                            </p>
-                            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-dim)' }}>
-                              A few numbers are still blank — {describeGaps(softGapPhrases)} would sharpen the read.
-                            </p>
-                            <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
-                              <button type="button" className="auth-btn" style={{ padding: '10px 16px', fontSize: 13, background: 'var(--surface2)', color: 'var(--text)' }} onClick={jumpToConditioning}>
-                                Add numbers first
-                              </button>
-                              <button type="button" className="auth-btn" style={{ padding: '10px 18px', fontSize: 13, background: 'var(--accent)', color: 'white' }} onClick={proceedWithEval} disabled={saving || !!analysisLoading}>
-                                Run with what I have
+                              <button
+                                type="button"
+                                className="auth-btn"
+                                style={{ padding: '10px 18px', fontSize: 13 }}
+                                onClick={proceedWithEval}
+                                disabled={saving || !!analysisLoading}
+                              >
+                                No — run it
                               </button>
                             </div>
                           </div>
@@ -2224,7 +2162,7 @@ export default function AthletePage({ session }: { session: Session }) {
                   We use this information to build your evaluation. Enter as much as you can — scientific
                   precision not required, a general idea is fine.
                 </p>
-                <CollapsibleSection title={`1RM Lifts (${units})`}>
+                <CollapsibleSection title={`1RM Lifts (${units})`} expanded={liftSectionOpen} onToggle={setLiftSectionOpen}>
                   <p className="athlete-card-subtitle">
                     Enter your one-rep max weights in {units}. Estimates are fine — a recent heavy
                     single or an honest guess. Leave blank anything you don’t train or can’t test.
@@ -2238,6 +2176,7 @@ export default function AthletePage({ session }: { session: Session }) {
                             <span className="lift-label">{lift.label}</span>
                             <input
                               className="lift-input"
+                              data-number-field={lift.key}
                               type="number"
                               min="0"
                               max={maxLift(units)}
@@ -2303,6 +2242,7 @@ export default function AthletePage({ session }: { session: Session }) {
                             <span className="lift-label">{bm.label}</span>
                             <input
                               className="lift-input"
+                              data-number-field={bm.key}
                               type={bm.isTime ? 'text' : 'number'}
                               min={bm.isTime ? undefined : 0}
                               title={timeInvalid ? 'Use mm:ss (e.g. 6:45)' : undefined}
