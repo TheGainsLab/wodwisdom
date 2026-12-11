@@ -42,20 +42,21 @@ three steps and the time needed, and "Start my profile" lands on the profile.
 
 ### Profile step 2 — Your Numbers
 
-- **P1-04 · Broken · A mistyped time is silently thrown away.** Entered `710`
-  for the 1 Mile Run (meaning 7:10). Tapping "Section complete" showed
-  "Saved ✓" with `710` still in the field. Nothing was stored for the mile, and
-  after reload the field is empty. No message at any point. The member believes
-  the number is in their profile and it is not, so the evaluation and program
-  are built without it.
-- **P1-05 · Confusing · The help text names a button that isn't there.** Under
-  the save button: *Not finished? "Save work in progress" keeps what you've
-  entered so you can come back.* There is only one button, "Section complete —
-  save my numbers". A member who wants to stop halfway has no way to do what the
-  text describes.
+- **P1-04 · Broken · A mistyped time is thrown away with no message.** Entered
+  `710` for the 1 Mile Run (meaning 7:10). The field gets a red outline but no
+  text saying what is wrong. Tapping "Section complete" showed "Saved ✓" with
+  `710` still in the field. Nothing was stored for the mile, and after reload
+  the field is empty. The member believes the number is in their profile and it
+  is not, so the evaluation and program are built without it.
+- **P1-05 · Polish · The "Save work in progress" pill covers the field being
+  filled in.** It floats over the lower rows of the form (it sat on top of
+  "1 Min Cals" while that was the field in use). Corrected 2026-12-11: an
+  earlier version of this note said the pill did not exist. It appears once
+  something has been typed; the help text that names it is visible before that.
 - **P1-06 · Polish · Time fields open the letter keyboard.** The MM:SS fields
   are plain text inputs with no numeric hint, so a phone shows the full
-  alphabet keyboard for entering `7:10`.
+  alphabet keyboard for entering `7:10`. The example text in those fields is
+  also cut off by the field width ("e.g. 22", "e.g. 3:").
 
 ### Free evaluation
 
@@ -108,6 +109,33 @@ plain message ("Enter a whole number from 2 to 6").
   member must now tap Generate Program again, and the button is below the
   screen edge on a phone. I waited nine minutes on the page before checking:
   nothing had started.
+
+  Fix: PR #1089 (one-line import). Needs `generate-program-v3` deployed, then
+  a real generation followed to a saved program.
+- **P1-12 · Polish · Home still says to enter what is already entered.** With
+  steps 1–3 complete and no program yet, the home card reads "Let's build it —
+  Click below and tell us about your schedule, goals, and equipment — then hit
+  Generate." Schedule, goals and equipment are done; only Generate is left.
+
+## Pass 2 — Engine first run (2026-12-11)
+
+### Engine setup
+
+Clear and short: days per week, and the goal already filled in from the
+profile with a line explaining that it is shared.
+
+- **P2-01 · Confusing · Nothing says how Engine days relate to program days.**
+  The profile asked for training days per week (4 entered). Engine asks again
+  (3, 4 or 5) with no word on whether these are extra days or the same days.
+- **P2-02 · Blocked by test setup, with a confusing message · "Month 1 is
+  locked" straight after "Start Day 1".** Setup accepts the answers, opens Day
+  1, and shows "Day 1 is part of Month 1. You have 0 months unlocked — the next
+  month unlocks with your next monthly payment." Engine months are unlocked by
+  a payment or by an admin override, and this account was given the `engine`
+  entitlement by hand, so it has the feature and zero months. A paying member
+  should not see this. An account comped by hand would, and for them the
+  message is wrong (there is no payment coming) and it arrives only after
+  setup. To continue testing, the account needs `engine_months_unlocked` set.
 
 ## Test setup notes (not app findings)
 
