@@ -352,6 +352,52 @@ session stays next up. The workout can still be opened without targets.
 Not tested: checkout and payment, the monthly rollover to month 2, the "Tell
 your coach" note box under a week, Engine months beyond the first.
 
+## Status and follow-ups (2026-12-11, later)
+
+### Fixed and merged
+
+- **P1-10** generator failure — #1089.
+- **P1-04, P3-03, P2-05** bad input accepted or lost — #1090. Profile times,
+  metcon results and the Engine output are now checked on the screen.
+
+### Corrections to findings above
+
+- **P4-04 is not "no receipt and no Undo".** The receipt with Undo is built,
+  but the member never sees it: when the coach changes the day, the page
+  reloads its blocks behind the loading state, the chat is thrown away and
+  rebuilt from saved history, and the receipt and the reply still arriving are
+  lost. Fix proposed: refresh the blocks in place (`src/pages/DayPage.tsx`).
+- **P4-05 (the coach forgot its own change) is closed without a code change.**
+  #1087 already gives the coach a list of its saved changes. Production `chat`
+  was running code from before that merge. After `chat`, `apply-block-edit` and
+  `workout-review` were deployed, the coach listed both changes correctly.
+- **P4-09 cause found.** For a pasted workout only the "training intent" call
+  runs. Its prompt says every block (strength, skills, metcon) must be
+  addressed, and the member's record with their program is sent alongside, so
+  the missing blocks are filled in from the program. The block-by-block
+  coaching never runs for pasted text. The route from a program day works.
+
+### Added to the list
+
+- **L-01 · Process · Merged server code can sit undeployed with nothing
+  saying so.** #1087 was merged about 20 hours before its `chat` change was
+  live, and the dashboard's "last deployed" time gave no clue. Wanted: a check
+  that compares what is merged with what is deployed for each function, and
+  says which functions are behind.
+- **L-02 · Polish · The coach acted on a question.** Asked "what changes have
+  you made?", it answered correctly, then added "Good news — the change is
+  already in place", as if it had tried the swap again. Nothing was altered.
+  The two parts ran together with no space ("…24-inch box.Good news").
+- **L-03 · Data · A bad Engine session is on the test account.** A 25-meter
+  entry for Day 4 was saved while testing the first version of the output
+  check. The app has no way to delete a session; it shows in that account's
+  history and on the leaderboard.
+
+### Proposed, waiting for a decision
+
+- Group 2: day-page coach change (P4-04), workout analyzer (P4-09), Skip to
+  End (P4-11).
+
 ## Test setup notes (not app findings)
 
 - The dev build must be opened at `http://localhost:5173`. The backend
