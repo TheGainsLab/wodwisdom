@@ -21,9 +21,10 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { pullTrainedRows } from "./member-record.ts";
+import { blockHasWork, type SavedBlock, TRAINED_LOG_STATUSES } from "./day-trained-rule.ts";
 
-/** The log statuses that can make a day trained. */
-export const TRAINED_LOG_STATUSES = ["in_progress", "completed"] as const;
+// The pure rule lives in day-trained-rule.ts so the app can import it too.
+export { blockHasWork, type SavedBlock, TRAINED_LOG_STATUSES };
 
 export interface DayLog {
   id: string;
@@ -31,21 +32,6 @@ export interface DayLog {
   source_id: string;
   workout_date: string | null;
   status: string | null;
-}
-
-/** One saved block of a log, as the rule needs it: its kind, its result and
- *  how many of its sets were logged (a set marked not done is not counted). */
-export interface SavedBlock {
-  log_id: string;
-  block_type: string | null;
-  score: string | null;
-  sets_logged: number;
-}
-
-/** Pure: was anything done in this saved block? A metcon: it has a result.
- *  Any other block: it has a logged set. */
-export function blockHasWork(b: SavedBlock): boolean {
-  return b.block_type === "metcon" ? (b.score ?? "").trim() !== "" : b.sets_logged > 0;
 }
 
 /**
