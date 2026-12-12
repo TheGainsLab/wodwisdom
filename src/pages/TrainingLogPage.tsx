@@ -1323,11 +1323,15 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       for (const e of chrono) {
         days.add(e.workout_date);
         if (e.weight == null || e.weight <= 0) continue;
-        totalSets++;
+        // A row can stand for several sets ("5x3" saved once). The loggers save
+        // one row per set (sets = 1), but count `sets` like the ledger below,
+        // Accessory and Skills do, so the header and ledger agree on any row.
+        const nSets = e.sets != null && e.sets > 0 ? e.sets : 1;
+        totalSets += nSets;
         const lbs = toLbs(e.weight, e.weight_unit);
         if (lbs > bestLbs) { bestLbs = lbs; best = { weight: e.weight, unit: e.weight_unit, lbs, reps: e.reps ?? null, date: e.workout_date }; }
         if (lbs > runMax) { runMax = lbs; prIds.add(e.id); }
-        if (e.reps != null && e.reps > 0) { tonnage += lbs * e.reps; totalReps += e.reps; }
+        if (e.reps != null && e.reps > 0) { tonnage += lbs * e.reps * nSets; totalReps += e.reps * nSets; }
         // Estimated 1RM (Epley), the motion metric: 195x5 is ~227.
         // Reps capped at 15 — the formula degrades into fiction above that.
         const e1 = e.reps != null && e.reps > 1 ? lbs * (1 + Math.min(e.reps, 15) / 30) : lbs;
