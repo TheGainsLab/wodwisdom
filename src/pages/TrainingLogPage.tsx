@@ -698,7 +698,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       });
       setEditingEntryId(null);
     } catch {
-      // silently fail for now — entry stays in edit mode
+      // Entry stays in edit mode so nothing typed is lost.
+      window.alert("We couldn't save that change. Please try again.");
     } finally {
       setEditSaving(false);
     }
@@ -724,7 +725,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       });
       setEditingEntryId(null);
     } catch {
-      // silently fail
+      window.alert("We couldn't delete that entry. Please try again.");
     } finally {
       setEditSaving(false);
     }

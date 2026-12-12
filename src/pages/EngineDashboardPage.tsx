@@ -79,6 +79,8 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
   const navigate = useNavigate();
   const [navOpen, setNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  // A failed load used to read as Day 1 / 0 completed / no months.
+  const [loadError, setLoadError] = useState(false);
   const [progress, setProgress] = useState<EngineUserProgress | null>(null);
   const [workouts, setWorkouts] = useState<EngineWorkout[]>([]);
   const [completedDays, setCompletedDays] = useState<Set<number>>(new Set());
@@ -105,6 +107,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
 
   const load = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const p = await loadUserProgress();
       setProgress(p);
@@ -122,7 +125,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
         setCompletedDays(new Set(sessions.map((s) => s.sequence_position).filter((n): n is number => n != null)));
       }
     } catch {
-      // silently degrade — user sees empty state
+      setLoadError(true);
     }
     setLoading(false);
   };
@@ -361,6 +364,12 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
                   program it read "0% · 432 days" for the first sessions and about
                   5% after a month. The count below and each month's own bar say
                   the same at a scale where progress shows. */}
+              {loadError && (
+                <div className="engine-card" style={{ padding: 14, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <span style={{ fontSize: 13, color: 'var(--text-dim)' }}>We couldn't load your Engine progress. The numbers below may be out of date.</span>
+                  <button type="button" className="engine-btn engine-btn-secondary" onClick={() => load()}>Try again</button>
+                </div>
+              )}
               {/* Stats */}
               <div className="engine-grid">
                 <div className="engine-stat">
