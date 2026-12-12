@@ -4,6 +4,7 @@ import type { Session } from '@supabase/supabase-js';
 import { Calendar, Plus, X, ChevronDown } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { ordinal } from '../lib/ordinal';
+import { blockHasWork, TRAINED_LOG_STATUSES } from '../../supabase/functions/_shared/day-trained-rule.ts';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -210,6 +211,8 @@ interface WorkoutLogEntry {
   variation: string | null;
   faults_observed: string[] | null;
   sort_order: number;
+  /** false = a set marked not done (skipped); it is not logged work. */
+  completed?: boolean | null;
   /** What the AI said this movement counts toward (see counts-toward.ts);
    *  absent on entries nobody has labelled. Loaded separately, so the page
    *  works whether or not the column exists yet. */
@@ -1017,7 +1020,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
             .in('log_id', logIds),
           supabase
             .from('workout_log_entries')
-            .select('id, log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, quality, variation, faults_observed, sort_order')
+            .select('id, log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, quality, variation, faults_observed, sort_order, completed')
             .in('log_id', logIds),
         ]);
 
@@ -1148,44 +1151,45 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   }, [engineTimeTrials]);
 
   // Journal core: a workout's blocks can land on different calendar days
-  // (per-block performed_date). Group each log's blocks by the date performed,
-  // and derive which dates show a COMPLETION (a workout finished there, i.e. the
-  // last block of a completed log) vs PARTIAL progress (blocks done, nothing
-  // finished there). A date can hold blocks from several workouts.
-  const { logBlocksByDate, completedDates, partialDates } = useMemo(() => {
+  // (per-block performed_date). Group each log's blocks by the date performed
+  // (for the day sheet), and mark the dates on which training occurred
+  // (founder, 2026-12-12): a date with a block in which work was done, by the
+  // shared day-trained rule — a logged set, or a metcon result — whether the
+  // log is finished or still in progress. Finishing is not the test.
+  const { logBlocksByDate, trainedDates } = useMemo(() => {
     const byDate = new Map<string, Map<string, WorkoutLogBlock[]>>();
-    const completed = new Set<string>();
-    const partial = new Set<string>();
+    const trained = new Set<string>();
     const place = (date: string, logId: string, block: WorkoutLogBlock | null) => {
       if (!byDate.has(date)) byDate.set(date, new Map());
       const m = byDate.get(date)!;
       if (!m.has(logId)) m.set(logId, []);
       if (block) m.get(logId)!.push(block);
     };
+    const statuses = TRAINED_LOG_STATUSES as readonly string[];
     for (const log of logs) {
       const blocks = blocksByLog[log.id] || [];
-      const datesForLog = new Set<string>();
+      const countsAsTraining = statuses.includes(log.status);
       if (blocks.length === 0) {
-        // v1 prose log (no structured blocks): anchor on its workout_date.
-        datesForLog.add(log.workout_date);
+        // v1 prose log (no structured blocks): anchor on its workout_date. It
+        // has no sets to read, so a finished one counts as trained.
         place(log.workout_date, log.id, null);
-      } else {
-        for (const b of blocks) {
-          const d = b.performed_date || log.workout_date;
-          datesForLog.add(d);
-          place(d, log.id, b);
+        if (log.status === 'completed') trained.add(log.workout_date);
+        continue;
+      }
+      const setsByBlock = new Map<string, number>();
+      for (const e of entriesByLog[log.id] || []) {
+        if (e.block_id && e.completed !== false) setsByBlock.set(e.block_id, (setsByBlock.get(e.block_id) ?? 0) + 1);
+      }
+      for (const b of blocks) {
+        const d = b.performed_date || log.workout_date;
+        place(d, log.id, b);
+        if (countsAsTraining && blockHasWork({ block_type: b.block_type, score: b.score, sets_logged: setsByBlock.get(b.id) ?? 0 })) {
+          trained.add(d);
         }
       }
-      if (log.status === 'completed' && datesForLog.size > 0) {
-        const finish = [...datesForLog].sort().at(-1)!;
-        completed.add(finish);
-        for (const d of datesForLog) if (d !== finish) partial.add(d);
-      } else {
-        for (const d of datesForLog) partial.add(d);
-      }
     }
-    return { logBlocksByDate: byDate, completedDates: completed, partialDates: partial };
-  }, [logs, blocksByLog]);
+    return { logBlocksByDate: byDate, trainedDates: trained };
+  }, [logs, blocksByLog, entriesByLog]);
 
   // source_id (program_workout_id) → its scheduled entry, for day-detail labels.
   const scheduleBySource = useMemo(() => {
@@ -1200,18 +1204,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     [logs, archivedDayIds],
   );
   const isArchivedLog = (logId: string | null | undefined) => !!logId && archivedLogIds.has(logId);
-  // Blocks completed per date (numerator only — a date can hold blocks from
-  // several workouts, so no denominator). Shown on in-progress cells.
-  const blockCounts = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const [date, byLog] of logBlocksByDate) {
-      let n = 0;
-      for (const blocks of byLog.values()) n += blocks.length;
-      if (n > 0) map[date] = n;
-    }
-    return map;
-  }, [logBlocksByDate]);
-
   // Month-grid inputs: completed-day counts (heatmap fallback) + per-date status.
   const workoutCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1228,21 +1220,20 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     }
     return map;
   }, [activities]);
-  // Completed wins over partial wins over scheduled; scheduled+completed = both.
+  // The calendar is a record of what was done: a date shows as trained when
+  // program work was logged on it, an Engine session was done, or an outside
+  // activity was added. Scheduled + trained = both. (No "in progress" state:
+  // logged work is training, finished or not — founder, 2026-12-12.)
   const dayStatus = useMemo(() => {
-    const map: Record<string, 'scheduled' | 'partial' | 'completed' | 'both'> = {};
-    for (const d of completedDates) map[d] = 'completed';
-    for (const d of Object.keys(engineByDate)) map[d] = 'completed';
-    for (const d of Object.keys(activitiesByDate)) if (!map[d]) map[d] = 'completed';
-    for (const d of partialDates) if (map[d] !== 'completed') map[d] = 'partial';
-    for (const d of Object.keys(scheduledByDate)) {
-      map[d] = map[d] === 'completed' ? 'both' : map[d] === 'partial' ? 'partial' : 'scheduled';
-    }
-    for (const d of Object.keys(engineScheduledByDate)) {
-      map[d] = (map[d] === 'completed' || map[d] === 'both') ? 'both' : map[d] === 'partial' ? 'partial' : 'scheduled';
+    const map: Record<string, 'scheduled' | 'trained' | 'both'> = {};
+    for (const d of trainedDates) map[d] = 'trained';
+    for (const d of Object.keys(engineByDate)) map[d] = 'trained';
+    for (const d of Object.keys(activitiesByDate)) map[d] = 'trained';
+    for (const d of [...Object.keys(scheduledByDate), ...Object.keys(engineScheduledByDate)]) {
+      map[d] = map[d] === 'trained' || map[d] === 'both' ? 'both' : 'scheduled';
     }
     return map;
-  }, [completedDates, partialDates, engineByDate, activitiesByDate, scheduledByDate, engineScheduledByDate]);
+  }, [trainedDates, engineByDate, activitiesByDate, scheduledByDate, engineScheduledByDate]);
 
   // Today (local) — calendar-first add is offered for today-forward dates only.
   const todayStr = localDateString();
@@ -1789,14 +1780,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 <WorkoutCalendar
                   workoutCounts={workoutCounts}
                   dayStatus={dayStatus}
-                  blockCounts={blockCounts}
                   allowFuture
                   selectedDate={selectedDate}
                   onDayClick={(key) => setSelectedDate(selectedDate === key ? null : key)}
                 />
                 <div className="wc-legend">
-                  <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--completed" />Completed</span>
-                  <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--partial" />In progress</span>
+                  <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--trained" />Trained</span>
                   <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--scheduled" />Scheduled</span>
                   <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--today" />Today</span>
                 </div>

@@ -666,22 +666,18 @@ body.landing-body{overflow:auto;height:auto}
 .wc-cell--i1{background:rgba(255,58,58,.15)}
 .wc-cell--i2{background:rgba(255,58,58,.35)}
 .wc-cell--i3{background:rgba(255,58,58,.55)}
-/* Status-driven palette (the training-log calendar). Completed is the prominent
+/* Status-driven palette (the training-log calendar). Trained is the prominent
    state: solid accent fill + check. Scheduled = dashed accent ring + faint tint.
-   Today = accent ring, composing over any fill. Order matters: the today+completed
+   Today = accent ring, composing over any fill. Order matters: the today+trained
    rule restores the fill that bare --today clears. */
-.wc-cell--completed,.wc-cell--both{background:rgba(255,58,58,.24)}
+.wc-cell--trained,.wc-cell--both{background:rgba(255,58,58,.24)}
 .wc-cell--scheduled{background:rgba(255,58,58,.06);outline:1.5px dashed var(--accent);outline-offset:-2px}
 .wc-cell--both{outline:1.5px dashed var(--accent);outline-offset:-2px}
-/* Partial = a workout in progress on this date (some blocks done, none finished
-   here). Amber, distinct from completed (red) and scheduled (dashed). No check. */
-.wc-cell--partial{background:rgba(243,156,18,.20);box-shadow:inset 0 0 0 1.5px rgba(243,156,18,.6)}
 .wc-cell--today{background:transparent;box-shadow:inset 0 0 0 2px var(--accent)}
 /* Today + a plan: solid ring (today) over a faint fill, with the dashed
    scheduled outline still reading inside it. */
 .wc-cell--today.wc-cell--scheduled{background:rgba(255,58,58,.10)}
-.wc-cell--today.wc-cell--partial{background:rgba(243,156,18,.20);box-shadow:inset 0 0 0 2px var(--accent)}
-.wc-cell--today.wc-cell--completed,.wc-cell--today.wc-cell--both{background:rgba(255,58,58,.24)}
+.wc-cell--today.wc-cell--trained,.wc-cell--today.wc-cell--both{background:rgba(255,58,58,.24)}
 .wc-cell--clickable{cursor:pointer;transition:transform .1s,box-shadow .15s}
 .wc-cell--clickable:active{transform:scale(.94)}
 .wc-cell--selected{outline:2px solid var(--text);outline-offset:-1px}
@@ -689,15 +685,13 @@ body.landing-body{overflow:auto;height:auto}
 .wc-cell-num{font-size:14px;font-weight:600;color:var(--text);line-height:1}
 .wc-cell-check{color:var(--accent);line-height:0;margin-top:1px}
 .wc-cell-plus{color:var(--text-muted);line-height:0;margin-top:1px}
-.wc-cell-blocks{font-size:11px;font-weight:700;color:#f39c12;line-height:1;margin-top:1px}
 .wc-legend{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin:-4px 0 16px}
 .wc-legend-item{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text);font-weight:500}
 .wc-legend-swatch{width:14px;height:14px;border-radius:4px;flex-shrink:0;box-sizing:border-box}
-.wc-legend-swatch--completed{background:rgba(255,58,58,.24)}
-.wc-legend-swatch--partial{background:rgba(243,156,18,.20);box-shadow:inset 0 0 0 1.5px rgba(243,156,18,.6)}
+.wc-legend-swatch--trained{background:rgba(255,58,58,.24)}
 .wc-legend-swatch--scheduled{background:rgba(255,58,58,.06);border:1.5px dashed var(--accent)}
 .wc-legend-swatch--today{box-shadow:inset 0 0 0 2px var(--accent)}
-.wc-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.wc-stats{display:grid;grid-template-columns:1fr;gap:12px;margin-top:16px}
 .wc-stat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:18px 12px}
 .wc-stat-value{font-size:28px;font-weight:700;color:var(--accent);line-height:1}
 .wc-stat-label{font-size:13px;color:var(--text-dim);font-weight:500}
