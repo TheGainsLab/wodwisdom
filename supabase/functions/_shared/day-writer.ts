@@ -4,9 +4,14 @@
  * A member asks their coach for a change. The coach decides WHAT they want
  * changed and FOR HOW LONG. The server works out which written days that
  * covers, from where the member is in their program. This writer is then
- * given each of those days WHOLE, as written now, with the member's file and
- * their request. It changes what the request touches, leaves the rest, and
- * reports what it changed (founder, 2026-12-01).
+ * given those days WHOLE, as written now, with the member's file and their
+ * request. It changes what the request touches, leaves the rest, and reports
+ * what it changed (founder, 2026-12-01).
+ *
+ * One call covers the named days of ONE WEEK, as the week writer writes a
+ * week in one call (founder, 2026-12-12). Until then each day was its own
+ * call, side by side, and no call saw what another was putting in. A change
+ * that reaches into more than one week is one call per week.
  *
  * What it replaced, in the same release. Until then the coach picked the
  * blocks from a list that showed each block's type and label but not its
@@ -21,7 +26,7 @@
  * It reads the SAME rules the program was written with: the week writer's
  * system prompt and the composer's, whole, and the writing rules
  * (writer-rules.ts). It runs on the top model for every change (founder,
- * 2026-12-01): a day is one call, and metcons are where quality matters most.
+ * 2026-12-01): metcons are where quality matters most.
  *
  * It is shown what is written now and nothing about how it came to be: no
  * month plan, no original design (founder: "the change writer shouldn't even
@@ -45,15 +50,15 @@ export function dayWriterModel(): string {
 /** Said after the writers' own rules: what is different about this call. */
 export const DAY_WRITER_FRAME = `
 
-=== THIS CALL: ONE DAY OF A PROGRAM THAT IS ALREADY WRITTEN ===
-Everything above is how this athlete's program is written, and all of it still applies. In THIS call you are not writing a week and you are not composing a month. A member has asked their coach for a change. You are given ONE day as it is written now (every block, each with the line the member reads under it), THE MEMBER'S REQUEST and THE MEMBER'S FILE. What is written now is the only version there is: you are not shown how the month was planned or how any block was first designed, and you never restore an earlier version of a block.
+=== THIS CALL: DAYS OF A PROGRAM THAT IS ALREADY WRITTEN ===
+Everything above is how this athlete's program is written, and all of it still applies. In THIS call you are not writing a week and you are not composing a month. A member has asked their coach for a change. You are given the days of one week that the request covers, each as it is written now (every block, each with the line the member reads under it), THE MEMBER'S REQUEST and THE MEMBER'S FILE. It may be one day or several. What is written now is the only version there is: you are not shown how the month was planned or how any block was first designed, and you never restore an earlier version of a block.
 
-- Read the whole day and decide which blocks the request touches. A request can touch any block of the day: warm-up, mobility, skills, strength, accessory, metcon, cardio or cool-down.
+- Read each day whole and decide which of its blocks the request touches. A request can touch any block of a day: warm-up, mobility, skills, strength, accessory, metcon, cardio or cool-down.
 - Rewrite ONLY the blocks the request touches, and in each of them change only what the request touches. Everything else in that block stays exactly as written: the other movements, their order, sets, reps, loads, rests, the format, the time cap and the scaling notes.
-- A block the request does not touch is NOT emitted. If nothing on this day is touched by the request, emit no block and say why, in one plain sentence, in nothing_applies.
-- When the request is to add something, add it inside the block where it belongs and keep everything that block already has. Never replace a block's work to make room. You cannot add a block to the day or remove one.
+- A block the request does not touch is NOT emitted. If nothing on a day is touched by the request, emit no block for that day and say why, in one plain sentence, in nothing_applies.
+- When the request is to add something, add it inside the block where it belongs and keep everything that block already has. Never replace a block's work to make room. You cannot add a block to a day or remove one.
 - Whatever you put in follows every rule above, exactly as if you were writing that block for the first time: the movement list for that kind of block, loads worked out from the athlete's own numbers, implement sizes that exist, the typed format, and the tags every movement carries.
-- Keep each block's purpose, unless THE MEMBER'S REQUEST says otherwise. Do not make one block repeat what another block of the day already does.
+- Keep each block's purpose, unless THE MEMBER'S REQUEST says otherwise. Do not make one block repeat what another block of the same day already does.
 - THE MEMBER'S REQUEST may name the replacement or may leave it to you. Where it leaves it to you, choose as you would when writing the program.
 - purpose, for a METCON: the line the athlete reads to do the workout — how to pace it, how to break it up, what it should feel like. Start from THE LINE THE MEMBER READS UNDER IT and alter only what your rewrite made untrue. It is NEVER a note about what was changed, restored, swapped or replaced, and it never mentions a request, the plan or the original.
 - purpose, for any other block: one plain sentence to the athlete saying what the block holds now and why.
@@ -69,8 +74,8 @@ Everything above is how this athlete's program is written, and all of it still a
 export const THE_REQUEST_AND_THE_FILE = [
   "=== THE REQUEST AND THE FILE ===",
   "- The request is the member's decision about their own training, and it is newer than the file. Where the two disagree (their injury note, a request they saved earlier, equipment they have unticked), do what the request asks. The coach has already said so to them once.",
-  "- Change only what the request touches. Everything else on the day stays exactly as written: movements, order, sets, reps, loads, rests, format, time cap.",
-  "- If nothing on this day is touched by the request, change nothing.",
+  "- Change only what the request touches. Everything else on a day stays exactly as written: movements, order, sets, reps, loads, rests, format, time cap.",
+  "- If nothing on a day is touched by the request, change nothing on that day.",
   "- When the request is to take something out and put nothing in its place, take it out and add nothing.",
 ].join("\n");
 
@@ -95,12 +100,21 @@ export interface DayChangeInput {
   request: string;
   /** How long the coach took the change to last, in the member's terms. */
   period: string;
+  /** The week the days are in. */
   weekNum: number | null;
-  dayNum: number | null;
-  /** Every block of the day, in order. */
-  blocks: DayBlock[];
+  /** The days of that week the change covers, in order. */
+  days: ChangeDayInput[];
   /** Problems found in a first attempt, sent back once. */
   retryProblems?: string[];
+  /** How long the call may take. */
+  timeoutMs?: number;
+}
+
+/** One day the change covers, as it stands. */
+export interface ChangeDayInput {
+  dayNum: number;
+  /** Every block of the day, in order. */
+  blocks: DayBlock[];
 }
 
 /** Pure: the system prompt — the original writers' own, whole. */
@@ -124,20 +138,29 @@ export function dayWriterRules(payload: WriterPayload): string[] {
   ];
 }
 
-/** Pure: the message for one day. */
+/** Pure: the words for a list of day numbers ("Day 2", "Days 2, 3 and 4"). */
+function daysWords(nums: number[]): string {
+  if (nums.length === 1) return `Day ${nums[0]}`;
+  return `Days ${nums.slice(0, -1).join(", ")} and ${nums[nums.length - 1]}`;
+}
+
+/** Pure: the message for the days of one week a change covers. */
 export function buildDayWriterMessage(input: DayChangeInput): string {
   const { payload } = input;
-  const where = input.weekNum != null && input.dayNum != null ? `Week ${input.weekNum}, Day ${input.dayNum}` : "this day";
+  const week = input.weekNum != null ? `Week ${input.weekNum}` : "This week";
+  const where = input.days.length ? `${week}, ${daysWords(input.days.map((d) => d.dayNum))}` : week;
   const said = input.memberWords.map((w) => w.trim()).filter(Boolean);
-  const day = input.blocks.map((b) =>
-    `--- BLOCK ${b.id} · ${b.original.block_type} ---\n${JSON.stringify(b.original, null, 2)}\nTHE LINE THE MEMBER READS UNDER IT: ${b.purposeNow.trim() || "(none)"}`
+  const days = input.days.map((d) =>
+    `===== ${week.toUpperCase()} DAY ${d.dayNum} =====\n\n` + d.blocks.map((b) =>
+      `--- BLOCK ${b.id} · ${b.original.block_type} ---\n${JSON.stringify(b.original, null, 2)}\nTHE LINE THE MEMBER READS UNDER IT: ${b.purposeNow.trim() || "(none)"}`
+    ).join("\n\n")
   ).join("\n\n");
   return [
     ...(input.retryProblems?.length
-      ? [`YOUR FIRST ATTEMPT AT THIS DAY HAD THESE PROBLEMS (fix every one):\n${input.retryProblems.map((p) => `  - ${p}`).join("\n")}`, "---"]
+      ? [`YOUR FIRST ATTEMPT HAD THESE PROBLEMS (fix every one):\n${input.retryProblems.map((p) => `  - ${p}`).join("\n")}`, "---"]
       : []),
     `LOCATION: ${where}.`,
-    `THE DAY AS IT IS WRITTEN NOW (every block, in order):\n\n${day}`,
+    `THE DAYS AS THEY ARE WRITTEN NOW (every block of each, in order):\n\n${days}`,
     `THE MEMBER'S REQUEST:\nWhat they said, in their words:\n${said.length ? said.map((w) => `  "${w}"`).join("\n") : "  (not given)"}\nWhat the coach decided: ${input.request.trim()}\nFor how long: ${input.period.trim() || "not stated"}`,
     memberFileBlock(input.memberFile),
     THE_REQUEST_AND_THE_FILE,
@@ -148,13 +171,17 @@ export function buildDayWriterMessage(input: DayChangeInput): string {
 
 export const DAY_WRITER_TOOL = "emit_day_changes";
 
+/** How long one call may take. A change runs inside the member's chat
+ *  request, which the platform ends at about 400 seconds. */
+export const DAY_WRITER_TIMEOUT_MS = 300_000;
+
 /** The tool: the blocks the request touched, each whole, and nothing else. */
-export function buildDayWriterTool(units: "lbs" | "kg", sessionLengthMinutes: number | null, blockIds: string[]) {
+export function buildDayWriterTool(units: "lbs" | "kg", sessionLengthMinutes: number | null, blockIds: string[], dayNums: number[]) {
   const blockSchema = buildEmitBlockTool(units, sessionLengthMinutes).input_schema;
   return {
     name: DAY_WRITER_TOOL,
     description:
-      "Emit the blocks of this day that the member's request touches, each rewritten whole. A block the request does not touch is not emitted. When nothing on the day is touched, emit an empty list and say why in nothing_applies.",
+      "Emit the blocks of these days that the member's request touches, each rewritten whole. A block the request does not touch is not emitted. For a day where nothing is touched, emit no block and say why in nothing_applies.",
     input_schema: {
       type: "object",
       properties: {
@@ -163,7 +190,7 @@ export function buildDayWriterTool(units: "lbs" | "kg", sessionLengthMinutes: nu
           items: {
             type: "object",
             properties: {
-              block_id: { type: "string", enum: blockIds, description: "The id of the block, from THE DAY AS IT IS WRITTEN NOW." },
+              block_id: { type: "string", enum: blockIds, description: "The id of the block, from THE DAYS AS THEY ARE WRITTEN NOW." },
               block: blockSchema,
               purpose: { type: "string", description: "The line the athlete reads under the block. See THIS CALL." },
               what_changed: { type: "string", description: "One plain sentence of fact: what was there and what is there now." },
@@ -171,7 +198,18 @@ export function buildDayWriterTool(units: "lbs" | "kg", sessionLengthMinutes: nu
             required: ["block_id", "block", "purpose", "what_changed"],
           },
         },
-        nothing_applies: { type: "string", description: "Only when changed is empty: one plain sentence saying why nothing on this day is touched by the request." },
+        nothing_applies: {
+          type: "array",
+          description: "One entry for each day where the request touches nothing.",
+          items: {
+            type: "object",
+            properties: {
+              day: { type: "integer", enum: dayNums, description: "The day's number." },
+              why: { type: "string", description: "One plain sentence saying why nothing on that day is touched by the request." },
+            },
+            required: ["day", "why"],
+          },
+        },
       },
       required: ["changed"],
     },
@@ -207,18 +245,18 @@ export interface DayChange {
 
 export interface DayChangeResult {
   changed: DayChange[];
-  /** Why nothing on the day was touched, when nothing was. */
-  nothing: string;
+  /** Why nothing on a day was touched, by day number, where the writer said. */
+  nothing: Record<number, string>;
   model: string;
-  /** Set when the writer could not be read: nothing on this day changes. */
+  /** Set when the writer could not be read: nothing on these days changes. */
   error?: string;
 }
 
-/** Pure: read the tool's input into changes. A block id that is not on the
- *  day is dropped; a block keeps the type it had. */
-export function readDayChanges(toolInput: unknown, blocks: DayBlock[]): { changed: DayChange[]; nothing: string } {
+/** Pure: read the tool's input into changes. A block id that is not on one
+ *  of the days is dropped; a block keeps the type it had. */
+export function readDayChanges(toolInput: unknown, days: ChangeDayInput[]): { changed: DayChange[]; nothing: Record<number, string> } {
   const input = (toolInput ?? {}) as { changed?: unknown; nothing_applies?: unknown };
-  const byId = new Map(blocks.map((b) => [b.id, b]));
+  const byId = new Map(days.flatMap((d) => d.blocks).map((b) => [b.id, b]));
   const seen = new Set<string>();
   const changed: DayChange[] = [];
   for (const c of (Array.isArray(input.changed) ? input.changed : []) as Array<Record<string, unknown>>) {
@@ -233,7 +271,13 @@ export function readDayChanges(toolInput: unknown, blocks: DayBlock[]): { change
       what_changed: typeof c.what_changed === "string" ? c.what_changed.trim().slice(0, 300) : "",
     });
   }
-  return { changed, nothing: typeof input.nothing_applies === "string" ? input.nothing_applies.trim().slice(0, 300) : "" };
+  const nothing: Record<number, string> = {};
+  for (const n of (Array.isArray(input.nothing_applies) ? input.nothing_applies : []) as Array<Record<string, unknown>>) {
+    const day = Number(n?.day);
+    if (!days.some((d) => d.dayNum === day) || typeof n.why !== "string" || !n.why.trim()) continue;
+    nothing[day] = n.why.trim().slice(0, 300);
+  }
+  return { changed, nothing };
 }
 
 interface ClaudeResponse {
@@ -242,13 +286,13 @@ interface ClaudeResponse {
   usage?: { input_tokens?: number; output_tokens?: number };
 }
 
-/** Write the change for one day. Never throws: a failure changes nothing on
- *  the day and carries the reason. */
+/** Write the change for the days of one week it covers, in one call. Never
+ *  throws: a failure changes nothing on those days and carries the reason. */
 export async function writeDayChange(input: DayChangeInput): Promise<DayChangeResult> {
   const model = dayWriterModel();
   // Pipeline-family key for spend attribution; falls back to the shared key.
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY_PIPELINE") ?? Deno.env.get("ANTHROPIC_API_KEY");
-  if (!apiKey) return { changed: [], nothing: "", model, error: "ANTHROPIC_API_KEY not configured" };
+  if (!apiKey) return { changed: [], nothing: {}, model, error: "ANTHROPIC_API_KEY not configured" };
   const units = (input.payload.basics.units ?? "lbs") as "lbs" | "kg";
   try {
     const resp = await fetch("https://api.anthropic.com/v1/messages", {
@@ -256,30 +300,33 @@ export async function writeDayChange(input: DayChangeInput): Promise<DayChangeRe
       headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
         model,
-        max_tokens: 16000,
+        // Every block of a five-day week, rewritten, is about what the week
+        // writer emits for a week (pipeline.ts: 10-12K tokens), plus metcons.
+        max_tokens: 32000,
         stream: false,
-        // The rules are the same for every day: cached across the days of one
-        // change and across changes.
+        // The rules are the same for every change: cached across them.
         system: [{ type: "text", text: dayWriterSystemPrompt(input.payload.basics.units === "kg" ? "kg" : "lbs"), cache_control: { type: "ephemeral" } }],
-        tools: [buildDayWriterTool(units, input.payload.training_context.session_length_minutes ?? null, input.blocks.map((b) => b.id))],
+        tools: [buildDayWriterTool(units, input.payload.training_context.session_length_minutes ?? null, input.days.flatMap((d) => d.blocks.map((b) => b.id)), input.days.map((d) => d.dayNum))],
         tool_choice: { type: "tool", name: DAY_WRITER_TOOL },
         messages: [{ role: "user", content: buildDayWriterMessage(input) }],
       }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(input.timeoutMs ?? DAY_WRITER_TIMEOUT_MS),
     });
     if (!resp.ok) {
       const body = await resp.text().catch(() => "");
-      return { changed: [], nothing: "", model, error: `HTTP ${resp.status}: ${body.slice(0, 300)}` };
+      return { changed: [], nothing: {}, model, error: `HTTP ${resp.status}: ${body.slice(0, 300)}` };
     }
     const data = (await resp.json()) as ClaudeResponse;
     const toolUse = (data.content ?? []).find((b) => b.type === "tool_use" && b.name === DAY_WRITER_TOOL);
     if (!toolUse || typeof toolUse.input !== "object" || toolUse.input == null) {
-      return { changed: [], nothing: "", model, error: `no ${DAY_WRITER_TOOL} in the reply (stop_reason=${data.stop_reason})` };
+      return { changed: [], nothing: {}, model, error: `no ${DAY_WRITER_TOOL} in the reply (stop_reason=${data.stop_reason})` };
     }
-    console.log(`[day-writer] W${input.weekNum}D${input.dayNum} ${model} usage: input=${data.usage?.input_tokens} output=${data.usage?.output_tokens}`);
-    return { ...readDayChanges(toolUse.input, input.blocks), model };
+    // A reply cut off at the size limit is not whole: nothing is taken from it.
+    if (data.stop_reason === "max_tokens") return { changed: [], nothing: {}, model, error: "the reply was cut off at the size limit" };
+    console.log(`[day-writer] W${input.weekNum} D${input.days.map((d) => d.dayNum).join(",")} ${model} stop=${data.stop_reason} usage: input=${data.usage?.input_tokens} output=${data.usage?.output_tokens}`);
+    return { ...readDayChanges(toolUse.input, input.days), model };
   } catch (e) {
-    return { changed: [], nothing: "", model, error: (e as Error).message };
+    return { changed: [], nothing: {}, model, error: (e as Error).message };
   }
 }
 

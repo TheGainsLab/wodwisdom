@@ -392,13 +392,26 @@ Deno.test("the coach decides what and names the days; the server checks them; th
   assert(handler.includes("cannot be changed (not written yet, already trained, or not in this month)"));
   assert(handler.includes("const days = named.days;"));
   assert(!handler.includes("daysInScope") && !handler.includes("scopeOf("));
-  // Each day is written whole, side by side, by the one day writer.
+  // The named days of a week go to the one writer together, in ONE call per
+  // week (2026-12-12); a change that reaches into more than one week is one
+  // call per week. No call is made per day.
   assert(handler.includes("loadDaysBlocks(supa, days.map((d) => d.id)),"));
-  assert(handler.includes("let out = await writeDayChange(dayInput);"));
-  assert(handler.includes("await Promise.all(days.map(writeDay))"));
-  // A malformed block sends the day back once; a block still malformed is not saved.
-  assert(handler.includes("out = await writeDayChange({ ...dayInput, retryProblems: problems });"));
+  assert(handler.includes("const weekDays = days.filter((d) => d.week_num === weekNum).map((d) => ({ d, dayBlocks: blocksOf(d) }));"));
+  assert(handler.includes("weekNum, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };"));
+  assert(handler.includes("let out = await writeDayChange(weekInput);"));
+  assert(handler.includes("const weekNums = [...new Set(days.map((d) => d.week_num))];"));
+  assert(handler.includes("(await Promise.all(weekNums.map(writeWeek))).flat()"));
+  assert(!handler.includes("days.map(writeDay)") && !handler.includes("dayInput"));
+  assertEquals(handler.split("writeDayChange(").length, 3);
+  // A malformed block sends the week back once, while there is time left to
+  // write it again; a block still malformed is not saved.
+  assert(handler.includes("if (problems.length > 0 && left >= 60_000) {"));
+  assert(handler.includes("const again = await writeDayChange({ ...weekInput, retryProblems: problems, timeoutMs: left });"));
+  assert(chat.includes("const WRITER_BUDGET_MS = 330_000;"));
   assert(handler.includes("if (stillMalformed.length > 0 || same) continue;"));
+  // Each day takes its own blocks and its own reason from the week's reply.
+  assert(handler.includes("changed: out.changed.filter((c) => w.dayBlocks.some((b) => b.id === c.block_id)),"));
+  assert(handler.includes('nothing: out.nothing[w.d.day_num] ?? "",'));
   // The writer is told about the member by their file and their own words. No plan, no original design.
   assert(handler.includes("memberFile: memberFile.text, memberWords, request: change, period,"));
   assert(!handler.includes("planDay") && !handler.includes("composed"));

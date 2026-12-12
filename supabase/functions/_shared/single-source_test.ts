@@ -192,7 +192,7 @@ async function allFindings(): Promise<{ found: string[]; messages: Record<string
 
   // The day writer.
   messages["day writer"] = buildDayWriterMessage({
-    payload, memberFile: memberText, memberWords: [], request: "make it shorter", period: "today", weekNum: 1, dayNum: 1, blocks: [],
+    payload, memberFile: memberText, memberWords: [], request: "make it shorter", period: "today", weekNum: 1, days: [{ dayNum: 1, blocks: [] }],
   });
 
   // The evaluation. Its member text is its own: the first two steps of the profile.

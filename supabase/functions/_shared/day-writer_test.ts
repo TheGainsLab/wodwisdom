@@ -1,13 +1,14 @@
 /**
  * The day writer: the one writer of a change to a program that is already
- * written (2026-12-01). It reads a whole day as written now, the member's
- * file and their request, changes what the request touches and reports it.
+ * written (2026-12-01). It reads the days of one week a change covers, each
+ * whole as written now, with the member's file and their request, changes
+ * what the request touches and reports it. One call per week (2026-12-12).
  */
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import type { WriterPayload } from "./build-writer-payload.ts";
 import type { BlockPrescription } from "./v2-output-schema.ts";
 import {
-  buildDayWriterMessage, buildDayWriterTool, DAY_WRITER_FRAME, dayWriterModel, dayWriterRules, dayWriterSystemPrompt,
+  buildDayWriterMessage, buildDayWriterTool, DAY_WRITER_FRAME, DAY_WRITER_TIMEOUT_MS, dayWriterModel, dayWriterRules, dayWriterSystemPrompt,
   readDayChanges, roundBarbellWeights, THE_REQUEST_AND_THE_FILE,
 } from "./day-writer.ts";
 import { blockRulesForAChange, weekWriterSystemPrompt } from "./v2-system-prompt.ts";
@@ -26,7 +27,11 @@ const payload = {
 const warmup = { block_type: "warm-up", movements: [{ movement: "Air Squat", reps: 10 }] } as unknown as BlockPrescription;
 const metcon = { block_type: "metcon", scheme_format: { format: "amrap", minutes: 12 }, movements: [{ movement: "Burpee", rep_scheme: [10] }] } as unknown as BlockPrescription;
 const blocks = [{ id: "w1", original: warmup, purposeNow: "" }, { id: "m1", original: metcon, purposeNow: "Steady pace." }];
-const input = { payload, memberFile: "=== THEIR PROFILE ===\n- Days per week: 5", memberWords: ["take the burpees out today"], request: "Take the burpees out.", period: "today only", weekNum: 3, dayNum: 2, blocks };
+const input = { payload, memberFile: "=== THEIR PROFILE ===\n- Days per week: 5", memberWords: ["take the burpees out today"], request: "Take the burpees out.", period: "today only", weekNum: 3, days: [{ dayNum: 2, blocks }] };
+// A second day of the same week, for a change that covers more than one.
+const accessory = { block_type: "accessory", movements: [{ movement: "Burpee", reps: 12 }] } as unknown as BlockPrescription;
+const day4 = { dayNum: 4, blocks: [{ id: "a4", original: accessory, purposeNow: "" }] };
+const weekInput = { ...input, days: [...input.days, day4] };
 
 Deno.test("every change is written on the top model, by the rules the program was written with", () => {
   assertEquals(dayWriterModel(), MODELS.fable);
@@ -64,8 +69,31 @@ Deno.test("the writer is given the whole day as written now: every block, of eve
   assert(msg.includes(memberFileBlock(input.memberFile)));
   assert(msg.includes(THE_REQUEST_AND_THE_FILE));
   assert(msg.includes('THE MOVEMENT LIST BY BLOCK:\n{"warm-up":["Air Squat"],"metcon":["Burpee"]}'));
-  const retry = buildDayWriterMessage({ ...input, retryProblems: ["metcon: no work specified"] });
-  assert(retry.startsWith("YOUR FIRST ATTEMPT AT THIS DAY HAD THESE PROBLEMS"));
+  const retry = buildDayWriterMessage({ ...input, retryProblems: ["Day 2 metcon: no work specified"] });
+  assert(retry.startsWith("YOUR FIRST ATTEMPT HAD THESE PROBLEMS (fix every one):\n  - Day 2 metcon: no work specified"));
+});
+
+Deno.test("one call covers every named day of a week: each day whole and labelled, in order, in one message", () => {
+  const msg = buildDayWriterMessage(weekInput);
+  assert(msg.includes("LOCATION: Week 3, Days 2 and 4."));
+  assert(msg.includes("THE DAYS AS THEY ARE WRITTEN NOW (every block of each, in order):"));
+  assert(msg.includes("===== WEEK 3 DAY 2 =====") && msg.includes("===== WEEK 3 DAY 4 ====="));
+  assert(msg.indexOf("WEEK 3 DAY 2") < msg.indexOf("BLOCK w1") && msg.indexOf("BLOCK m1") < msg.indexOf("WEEK 3 DAY 4") && msg.indexOf("WEEK 3 DAY 4") < msg.indexOf("BLOCK a4"));
+  assert(buildDayWriterMessage({ ...weekInput, days: [...weekInput.days, { dayNum: 5, blocks: [] }] }).includes("LOCATION: Week 3, Days 2, 4 and 5."));
+  // The member's file and the rules are sent once, not once per day.
+  assertEquals(msg.split(memberFileBlock(input.memberFile)).length, 2);
+  assertEquals(msg.split("=== KEY RULES (re-check before emit) ===").length, 2);
+  // The frame says so, and no longer says the call is one day.
+  assert(DAY_WRITER_FRAME.includes("You are given the days of one week that the request covers, each as it is written now"));
+  assert(DAY_WRITER_FRAME.includes("It may be one day or several."));
+  assert(!DAY_WRITER_FRAME.includes("ONE day") && !DAY_WRITER_FRAME.includes("ONE DAY"));
+  // The call: one request for the week, with room for a whole week of blocks.
+  const src = read("./day-writer.ts");
+  assert(src.includes("max_tokens: 32000,"));
+  assert(src.includes("signal: AbortSignal.timeout(input.timeoutMs ?? DAY_WRITER_TIMEOUT_MS),"));
+  assertEquals(DAY_WRITER_TIMEOUT_MS, 300_000);
+  // A reply cut off at the size limit is not whole: nothing is taken from it.
+  assert(src.includes('if (data.stop_reason === "max_tokens") return { changed: [], nothing: {}, model, error: "the reply was cut off at the size limit" };'));
 });
 
 Deno.test("the member's file is the only thing the writer is told about the member; it is shown no plan and no original design", () => {
@@ -79,12 +107,12 @@ Deno.test("the member's file is the only thing the writer is told about the memb
 
 Deno.test("the frame: any block can be touched, only what the request touches changes, and an untouched day is said to be untouched", () => {
   for (const must of [
-    "A request can touch any block of the day: warm-up, mobility, skills, strength, accessory, metcon, cardio or cool-down.",
+    "A request can touch any block of a day: warm-up, mobility, skills, strength, accessory, metcon, cardio or cool-down.",
     "Rewrite ONLY the blocks the request touches",
     "A block the request does not touch is NOT emitted.",
-    "emit no block and say why, in one plain sentence, in nothing_applies",
+    "emit no block for that day and say why, in one plain sentence, in nothing_applies",
     "add it inside the block where it belongs and keep everything that block already has. Never replace a block's work to make room.",
-    "You cannot add a block to the day or remove one.",
+    "You cannot add a block to a day or remove one.",
     "It is NEVER a note about what was changed, restored, swapped or replaced",
     "what_changed, for each block you emit: one plain sentence of fact",
   ]) assert(DAY_WRITER_FRAME.includes(must), must);
@@ -99,19 +127,22 @@ Deno.test("nothing the writer is told about a member names a movement, a body pa
   }
 });
 
-Deno.test("the tool: changed blocks fenced to the day's own ids, each whole, with what changed", () => {
-  const tool = buildDayWriterTool("lbs", 60, ["w1", "m1"]);
+Deno.test("the tool: changed blocks fenced to the named days' own ids, each whole, with what changed; a reason for each untouched day", () => {
+  const tool = buildDayWriterTool("lbs", 60, ["w1", "m1", "a4"], [2, 4]);
   assertEquals(tool.name, "emit_day_changes");
   // deno-lint-ignore no-explicit-any
   const item = (tool.input_schema as any).properties.changed.items;
-  assertEquals(item.properties.block_id.enum, ["w1", "m1"]);
+  assertEquals(item.properties.block_id.enum, ["w1", "m1", "a4"]);
   assertEquals(item.required, ["block_id", "block", "purpose", "what_changed"]);
   assert(item.properties.block.properties.movements != null);
   // deno-lint-ignore no-explicit-any
   assertEquals((tool.input_schema as any).required, ["changed"]);
+  // deno-lint-ignore no-explicit-any
+  const none = (tool.input_schema as any).properties.nothing_applies;
+  assertEquals([none.type, none.items.properties.day.enum, none.items.required], ["array", [2, 4], ["day", "why"]]);
 });
 
-Deno.test("reading the reply: a block keeps its type, an id that is not on the day is dropped, a repeat is dropped, barbell loads are rounded", () => {
+Deno.test("reading the reply: a block keeps its type, an id that is not on a named day is dropped, a repeat is dropped, barbell loads are rounded", () => {
   const out = readDayChanges({
     changed: [
       { block_id: "m1", block: { block_type: "strength", movements: [{ movement: "Thruster", reps: 10, weight: 97, weight_unit: "lbs", on_barbell: true }] }, purpose: " Go steady. ", what_changed: "Burpees out, thrusters in." },
@@ -119,15 +150,21 @@ Deno.test("reading the reply: a block keeps its type, an id that is not on the d
       { block_id: "zz", block: { block_type: "metcon", movements: [] }, purpose: "", what_changed: "" },
       { block_id: "w1" },
     ],
-    nothing_applies: "",
-  }, blocks);
+    nothing_applies: [],
+  }, input.days);
   assertEquals(out.changed.length, 1);
   assertEquals(out.changed[0].block.block_type, "metcon");
   assertEquals(out.changed[0].block.movements?.[0].weight, 95);
   assertEquals([out.changed[0].purpose, out.changed[0].what_changed], ["Go steady.", "Burpees out, thrusters in."]);
-  const none = readDayChanges({ changed: [], nothing_applies: "No burpees on this day." }, blocks);
-  assertEquals([none.changed.length, none.nothing], [0, "No burpees on this day."]);
-  assertEquals(readDayChanges(null, blocks), { changed: [], nothing: "" });
+  // One reply for a week: a block of any named day is read, and each untouched
+  // day keeps its own reason. A reason for a day that was not sent is dropped.
+  const week = readDayChanges({
+    changed: [{ block_id: "a4", block: { block_type: "accessory", movements: [{ movement: "Air Squat", reps: 12 }] }, purpose: "Legs.", what_changed: "Burpees out, air squats in." }],
+    nothing_applies: [{ day: 2, why: " No burpees on this day. " }, { day: 9, why: "Not a day that was sent." }, { day: 4 }],
+  }, weekInput.days);
+  assertEquals(week.changed.map((c) => c.block_id), ["a4"]);
+  assertEquals(week.nothing, { 2: "No burpees on this day." });
+  assertEquals(readDayChanges(null, input.days), { changed: [], nothing: {} });
   assertEquals(roundBarbellWeights({ block_type: "metcon", movements: [{ movement: "Kettlebell Swing", weight: 53, weight_unit: "lbs", on_barbell: false }] } as unknown as BlockPrescription).movements?.[0].weight, 53);
 });
 
