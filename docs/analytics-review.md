@@ -294,21 +294,19 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 
 ### B. One definition per concept (Decisions first, then Changes)
 
-- [ ] **B-1 Decision: what is a "day trained"?** Pick one rule per product, write it down and use it on every screen.
+- [x] **B-1 Decision: what is a "day trained"?** Pick one rule per product, write it down and use it on every screen.
   - Suggested for programming: a date with at least one logged set or metcon result, whether the log is completed or still in progress. This matches Month in review.
   - Suggested for Engine: a distinct program day with a completed session; time trials counted separately.
   - Affects E-D1, E-D2, P-D1 and X-1.
-  - **Decided (Matt, 2026-12-12):**
-    - Outside activities never count as a day trained, on any screen.
-    - Programming: a date with at least one logged set or metcon result, whether the log is completed or in progress (the suggested rule).
-    - Engine: completed sessions, with time trials counting as completed training sessions.
-    - Calendar: outside activities still show on it, but never count toward "days completed", which always means a training day within the program (programming or Engine).
-  - **What the calendar counts today** (`src/pages/TrainingLogPage.tsx:1155-1238`, `src/components/WorkoutCalendar.tsx:64-72`), to be changed to the rule above:
-    - A date counts when its status is "completed". A date gets that status from (a) the date of the last block of a log marked completed, (b) any completed Engine session, time trials included, or (c) any outside activity.
-    - An in-progress log never makes a date count. The earlier dates of a completed log that spans several days don't count either.
-    - One count per date, however many workouts it holds.
-    - Quirks: an outside activity on a partly logged program day turns that date "completed". A scheduled day that is partly logged counts in neither "days completed" nor "days scheduled".
-- [ ] **B-2 Decision: calendar "days completed" for athletes with both products.** Options: (a) keep the combined count but label it "days trained (all)"; (b) show a split by product; (c) count programming only on this page.
+  - **Decided (Matt, 2026-12-12; refined the same day):** analytics shows the days on which training occurred. Finishing a workout is not the test.
+    - **Analytics:** a day trained is a date with logged work inside the app, programming or Engine. Program work uses the day-trained rule: a logged set or a metcon result, whether the log is finished or in progress. Engine counts completed sessions, time trials included. Outside activities never count.
+    - **Calendar:** a plain record of what was done. Program work, Engine sessions and outside activities all mark the date. No "days completed" count.
+  - **Done (2026-12-12):**
+    - Calendar: every date with training gets the filled cell with a check mark. The in-progress state and the "days completed" stat are gone; "days scheduled" stays.
+    - Analytics Overview: "Total days trained", "Last 30 days" and "Days on this program" follow the rule. This needs migration `20261212100000_my_training_counts_trained_days.sql`, which is **not yet deployed**; until it is, the Overview counts are unchanged.
+    - The pure rule now lives in `supabase/functions/_shared/day-trained-rule.ts`, shared by the server and the app.
+  - **Still to apply the same rule:** the program page's "x / N days" (also a B-4 question), the Engine dashboard's "Completed" and the other Engine counts in E-D1.
+- [x] **B-2 Decision: calendar "days completed" for athletes with both products.** *Resolved by B-1 (2026-12-12): the stat is removed. The calendar marks every trained date instead.* ~~Options: (a) keep the combined count but label it "days trained (all)"; (b) show a split by product; (c) count programming only on this page.~~
 - [ ] **B-3 Decision: Engine month progress.** Should days behind the pointer count as done (dashboard) or only logged days (review)? Whichever you pick, both screens should agree.
 - [ ] **B-4 Decision: denominators.** Your earlier ruling was "positive counts only" on Overview. The program page and month review break it. Keep the ruling and remove the x-of-N, or allow x-of-N on those two screens and record that as a ruling.
 - [ ] **B-5 Change: one vocabulary.** Suggested: **Machine**, **Session**, **Day type**, **RPE**, **Percentile** (written "62nd percentile"), **1RM**, **Best**. Apply it across both products.
