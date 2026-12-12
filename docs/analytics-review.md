@@ -298,6 +298,16 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
   - Suggested for programming: a date with at least one logged set or metcon result, whether the log is completed or still in progress. This matches Month in review.
   - Suggested for Engine: a distinct program day with a completed session; time trials counted separately.
   - Affects E-D1, E-D2, P-D1 and X-1.
+  - **Decided (Matt, 2026-12-12):**
+    - Outside activities never count as a day trained, on any screen.
+    - Programming: a date with at least one logged set or metcon result, whether the log is completed or in progress (the suggested rule).
+    - Engine: completed sessions, with time trials counting as completed training sessions.
+    - Calendar: outside activities still show on it, but never count toward "days completed", which always means a training day within the program (programming or Engine).
+  - **What the calendar counts today** (`src/pages/TrainingLogPage.tsx:1155-1238`, `src/components/WorkoutCalendar.tsx:64-72`), to be changed to the rule above:
+    - A date counts when its status is "completed". A date gets that status from (a) the date of the last block of a log marked completed, (b) any completed Engine session, time trials included, or (c) any outside activity.
+    - An in-progress log never makes a date count. The earlier dates of a completed log that spans several days don't count either.
+    - One count per date, however many workouts it holds.
+    - Quirks: an outside activity on a partly logged program day turns that date "completed". A scheduled day that is partly logged counts in neither "days completed" nor "days scheduled".
 - [ ] **B-2 Decision: calendar "days completed" for athletes with both products.** Options: (a) keep the combined count but label it "days trained (all)"; (b) show a split by product; (c) count programming only on this page.
 - [ ] **B-3 Decision: Engine month progress.** Should days behind the pointer count as done (dashboard) or only logged days (review)? Whichever you pick, both screens should agree.
 - [ ] **B-4 Decision: denominators.** Your earlier ruling was "positive counts only" on Overview. The program page and month review break it. Keep the ruling and remove the x-of-N, or allow x-of-N on those two screens and record that as a ruling.
