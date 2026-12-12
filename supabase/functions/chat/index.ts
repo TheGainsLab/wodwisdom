@@ -9,6 +9,8 @@ import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
 import { loadDayWriterPayload, writeDayChange } from "../_shared/day-writer.ts";
+import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "../_shared/metcon-library.ts";
+import { logGenerationAudit } from "../_shared/generation-audit-log.ts";
 import { COACH_SECTIONS, loadMemberText, memberTextFromRecord, sectionsText } from "../_shared/member-record-text.ts";
 import { COMPETITION_RULES } from "../_shared/competition-text.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
@@ -1450,11 +1452,17 @@ Deno.serve(async (req) => {
                 try {
                   // What the writer is told about the member: their file,
                   // what they said in this conversation, and for how long.
-                  const [payload, memberFile, blocksByDay] = await Promise.all([
+                  // And the composer's reference articles and example
+                  // workouts, as a program build reads them: "" when the
+                  // library cannot be read, and the change goes on.
+                  const [payload, memberFile, blocksByDay, examples, articles] = await Promise.all([
                     loadDayWriterPayload(supa, userId, { programId: editPosition!.programId, month: editPosition!.month }, { readOnly: dryRun }),
                     loadMemberText(supa, userId),
                     loadDaysBlocks(supa, days.map((d) => d.id)),
+                    loadExampleBlock(supa),
+                    loadArticleBlock(supa, COMPOSER_ARTICLES),
                   ]);
+                  if (examples === "" || articles === "") console.warn(`[chat] the change writer wrote without ${[examples === "" ? "the example workouts" : "", articles === "" ? "the reference articles" : ""].filter(Boolean).join(" and ")}`);
                   const memberWords = [...(history || []), { role: "user", content: question }]
                     .filter((m: { role?: string; content?: unknown }) => m?.role === "user" && typeof m.content === "string" && m.content.trim() !== "")
                     .map((m: { content: string }) => m.content.trim())
@@ -1475,7 +1483,7 @@ Deno.serve(async (req) => {
                     const weekDays = days.filter((d) => d.week_num === weekNum).map((d) => ({ d, dayBlocks: blocksOf(d) }));
                     const shown = weekDays.filter((w) => w.dayBlocks.length > 0);
                     if (shown.length === 0) return weekDays.map((w) => ({ ...w, out: null }));
-                    const weekInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, weekNum, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };
+                    const weekInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, articles, examples, weekNum, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };
                     let out = await writeDayChange(weekInput);
                     // A malformed block sends the week back to the writer once, with what is wrong.
                     const dayOfBlock = (id: string) => shown.find((w) => w.dayBlocks.some((b) => b.id === id))?.d.day_num;
@@ -1488,6 +1496,19 @@ Deno.serve(async (req) => {
                     if (problems.length > 0 && left >= 60_000) {
                       const again = await writeDayChange({ ...weekInput, retryProblems: problems, timeoutMs: left });
                       if (!again.error) out = again;
+                    }
+                    // A weight above the member's max was lowered to it when
+                    // the reply was read, as on a program build, and is
+                    // recorded the same way. Nobody is told.
+                    if (!dryRun && (out.lowered?.length ?? 0) > 0) {
+                      await logGenerationAudit(supa, {
+                        user_id: userId,
+                        program_id: editPosition?.programId ?? null,
+                        month_number: editPosition?.month ?? null,
+                        stage: "load_clamp",
+                        violations: out.lowered!,
+                        meta: { source: "change" },
+                      });
                     }
                     // Each day takes its own blocks and its own reason from the week's reply.
                     return weekDays.map((w) => ({
