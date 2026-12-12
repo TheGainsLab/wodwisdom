@@ -48,10 +48,18 @@ Deno.test("energy system paces: ratios against the LATEST trial and between syst
   assertEquals(e.units, "cal");
 });
 
-Deno.test("personal records: best output per day type, sorted by pace", () => {
+Deno.test("personal records: best PACE per day type in the machine's unit, sorted by pace", () => {
   const r = personalRecords(sessions, "echo_bike");
   assertEquals(r.map((x) => x.day_type), ["anaerobic", "max_aerobic_power", "endurance"]);
+  assertEquals(r[1].pace, 14.8);
   assertEquals(r[1].output, 237);
+  assertEquals(r[1].date, "2026-10-06");
+  // A longer session with more output but a slower pace is not the record.
+  const more = [...sessions, S({ date: "2026-10-09", day_type: "max_aerobic_power", actual_pace: 13, total_output: 400 })];
+  assertEquals(personalRecords(more, "echo_bike")[1].pace, 14.8);
+  // A faster pace in another unit is left out (cal is this machine's main unit).
+  const other = [...sessions, S({ date: "2026-10-10", day_type: "max_aerobic_power", units: "watts", actual_pace: 250, total_output: 250 })];
+  assertEquals(personalRecords(other, "echo_bike")[1].pace, 14.8);
 });
 
 Deno.test("work:rest and heart rate per modality", () => {

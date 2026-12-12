@@ -813,12 +813,20 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
               maxValue={Math.max(...records.map(r => r.pace), 1)}
               unit={` ${records[0]?.units ?? ''}/min`}
             />
+            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {records.map(r => (
+                <div key={r.day_type} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--text-muted)' }}>
+                  <span>{formatDayType(r.day_type)}</span>
+                  <span>{formatDate(r.date)}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
         {selModality && records.length === 0 && (
           <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: 20 }}>
-            No sessions with output data for this modality.
+            No sessions with a pace for this modality.
           </div>
         )}
       </div>

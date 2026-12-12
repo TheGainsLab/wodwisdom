@@ -63,6 +63,8 @@
       "dependencies": [
         "npm:@eslint/js@^9.39.1",
         "npm:@supabase/supabase-js@^2.95.3",
+        "npm:@testing-library/dom@^10.4.2",
+        "npm:@testing-library/react@^16.3.3",
         "npm:@types/dompurify@^3.0.5",
         "npm:@types/node@^24.10.1",
         "npm:@types/react-dom@^19.2.3",
@@ -72,9 +74,11 @@
         "npm:eslint-plugin-react-hooks@^7.0.1",
         "npm:eslint-plugin-react-refresh@~0.4.24",
         "npm:eslint@^9.39.1",
+        "npm:fake-indexeddb@^6.2.8",
         "npm:globals@^16.5.0",
         "npm:html-to-image@^1.11.13",
         "npm:html5-qrcode@^2.3.8",
+        "npm:jsdom@^31.0.1",
         "npm:lucide-react@0.575",
         "npm:mammoth@^1.11.0",
         "npm:react-dom@^19.2.0",
@@ -85,7 +89,8 @@
         "npm:typescript-eslint@^8.48.0",
         "npm:typescript@~5.9.3",
         "npm:vite-plugin-pwa@^1.2.0",
-        "npm:vite@^7.3.1"
+        "npm:vite@^7.3.1",
+        "npm:vitest@^3.2.7"
       ]
     }
   }

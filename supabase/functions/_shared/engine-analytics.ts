@@ -163,19 +163,29 @@ export function energySystemPaces(sessions: AnalyticsSession[], trials: Analytic
   };
 }
 
-// ─── Personal Records (per modality, best output per day type) ──────────────
+// ─── Personal Records (per modality, best pace per day type) ────────────────
 
 export interface PersonalRecord { day_type: string; pace: number; output: number; units: string; date: string }
 
+/** The best pace per day type on one machine, in the machine's main unit.
+ *  Same rule as the PR badge on the completion screen and share card
+ *  (engineService.isPersonalBestSession: highest pace for the day type,
+ *  machine and unit). Until 2026-12-12 this picked the highest-OUTPUT session
+ *  and charted its pace, across units, so it could name a different session
+ *  from the one that earned the badge. */
 export function personalRecords(sessions: AnalyticsSession[], modality: string): PersonalRecord[] {
-  const best = new Map<string, AnalyticsSession>();
+  const unit = machineUnit(sessions, [], modality);
+  const best = new Map<string, { s: AnalyticsSession; pace: number }>();
   for (const s of regular(sessions)) {
-    if (s.modality !== modality || !s.day_type || !s.total_output) continue;
+    if (s.modality !== modality || !s.day_type) continue;
+    if (unit != null && s.units != null && s.units !== unit) continue;
+    const pace = calculatePace(s);
+    if (pace == null || pace <= 0) continue;
     const cur = best.get(s.day_type);
-    if (!cur || (s.total_output ?? 0) > (cur.total_output ?? 0)) best.set(s.day_type, s);
+    if (!cur || pace > cur.pace) best.set(s.day_type, { s, pace });
   }
   return [...best.entries()]
-    .map(([day_type, s]) => ({ day_type, pace: calculatePace(s) ?? 0, output: s.total_output ?? 0, units: s.units ?? "", date: s.date }))
+    .map(([day_type, { s, pace }]) => ({ day_type, pace, output: s.total_output ?? 0, units: s.units ?? unit ?? "", date: s.date }))
     .sort((a, b) => b.pace - a.pace);
 }
 
