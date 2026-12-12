@@ -10,10 +10,15 @@
 --     (performed_date) is used, else the log's date.
 --   * A v1 prose log (no structured blocks) counts on its date when completed:
 --     it has no sets to read.
---   * Engine: a completed Engine session on that date, time trials included.
+--   * Engine: every completed Engine session, time trials included. Each
+--     Engine program day is a training day, so two done on one date are two
+--     training days (founder, 2026-12-12).
 --
--- days_trained_total / days_trained_30d count all three. Per program,
--- days_trained and the block counts use that program's logged work only.
+-- days_trained_total / days_trained_30d = programming days (distinct dates
+-- with program work or a prose log) + Engine days (completed sessions). The
+-- two are added, not merged: a date with program work and an Engine session
+-- is two training days. Per program, days_trained and the block counts use
+-- that program's logged work only.
 --
 -- Self-scoped (auth.uid()); safe for every authenticated user.
 
@@ -55,10 +60,9 @@ BEGIN
       FROM engine_workout_sessions s
       WHERE s.user_id = uid AND s.completed = true
     ),
-    trained_days AS (
+    program_days AS (
       SELECT day FROM worked_blocks
       UNION SELECT day FROM prose_days
-      UNION SELECT day FROM engine_days
     ),
     user_programs AS (
       SELECT id, name, created_at
@@ -93,10 +97,10 @@ BEGIN
       ) bc ON bc.program_id = up.id
     )
   SELECT json_build_object(
-    'days_trained_total', (SELECT COUNT(*) FROM trained_days),
+    'days_trained_total', (SELECT COUNT(*) FROM program_days) + (SELECT COUNT(*) FROM engine_days),
     'days_trained_30d', (
-      SELECT COUNT(*) FROM trained_days
-      WHERE day >= (CURRENT_DATE - interval '30 days')::date
+      (SELECT COUNT(*) FROM program_days WHERE day >= (CURRENT_DATE - interval '30 days')::date)
+      + (SELECT COUNT(*) FROM engine_days WHERE day >= (CURRENT_DATE - interval '30 days')::date)
     ),
     'programs', COALESCE(
       (SELECT json_agg(
