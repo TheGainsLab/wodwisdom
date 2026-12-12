@@ -167,7 +167,7 @@ Deno.test("the avoid list: the coach warns once and makes the change the athlete
   assert(chat.includes("There are two separate checks. Make each on its own, and never give one as the reason for the other."));
   assert(chat.includes("EQUIPMENT: find what the request needs in the Equipment checklist in THEIR PROFILE. Only an item marked NO is missing."));
   assert(chat.includes("THINGS TO AVOID: their injury note, or one of their own saved requests, speaks against it."));
-  assert(chat.includes("If either check finds something, say once, in one sentence, what is on file, then make the change they asked for."));
+  assert(chat.includes("If either check finds something, make the change they asked for, and when you tell them what changed, say once, in one sentence, what is on file."));
   assert(chat.includes("Do not refuse, do not ask them to justify it, and do not repeat it."));
   assert(chat.includes("Never put such a thing into a block on your own."));
   // The two rules it replaced are gone, not left beside it.
@@ -214,19 +214,22 @@ Deno.test("the coach can change blocks in the Chat tab and the day chat, never t
   assert(!chat.includes("workoutContext"));
 });
 
-Deno.test("the coach is told to decide and make the change itself: no approval, no asking the athlete to pick a replacement", () => {
+Deno.test("the coach passes the request to the writer and reports what the writer did: no approval, no asking the athlete to pick a replacement", () => {
   const chat = read("../chat/index.ts");
   for (const must of [
-    "YOU decide the fix and which days it is for, and MAKE the change with change_blocks. It is saved at once.",
+    "YOU work out which days it is for and for how long, and send what they asked for to the program's writer with change_blocks. The writer decides what goes in and makes the change. It is saved at once.",
     "They do not approve it, pick the replacement, name a block, or tap anything",
-    "You are their coach: come up with the answer.",
+    // The coach is the go-between and speaks after the writer (founder, 2026-12-12).
+    "You are the go-between: the athlete tells you, you tell the writer, the writer changes the program, and you tell the athlete what the writer did.",
+    "SAY NOTHING TO THE ATHLETE ABOUT THE CHANGE UNTIL THE WRITER HAS REPORTED BACK. Call change_blocks first, with no text before it.",
+    "in request, give what the athlete asked for in their own words and add nothing: no replacement, no suggestion, no reason of your own.",
     // The coach names the days (founder, 2026-12-03); the server turns no period word into days.
     "WHICH DAYS: you name the exact written days the change is for, in days, from THEIR PROGRAM DAYS",
     "In a day chat the day open on their screen settles it: 'today' is that day and 'this week' is the untrained days of that day's week, and nothing else.",
     "ask ONCE, offering the real choices by name",
     "A date they give ('until Sunday', 'tomorrow') is turned into days using TODAY'S DATE and the dates in THEIR PROGRAM DAYS",
     "Name the days ('Week 2 Days 2 to 5') so they can see which days you took them to mean.",
-    "Do not ask them to choose or approve what replaces something: that is your decision.",
+    "Do not ask them to choose or approve what replaces something: the writer decides.",
     "You do NOT pick blocks and you do NOT write sets, reps or loads.",
     "warm-up, skills, strength, accessory, metcon, cardio and cool-down alike",
     // Adding work inside a block is a change it can make; only a new block or day, or deleting one, is not.
@@ -403,7 +406,9 @@ Deno.test("the coach decides what and names the days; the server checks them; th
   for (const gone of ["editsOf(", "changeListProblems(", "block_id as string", "changesMade", "One change per message"]) assert(!handler.includes(gone), gone);
   // The stream is kept open while the writer works.
   assert(handler.includes('controller.enqueue(encoder.encode(": writing\\n\\n"))'));
-  assert(chat.includes("YOU DECIDE WHAT AND ON WHICH DAYS; THE PROGRAM'S WRITER DOES THE REST"));
+  assert(chat.includes("YOU SETTLE WHICH DAYS AND FOR HOW LONG; THE PROGRAM'S WRITER DECIDES THE REST"));
+  // The coach is no longer told to choose (founder, 2026-12-12).
+  for (const gone of ["YOU decide the fix", "come up with the answer", "that is your decision", "Name the replacement when it matters"]) assert(!chat.includes(gone), gone);
   assert(!chat.includes("Each entry in edits REPLACES that block entirely"));
 });
 

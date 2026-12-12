@@ -457,7 +457,7 @@ export function buildChangeBlocksTool() {
         },
         request: {
           type: "string",
-          description: "What the athlete wants changed, in one or two plain sentences, as you would tell another coach. Name the replacement when it matters to you; otherwise say what it has to do and leave the choice to the writer. Say nothing about blocks: the writer reads each day and finds what the request touches.",
+          description: "What the athlete asked for, in their own words, with nothing added: no replacement, no suggestion, no reason of your own. The writer decides what goes in. Say nothing about blocks: the writer reads each day and finds what the request touches.",
         },
         keep: {
           type: "string",
