@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { Calendar, Plus, X, ChevronDown } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { ordinal } from '../lib/ordinal';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -2048,7 +2049,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                   fontSize: 11, padding: '1px 6px', borderRadius: 4, fontWeight: 600,
                                   background: block.percentile >= 75 ? 'rgba(34,197,94,0.15)' : block.percentile >= 40 ? 'rgba(234,179,8,0.15)' : 'rgba(239,68,68,0.15)',
                                   color: block.percentile >= 75 ? '#22c55e' : block.percentile >= 40 ? '#eab308' : '#ef4444',
-                                }}>{block.percentile}th %ile</span>
+                                }}>{ordinal(Math.round(block.percentile))} %ile</span>
                               )}
                             </div>
                             <div className="wc-day-detail-text">{block.block_text}</div>
@@ -2421,7 +2422,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                                 background: block.percentile >= 75 ? 'rgba(34,197,94,0.15)' : block.percentile >= 40 ? 'rgba(234,179,8,0.15)' : 'rgba(239,68,68,0.15)',
                                                 color: block.percentile >= 75 ? '#22c55e' : block.percentile >= 40 ? '#eab308' : '#ef4444',
                                               }}>
-                                                {block.percentile}th %ile
+                                                {ordinal(Math.round(block.percentile))} %ile
                                               </span>
                                             )}
                                           </div>
