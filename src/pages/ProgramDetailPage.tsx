@@ -974,10 +974,12 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                 {/* A first-program note: shown only while the FIRST month still has
                     an unwritten week (2026-11-24). It used to stay for the
                     program's whole life, still saying "Week 1 is written" in
-                    month 3 with every week written. */}
+                    month 3 with every week written. It names the weeks that
+                    are written: it said "Week 1 is written" with week 2
+                    written too (2026-12-12). */}
                 {program?.weekly_mode && !archived && allWorkouts.some((w) => (w.month_number ?? 1) === 1 && w.status === 'outline') && (
                   <div style={{ margin: '10px 0 2px', padding: '10px 14px', border: '1px dashed var(--border)', borderRadius: 10, fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5 }}>
-                    <strong style={{ color: 'var(--text)' }}>This is a starting point.</strong> Week 1 is written; the weeks after it are written one at a time from how you train and what you tell your coach. {nextArrival ? <>Your next week: {nextArrival.charAt(0).toLowerCase() + nextArrival.slice(1)} </> : null}Tell your coach what you&rsquo;d change and next week is written from it.
+                    <strong style={{ color: 'var(--text)' }}>This is a starting point.</strong> {writtenWeeksLine(allWorkouts)}; the weeks after {allWorkouts.filter((w) => (w.month_number ?? 1) === 1 && w.status !== 'outline').some((w) => w.week_num > 1) ? 'them' : 'it'} are written one at a time from how you train and what you tell your coach. {nextArrival ? <>Your next week: {nextArrival.charAt(0).toLowerCase() + nextArrival.slice(1)} </> : null}Tell your coach what you&rsquo;d change and next week is written from it.
                   </div>
                 )}
                 {/* "Tell your coach" notes live under each week's days; this is
@@ -2086,6 +2088,16 @@ function LoggedResultSummary({ snap, units }: { snap: SavedBlockSnapshot; units:
       {snap.notes && <div style={{ fontStyle: 'italic', marginTop: 4 }}>{snap.notes}</div>}
     </div>
   );
+}
+
+/** Pure: which weeks of the first month are written, as the starting-point
+ *  note says it ("Week 1 is written", "Weeks 1 and 2 are written",
+ *  "Weeks 1 to 3 are written"). */
+export function writtenWeeksLine(workouts: Array<{ month_number?: number | null; week_num: number; status?: string | null }>): string {
+  const weeks = [...new Set(workouts.filter((w) => (w.month_number ?? 1) === 1 && w.status !== 'outline').map((w) => w.week_num))].sort((a, b) => a - b);
+  if (weeks.length <= 1) return `Week ${weeks[0] ?? 1} is written`;
+  if (weeks.length === 2) return `Weeks ${weeks[0]} and ${weeks[1]} are written`;
+  return `Weeks ${weeks[0]} to ${weeks[weeks.length - 1]} are written`;
 }
 
 /** Render a movement (live row or proposal) as a single readable line. */

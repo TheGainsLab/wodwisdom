@@ -21,6 +21,18 @@ describe('program page', () => {
     expectNoCrash(page);
     expect(page.getAllByText(/Week 1/).length).toBeGreaterThan(0);
     expect(page.container.textContent).toMatch(/written when you've logged every day of week 1, or on .+ at the latest/i);
+    expect(page.container.textContent).toContain('This is a starting point. Week 1 is written; the weeks after it are written one at a time');
+  });
+
+  // P4-07: the note said "Week 1 is written" with week 2 written too.
+  it('the starting-point note names the weeks that are written', async () => {
+    const two = await open({ weeks: [[1, 1, 'written'], [1, 2, 'written'], [1, 3, 'outline'], [1, 4, 'outline']] });
+    expectNoCrash(two);
+    expect(two.container.textContent).toContain('This is a starting point. Weeks 1 and 2 are written; the weeks after them are written one at a time');
+    expect(two.container.textContent).not.toContain('Week 1 is written');
+    two.unmount();
+    const three = await open({ weeks: [[1, 1, 'written'], [1, 2, 'written'], [1, 3, 'written'], [1, 4, 'outline']] });
+    expect(three.container.textContent).toContain('Weeks 1 to 3 are written; the weeks after them are written');
   });
 
   it('opens while a week is being written', async () => {
