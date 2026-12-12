@@ -86,9 +86,10 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
   const [completedDays, setCompletedDays] = useState<Set<number>>(new Set());
   // Sessions logged across EVERY program — the athlete's real count, which a
   // cadence switch must not reset to zero (founder, 2026-11-12).
-  // Days trained: distinct dates with a completed Engine session, any program,
-  // time trials included (founder, 2026-12-12: a day counts if training was
-  // logged; Engine only logs completed workouts).
+  // Days trained: every completed Engine session, any program, time trials
+  // included. Each Engine program day is a training day, so two done on one
+  // date are two training days (founder, 2026-12-12). Engine only logs
+  // completed workouts.
   const [daysTrained, setDaysTrained] = useState(0);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [showSwitcher, setShowSwitcher] = useState(false);
@@ -121,7 +122,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
           loadCompletedSessions().catch(() => []),
         ]);
         setWorkouts(wk);
-        setDaysTrained(new Set(allSessions.map((s) => s.date).filter(Boolean)).size);
+        setDaysTrained(allSessions.length);
         // A day is ticked when a session was logged at its position, and
         // only then (2026-12-09). The fallback that stood here looked a
         // position-less session up by its catalog day and ticked that day.
