@@ -230,7 +230,9 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
     setSelModality('');
     setSelDayType('');
     setSelDayTypes([]);
-    setSelMetric('output');
+    // HR Analytics has its own metric ids; 'output' matched none of them, so
+    // the view opened on "No heart rate data" with no pill selected.
+    setSelMetric(v === 'heart-rate' ? 'avg_hr' : 'output');
     setSelRatios([]);
     setView(v);
   }
