@@ -253,7 +253,7 @@ Files: `src/pages/TrainingLogPage.tsx` (TLP), `src/components/MetconsTab.tsx` (M
 - `training_schedule` is loaded with no limit and no date bound (TLP:736-746).
 - Blocks and entries for 200 logs are loaded with no limit. If the database's default row cap applies, data would be truncated silently; this was not checked.
 - The Metcons History list has no pagination.
-- `get_metcon_frequency` and `get_metcon_drilldown` take the user id from the client instead of `auth.uid()`. This needs a security check (see item C-4).
+- `get_metcon_frequency` and `get_metcon_drilldown` take the user id from the client instead of `auth.uid()`. Row-level security keeps this safe (see item C-4).
 
 ---
 
@@ -311,7 +311,8 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 - [ ] **C-1 Decision: open the Engine leaderboard to members.** The page and RPCs are already gated to Engine; only the button is admin-only (ED:494). If yes, add the button for everyone and a sidebar link.
 - [ ] **C-2 Change: give each Engine Analytics view a URL** (`/engine/analytics/history` and so on) so back, reload and deep links work.
 - [ ] **C-3 Change: put Month in review inside each product.** Link Engine months from the Engine dashboard and program months from the Analytics Overview. Keep the Profile list if you like. Fix the review page's back and menu buttons on phones.
-- [ ] **C-4 Change (security): check the `get_metcon_frequency` and `get_metcon_drilldown` RPCs.** They accept a user id from the client; confirm they use `auth.uid()` or row-level security so one athlete can't read another's data.
+- [x] **C-4 Security check: `get_metcon_frequency` and `get_metcon_drilldown`.** Checked 2026-12-12 against the migrations: **no leak.** Both are plain `LANGUAGE sql` functions without `SECURITY DEFINER`, so they run with the caller's rights. `workout_logs`, `workout_log_blocks` and `workout_log_entries` all have row-level security with own-rows-only select policies (`supabase/migrations/20260229000000_workout_logs.sql:21-58`, `20260231000000_workout_log_blocks.sql:20-25`), and no later migration widens them. Passing another athlete's id returns nothing. `get_metcon_heatmap` follows the same pattern. Not verified against the live database.
+  - [ ] **C-4a Decision (optional hardening):** drop the `p_user_id` argument and use `auth.uid()` inside the functions, so the safety doesn't rest on row-level security alone. Needs a migration, a deploy and a small change in `src/components/MetconHeatmap.tsx`.
 - [ ] **C-5 Decision: access after a lapse.** Should a lapsed Engine member keep the Coach chat page (no gate today), Engine month reviews and Engine sessions on the calendar? Suggested: keep history (reviews, calendar) and gate the Coach.
 - [ ] **C-6 Change: entitlement-aware page copy.** Engine-only athletes shouldn't see "Back to Training Program". Give the page one name everywhere (suggested: "Calendar & Analytics" for programming athletes, "Calendar" for Engine-only athletes) and rename the Engine dashboard's "Training Log" button to match.
 - [ ] **C-7 Change: bottom bar highlighting.** Highlight Training for `/day` and `/review/program`, Engine for `/review/engine`, and nothing for `/athletedata`.
@@ -364,4 +365,4 @@ These shape the rest of the plan, so they come first:
 - **Nutrition:** not included.
 - **Database row cap:** the default max-rows setting was not checked.
 - **Signature profile:** whether it reads program-log metcons was not checked.
-- **Metcon RPCs (C-4):** the security of `get_metcon_frequency` and `get_metcon_drilldown` was not checked.
+- **Metcon RPCs (C-4):** checked against the migrations, not the live database.
