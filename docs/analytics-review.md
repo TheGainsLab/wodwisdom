@@ -310,12 +310,13 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
     - Program page "Progress x / N days": the numerator counts days trained by the rule (logged work, finished or not). The per-day Done badges are unchanged. The denominator (N) is untouched pending B-4; it still includes outline days.
     - Engine dashboard: the "Completed" tile is now "Days trained", meaning distinct dates with a completed Engine session, any program, time trials included. Two sessions on one date count once.
   - **Not yet on the rule:**
-    - Engine month cards and the Engine month review: both measure progress through program positions, not days, which is the B-3 question.
     - The leaderboard's "Days Completed" counts distinct program days in the last 30 days, not dates. Changing it needs a migration; the leaderboard is still admin-only (C-1).
     - Engine Analytics "Workouts" and "Sessions" count sessions, not days, so they are a different measure. Keep them, but name them consistently (B-5).
     - A drill-down from the Overview totals into each product's detail has not been built.
 - [x] **B-2 Decision: calendar "days completed" for athletes with both products.** *Resolved by B-1 (2026-12-12): the stat is removed. The calendar marks every trained date instead.* ~~Options: (a) keep the combined count but label it "days trained (all)"; (b) show a split by product; (c) count programming only on this page.~~
-- [ ] **B-3 Decision: Engine month progress.** Should days behind the pointer count as done (dashboard) or only logged days (review)? Whichever you pick, both screens should agree.
+- [x] **B-3 Decision: Engine month progress.** Should days behind the pointer count as done (dashboard) or only logged days (review)? Whichever you pick, both screens should agree.
+  - **Decided (Matt, 2026-12-12):** Engine counts only what you logged.
+  - **Done:** the dashboard's month cards and month header count a day as done only when a session was logged at it, the month review's own test. Cards, header, day ticks and review now agree. A month the athlete has moved past without finishing shows "{pct}% logged". "Week x of y" on the current month comes from the athlete's position. The "Carried over from your previous schedule" label is removed.
 - [ ] **B-4 Decision: denominators.** Your earlier ruling was "positive counts only" on Overview. The program page and month review break it. Keep the ruling and remove the x-of-N, or allow x-of-N on those two screens and record that as a ruling.
 - [ ] **B-5 Change: one vocabulary.** Suggested: **Machine**, **Session**, **Day type**, **RPE**, **Percentile** (written "62nd percentile"), **1RM**, **Best**. Apply it across both products.
 - [ ] **B-6 Change: one performance-colour scale** used by Engine Analytics, the completion screen and the share card.
