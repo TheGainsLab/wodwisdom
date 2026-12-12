@@ -412,7 +412,7 @@ Deno.test("the coach decides what and names the days; the server checks them; th
   // Each day takes its own blocks and its own reason from the week's reply.
   assert(handler.includes("changed: out.changed.filter((c) => w.dayBlocks.some((b) => b.id === c.block_id)),"));
   assert(handler.includes('nothing: out.nothing[w.d.day_num] ?? "",'));
-  // The writer is told about the member by their file and their own words. No plan, no original design.
+  // The writer is told about the member by their file (the month's plan is in it) and their own words. Nothing is passed beside the file.
   assert(handler.includes("memberFile: memberFile.text, memberWords, request: change, period,"));
   assert(!handler.includes("planDay") && !handler.includes("composed"));
   // No block ids come from the coach, and nothing limits a reply to one change.

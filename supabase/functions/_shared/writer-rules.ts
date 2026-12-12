@@ -24,6 +24,11 @@ export const WRITER_RULE_WORK =
 export const WRITER_RULE_ON_BARBELL =
   "- EVERY movement that has a weight also carries on_barbell: true when the weight is loaded on a barbell, false for a fixed implement or a machine (dumbbell, kettlebell, wall ball, medicine ball, sandbag, vest, sled, machine). Barbell weights are rounded to loadable plates after you. Implement weights are kept EXACTLY, so write a size that exists — a 24 kg or 53 lb kettlebell, a 9 kg or 20 lb wall ball — never a barbell-style number for an implement.";
 
+/** Said after the time-allocation line, by the week writer and the change
+ *  writer alike. */
+export const WRITER_RULE_SKILL_CAPS_FIRST =
+  "- PRECEDENCE: skill volume caps beat time-fill. When a block's minutes exceed what tier-appropriate skill volume supports, fill the remainder with monostructural work, rest structure, or low-skill movements — never more reps of a capped skill.";
+
 /** What a writer prescribes when a lift has no max on file. */
 export const EFFORT_NOTE = "No max on file for this lift: choose a weight you could do for 2 more reps.";
 

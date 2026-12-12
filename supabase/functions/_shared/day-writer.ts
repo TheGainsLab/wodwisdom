@@ -28,9 +28,13 @@
  * (writer-rules.ts). It runs on the top model for every change (founder,
  * 2026-12-01): metcons are where quality matters most.
  *
- * It is shown what is written now and nothing about how it came to be: no
- * month plan, no original design (founder: "the change writer shouldn't even
- * know about the preceding steps").
+ * It reads THE MONTH'S PLAN, in the member's file, as every writer does
+ * (founder, 2026-12-12: "every writer should see all of the plan. All of the
+ * writers should be writing from the same information framework"). Until
+ * then it was told it was not shown the plan, while the plan was in the file
+ * it read, and its checklist lacked the week writer's lines on the plan, the
+ * time allocation, what the member did and their saved requests. It is not
+ * shown how a block was first written, and never restores one.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { blockRulesForAChange } from "./v2-system-prompt.ts";
@@ -40,7 +44,7 @@ import { buildWriterPayload, fetchMovementsByBlock, type WriterPayload } from ".
 import { MODELS } from "./model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "./counts-toward.ts";
 import { weightToStore } from "./save-program-v3.ts";
-import { memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "./writer-rules.ts";
+import { memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_SKILL_CAPS_FIRST, WRITER_RULE_WORK } from "./writer-rules.ts";
 
 /** Every change is written on the top model. */
 export function dayWriterModel(): string {
@@ -51,7 +55,7 @@ export function dayWriterModel(): string {
 export const DAY_WRITER_FRAME = `
 
 === THIS CALL: DAYS OF A PROGRAM THAT IS ALREADY WRITTEN ===
-Everything above is how this athlete's program is written, and all of it still applies. In THIS call you are not writing a week and you are not composing a month. A member has asked their coach for a change. You are given the days of one week that the request covers, each as it is written now (every block, each with the line the member reads under it), THE MEMBER'S REQUEST and THE MEMBER'S FILE. It may be one day or several. What is written now is the only version there is: you are not shown how the month was planned or how any block was first designed, and you never restore an earlier version of a block.
+Everything above is how this athlete's program is written, and all of it still applies. In THIS call you are not writing a week and you are not composing a month. A member has asked their coach for a change. You are given the days of one week that the request covers, each as it is written now (every block, each with the line the member reads under it), THE MEMBER'S REQUEST and THE MEMBER'S FILE. It may be one day or several. THE MONTH'S PLAN is in their file, under THEIR PROGRAM: it says what each day was built to do. You are not shown how any block was first written, and you never restore an earlier version of a block.
 
 - Read each day whole and decide which of its blocks the request touches. A request can touch any block of a day: warm-up, mobility, skills, strength, accessory, metcon, cardio or cool-down.
 - Rewrite ONLY the blocks the request touches, and in each of them change only what the request touches. Everything else in that block stays exactly as written: the other movements, their order, sets, reps, loads, rests, the format, the time cap and the scaling notes.
@@ -96,7 +100,7 @@ export interface DayChangeInput {
   memberFile: string;
   /** What the member said in this conversation, in their words. */
   memberWords: string[];
-  /** The coach's decision: what the member wants changed, in plain words. */
+  /** What the coach passed on: the member's request, in their own words. */
   request: string;
   /** How long the coach took the change to last, in the member's terms. */
   period: string;
@@ -125,6 +129,15 @@ export function dayWriterSystemPrompt(units: "lbs" | "kg" = "lbs"): string {
   return metconComposerSystemPrompt(units) + "\n\n=== HOW A BLOCK IS WRITTEN OUT ===\n" + blockRulesForAChange(units) + DAY_WRITER_FRAME;
 }
 
+export const CHANGE_RULE_PLAN =
+  "- Honor THE MONTH'S PLAN for each day you change: its lift, strength scheme, skills, accessory and metcon time domain are already decided. What you put in keeps to them, unless THE MEMBER'S REQUEST asks otherwise.";
+export const CHANGE_RULE_MINUTES =
+  "- The plan's Minutes line (when present on a day) is that day's time allocation and part of each block's PURPOSE: a block you rewrite still occupies about its allotted minutes. A metcon stays inside its time domain.";
+export const CHANGE_RULE_WHAT_THEY_DID =
+  "- When you set a load or a volume, work from WHAT THE ATHLETE ACTUALLY DID in their file where it is there: the loads that were lifted and the results that were logged, not what was planned. Do not build on a day or block that was not done.";
+export const CHANGE_RULE_SAVED_REQUESTS =
+  "- WHAT THEY HAVE ASKED THE COACH TO KEEP, in their file, still applies to the blocks you rewrite. Where it disagrees with THE MEMBER'S REQUEST, the request wins.";
+
 /** Pure: the writing rules, the same sentences the week writer is sent.
  *  Nothing here is about the member: that is the member's file. */
 export function dayWriterRules(payload: WriterPayload): string[] {
@@ -135,6 +148,13 @@ export function dayWriterRules(payload: WriterPayload): string[] {
     WRITER_RULE_WORK,
     "- EVERY movement carries " + COUNTS_TOWARD_INSTRUCTION,
     WRITER_RULE_ON_BARBELL,
+    // The week writer's lines on the plan, the time allocation, what the
+    // member did and their saved requests (engine/pipeline.ts callWeekFill),
+    // said for a change to a block.
+    CHANGE_RULE_PLAN,
+    ...((payload.training_context.session_length_minutes ?? 0) > 0 ? [CHANGE_RULE_MINUTES, WRITER_RULE_SKILL_CAPS_FIRST] : []),
+    CHANGE_RULE_WHAT_THEY_DID,
+    CHANGE_RULE_SAVED_REQUESTS,
   ];
 }
 
@@ -161,7 +181,7 @@ export function buildDayWriterMessage(input: DayChangeInput): string {
       : []),
     `LOCATION: ${where}.`,
     `THE DAYS AS THEY ARE WRITTEN NOW (every block of each, in order):\n\n${days}`,
-    `THE MEMBER'S REQUEST:\nWhat they said, in their words:\n${said.length ? said.map((w) => `  "${w}"`).join("\n") : "  (not given)"}\nWhat the coach decided: ${input.request.trim()}\nFor how long: ${input.period.trim() || "not stated"}`,
+    `THE MEMBER'S REQUEST:\nWhat they said, in their words:\n${said.length ? said.map((w) => `  "${w}"`).join("\n") : "  (not given)"}\nWhat the coach passed on: ${input.request.trim()}\nFor how long: ${input.period.trim() || "not stated"}`,
     memberFileBlock(input.memberFile),
     THE_REQUEST_AND_THE_FILE,
     `THE MOVEMENT LIST${payload.vocabulary_by_block ? " BY BLOCK" : ""}:\n${JSON.stringify(payload.vocabulary_by_block ?? payload.vocabulary)}`,
