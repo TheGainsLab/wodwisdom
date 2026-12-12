@@ -507,26 +507,48 @@ had been reached. Buying credits did not clear it; resetting the limit did.
 
 ### Open: the change writer against the original writers
 
-Found while reading for #1102, not yet agreed:
+- **Agreed, to build: over-max weights.** A barbell weight above the
+  member's max is lowered when a program is built (`clampLoadSanity`,
+  max-attempt blocks skipped, member not told) but not when a block is
+  changed. Run the same check on changes, so it is the same everywhere
+  (founder, 2026-12-12).
+- **Not yet looked at: samples and articles.** It rewrites metcons without
+  the composer's sample workouts and articles. Needs a read of how the
+  composer's library is loaded, for size and time.
+- **Undecided: the coach's multi-day summary** comes back as a bulleted list
+  although it is told "one or two plain sentences". For nine blocks the list
+  reads better; allow it in the instruction, or leave it.
 
-- Its instructions say it is not shown how the month was planned, but the
-  plan is in the member file it reads.
-- Its checklist lacks four of the week writer's lines: honour the plan, time
-  allocation, progress from what the member did, saved requests.
-- It rewrites metcons without the composer's sample workouts and articles.
-- A barbell weight above the member's max is lowered when a program is
-  built, but not when a block is changed.
-- Its message labels the request "What the coach decided"; since #1101 the
-  coach passes the member's words on.
-- The coach's multi-day summary comes back as a bulleted list although it is
-  told "one or two plain sentences".
+Done in #1104 (wording only; `chat`, `metcon-dry-run` and
+`generate-program-v3` deployed): its instructions say the month's plan is in
+the file it reads; its checklist has the week writer's lines on the plan,
+the time allocation, what the member did and saved requests; its message
+says "What the coach passed on". Founder: "every writer should see all of
+the plan. All of the writers should be writing from the same information
+framework." Live check: a single-day change took 19 s; a rest-of-week change
+(nine blocks over three days) took 70 s. The plan was kept: clean days
+stayed clean days on dumbbells, doubles and triples stayed as they were.
+
+Watched, not faults (founder, 2026-12-12):
+
+- On a "no barbell this week" request the writer added a dumbbell deadlift
+  to a warm-up that held no barbell movement, to prepare for the changed
+  lift. One case; sensible coaching.
+- The line under a block collects earlier requests ("no squatting, jumping,
+  pressing, overhead positions or barbell") after several stacked changes.
+- The coach asking "just this week, or for good?" before a multi-day change
+  is reasonable, even when the member has said how long.
 
 ### Open: programming
 
-- **P4-07** — the banner on the program page always says "Week 1 is
-  written", whichever week was written last.
-- **P4-01** — the training intent is asked for as two or three sentences in
-  one string, and reads as a block of text.
+- **P4-01** — the training intent reads as one block of text. Left alone
+  (founder, 2026-12-12).
+
+Done in #1103 (front end only): the program page's starting-point note names
+the weeks that are written (P4-07); the Programming sales page no longer
+says "The coach proposes the revised block. You review it and tap Apply."
+Still to do there: the screenshot beside it shows the old Apply and Keep
+buttons and needs a new image.
 
 ### Open, small
 
