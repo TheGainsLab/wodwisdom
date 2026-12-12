@@ -15,6 +15,7 @@ import { loadReviewList, reviewSpan, type ReviewList } from '../lib/monthReview'
 import {
   checkDaysPerWeek, draftFieldsToRestore, GOAL_BOX_MAX_CHARS, intakeSaveAction,
   freshEvaluationNote, generateReminder, generateOutcomeMessage,
+  evaluationStillRunning, fieldSitsUnderPill,
   afterLostContact, STATUS_CHECK_FAILURES_BEFORE_LOOKUP,
   type DraftFields, type StoredDraft,
 } from '../lib/profileFormRules';
@@ -1005,6 +1006,17 @@ export default function AthletePage({ session }: { session: Session }) {
     await resolveLostBuild(jobId, rewatches);
   };
 
+  // A field tapped in the bottom strip of the screen is where the floating
+  // "Save work in progress" pill sits (it appears on the first keystroke, so
+  // this cannot wait for the pill): bring the field up to mid-screen.
+  const liftFieldClearOfPill = (e: React.FocusEvent<HTMLDivElement>) => {
+    const el = e.target as HTMLElement;
+    if (!el.matches?.('input, textarea, select')) return;
+    if (fieldSitsUnderPill(el.getBoundingClientRect().bottom, window.innerHeight)) {
+      el.scrollIntoView({ block: 'center' });
+    }
+  };
+
   const loadProfile = useCallback(() => {
     setLoading(true);
     setLoadError(false);
@@ -1297,6 +1309,56 @@ export default function AthletePage({ session }: { session: Session }) {
     markDirty();
   };
 
+  // Watches one evaluation to its end. Shared by the click path and the
+  // load-time pick-up below. `started` = this page spent the credit, so the
+  // local count drops when it lands; a picked-up run was already counted by
+  // the profile read.
+  const watchEvaluation = async (evaluationId: string, started: boolean): Promise<void> => {
+    // Each poll is a fast (<500ms) request — iOS Safari tolerates these
+    // fine even across screen locks, which is why the work is not done
+    // synchronously in the initial request.
+    let delay = 3000;
+    const maxDelay = 8000;
+    const maxAttempts = 80; // ~400s worst case
+
+    for (let i = 0; i < maxAttempts; i++) {
+      await new Promise((r) => setTimeout(r, delay));
+      const { data: status, error: statusErr } = await supabase.functions.invoke('profile-analysis-status', {
+        body: { evaluation_id: evaluationId },
+      });
+      if (statusErr) {
+        const m = await extractFunctionError(statusErr);
+        throw new Error(m || 'Failed to check analysis status');
+      }
+      if (status?.error && status?.status !== 'failed') throw new Error(status.error);
+
+      if (status?.status === 'complete') {
+        setAnalysisResult({
+          kind: 'profile',
+          text: status.analysis,
+          evaluationId,
+        });
+        // A successful manual run consumed one eval credit server-side
+        // (consume_eval_credit). Reflect it locally so "Run New" hides for a
+        // free user instead of lingering and 403-ing on the next click.
+        // (Admins keep it — hasEvalCredit short-circuits on isAdmin.)
+        if (started) setEvalCreditsRemaining((c) => Math.max(0, c - 1));
+        fetchEvaluations();
+        return;
+      }
+      if (status?.status === 'failed') {
+        // Raw errors ("Claude HTTP 500: ...") are for the console, not the
+        // athlete. The server refunds the eval credit on failure, so the
+        // retry framing is honest.
+        console.error('[AthletePage] evaluation failed:', status.error);
+        if (!started) setEvalCreditsRemaining((c) => c + 1);
+        throw new Error("That didn't work on our end — nothing was used up. Please try again in a minute.");
+      }
+      delay = Math.min(delay + 1000, maxDelay);
+    }
+    throw new Error('Analysis timed out');
+  };
+
   const fetchProfileAnalysis = async () => {
     setAnalysisLoading('profile');
     setAnalysisResult(null);
@@ -1313,56 +1375,48 @@ export default function AthletePage({ session }: { session: Session }) {
       if (kickoff?.error) throw new Error(kickoff.message || kickoff.error || 'Analysis failed');
       const evaluationId: string | null = kickoff?.evaluation_id ?? null;
       if (!evaluationId) throw new Error('No evaluation id returned');
-
-      // Poll status. Mirrors handleGenerateProgram's backoff pattern.
-      // Each poll is a fast (<500ms) request — iOS Safari tolerates these
-      // fine even across screen locks, which is why we don't do the work
-      // synchronously in the initial request.
-      let delay = 3000;
-      const maxDelay = 8000;
-      const maxAttempts = 80; // ~400s worst case
-
-      for (let i = 0; i < maxAttempts; i++) {
-        await new Promise((r) => setTimeout(r, delay));
-        const { data: status, error: statusErr } = await supabase.functions.invoke('profile-analysis-status', {
-          body: { evaluation_id: evaluationId },
-        });
-        if (statusErr) {
-          const m = await extractFunctionError(statusErr);
-          throw new Error(m || 'Failed to check analysis status');
-        }
-        if (status?.error && status?.status !== 'failed') throw new Error(status.error);
-
-        if (status?.status === 'complete') {
-          setAnalysisResult({
-            kind: 'profile',
-            text: status.analysis,
-            evaluationId,
-          });
-          // A successful manual run consumed one eval credit server-side
-          // (consume_eval_credit). Reflect it locally so "Run New" hides for a
-          // free user instead of lingering and 403-ing on the next click.
-          // (Admins keep it — hasEvalCredit short-circuits on isAdmin.)
-          setEvalCreditsRemaining((c) => Math.max(0, c - 1));
-          fetchEvaluations();
-          return;
-        }
-        if (status?.status === 'failed') {
-          // Raw errors ("Claude HTTP 500: ...") are for the console, not the
-          // athlete. The server refunds the eval credit on failure, so the
-          // retry framing is honest.
-          console.error('[AthletePage] evaluation failed:', status.error);
-          throw new Error("That didn't work on our end — nothing was used up. Please try again in a minute.");
-        }
-        delay = Math.min(delay + 1000, maxDelay);
-      }
-      throw new Error('Analysis timed out');
+      await watchEvaluation(evaluationId, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Analysis failed');
     } finally {
       setAnalysisLoading(null);
     }
   };
+
+  // The member tapped Run, left (phone locked, another app) and came back:
+  // the evaluation is still being written, the credit is already spent, and
+  // the page used to say "You've used your free evaluation" with nothing to
+  // show (2026-12-11). Pick the run up and watch it like the page that
+  // started it. Only a recent one: a run that died without marking itself
+  // failed must not show "Running" for ever.
+  const pickedUpEvalRef = useRef(false);
+  useEffect(() => {
+    if (pickedUpEvalRef.current) return;
+    pickedUpEvalRef.current = true;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('profile_evaluations')
+        .select('id, created_at, status')
+        .eq('user_id', session.user.id)
+        .eq('visible', true)
+        .in('status', ['pending', 'processing'])
+        .order('created_at', { ascending: false })
+        .limit(1);
+      const row = (data as { id: string; created_at: string; status?: string }[] | null)?.[0];
+      if (cancelled || !row || !evaluationStillRunning(row.status, row.created_at, Date.now())) return;
+      setAnalysisLoading('profile');
+      try {
+        await watchEvaluation(row.id, false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Analysis failed');
+      } finally {
+        setAnalysisLoading(null);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.user.id]);
 
   const handleGenerateProgram = async () => {
     setGenerateLoading(true);
@@ -1799,7 +1853,7 @@ export default function AthletePage({ session }: { session: Session }) {
             Save work in progress
           </button>
         )}
-        <div className="page-body">
+        <div className="page-body" onFocusCapture={liftFieldClearOfPill}>
           {/* Room below the last card so anything can be scrolled clear of
               the floating "Save work in progress" pill, which is always
               available while there are unsaved edits (2026-11-25). */}
@@ -2342,7 +2396,7 @@ export default function AthletePage({ session }: { session: Session }) {
                   // and the Generate line sent people to step 3 first.
                   held={
                     !isAdmin && hasFeature('programming') && currentEvaluations.length === 0 && !savedStatus.tier3.complete
-                      ? 'Run your evaluation first — Step 3 opens after it.'
+                      ? (analysisLoading === 'profile' ? 'Opens when your evaluation is ready.' : 'Run your evaluation first — Step 3 opens after it.')
                       : undefined
                   }
                   lockMessage="Requires AI Programming or All Access subscription"

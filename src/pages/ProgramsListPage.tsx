@@ -6,6 +6,8 @@ import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { Zap, Brain, Calendar } from 'lucide-react';
 import { isSinceArchive } from '../lib/programArchive';
+import { getTierStatus, type AthleteProfileInput } from '../utils/tier-status';
+import { READY_TO_GENERATE } from '../lib/profileFormRules';
 
 interface Program {
   id: string;
@@ -29,6 +31,7 @@ export default function ProgramsListPage({ session }: { session: Session }) {
   const [navOpen, setNavOpen] = useState(false);
   const [hasProfile, setHasProfile] = useState(false);
   const [hasEvaluation, setHasEvaluation] = useState(false);
+  const [step3Done, setStep3Done] = useState(false);
   const { hasFeature, hasEngineAccess, isAdmin } = useEntitlements(session.user.id);
   const hasEngine = hasEngineAccess;
   const hasProgramming = hasFeature('programming');
@@ -49,13 +52,15 @@ export default function ProgramsListPage({ session }: { session: Session }) {
           .order('created_at', { ascending: false }),
         supabase
           .from('athlete_profiles')
-          .select('lifts, skills, conditioning, programs_archived_at')
+          .select('lifts, skills, conditioning, programs_archived_at, days_per_week, injuries_constraints, goal, equipment')
           .eq('user_id', session.user.id)
           .maybeSingle(),
         supabase
           .from('profile_evaluations')
           .select('id, created_at')
           .eq('user_id', session.user.id)
+          // Finished evaluations only, as the profile page counts them.
+          .eq('status', 'complete')
           .order('created_at', { ascending: false })
           .limit(1),
       ]);
@@ -67,6 +72,7 @@ export default function ProgramsListPage({ session }: { session: Session }) {
         const hasSkills = d.skills && Object.values(d.skills).some((v: any) => v && v !== 'none');
         const hasConditioning = d.conditioning && Object.values(d.conditioning).some((v: any) => v);
         setHasProfile(!!(hasLifts || hasSkills || hasConditioning));
+        setStep3Done(getTierStatus(d as AthleteProfileInput).tier3.complete);
       }
 
       // After an archive only an evaluation run since then counts — a
@@ -311,9 +317,9 @@ export default function ProgramsListPage({ session }: { session: Session }) {
                   </>
                 ) : (
                   <>
-                    <p style={{ fontWeight: 600, fontSize: 16, marginBottom: 4 }}>Let's build it</p>
-                    <p style={{ color: 'var(--text-dim)', fontSize: 14, marginBottom: 16 }}>Click below and tell us about your schedule, goals, and equipment — then hit Generate.</p>
-                    <button className="auth-btn" onClick={() => navigate('/profile')}>Build my program →</button>
+                    <p style={{ fontWeight: 600, fontSize: 16, marginBottom: 4 }}>{step3Done ? READY_TO_GENERATE.title : "Let's build it"}</p>
+                    <p style={{ color: 'var(--text-dim)', fontSize: 14, marginBottom: 16 }}>{step3Done ? READY_TO_GENERATE.body : 'Click below and tell us about your schedule, goals, and equipment — then hit Generate.'}</p>
+                    <button className="auth-btn" onClick={() => navigate('/profile')}>{step3Done ? READY_TO_GENERATE.cta : 'Build my program'} →</button>
                   </>
                 )}
               </div>
