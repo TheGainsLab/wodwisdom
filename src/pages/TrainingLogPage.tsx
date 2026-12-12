@@ -626,9 +626,10 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // ── Overview tab data (count-based redesign, Sep '26) ──
   // Positive counts only, no denominators, no prescription math (founder
   // ruling: "adherence" framing scolds; counts credit). my_training_counts
-  // returns days trained (distinct dates with a completed log — sidesteps
-  // finish-button/partial-day semantics) plus per-program logged blocks by
-  // type. Loaded once when the Analytics section is open. (Monthly
+  // returns days trained — the dates on which training occurred in the app,
+  // programming or Engine, by the day-trained rule (logged work, finished or
+  // not; outside activities never count; founder 2026-12-12) — plus
+  // per-program logged blocks by type. Loaded once when the Analytics section is open. (Monthly
   // evaluations live on the Profile page only — they are reports, not
   // analytics.)
   interface OverviewProgram {
