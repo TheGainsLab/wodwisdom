@@ -982,17 +982,14 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                     Archived {formatArchiveDate(program.archived_at)}. Everything you logged is still here and in your training log.
                   </div>
                 )}
+                {/* Days trained only, no "of N" and no bar (founder, 2026-12-12):
+                    N counted days not yet written, and analytics credits what
+                    was done rather than measuring against a total. */}
                 {workouts.length > 0 && (
                   <div className="program-progress">
                     <div className="program-progress-header">
-                      <span className="program-progress-label">Progress</span>
-                      <span className="program-progress-count">{completedCount} / {workouts.length} days</span>
-                    </div>
-                    <div className="program-progress-bar">
-                      <div
-                        className="program-progress-fill"
-                        style={{ width: `${(completedCount / workouts.length) * 100}%` }}
-                      />
+                      <span className="program-progress-label">Days trained</span>
+                      <span className="program-progress-count">{completedCount}</span>
                     </div>
                   </div>
                 )}
