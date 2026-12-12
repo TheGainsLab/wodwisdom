@@ -50,15 +50,17 @@ function Section({ title, count, children }: { title: string; count?: string; ch
   );
 }
 
-function Attendance({ count, of, label, weeks }: { count: number; of: number; label: string; weeks: Array<{ week: number; days: Array<{ label: number; on: boolean }> }> }) {
+// Counts only, no "of N" (founder, 2026-12-12): the review credits what was
+// done. The dots still show which days of each week were trained.
+function Attendance({ count, label, weeks }: { count: number; label: string; weeks: Array<{ week: number; days: Array<{ label: number; on: boolean }> }> }) {
   return (
     <Section title="Attendance">
-      <div className="mr-big"><b>{count}</b><span>of {of} {label}</span></div>
+      <div className="mr-big"><b>{count}</b><span>{label}</span></div>
       {weeks.map((w) => (
         <div className="mr-week" key={w.week}>
           <span className="mr-week-label">Week {w.week}</span>
           <span>{w.days.map((d) => <span key={d.label} className={`mr-dot${d.on ? ' on' : ''}`}>{d.label}</span>)}</span>
-          <span className="mr-week-count">{w.days.filter((d) => d.on).length} of {w.days.length}</span>
+          <span className="mr-week-count">{w.days.filter((d) => d.on).length}</span>
         </div>
       ))}
     </Section>
@@ -129,7 +131,6 @@ export function ProgramReviewView({ review }: { review: ProgramReview }) {
       <div className="mr-sub">{span ? `${span} · ` : ''}from your own logs</div>
       <Attendance
         count={review.attendance.trained}
-        of={review.attendance.written}
         label="days trained"
         weeks={review.attendance.weeks.map((w) => ({ week: w.week, days: w.days.map((d) => ({ label: d.day, on: d.trained })) }))}
       />
@@ -186,7 +187,6 @@ export function EngineReviewView({ review }: { review: EngineReview }) {
       <div className="mr-sub">{span ? `${span} · ` : ''}from your own logs</div>
       <Attendance
         count={review.attendance.completed}
-        of={review.attendance.days}
         label="days completed"
         weeks={review.attendance.weeks.map((w) => ({ week: w.week, days: w.days.map((d) => ({ label: d.position, on: d.done })) }))}
       />
