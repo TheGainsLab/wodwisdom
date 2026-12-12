@@ -310,7 +310,7 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
     - Program page "Progress x / N days": the numerator counts days trained by the rule (logged work, finished or not). The per-day Done badges are unchanged. The denominator (N) is untouched pending B-4; it still includes outline days.
     - Engine dashboard: the "Completed" tile is now "Days trained", meaning distinct dates with a completed Engine session, any program, time trials included. Two sessions on one date count once.
   - **Not yet on the rule:**
-    - The leaderboard's "Days Completed" counts distinct program days in the last 30 days, not dates. Changing it needs a migration; the leaderboard is still admin-only (C-1).
+    - The leaderboard's "Days Completed" counts distinct program days in the last 30 days, not dates. Changing it needs a migration; the leaderboard stays admin-only (C-1), so this is low priority.
     - Engine Analytics "Workouts" and "Sessions" count sessions, not days, so they are a different measure. Keep them, but name them consistently (B-5).
     - A drill-down from the Overview totals into each product's detail has not been built.
 - [x] **B-2 Decision: calendar "days completed" for athletes with both products.** *Resolved by B-1 (2026-12-12): the stat is removed. The calendar marks every trained date instead.* ~~Options: (a) keep the combined count but label it "days trained (all)"; (b) show a split by product; (c) count programming only on this page.~~
@@ -325,7 +325,9 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 
 ### C. Navigation and access (Changes, some Decisions)
 
-- [ ] **C-1 Decision: open the Engine leaderboard to members.** The page and RPCs are already gated to Engine; only the button is admin-only (ED:494). If yes, add the button for everyone and a sidebar link.
+- [x] **C-1 Decision: open the Engine leaderboard to members.** The page and RPCs are already gated to Engine; only the button is admin-only (ED:494). If yes, add the button for everyone and a sidebar link.
+  - **Decided (Matt, 2026-12-12):** keep it admin-only. No code change: the dashboard button stays admin-only.
+  - **Gap:** the page itself (`src/pages/EngineLeaderboardPage.tsx:24, 133`) and its RPCs check only the Engine entitlement, so a member can still open `/engine/leaderboard` by typing the URL. If admin-only should be strict, the page needs an admin check, and the RPCs too if the data must stay hidden. Not done; awaiting a decision.
 - [ ] **C-2 Change: give each Engine Analytics view a URL** (`/engine/analytics/history` and so on) so back, reload and deep links work.
 - [ ] **C-3 Change: put Month in review inside each product.** Link Engine months from the Engine dashboard and program months from the Analytics Overview. Keep the Profile list if you like. Fix the review page's back and menu buttons on phones.
 - [x] **C-4 Security check: `get_metcon_frequency` and `get_metcon_drilldown`.** Checked 2026-12-12 against the migrations: **no leak.** Both are plain `LANGUAGE sql` functions without `SECURITY DEFINER`, so they run with the caller's rights. `workout_logs`, `workout_log_blocks` and `workout_log_entries` all have row-level security with own-rows-only select policies (`supabase/migrations/20260229000000_workout_logs.sql:21-58`, `20260231000000_workout_log_blocks.sql:20-25`), and no later migration widens them. Passing another athlete's id returns nothing. `get_metcon_heatmap` follows the same pattern. Not verified against the live database.
