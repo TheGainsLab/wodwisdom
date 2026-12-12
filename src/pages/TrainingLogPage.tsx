@@ -2639,7 +2639,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                               <div style={track}>
                                 <div style={{ height: '100%', width: `${(v.tonnageLbs / maxVol) * 100}%`, background: 'var(--accent)' }} />
                               </div>
-                              <span style={value}>{Math.round(v.tonnageLbs).toLocaleString()} lb</span>
+                              {/* Shown in the athlete's profile unit, like the e1RM chart; was always "lb". */}
+                              <span style={value}>{Math.round(profileUnits === 'kg' ? v.tonnageLbs / LB_PER_KG : v.tonnageLbs).toLocaleString()} {profileUnits === 'kg' ? 'kg' : 'lb'}</span>
                             </div>
                           ))}
                         </div>
