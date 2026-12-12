@@ -23,7 +23,8 @@
 .pwa-update-banner button.pwa-update-dismiss:hover{background:none;color:var(--text)}
 
 /* Install prompt */
-.install-prompt{position:fixed;bottom:72px;left:12px;right:12px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;z-index:9999;box-shadow:0 8px 32px rgba(0,0,0,.6);animation:fadeUp .3s ease}
+/* A card in Home's column, not a floating banner. */
+.install-prompt{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .install-prompt-content{display:flex;align-items:center;gap:12px;min-width:0}
 .install-prompt-icon{width:40px;height:40px;background:var(--accent);border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;color:white;flex-shrink:0}
 .install-prompt-text{display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -34,7 +35,6 @@
 .install-prompt-btn:hover{background:var(--accent-hover)}
 .install-prompt-dismiss{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px;display:flex}
 .install-prompt-dismiss:hover{color:var(--text-dim)}
-@media(min-width:641px){.install-prompt{max-width:400px;left:auto;right:24px;bottom:24px}}
 
 /* Locked block (saved workout block) */
 .block-locked{opacity:.6;transition:opacity .2s}

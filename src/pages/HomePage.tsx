@@ -7,6 +7,9 @@ import Nav from '../components/Nav';
 import { MessageSquare, Trophy, Flame, Dumbbell, Apple, BookOpen, Gauge, User, ChevronRight, Lock, Settings, Shield } from 'lucide-react';
 import { loadNextUp, type NextUp } from '../lib/nextProgramDay';
 import { isSinceArchive } from '../lib/programArchive';
+import { getTierStatus, type AthleteProfileInput } from '../utils/tier-status';
+import { READY_TO_GENERATE } from '../lib/profileFormRules';
+import InstallPrompt from '../components/InstallPrompt';
 
 /**
  * HomePage — the persistent landing at `/` (chat moved to `/chat`).
@@ -31,6 +34,8 @@ export default function HomePage({ session }: { session: Session }) {
   // step 1 red after Basics saved, and green from a single unsaved lift.
   const [basicsDone, setBasicsDone] = useState(false);
   const [profileReviewed, setProfileReviewed] = useState(false);
+  // Step 3 (Make it Personal) is filled in, by the profile page's own rule.
+  const [step3Done, setStep3Done] = useState(false);
   const [hasEvaluation, setHasEvaluation] = useState(false);
   const [hasProgram, setHasProgram] = useState(false);
   // Their next program day: the first written day with no training logged.
@@ -55,8 +60,10 @@ export default function HomePage({ session }: { session: Session }) {
           // Archived programs (2026-11-21) are kept to look back on but are not
           // "a program": a returner sees what a new subscriber sees.
           supabase.from('programs').select('id').eq('user_id', session.user.id).neq('committed', false).is('archived_at', null).limit(1),
-          supabase.from('athlete_profiles').select('lifts, skills, conditioning, age, gender, bodyweight, athletic_reviewed_at, competition_athlete_id, programs_archived_at, engine_program_version').eq('user_id', session.user.id).maybeSingle(),
-          supabase.from('profile_evaluations').select('id, created_at').eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(1),
+          supabase.from('athlete_profiles').select('lifts, skills, conditioning, age, gender, bodyweight, athletic_reviewed_at, competition_athlete_id, programs_archived_at, engine_program_version, days_per_week, injuries_constraints, goal, equipment').eq('user_id', session.user.id).maybeSingle(),
+          // Finished evaluations only, as the profile page counts them: one still
+          // being written, or one that failed, is not an evaluation yet.
+          supabase.from('profile_evaluations').select('id, created_at').eq('user_id', session.user.id).eq('status', 'complete').order('created_at', { ascending: false }).limit(1),
         ]);
         if (cancelled) return;
         if (profileRes.data) {
@@ -68,6 +75,7 @@ export default function HomePage({ session }: { session: Session }) {
           setHasProfile(!!(hasLifts || hasSkills || hasConditioning));
           setBasicsDone(d.age != null && d.bodyweight != null && !!d.gender);
           setProfileReviewed(!!d.athletic_reviewed_at);
+          setStep3Done(getTierStatus(profileRes.data as AthleteProfileInput).tier3.complete);
           setHasCompetitionLink(!!d.competition_athlete_id);
         }
         // After an archive only an evaluation run since then counts.
@@ -110,6 +118,9 @@ export default function HomePage({ session }: { session: Session }) {
       // generated. Product named in the kicker, outcome named on the button,
       // the real section and steps in between (founder, 2026-10-11 — the old
       // "fun part / tell the coach" copy sold a chat that isn't there).
+      // Step 3 already filled in: only Generate is left, so say that and not
+      // "tell us about your schedule, goals, and equipment" (2026-12-11).
+      if (step3Done) return { kicker: 'AI Programming', title: READY_TO_GENERATE.title, body: READY_TO_GENERATE.body, cta: READY_TO_GENERATE.cta, to: '/profile' };
       return { kicker: 'AI Programming', title: "Let's build it", body: "Click below and tell us about your schedule, goals, and equipment — then hit Generate.", cta: 'Build my program', to: '/profile' };
     }
     if (hasProgram) {
@@ -331,6 +342,10 @@ export default function HomePage({ session }: { session: Session }) {
                 )}
               </>
             )}
+            {/* The install offer lives here, as a card in the page, and
+                nowhere else: it used to float over the bottom of every
+                screen until dismissed (2026-12-11). */}
+            {!loading && <InstallPrompt />}
           </div>
         </div>
       </div>

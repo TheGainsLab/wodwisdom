@@ -8,7 +8,6 @@ import { captureAcquisition } from './lib/acquisition';
 import { track, routePattern } from './lib/appEvents';
 import { isTrackedPublicPath, markBrowserAsAdmin, trackPageView } from './lib/visitorEvents';
 import BottomTabBar from './components/BottomTabBar';
-import InstallPrompt from './components/InstallPrompt';
 import ErrorBoundary from './components/ErrorBoundary';
 
 // Eagerly loaded — core pages users hit immediately
@@ -393,7 +392,6 @@ function AuthenticatedApp({ session }: { session: Session }) {
         </Suspense>
       </ErrorBoundary>
       {!hideTabBar && <BottomTabBar />}
-      <InstallPrompt />
     </>
   );
 }

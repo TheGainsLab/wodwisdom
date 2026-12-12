@@ -208,3 +208,31 @@ export function afterLostContact(facts: {
   if (running && facts.jobIsFresh && facts.rewatches < 3) return 'keep_watching';
   return 'reset_quietly';
 }
+
+/** Home and the Programs page, for a member whose Steps 1-3 are done and who
+ *  has an evaluation but no program: only Generate is left. */
+export const READY_TO_GENERATE = {
+  title: 'Your profile is ready',
+  body: 'One step left: hit Generate.',
+  cta: 'Generate my program',
+} as const;
+
+/** How long an unfinished evaluation is believed to be still running. A real
+ *  run takes about a minute; one older than this died without saying so. */
+export const EVALUATION_RUNNING_WINDOW_MS = 10 * 60 * 1000;
+
+/** True when a saved evaluation row is one still being written. */
+export function evaluationStillRunning(status: string | null | undefined, createdAt: string | null | undefined, now: number): boolean {
+  if (status !== 'pending' && status !== 'processing') return false;
+  const started = createdAt ? Date.parse(createdAt) : NaN;
+  return Number.isFinite(started) && now - started >= 0 && now - started < EVALUATION_RUNNING_WINDOW_MS;
+}
+
+/** Height of the strip at the bottom of the screen where the profile's
+ *  floating save pill sits (tab bar + pill + a little air). */
+export const PILL_STRIP_PX = 140;
+
+/** True when a field's bottom edge lies in that strip. */
+export function fieldSitsUnderPill(fieldBottom: number, viewportHeight: number): boolean {
+  return fieldBottom > viewportHeight - PILL_STRIP_PX;
+}
