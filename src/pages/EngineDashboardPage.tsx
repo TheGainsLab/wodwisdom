@@ -86,7 +86,10 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
   const [completedDays, setCompletedDays] = useState<Set<number>>(new Set());
   // Sessions logged across EVERY program — the athlete's real count, which a
   // cadence switch must not reset to zero (founder, 2026-11-12).
-  const [sessionsAllPrograms, setSessionsAllPrograms] = useState(0);
+  // Days trained: distinct dates with a completed Engine session, any program,
+  // time trials included (founder, 2026-12-12: a day counts if training was
+  // logged; Engine only logs completed workouts).
+  const [daysTrained, setDaysTrained] = useState(0);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [showSwitcher, setShowSwitcher] = useState(false);
   // Goal row: one quiet line between the stat tiles and Start. Tap to edit
@@ -118,7 +121,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
           loadCompletedSessions().catch(() => []),
         ]);
         setWorkouts(wk);
-        setSessionsAllPrograms(allSessions.length);
+        setDaysTrained(new Set(allSessions.map((s) => s.date).filter(Boolean)).size);
         // A day is ticked when a session was logged at its position, and
         // only then (2026-12-09). The fallback that stood here looked a
         // position-less session up by its catalog day and ticked that day.
@@ -221,10 +224,9 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
   // never trained here was credited by a cadence switch (engine-switch) —
   // it counts as done. Weeks survive a switch, day counts don't (3s don't
   // divide into 4s), so month cards show a percentage, not "n of 16"
-  // (founder, 2026-11-12). "Completed" is sessions across all programs.
+  // (founder, 2026-11-12). The "Days trained" tile counts dates (2026-12-12).
   const isDone = (seq: number | null | undefined) =>
     seq != null && (completedDays.has(seq) || seq < currentDay);
-  const completedCount = Math.max(sessionsAllPrograms, completedDays.size);
   const monthMap = groupByMonth(workouts);
   const months = Array.from(monthMap.keys()).sort((a, b) => a - b).filter(m => m <= monthsUnlocked);
 
@@ -377,8 +379,8 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
                   <div className="engine-stat-label">Current Day</div>
                 </div>
                 <div className="engine-stat">
-                  <div className="engine-stat-value">{completedCount}</div>
-                  <div className="engine-stat-label">Completed</div>
+                  <div className="engine-stat-value">{daysTrained}</div>
+                  <div className="engine-stat-label">Days trained</div>
                 </div>
               </div>
 
