@@ -104,7 +104,7 @@ Deno.test("the same check is used by every writer, and a miss goes back once to 
   for (const gone of ["auditMetconDrills", "auditMetconMonostructural", "auditMetconBarbellLoads", "./audits.ts"]) assert(!compose.includes(gone), gone);
   // Change writer: the day's blocks; a block still broken after the send-back is not saved.
   const chat = read("../chat/index.ts");
-  assert(chat.includes("blockFormProblems(c.block).map((p) => `${c.block.block_type}: ${p}`)"));
+  assert(chat.includes("blockFormProblems(c.block).map((p) => `Day ${dayOfBlock(c.block_id)} ${c.block.block_type}: ${p}`)"));
   assert(chat.includes("const stillMalformed = blockFormProblems(c.block);"));
   assert(!chat.includes("validateBlockProposal") && !read("./block-edit.ts").includes("validateBlockProposal"));
   // Week writer: the week goes back to the week writer once, as its own run of the stage; what remains is recorded.

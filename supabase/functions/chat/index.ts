@@ -1228,6 +1228,9 @@ Deno.serve(async (req) => {
           // One block change and one profile-or-note card per message.
           let proposalsEmitted = 0;
           const MAX_LEGS = 4;
+          // How long the program's writer may take over one change, a retry
+          // included (see the change_blocks handler).
+          const WRITER_BUDGET_MS = 330_000;
           for (let leg = 1; leg <= MAX_LEGS; leg++) {
             const result = await readLeg(resp, controller);
             inputTokens += result.legInput;
@@ -1440,8 +1443,7 @@ Deno.serve(async (req) => {
               /** A dry run's record of every block the writer sent back. */
               const dryListed: Array<Record<string, unknown>> = [];
               if (days.length > 0) {
-                // The days are written side by side; a quiet line keeps the
-                // stream open while they are.
+                // A quiet line keeps the stream open while the writer works.
                 const keepOpen = setInterval(() => {
                   try { controller.enqueue(encoder.encode(": writing\n\n")); } catch { /* stream closed */ }
                 }, 8000);
@@ -1459,25 +1461,46 @@ Deno.serve(async (req) => {
                     .filter((w: string, i: number, all: string[]) => all.indexOf(w) === i)
                     .slice(-6);
                   const period = `these days: ${days.map(dayName).join(", ")}${horizon ? `; and kept for ${KEEP_WORDS[horizon]}` : "; nothing is kept for later weeks"}`;
-                  const writeDay = async (d: ChangeDay) => {
-                    const dayBlocks = (blocksByDay.get(d.id) ?? []).map((b) => {
-                      // The line the member reads under a block is shown beside it, not inside its work.
-                      const { stimulus_note: purposeNow, ...original } = b.original as BlockPrescription & { stimulus_note?: string };
-                      return { id: b.id, original: original as BlockPrescription, purposeNow: purposeNow ?? "", stored: b.original };
-                    });
-                    if (dayBlocks.length === 0) return { d, dayBlocks, out: null, problems: [] as string[] };
-                    const dayInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, weekNum: d.week_num, dayNum: d.day_num, blocks: dayBlocks };
-                    let out = await writeDayChange(dayInput);
-                    // A malformed block sends the day back to the writer once, with what is wrong.
-                    const formProblems = (o: typeof out) => o.changed.flatMap((c) => blockFormProblems(c.block).map((p) => `${c.block.block_type}: ${p}`));
-                    let problems = out.error ? [] : formProblems(out);
-                    if (problems.length > 0) {
-                      out = await writeDayChange({ ...dayInput, retryProblems: problems });
-                      problems = out.error ? [] : formProblems(out);
+                  const blocksOf = (d: ChangeDay) => (blocksByDay.get(d.id) ?? []).map((b) => {
+                    // The line the member reads under a block is shown beside it, not inside its work.
+                    const { stimulus_note: purposeNow, ...original } = b.original as BlockPrescription & { stimulus_note?: string };
+                    return { id: b.id, original: original as BlockPrescription, purposeNow: purposeNow ?? "", stored: b.original };
+                  });
+                  // One call per week: the writer is given every named day of a
+                  // week together, as the week writer writes a week in one call
+                  // (founder, 2026-12-12). A change that reaches into more than
+                  // one week is one call per week, side by side.
+                  const writerStarted = Date.now();
+                  const writeWeek = async (weekNum: number) => {
+                    const weekDays = days.filter((d) => d.week_num === weekNum).map((d) => ({ d, dayBlocks: blocksOf(d) }));
+                    const shown = weekDays.filter((w) => w.dayBlocks.length > 0);
+                    if (shown.length === 0) return weekDays.map((w) => ({ ...w, out: null }));
+                    const weekInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, weekNum, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };
+                    let out = await writeDayChange(weekInput);
+                    // A malformed block sends the week back to the writer once, with what is wrong.
+                    const dayOfBlock = (id: string) => shown.find((w) => w.dayBlocks.some((b) => b.id === id))?.d.day_num;
+                    const formProblems = (o: typeof out) => o.changed.flatMap((c) => blockFormProblems(c.block).map((p) => `Day ${dayOfBlock(c.block_id)} ${c.block.block_type}: ${p}`));
+                    const problems = out.error ? [] : formProblems(out);
+                    // The whole change runs inside this chat request, which the
+                    // platform ends at about 400 seconds: a week is sent back
+                    // only while there is time left to write it again.
+                    const left = WRITER_BUDGET_MS - (Date.now() - writerStarted);
+                    if (problems.length > 0 && left >= 60_000) {
+                      const again = await writeDayChange({ ...weekInput, retryProblems: problems, timeoutMs: left });
+                      if (!again.error) out = again;
                     }
-                    return { d, dayBlocks, out, problems };
+                    // Each day takes its own blocks and its own reason from the week's reply.
+                    return weekDays.map((w) => ({
+                      ...w,
+                      out: w.dayBlocks.length === 0 ? null : {
+                        changed: out.changed.filter((c) => w.dayBlocks.some((b) => b.id === c.block_id)),
+                        nothing: out.nothing[w.d.day_num] ?? "",
+                        error: out.error,
+                      },
+                    }));
                   };
-                  for (const r of await Promise.all(days.map(writeDay))) {
+                  const weekNums = [...new Set(days.map((d) => d.week_num))];
+                  for (const r of (await Promise.all(weekNums.map(writeWeek))).flat()) {
                     if (!r.out || r.out.error) {
                       if (r.out?.error) console.warn(`[chat] day writer failed for ${dayName(r.d)}: ${r.out.error}`);
                       failedDays.push(dayName(r.d));
