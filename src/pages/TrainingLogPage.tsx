@@ -1280,7 +1280,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
 
     const map = new Map<string, LiftGroupData>();
     for (const cfg of LIFT_GROUPS) {
@@ -1437,7 +1437,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
 
     const map = new Map<string, AccessoryData>();
     for (const e of allEntries) {
@@ -1536,7 +1536,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - 7);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
     const recentLogs = logs.filter(l => l.workout_date >= cutoffStr);
     const blockTypeCounts: Record<string, number> = {};
     for (const log of recentLogs) {
@@ -1554,7 +1554,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - 7);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
     let best: { movement: string; weight: number; unit: string; date: string; lbs: number } | null = null;
     for (const e of allEntries) {
       if (!e.block_id || blockTypeMap.get(e.block_id) !== 'strength') continue;
@@ -1588,7 +1588,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
 
     const map = new Map<string, SkillFamilyData>();
     for (const cfg of SKILL_FAMILIES) {
@@ -3482,7 +3482,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                             const dur = b.work_seconds != null ? Number(b.work_seconds) : null;
                             return (
                               <div key={i} className="tl-set-row">
-                                <span className="tl-set-date">{new Date(b.workout_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+                                <span className="tl-set-date">{fmtShortDate(b.workout_date)}</span>
                                 <span className="tl-set-value">
                                   {w != null && Number.isFinite(w) ? `${Math.round(w)} W` : '—'}
                                   {wkg != null && Number.isFinite(wkg) ? ` · ${wkg.toFixed(2)} W/kg` : ''}
