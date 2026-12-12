@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { type SavedBlock, TRAINED_LOG_STATUSES, trainedDayLogs } from '../../supabase/functions/_shared/day-trained-rule.ts';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { useMovementVocab, matchMovements } from '../lib/movementVocab';
 import { GainsName } from '../components/GainsLogo';
@@ -316,6 +317,10 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     return arrivalFor(month, week);
   })();
   const [completedWorkoutIds, setCompletedWorkoutIds] = useState<Set<string>>(new Set());
+  // Days trained, by the shared day-trained rule (logged work, finished or
+  // not). Drives the Progress count only; the per-day Done badges still use
+  // completedWorkoutIds.
+  const [trainedWorkoutIds, setTrainedWorkoutIds] = useState<Set<string>>(new Set());
   const [inProgressWorkouts, setInProgressWorkouts] = useState<Map<string, { logId: string; savedCount: number; totalBlocks: number }>>(new Map());
   // The weeks that carry an open "tell your coach" box: the latest written
   // week, and the earliest written week that still has a day not done (see
@@ -711,7 +716,8 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
 
     // ── Wave B/C: everything keyed by block id (from A) or by log id ───
     // (from A). B and C depend on A but not on each other, so they overlap.
-    const [movements, savedRows, totalRows] = await Promise.all([
+    const trainedStatuses = TRAINED_LOG_STATUSES as readonly string[];
+    const [movements, savedRows, totalRows, workedRows] = await Promise.all([
       fetchInBatches<ProgramMovementV2>(
         blockIds,
         (batch) => supabase
@@ -741,6 +747,17 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
           .select('program_workout_id')
           .in('program_workout_id', batch)
           .not('block_type', 'in', SKIP_BLOCK_TYPES),
+      ),
+      // Each saved block with its count of logged sets (a set marked not done
+      // is left out), for the day-trained rule. Same read as the server's
+      // pullTrainedRows.
+      fetchInBatches<{ log_id: string; block_type: string | null; score: string | null; workout_log_entries?: Array<{ count: number }> | null }>(
+        logs.filter((l) => l.source_id && trainedStatuses.includes(l.status ?? '')).map((l) => l.id),
+        (batch) => supabase
+          .from('workout_log_blocks')
+          .select('log_id, block_type, score, workout_log_entries(count)')
+          .or('completed.is.null,completed.eq.true', { referencedTable: 'workout_log_entries' })
+          .in('log_id', batch),
       ),
     ]);
 
@@ -784,6 +801,13 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     }
     setCompletedWorkoutIds(allCompleted);
     setInProgressWorkouts(ipMap);
+    const savedBlocks: SavedBlock[] = workedRows.map((b) => ({
+      log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: b.workout_log_entries?.[0]?.count ?? 0,
+    }));
+    const dayLogs = logs
+      .filter((l) => !!l.source_id)
+      .map((l) => ({ id: l.id, source_id: l.source_id as string, workout_date: null, status: l.status }));
+    setTrainedWorkoutIds(new Set(trainedDayLogs(dayLogs, savedBlocks).keys()));
 
     setLoading(false);
   };
@@ -798,7 +822,8 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   const workouts = monthFilter
     ? allWorkouts.filter((w: any) => (w.month_number || 1) === monthFilter)
     : allWorkouts;
-  const completedCount = workouts.filter(w => completedWorkoutIds.has(w.id)).length;
+  // Days trained (founder, 2026-12-12): logged work counts, finished or not.
+  const completedCount = workouts.filter(w => trainedWorkoutIds.has(w.id)).length;
   const isGenerated = program?.source === 'generated' || program?.name?.startsWith('Month ');
 
   /** Poll one generation job to completion, keeping the button truthful. */

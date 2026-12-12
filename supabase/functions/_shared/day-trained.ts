@@ -21,36 +21,10 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { pullTrainedRows } from "./member-record.ts";
-import { blockHasWork, type SavedBlock, TRAINED_LOG_STATUSES } from "./day-trained-rule.ts";
+import { type DayLog, trainedDayLogs } from "./day-trained-rule.ts";
 
 // The pure rule lives in day-trained-rule.ts so the app can import it too.
-export { blockHasWork, type SavedBlock, TRAINED_LOG_STATUSES };
-
-export interface DayLog {
-  id: string;
-  /** The program_workouts id the log belongs to. */
-  source_id: string;
-  workout_date: string | null;
-  status: string | null;
-}
-
-/**
- * Pure: the log that makes each day trained, keyed by program_workouts id.
- * A log in which nothing was done does not count. When a day has more than
- * one qualifying log, a completed one is preferred to one still in progress.
- */
-export function trainedDayLogs(logs: DayLog[], savedBlocks: SavedBlock[]): Map<string, DayLog> {
-  const withBlocks = new Set(savedBlocks.filter(blockHasWork).map((b) => b.log_id));
-  const statuses = TRAINED_LOG_STATUSES as readonly string[];
-  const out = new Map<string, DayLog>();
-  for (const l of logs) {
-    if (!l.source_id || !withBlocks.has(l.id)) continue;
-    if (!statuses.includes(l.status ?? "")) continue;
-    const have = out.get(l.source_id);
-    if (!have || (have.status !== "completed" && l.status === "completed")) out.set(l.source_id, l);
-  }
-  return out;
-}
+export { blockHasWork, type DayLog, type SavedBlock, TRAINED_LOG_STATUSES, trainedDayLogs } from "./day-trained-rule.ts";
 
 /** The trained days among `workoutIds` for one athlete (see the rule above).
  *  The rows are read by member-record.ts; a read that fails reads as none. */
