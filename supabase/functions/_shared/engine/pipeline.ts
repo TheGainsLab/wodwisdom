@@ -31,7 +31,7 @@ import type { ComposedMetcon } from "../metcon-composer.ts";
 import { MODELS } from "../model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "../counts-toward.ts";
 import { normalizeMetconTimeDomains } from "../metcon-composer.ts";
-import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_WORK } from "../writer-rules.ts";
+import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_SKILL_CAPS_FIRST, WRITER_RULE_WORK } from "../writer-rules.ts";
 
 /** Failure list shape from a hard-audit run (type-only; erased at runtime). */
 
@@ -352,7 +352,7 @@ export async function callWeekFill(
     ...((payload.training_context.session_length_minutes ?? 0) > 0
       ? [
         `- ${memberFile ? "The plan's Minutes line" : "The skeleton's block_minutes"} (when present on a day) is that day's time allocation and part of each block's PURPOSE: size the work — interval lengths, set counts, secondary movements, rest — so the block genuinely occupies about its allotted minutes. A large allocation is deliberate: a 28-minute strength slot carries more than a lone 5x5 (add working sets or a secondary movement); working sets plus realistic rest should approach the allocation. The metcon has no allotted minutes: it is transcribed as composed, inside its time domain.`,
-        "- PRECEDENCE: skill volume caps beat time-fill. When a block's minutes exceed what tier-appropriate skill volume supports, fill the remainder with monostructural work, rest structure, or low-skill movements — never more reps of a capped skill.",
+        WRITER_RULE_SKILL_CAPS_FIRST,
       ]
       : []),
     hasComposed
