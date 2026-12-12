@@ -1,6 +1,6 @@
 # Athlete analytics review
 
-**Status:** draft for discussion. No code has been changed.
+**Status:** group A (bugs) and the C-4 security check are done (2026-12-12). Everything else is waiting on the decisions in section 7.
 **Scope:** athlete-facing analytics only (no admin pages, no nutrition). Engine and programming are treated as separate products because they are separate entitlements: some athletes have one, some have both.
 **Method:** a read of the code, December 2026. No usage data was queried, so nothing here says how often a screen is actually used. Line numbers are as of the commit that adds this file.
 
@@ -279,18 +279,18 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 
 ### A. Fix wrong numbers and broken screens (Bugs; small, safe)
 
-- [ ] **A-1** Engine HR Analytics: default to a heart-rate metric (e.g. Avg HR) so the view doesn't open empty. EA:233.
-- [ ] **A-2** Engine My History: sort by date and add the year to the labels, or rename the chart. EA:587-591, 79-82.
-- [ ] **A-3** Engine Personal Records: pick the best pace per day type, respect units and show the date. Use the same rule as the PR badge. ean:170-180.
-- [ ] **A-4** Engine baseline card: replace the hard-coded "in 10 min" with the trial's actual duration. EA:717.
-- [ ] **A-5** Engine Overview bars: use the same total for the bar width as for the counts. EA:393, 422.
-- [ ] **A-6** Programming tonnage: show it in the athlete's own unit. TLP:2642.
-- [ ] **A-7** Percentile ordinals: use the existing helper (`dayProgress.ts`) everywhere. TLP:2051, 2424; MT:349.
-- [ ] **A-8** Date parsing: use the existing local-date helper on the Cardio tab and the heatmap drill-down; use local dates for window cutoffs. TLP:3483, 1279 and similar; MH:179.
-- [ ] **A-9** Month review: when the month has no review yet, say so instead of showing a load error. `month-in-review/index.ts:49`, `MonthReviewPage.tsx:36`.
-- [ ] **A-10** Strength card: count sets and tonnage the same way as its own ledger (multiply by `sets`). TLP:1324-1329.
-- [ ] **A-11** Units on charts: show units on Targets vs Actual; explain Efficiency and Load or drop them; stop labelling mixed-unit charts with the first row's unit (filter to one unit, like Energy System Paces does).
-- [ ] **A-12** Error handling: show an error message instead of zeros on the dashboard, leaderboard and edit/delete failures.
+- [x] **A-1** Engine HR Analytics: default to a heart-rate metric (e.g. Avg HR) so the view doesn't open empty. EA:233. *Done: opens on Avg HR.*
+- [x] **A-2** Engine My History: sort by date and add the year to the labels, or rename the chart. EA:587-591, 79-82. *Done: newest first, year on labels, local dates. The line chart is still D-2.*
+- [x] **A-3** Engine Personal Records: pick the best pace per day type, respect units and show the date. Use the same rule as the PR badge. ean:170-180. *Done: best pace per day type in the machine's main unit (the badge rule), with dates. Test updated.*
+- [x] **A-4** Engine baseline card: replace the hard-coded "in 10 min" with the trial's actual duration. EA:717. *No change needed: all 36 Engine time trials in the catalog are 10 minutes (`engine_catalog_full.csv`), so the text is correct.*
+- [x] **A-5** Engine Overview bars: use the same total for the bar width as for the counts. EA:393, 422. *Done.*
+- [x] **A-6** Programming tonnage: show it in the athlete's own unit. TLP:2642. *Done: converts to the profile unit.*
+- [x] **A-7** Percentile ordinals: use the existing helper (`dayProgress.ts`) everywhere. TLP:2051, 2424; MT:349. *Done: shared `src/lib/ordinal.ts` with a test. The four older private copies are left for E-3.*
+- [x] **A-8** Date parsing: use the existing local-date helper on the Cardio tab and the heatmap drill-down; use local dates for window cutoffs. TLP:3483, 1279 and similar; MH:179. *Done: cutoffs use `localDateString`; Cardio and drill-down dates read as local.*
+- [x] **A-9** Month review: when the month has no review yet, say so instead of showing a load error. `month-in-review/index.ts:49`, `MonthReviewPage.tsx:36`. *Done in the client (a 404 means no review); no function deploy needed.*
+- [x] **A-10** Strength card: count sets and tonnage the same way as its own ledger (multiply by `sets`). TLP:1324-1329. *Done. The loggers save one row per set, so current numbers don't change.*
+- [x] **A-11** Units on charts: show units on Targets vs Actual; explain Efficiency and Load or drop them; stop labelling mixed-unit charts with the first row's unit (filter to one unit, like Energy System Paces does). *Done: one unit per chart (machine's main unit), pace unit and % of target on Targets, explanations for Efficiency and Load. Tests added.*
+- [x] **A-12** Error handling: show an error message instead of zeros on the dashboard, leaderboard and edit/delete failures. *Done: dashboard message with Try again, leaderboard error note, alerts for failed edits and deletes.*
 
 ### B. One definition per concept (Decisions first, then Changes)
 
@@ -339,7 +339,7 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 
 - [ ] **E-1** Delete or wire up the `my_*` RPCs and the unused progress cards. Decide whether a "My Progress" page is still wanted; if not, delete them.
 - [ ] **E-2** Remove the dead Cardio empty state, the dead locked-month branch on the dashboard, and the unused fields from queries.
-- [ ] **E-3** Fix stale comments (Athlete Data "admin-only"; contradictory time-trial tick notes).
+- [ ] **E-3** Fix stale comments (Athlete Data "admin-only"; contradictory time-trial tick notes). Fold the four private `ordinal` helpers into `src/lib/ordinal.ts`.
 - [ ] **E-4** Query hygiene: select only the columns needed; stop the dashboard's second all-sessions query; bound `training_schedule`; paginate Metcons History; check the database's default row cap.
 - [ ] **E-5** Engine "Day N": one numbering base on the calendar (X-6).
 
