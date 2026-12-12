@@ -150,7 +150,6 @@ export default function ProgramsFeaturePage({ signedIn = false }: { signedIn?: b
             style={{ maxWidth: 420, margin: '10px 0 24px' }}
           />
           <p style={bodyP}>Need to change something? Tell the coach: &ldquo;My rower's broken — can we change the MetCon and keep the stimulus?&rdquo; or &ldquo;I'm traveling this week — can we adjust to hotel workouts with dumbbells and a jump rope?&rdquo;</p>
-          <p style={bodyP}>The coach proposes the revised block. You review it and tap Apply.</p>
           <p style={{ ...bodyP, ...bold, marginBottom: 0 }}>Your program updates — and stays your program.</p>
         </div>
       </section>

@@ -11,6 +11,7 @@ import ProgramDetailPage from '../../src/pages/ProgramDetailPage';
 import EngineDashboardPage from '../../src/pages/EngineDashboardPage';
 import EngineLeaderboardPage from '../../src/pages/EngineLeaderboardPage';
 import EngineTrainingDayReviewPage from '../../src/pages/EngineTrainingDayReviewPage';
+import ProgramsFeaturePage from '../../src/pages/features/ProgramsFeaturePage';
 import ErrorBoundary from '../../src/components/ErrorBoundary';
 import { EntitlementsProvider } from '../../src/hooks/useEntitlements';
 import { fakeSupabase } from './fakeSupabase';
@@ -180,5 +181,17 @@ describe('Engine: small fixes', () => {
     const back = await waitFor(() => view.getByText('Back to Day 2'), { timeout: 8000 });
     fireEvent.click(back);
     await waitFor(() => expect(view.getByText('went elsewhere')).toBeTruthy());
+  });
+});
+
+describe('Programming sales page: the coach section', () => {
+  // The coach's change is saved at once, with Undo. The page used to promise
+  // a review step ("You review it and tap Apply") that no longer exists.
+  it('does not say the coach proposes a change for the member to apply', async () => {
+    const page = await openPage({ data: { userId: USER, tables: programTables({ weeks: [] as never }, []) }, path: '/features/programs', route: '/features/programs', element: () => <ProgramsFeaturePage signedIn /> });
+    await waitFor(() => expect(page.getByText('Coach, every block.')).toBeTruthy());
+    expect(document.body.textContent).not.toMatch(/proposes the revised block|tap Apply/);
+    expect(page.getByText('Your program updates — and stays your program.')).toBeTruthy();
+    expectNoCrash(page);
   });
 });
