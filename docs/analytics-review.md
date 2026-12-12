@@ -314,7 +314,11 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
     - Engine dashboard "Days trained" counts every completed session, not distinct dates. Month in review already counted program days this way and is unchanged.
     - Overview totals (in the same undeployed migration) = programming days + Engine days. Programming days are distinct dates with program work or a finished prose log. Engine days are completed sessions. The two are added, not merged, so a date with a program workout and an Engine session counts as two days trained. "Days on this program" counts programming only.
     - The shared rule file and the calendar have no Engine counting, so they are unchanged. The calendar still marks a date once.
-  - **Open question:** programming still counts distinct dates, so two program days logged on one date count once. Should programming also count program days, to match Engine?
+  - **Also decided (Matt, 2026-12-12):** programming counts each program day too, matching Engine. Two program days logged on one date are two days trained (rare on the programming side).
+  - **Also done (2026-12-12):**
+    - Overview (same undeployed migration): programming days are now program days with logged work, not dates. A program day counts once however many logs or dates it took: one day done over two dates is one day trained. A log with no program day (for example a v1 prose log) counts on its own. For "Last 30 days" a program day's date is its latest worked block. "Days on this program" counts that program's days.
+    - Program page "Days trained" and the program month review already counted program days, so they are unchanged.
+    - The calendar still marks a date once. "Last 7 days: N workouts" counts logs, a different measure, and is unchanged.
   - **Not yet on the rule:**
     - The leaderboard's "Days Completed" counts distinct program days in the last 30 days, not dates. Changing it needs a migration; the leaderboard stays admin-only (C-1), so this is low priority.
     - Engine Analytics "Workouts" and "Sessions" count sessions, not days, so they are a different measure. Keep them, but name them consistently (B-5).

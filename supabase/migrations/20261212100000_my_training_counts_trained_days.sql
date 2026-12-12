@@ -1,24 +1,28 @@
 -- my_training_counts: count the days on which training occurred
 -- (founder, 2026-12-12). Replaces the "completed log" test of 20260907.
 --
--- A day trained is a date with logged work in the app, programming or
--- Engine. Outside activities (athlete_activities) never count.
+-- A day trained is a training day with logged work in the app, programming
+-- or Engine: each program day counts, not each date, so two done on one date
+-- are two days trained (founder, 2026-12-12). Outside activities
+-- (athlete_activities) never count.
 --   * Program work: a saved block in a log that is in progress or completed,
 --     in which work was done: a metcon with a result, any other block with a
 --     logged set (an entry not marked not done). This is the day-trained rule
---     of supabase/functions/_shared/day-trained-rule.ts. The block's own date
---     (performed_date) is used, else the log's date.
---   * A v1 prose log (no structured blocks) counts on its date when completed:
---     it has no sets to read.
+--     of supabase/functions/_shared/day-trained-rule.ts. Each program day
+--     (program_workouts row) with such a block counts once, however many logs
+--     or dates it took. A log with no program day counts on its own. For
+--     "last 30 days" a day's date is its latest worked block's date
+--     (performed_date, else the log's date).
+--   * A v1 prose log (no structured blocks) counts when completed: it has no
+--     sets to read.
 --   * Engine: every completed Engine session, time trials included. Each
 --     Engine program day is a training day, so two done on one date are two
 --     training days (founder, 2026-12-12).
 --
--- days_trained_total / days_trained_30d = programming days (distinct dates
--- with program work or a prose log) + Engine days (completed sessions). The
--- two are added, not merged: a date with program work and an Engine session
--- is two training days. Per program, days_trained and the block counts use
--- that program's logged work only.
+-- days_trained_total / days_trained_30d = programming days + Engine days
+-- (completed sessions). The two are added, not merged: a date with program
+-- work and an Engine session is two training days. Per program, days_trained
+-- (program days) and the block counts use that program's logged work only.
 --
 -- Self-scoped (auth.uid()); safe for every authenticated user.
 
@@ -34,7 +38,7 @@ DECLARE
 BEGIN
   WITH
     worked_blocks AS (
-      SELECT b.id AS block_id, b.block_type, l.source_id,
+      SELECT b.id AS block_id, b.block_type, l.id AS log_id, l.source_id,
              COALESCE(b.performed_date, l.workout_date) AS day
       FROM workout_logs l
       JOIN workout_log_blocks b ON b.log_id = l.id
@@ -48,8 +52,8 @@ BEGIN
               )
             END
     ),
-    prose_days AS (
-      SELECT l.workout_date AS day
+    prose_logs AS (
+      SELECT l.id AS log_id, l.source_id, l.workout_date AS day
       FROM workout_logs l
       WHERE l.user_id = uid
         AND l.status = 'completed'
@@ -61,8 +65,13 @@ BEGIN
       WHERE s.user_id = uid AND s.completed = true
     ),
     program_days AS (
-      SELECT day FROM worked_blocks
-      UNION SELECT day FROM prose_days
+      SELECT COALESCE(w.source_id::text, 'log:' || w.log_id::text) AS training_day,
+             MAX(w.day) AS day
+      FROM (
+        SELECT log_id, source_id, day FROM worked_blocks
+        UNION ALL SELECT log_id, source_id, day FROM prose_logs
+      ) w
+      GROUP BY 1
     ),
     user_programs AS (
       SELECT id, name, created_at
@@ -72,7 +81,7 @@ BEGIN
       LIMIT 3
     ),
     program_blocks AS (
-      SELECT wb.block_id, wb.block_type, wb.day, pw.program_id
+      SELECT wb.block_id, wb.block_type, wb.source_id, pw.program_id
       FROM worked_blocks wb
       JOIN program_workouts pw ON pw.id = wb.source_id
       WHERE pw.program_id IN (SELECT id FROM user_programs)
@@ -80,7 +89,7 @@ BEGIN
     per_program AS (
       SELECT
         up.id, up.name, up.created_at,
-        (SELECT COUNT(DISTINCT pb.day) FROM program_blocks pb WHERE pb.program_id = up.id) AS days_trained,
+        (SELECT COUNT(DISTINCT pb.source_id) FROM program_blocks pb WHERE pb.program_id = up.id) AS days_trained,
         COALESCE(bc.strength_blocks, 0) AS strength_blocks,
         COALESCE(bc.metcon_blocks, 0) AS metcon_blocks,
         COALESCE(bc.skills_blocks, 0) AS skills_blocks,
