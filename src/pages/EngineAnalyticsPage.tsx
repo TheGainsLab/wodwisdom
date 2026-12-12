@@ -21,6 +21,8 @@ import {
   comparisons as computeComparisons,
   energySystemPaces,
   heartRate as computeHeartRate,
+  inUnit,
+  machineUnit,
   overview as computeOverview,
   personalRecords,
   workRest as computeWorkRest,
@@ -535,8 +537,9 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: Filtered History ──
 
   function renderHistory() {
+    // One unit per machine (its main unit), so one chart never mixes units.
     const filteredSessions = (!selDayType || !selModality) ? [] :
-      regularSessions.filter(s =>
+      inUnit(regularSessions, machineUnit(regularSessions, allTrials, selModality)).filter(s =>
         s.day_type === selDayType && s.modality === selModality
       ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
@@ -673,7 +676,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
     })();
 
     const filteredTrials = !selModality ? [] :
-      allTrials.filter(t => t.modality === selModality && t.total_output > 0)
+      inUnit(allTrials, machineUnit(regularSessions, allTrials, selModality)).filter(t => t.modality === selModality && t.total_output > 0)
         .sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime());
 
     if (allTrials.length === 0) {
@@ -734,7 +737,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
 
   function renderTargets() {
     const filteredSessions = (!selDayType || !selModality) ? [] :
-      regularSessions.filter(s =>
+      inUnit(regularSessions, machineUnit(regularSessions, allTrials, selModality)).filter(s =>
         s.day_type === selDayType && s.modality === selModality && s.target_pace && s.actual_pace
       ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
@@ -759,6 +762,9 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
                     <span style={{ fontSize: 13, fontWeight: 600 }}>{formatDate(s.date)}</span>
                     <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Day {s.sequence_position ?? s.program_day_number}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+                    Pace in {s.units ?? 'cal'}/min{target > 0 ? ` · ${Math.round((actual / target) * 100)}% of target` : ''}
                   </div>
                   <div className="ea-dual-bar">
                     <div className="ea-dual-row">
@@ -905,6 +911,16 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   maxValue={Math.max(...chartData.map(d => d.value), 1)}
                   unit={currentMetric?.unit ?? ''}
                 />
+                {selMetric === 'efficiency' && (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+                    Pace per heartbeat: your pace divided by your average heart rate, × 1000. Higher means more output for the same effort.
+                  </div>
+                )}
+                {selMetric === 'training_load' && (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+                    A relative score per session from how hard you went against your time-trial pace, your average heart rate and how long you worked. Compare day types with each other; it has no unit.
+                  </div>
+                )}
               </div>
             ) : (
               <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: 20 }}>
