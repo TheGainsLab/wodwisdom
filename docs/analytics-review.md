@@ -320,7 +320,7 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 - [x] **B-4 Decision: denominators.** Your earlier ruling was "positive counts only" on Overview. The program page and month review break it. Keep the ruling and remove the x-of-N, or allow x-of-N on those two screens and record that as a ruling.
   - **Decided (Matt, 2026-12-12):** the program page shows just the number of days trained, not "of N".
   - **Done:** "Progress x / N days" and its bar are now "Days trained {n}".
-  - **Still to ask:** the program month review still shows "{n} of {written} days trained", and the Engine month review shows "{n} of {days} days completed". Both are unchanged pending Matt's answer.
+  - **Also decided and done (Matt, 2026-12-12):** Month in review drops the "of N" as well. Attendance shows the count alone, and each week shows its count. The day dots stay. This applies to both the program and the Engine reviews.
 - [ ] **B-5 Change: one vocabulary.** Suggested: **Machine**, **Session**, **Day type**, **RPE**, **Percentile** (written "62nd percentile"), **1RM**, **Best**. Apply it across both products.
 - [ ] **B-6 Change: one performance-colour scale** used by Engine Analytics, the completion screen and the share card.
 - [ ] **B-7 Change: one W/kg.** Always use the personalised figure, falling back to the stored one when there's no bodyweight. Apply it in Overview, Cardio and Metcons.
