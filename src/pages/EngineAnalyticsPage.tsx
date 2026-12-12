@@ -394,7 +394,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   </span>
                   <div style={{ flex: 1 }}>
                     <div className="engine-progress-bar" style={{ height: 8 }}>
-                      <div className="engine-progress-fill" style={{ width: barWidth(count, totalSessions), borderRadius: 4 }} />
+                      <div className="engine-progress-fill" style={{ width: barWidth(count, regularSessions.length), borderRadius: 4 }} />
                     </div>
                   </div>
                   <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: 'var(--text-dim)', minWidth: 28, textAlign: 'right' }}>
@@ -423,7 +423,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   </span>
                   <div style={{ flex: 1 }}>
                     <div className="engine-progress-bar" style={{ height: 8 }}>
-                      <div className="engine-progress-fill" style={{ width: barWidth(count, totalSessions), borderRadius: 4 }} />
+                      <div className="engine-progress-fill" style={{ width: barWidth(count, regularSessions.length), borderRadius: 4 }} />
                     </div>
                   </div>
                   <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: 'var(--text-dim)', minWidth: 28, textAlign: 'right' }}>
