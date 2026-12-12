@@ -307,7 +307,7 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
     - The pure rule now lives in `supabase/functions/_shared/day-trained-rule.ts`, shared by the server and the app.
   - **Also decided (Matt, 2026-12-12):** the Overview totals count programming and Engine days together. From the top-level count, athletes should be able to get more detail for either product.
   - **Also done (2026-12-12):**
-    - Program page "Progress x / N days": the numerator counts days trained by the rule (logged work, finished or not). The per-day Done badges are unchanged. The denominator (N) is untouched pending B-4; it still includes outline days.
+    - Program page: counts days trained by the rule (logged work, finished or not), shown as "Days trained {n}" with no total (B-4). The per-day Done badges are unchanged.
     - Engine dashboard: the "Completed" tile is now "Days trained", meaning distinct dates with a completed Engine session, any program, time trials included. Two sessions on one date count once.
   - **Not yet on the rule:**
     - The leaderboard's "Days Completed" counts distinct program days in the last 30 days, not dates. Changing it needs a migration; the leaderboard stays admin-only (C-1), so this is low priority.
@@ -317,7 +317,10 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 - [x] **B-3 Decision: Engine month progress.** Should days behind the pointer count as done (dashboard) or only logged days (review)? Whichever you pick, both screens should agree.
   - **Decided (Matt, 2026-12-12):** Engine counts only what you logged.
   - **Done:** the dashboard's month cards and month header count a day as done only when a session was logged at it, the month review's own test. Cards, header, day ticks and review now agree. A month the athlete has moved past without finishing shows "{pct}% logged". "Week x of y" on the current month comes from the athlete's position. The "Carried over from your previous schedule" label is removed.
-- [ ] **B-4 Decision: denominators.** Your earlier ruling was "positive counts only" on Overview. The program page and month review break it. Keep the ruling and remove the x-of-N, or allow x-of-N on those two screens and record that as a ruling.
+- [x] **B-4 Decision: denominators.** Your earlier ruling was "positive counts only" on Overview. The program page and month review break it. Keep the ruling and remove the x-of-N, or allow x-of-N on those two screens and record that as a ruling.
+  - **Decided (Matt, 2026-12-12):** the program page shows just the number of days trained, not "of N".
+  - **Done:** "Progress x / N days" and its bar are now "Days trained {n}".
+  - **Still to ask:** the program month review still shows "{n} of {written} days trained", and the Engine month review shows "{n} of {days} days completed". Both are unchanged pending Matt's answer.
 - [ ] **B-5 Change: one vocabulary.** Suggested: **Machine**, **Session**, **Day type**, **RPE**, **Percentile** (written "62nd percentile"), **1RM**, **Best**. Apply it across both products.
 - [ ] **B-6 Change: one performance-colour scale** used by Engine Analytics, the completion screen and the share card.
 - [ ] **B-7 Change: one W/kg.** Always use the personalised figure, falling back to the stored one when there's no bodyweight. Apply it in Overview, Cardio and Metcons.
@@ -327,7 +330,7 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 
 - [x] **C-1 Decision: open the Engine leaderboard to members.** The page and RPCs are already gated to Engine; only the button is admin-only (ED:494). If yes, add the button for everyone and a sidebar link.
   - **Decided (Matt, 2026-12-12):** keep it admin-only. No code change: the dashboard button stays admin-only.
-  - **Gap:** the page itself (`src/pages/EngineLeaderboardPage.tsx:24, 133`) and its RPCs check only the Engine entitlement, so a member can still open `/engine/leaderboard` by typing the URL. If admin-only should be strict, the page needs an admin check, and the RPCs too if the data must stay hidden. Not done; awaiting a decision.
+  - **URL access (Matt, 2026-12-12):** the page and its RPCs check only the Engine entitlement, so a member could open `/engine/leaderboard` by typing the URL. Matt: keep admin-only by the button; no page or database check needed.
 - [ ] **C-2 Change: give each Engine Analytics view a URL** (`/engine/analytics/history` and so on) so back, reload and deep links work.
 - [ ] **C-3 Change: put Month in review inside each product.** Link Engine months from the Engine dashboard and program months from the Analytics Overview. Keep the Profile list if you like. Fix the review page's back and menu buttons on phones.
 - [x] **C-4 Security check: `get_metcon_frequency` and `get_metcon_drilldown`.** Checked 2026-12-12 against the migrations: **no leak.** Both are plain `LANGUAGE sql` functions without `SECURITY DEFINER`, so they run with the caller's rights. `workout_logs`, `workout_log_blocks` and `workout_log_entries` all have row-level security with own-rows-only select policies (`supabase/migrations/20260229000000_workout_logs.sql:21-58`, `20260231000000_workout_log_blocks.sql:20-25`), and no later migration widens them. Passing another athlete's id returns nothing. `get_metcon_heatmap` follows the same pattern. Not verified against the live database.
