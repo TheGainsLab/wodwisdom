@@ -437,8 +437,47 @@ your coach" note box under a week, Engine months beyond the first.
   `metcon-dry-run` deployed.
 - **P2-07 closed by ruling:** Engine offering machines the member didn't tick
   is acceptable; members ignore them.
+- **Profile and evaluation polish (P1-01, P1-05, P1-07, P1-12)** — #1100,
+  front end only. The install card is the last card on Home and appears
+  nowhere else. A field under the floating pill scrolls clear when tapped.
+  Home and Programs say "ready to generate" once Step 3 is complete, and
+  count only finished evaluations. Opening the profile while an evaluation
+  started in the last 10 minutes is still running shows "Running your
+  evaluation…" again. Seen in a browser: the install card and the pill.
+  Not seen: the evaluation pick-up, the Home and Programs wording, the
+  Android install card, the pill with the keyboard up. Left over: an
+  evaluation that dies on the server without being marked failed still shows
+  "Used" after 10 minutes.
+- **The coach is a go-between (P4-03)** — #1101, instruction wording only.
+  The coach settles which days and for how long, passes the member's request
+  in their own words, and says nothing about the change until the writer has
+  reported back. The writer decides what goes in. The on-file injury or
+  equipment note is said once, after the change. Live check on the test
+  account after `chat` was deployed: a single-day swap showed the receipt
+  with Undo first and the coach's sentence second; a rest-of-week request
+  showed nothing from the coach until the change was saved.
+- **One writer call per week** — #1102. The named days of a week go to the
+  change writer together, as the week writer writes a week in one call; a
+  change reaching into more than one week is one call per week. Reply limit
+  32,000 tokens, 300 seconds per call, a cut-off reply saves nothing, and a
+  malformed block sends the week back once while time is left. Live check
+  after `chat` and `metcon-dry-run` were deployed: a single-day change took
+  17 s; a rest-of-week change (7 blocks over 3 days) took 55 s in one call,
+  with the same replacement used for the same movement on different days.
+  Not tested: a change that rewrites most of a five-day week, and a change
+  across more than one week.
 
 ### Closed without a fix
+
+- **P1-08 was a wrong finding.** A free member's evaluation already ends
+  with "Turn This Evaluation Into Your Program". The test account did not
+  show it because it already had Programming.
+- **P4-06** — mostly answered by #1092 (Home shows "Next up"). No email or
+  push when a week is written; closed unless a notification is wanted.
+- **P4-10** — left alone.
+- **L-02, the run-together text** — only happens when the coach uses a tool
+  and nothing is saved. Left alone: a fix would be code around the AI's
+  output.
 
 - **P2-02 and P2-03 are not faults.** The admin grants (AI suite, Engine,
   Engine months) are old features that were switched off; no screen calls
@@ -446,6 +485,48 @@ your coach" note box under a week, Engine months beyond the first.
 - **P4-09 (workout analyzer on pasted text)** — left alone. The paste box is
   only reachable from old-format programs or by typing the address. Options
   later: remove the paste box, or retire the page.
+
+### Founder's rulings (2026-12-12)
+
+- **No code around AI behaviour.** When the AI behaves wrongly, fix its
+  instructions. Nothing holds back, hides, rewrites or polices what it says.
+- **The coach is a go-between.** The member talks to the coach; the coach
+  passes the request to the writer; the writer makes the change; the coach
+  reports it. The coach does not choose the replacement.
+- **One writer, one set of rules.** A writer that changes a program follows
+  the same rules as the writer that wrote it, and sees the plan. No rule is
+  added for changes alone.
+- **A change is one writer call per week.** The usual change is inside one
+  week; more than one week is the exception.
+
+### An outage that was not a fault in the app (2026-12-12)
+
+The coach and the workout review both failed within a second ("Failed to
+generate response", "Claude API call failed"). The AI provider's spend limit
+had been reached. Buying credits did not clear it; resetting the limit did.
+
+### Open: the change writer against the original writers
+
+Found while reading for #1102, not yet agreed:
+
+- Its instructions say it is not shown how the month was planned, but the
+  plan is in the member file it reads.
+- Its checklist lacks four of the week writer's lines: honour the plan, time
+  allocation, progress from what the member did, saved requests.
+- It rewrites metcons without the composer's sample workouts and articles.
+- A barbell weight above the member's max is lowered when a program is
+  built, but not when a block is changed.
+- Its message labels the request "What the coach decided"; since #1101 the
+  coach passes the member's words on.
+- The coach's multi-day summary comes back as a bulleted list although it is
+  told "one or two plain sentences".
+
+### Open: programming
+
+- **P4-07** — the banner on the program page always says "Week 1 is
+  written", whichever week was written last.
+- **P4-01** — the training intent is asked for as two or three sentences in
+  one string, and reads as a block of text.
 
 ### Open, small
 
