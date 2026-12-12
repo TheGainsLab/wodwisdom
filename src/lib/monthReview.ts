@@ -5,7 +5,7 @@
  * nothing is saved. The shapes are the function's own
  * (supabase/functions/_shared/program-review.ts and engine-review.ts).
  */
-import { supabase } from './supabase';
+import { supabase, FunctionsHttpError } from './supabase';
 
 export interface ReviewSetLine { what: string; weight: string; pct: string }
 export interface ReviewSession { date: string; lines: ReviewSetLine[]; effort: number | null; note: string | null }
@@ -59,6 +59,9 @@ export async function loadReview(kind: 'program', month: number): Promise<Progra
 export async function loadReview(kind: 'engine', month: number): Promise<EngineReview | null>;
 export async function loadReview(kind: ReviewKind, month: number): Promise<ProgramReview | EngineReview | null> {
   const { data, error } = await supabase.functions.invoke('month-in-review', { body: { kind, month } });
+  // 404 = that month has no review (not finished, or nothing logged). Return
+  // null so the page says so, instead of showing a load error.
+  if (error instanceof FunctionsHttpError && (error.context as Response | undefined)?.status === 404) return null;
   if (error) throw error;
   return data?.review ?? null;
 }
