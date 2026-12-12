@@ -71,14 +71,16 @@ function dayTypeBadge(dayType: string): string {
   }
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+// Session and trial dates are calendar dates (YYYY-MM-DD). `new Date()` reads
+// those as UTC midnight, which shows the previous day west of UTC, so parse
+// them as local dates.
+function parseDate(iso: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
 }
 
-function formatDateShort(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+function formatDate(iso: string): string {
+  return parseDate(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function pctColor(ratio: number): string {
@@ -586,13 +588,11 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                 {selMetric === 'output' ? 'Output Over Time' : 'Pace Over Time'}
               </h4>
               {(() => {
-                const sorted = [...filteredSessions].sort((a, b) => {
-                  const aVal = selMetric === 'output' ? (a.total_output ?? 0) : (calculatePace(a) ?? 0);
-                  const bVal = selMetric === 'output' ? (b.total_output ?? 0) : (calculatePace(b) ?? 0);
-                  return bVal - aVal;
-                });
+                // Newest first, like the Time Trials chart. (Was sorted by value,
+                // which made an "over time" chart a ranking.)
+                const sorted = [...filteredSessions].sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime());
                 const vals = sorted.map(s => selMetric === 'output' ? (s.total_output ?? 0) : (calculatePace(s) ?? 0));
-                const labels = sorted.map(s => formatDateShort(s.date));
+                const labels = sorted.map(s => formatDate(s.date));
                 const unit = selMetric === 'output' ? ` ${sorted[0]?.units ?? ''}` : ` ${sorted[0]?.units ?? ''}/min`;
                 return <HorizontalBarChart data={vals} labels={labels} maxValue={Math.max(...vals, 1)} unit={unit} />;
               })()}
@@ -674,7 +674,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
 
     const filteredTrials = !selModality ? [] :
       allTrials.filter(t => t.modality === selModality && t.total_output > 0)
-        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        .sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime());
 
     if (allTrials.length === 0) {
       return (
@@ -703,7 +703,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
               </h4>
               <HorizontalBarChart
                 data={filteredTrials.map(t => t.total_output)}
-                labels={filteredTrials.map(t => formatDateShort(t.date))}
+                labels={filteredTrials.map(t => formatDate(t.date))}
                 maxValue={Math.max(...filteredTrials.map(t => t.total_output), 1)}
                 unit={` ${filteredTrials[0]?.units ?? ''}`}
               />
