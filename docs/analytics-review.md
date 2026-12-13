@@ -421,7 +421,15 @@ The fake athlete:
 - [x] Engine dashboard: "Days trained 7". The past month reads "25% logged" and the current month "5% · week 1 of 4". The month's day list ticks only the logged positions and agrees with the card.
 
 **Found:**
-- [ ] Program page Done badges and the week header's "x/4 logged" still use finished logs, not the day-trained rule. A day finished with nothing done shows Done and counts as logged. A day in progress with a metcon result counts as trained but has no Done badge. So Week 1 can read "3/4 logged" while the days counted differ. B-1 left the badges unchanged on purpose, but "logged" now reads against "Days trained". Needs a decision.
+- [x] Program page Done badges and the week header's "x/4 logged" used finished logs, not the day-trained rule, so they disagreed with "Days trained".
+  - **Decided (Matt, 2026-12-13):** switch both to the rule. A day is done when work was logged in it, finished or not.
+  - **Done (2026-12-13):**
+    - The Done badge, the week header, the month header (multi-month programs) and the week that opens the coach-note box all use the same set as "Days trained".
+    - A day finished with nothing logged no longer shows Done. A day in progress with work logged does.
+    - An in-progress day with nothing logged yet keeps its "x/y blocks" badge.
+    - Also fixed: on older (non-v3) programs, a finished prose day has no saved blocks, so "Days trained" did not count it. It now counts it, as the calendar and the Overview already did.
+    - Test: tests/pages/programDayDone.test.tsx, which fails on the old page.
+  - **Left alone:** the "Next" marker still treats any finished log as done. So a day finished with nothing logged has no badge but is skipped, not marked Next. Decide whether Next should follow the rule too.
 - [ ] Overview "Last 7 days: N workouts" counts every log, including one with nothing done, and its block-type counts include empty blocks. The day with only an empty log is listed under Recent workouts although the calendar does not mark it trained.
 - [ ] The Overview total includes Engine sessions, but nothing on the page shows that. The program card and Recent workouts are programming only, so 11 sits above 4 with no explanation until the per-product drill-down is built.
 - [ ] Wording: the Engine month card says "25% logged" and the month view says "25% complete" (B-5).
