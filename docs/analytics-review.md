@@ -469,10 +469,10 @@ The fake athlete:
   - **Decided (Matt, 2026-12-13):** with no total, show "In progress" with no count.
   - **Done.** Test: tests/pages/programDayDone.test.tsx (fails on the old page).
 - [x] A stale comment in the Engine dashboard said the tile counts dates. Fixed.
-- [ ] Day changes, a weight above the member's max (from the review of PR #1105).
+- [x] Day changes, a weight above the member's max (from the review of PR #1105).
   - #1105 lowers any weight the change writer puts above the member's max to that max, and records it in the audit log. Nothing in the chat says so, so the member sees a weight they did not ask for.
   - **Decided (Matt, 2026-12-13):** when a weight is lowered, the coach's reply adds one line, e.g. "Back squat set to 285, your max is 287."
-  - **To do once #1105 is merged.**
+  - **Done.** Each changed block carries the weights that were lowered (movement, weight saved, max). The change report gives the coach a WEIGHTS LOWERED line, and the coach adds one short line per weight. Test: supabase/functions/_shared/day-writer_test.ts.
 - [x] Day changes, a fixed daily draw of the 100 example workouts so they cache. **Decided (Matt, 2026-12-13): not done.** Changes are few, and follow-up chat questions do not reuse the change writer's cache, so the saving would be small.
 
 **Not checked:** the live data (the migration is not deployed), the Overview before the migration, Engine Analytics views (group A changes), the leaderboard (admin only), editing or deleting entries, and the month-review list.

@@ -8,7 +8,7 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import type { WriterPayload } from "./build-writer-payload.ts";
 import type { BlockPrescription } from "./v2-output-schema.ts";
 import {
-  buildDayWriterMessage, buildDayWriterTool, dayWriterContent, CHANGE_RULE_MINUTES, CHANGE_RULE_PLAN, CHANGE_RULE_SAVED_REQUESTS, CHANGE_RULE_WHAT_THEY_DID, DAY_WRITER_FRAME, DAY_WRITER_TIMEOUT_MS, dayWriterModel, dayWriterRules, dayWriterSystemPrompt,
+  buildDayWriterMessage, buildDayWriterTool, dayWriterContent, loweredLine, CHANGE_RULE_MINUTES, CHANGE_RULE_PLAN, CHANGE_RULE_SAVED_REQUESTS, CHANGE_RULE_WHAT_THEY_DID, DAY_WRITER_FRAME, DAY_WRITER_TIMEOUT_MS, dayWriterModel, dayWriterRules, dayWriterSystemPrompt,
   readDayChanges, roundBarbellWeights, THE_REQUEST_AND_THE_FILE,
 } from "./day-writer.ts";
 import { blockRulesForAChange, weekWriterSystemPrompt } from "./v2-system-prompt.ts";
@@ -241,8 +241,12 @@ Deno.test("a weight above the member's max is lowered to it, as a program build 
   assert(src.includes("readDayChanges(toolUse.input, input.days, { lifts: input.payload.lifts ?? {}, weekNum: input.weekNum })"));
   const chat = read("../chat/index.ts");
   assert(chat.includes('stage: "load_clamp",') && chat.includes("violations: out.lowered!,") && chat.includes('meta: { source: "change" },'));
-  // Nobody is told: the coach's report is built from the writer's own sentences, as before.
-  assert(!chat.includes("lowered to the member's max") && !chat.includes("was saved at"));
+  // The athlete is told (Matt, 2026-12-13): each changed block carries what was
+  // lowered, the weight saved and the max, and the coach says it in one line.
+  assertEquals(out.changed.map((c) => c.lowered), [[{ movement: "Back Squat", from: 300, to: 285, max: 287, unit: "lbs" }], undefined, undefined]);
+  assertEquals(loweredLine(out.changed[0].lowered![0]), "Back Squat set to 285 lbs, your max is 287 lbs");
+  assert(chat.includes("lowered: c.lowered ?? []") && chat.includes("c.lowered.map((l) => `${dayName(c.day)}: ${loweredLine(l)}`)"));
+  assert(chat.includes("WEIGHTS LOWERED to the athlete's max:") && chat.includes("add one short line for each weight under WEIGHTS LOWERED"));
 });
 
 Deno.test("the per-block writer is gone, not left beside the day writer", () => {
