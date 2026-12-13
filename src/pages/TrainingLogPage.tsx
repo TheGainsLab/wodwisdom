@@ -597,12 +597,20 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const [tab, setTab] = useState<'overview' | 'strength' | 'skills' | 'accessory' | 'cardio' | 'metcons'>('overview');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
-  // Engine-only users only have the Calendar section; never leave them stranded
-  // on the hidden Analytics section. Wait for entitlements to load first —
-  // otherwise hasProgramming is briefly false on mount and clobbers ?view=analytics.
+  // The Analytics section (Overview and the Strength/Skills/Accessory/Metcons
+  // tabs) is for programming: a current subscriber, or anyone with logged
+  // workouts, so an athlete who drops programming and keeps Engine can still
+  // look back at their history (founder, 2026-12-13). An Engine-only athlete
+  // with no workouts logged has only the Calendar (founder, 2026-12-13);
+  // Engine Analytics is theirs. Scheduling and starting program days still
+  // need programming (hasProgramming).
+  const showAnalytics = hasProgramming || logs.length > 0;
+  // Never leave anyone stranded on the hidden Analytics section. Wait for
+  // entitlements and the logs to load first — otherwise showAnalytics is
+  // briefly false on mount and clobbers ?view=analytics.
   useEffect(() => {
-    if (!entLoading && !hasProgramming && view !== 'calendar') setView('calendar');
-  }, [entLoading, hasProgramming, view]);
+    if (!entLoading && !loading && !showAnalytics && view !== 'calendar') setView('calendar');
+  }, [entLoading, loading, showAnalytics, view]);
   const [strengthSearch, setStrengthSearch] = useState('');
   const [expandedLiftGroups, setExpandedLiftGroups] = useState<Set<string>>(new Set());
   const [oneRMs, setOneRMs] = useState<Record<string, number>>({});
@@ -1737,12 +1745,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
           </button>
           {/* Engine-only athletes have no Analytics section, so their page is
               just "Calendar". */}
-          <h1>{hasProgramming ? 'Calendar & Analytics' : 'Calendar'}</h1>
+          <h1>{showAnalytics ? 'Calendar & Analytics' : 'Calendar'}</h1>
         </header>
 
         <div className="page-body">
           <div style={{ maxWidth: 720, margin: '0 auto', padding: '24px 0' }}>
-            {hasProgramming && (
+            {showAnalytics && (
               <div className="tl-view-switch" role="tablist" aria-label="Calendar or Analytics">
                 {([['calendar', 'Calendar'], ['analytics', 'Analytics']] as const).map(([id, label]) => (
                   <button
@@ -1757,7 +1765,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 ))}
               </div>
             )}
-            {hasProgramming && view === 'analytics' && (
+            {showAnalytics && view === 'analytics' && (
               <div className="tl-tabs">
                 {([['overview', 'Overview'], ['strength', 'Strength'], ['skills', 'Skills'], ['accessory', 'Accessory'], ['cardio', 'Cardio'], ['metcons', 'Metcons']] as const)
                   .filter(([id]) => id !== 'cardio' || cardioByModality.size > 0)

@@ -456,9 +456,11 @@ The fake athlete:
     - An athlete whose Engine access has lapsed, but who has at least one completed Engine session, can open Engine Analytics read-only to look back at their own sessions. The analytics menu shows "Your Engine history. Pick Engine back up to keep training." in place of the Dashboard link; the link opens the Engine page, which shows the subscribe screen.
     - Starting a workout, the dashboard and the training days stay gated. With no Engine sessions, the paywall shows as before.
     - Test: tests/pages/engineLookBack.test.tsx (the look-back case fails on the old page). Browser-checked: lapsed with history, lapsed without, subscriber.
-  - **Waiting for Matt (access 2):**
-    - The Analytics view of Calendar & Analytics, including the Overview, is shown only to programming subscribers (`src/pages/TrainingLogPage.tsx`: the effect that forces the calendar for `!hasProgramming`, and the Calendar/Analytics toggle).
-    - The calendar's own data load is not gated, so lapsed history already shows there.
+  - **Access 2, programming analytics: decided (Matt, 2026-12-13) and done.**
+    - The Analytics section of Calendar & Analytics (Overview and the Strength/Skills/Accessory/Metcons tabs) shows for a current programming subscriber or anyone with logged workouts. An athlete who drops programming and keeps Engine still sees their history there.
+    - An Engine-only athlete who never logged a workout has the Calendar only (Matt: "No Overview for them").
+    - Scheduling and starting program days still need programming. The calendar's own data load was never gated.
+    - Test: tests/pages/programmingLookBack.test.tsx (the look-back case fails on the old page). Browser-checked: programming lapsed with Engine kept, Engine only with no logs, subscriber.
 - [x] Wording: the Engine month card said "25% logged" and the month view "25% complete". **Decided (Matt, 2026-12-13):** both say "logged". **Done.**
 - [ ] Program page, a day in progress showed "1/0 blocks". The fake program had no v3 blocks, so this may be the fixture. Check whether a real non-v3 program can have a day in progress.
 - [x] A stale comment in the Engine dashboard said the tile counts dates. Fixed.
