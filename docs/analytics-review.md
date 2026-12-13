@@ -430,8 +430,13 @@ The fake athlete:
     - Also fixed: on older (non-v3) programs, a finished prose day has no saved blocks, so "Days trained" did not count it. It now counts it, as the calendar and the Overview already did.
     - Test: tests/pages/programDayDone.test.tsx, which fails on the old page.
   - **Left alone:** the "Next" marker still treats any finished log as done. So a day finished with nothing logged has no badge but is skipped, not marked Next. Decide whether Next should follow the rule too.
-- [ ] Overview "Last 7 days: N workouts" counts every log, including one with nothing done, and its block-type counts include empty blocks. The day with only an empty log is listed under Recent workouts although the calendar does not mark it trained.
-- [ ] The Overview total includes Engine sessions, but nothing on the page shows that. The program card and Recent workouts are programming only, so 11 sits above 4 with no explanation until the per-product drill-down is built.
+- [x] Overview "Last 7 days: N workouts" counted every log, including one with nothing done, and its block-type counts included empty blocks. The day with only an empty log was listed under Recent workouts, though the calendar did not mark it trained.
+  - **Decided (Matt, 2026-12-13):** match the rule.
+  - **Done (2026-12-13):** "Last 7 days" counts only workouts with work logged, its block-type counts include only blocks with work, and Recent workouts lists only those workouts. A finished prose log still counts. The rule is the calendar's, computed in the same place.
+- [x] The Overview total included Engine sessions, but nothing on the page said so.
+  - **Decided (Matt, 2026-12-13):** add a label until the per-product breakdown is built.
+  - **Done (2026-12-13):** "Total days trained" and "Last 30 days" each show "Programming + Engine" for an athlete with both products.
+  - **Edge:** the label follows entitlements, but the count follows data. An athlete whose Engine access has lapsed still has old Engine sessions counted, and sees no label. Showing it from the data would need the function to return the Engine count separately.
 - [ ] Wording: the Engine month card says "25% logged" and the month view says "25% complete" (B-5).
 - [ ] Program page, a day in progress showed "1/0 blocks". The fake program had no v3 blocks, so this may be the fixture. Check whether a real non-v3 program can have a day in progress.
 - [x] A stale comment in the Engine dashboard said the tile counts dates. Fixed.

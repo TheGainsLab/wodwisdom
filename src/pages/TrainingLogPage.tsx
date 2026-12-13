@@ -1157,9 +1157,13 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // (founder, 2026-12-12): a date with a block in which work was done, by the
   // shared day-trained rule — a logged set, or a metcon result — whether the
   // log is finished or still in progress. Finishing is not the test.
-  const { logBlocksByDate, trainedDates } = useMemo(() => {
+  const { logBlocksByDate, trainedDates, trainedLogIds, workedBlockIds } = useMemo(() => {
     const byDate = new Map<string, Map<string, WorkoutLogBlock[]>>();
     const trained = new Set<string>();
+    // The logs and blocks with work in them, by the same rule, for the
+    // Overview's "Last 7 days" and Recent workouts (founder, 2026-12-13).
+    const trainedLogs = new Set<string>();
+    const workedBlocks = new Set<string>();
     const place = (date: string, logId: string, block: WorkoutLogBlock | null) => {
       if (!byDate.has(date)) byDate.set(date, new Map());
       const m = byDate.get(date)!;
@@ -1174,7 +1178,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         // v1 prose log (no structured blocks): anchor on its workout_date. It
         // has no sets to read, so a finished one counts as trained.
         place(log.workout_date, log.id, null);
-        if (log.status === 'completed') trained.add(log.workout_date);
+        if (log.status === 'completed') { trained.add(log.workout_date); trainedLogs.add(log.id); }
         continue;
       }
       const setsByBlock = new Map<string, number>();
@@ -1186,10 +1190,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         place(d, log.id, b);
         if (countsAsTraining && blockHasWork({ block_type: b.block_type, score: b.score, sets_logged: setsByBlock.get(b.id) ?? 0 })) {
           trained.add(d);
+          trainedLogs.add(log.id);
+          workedBlocks.add(b.id);
         }
       }
     }
-    return { logBlocksByDate: byDate, trainedDates: trained };
+    return { logBlocksByDate: byDate, trainedDates: trained, trainedLogIds: trainedLogs, workedBlockIds: workedBlocks };
   }, [logs, blocksByLog, entriesByLog]);
 
   // source_id (program_workout_id) → its scheduled entry, for day-detail labels.
@@ -1528,22 +1534,28 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // ── Sessions insights ──
   // Last-7-days descriptive rollup: workout count + per-block-type breakdown.
   // Reports only what was logged; never flags absence (the AI Programmer
-  // owns "what to train" — the log doesn't second-guess it).
+  // owns "what to train" — the log doesn't second-guess it). Only workouts
+  // and blocks with work in them count, by the day-trained rule, so a log
+  // opened or finished with nothing done is left out, as on the calendar
+  // (founder, 2026-12-13).
   const last7dStats = useMemo(() => {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - 7);
     const cutoffStr = localDateString(cutoff);
-    const recentLogs = logs.filter(l => l.workout_date >= cutoffStr);
+    const recentLogs = logs.filter(l => l.workout_date >= cutoffStr && trainedLogIds.has(l.id));
     const blockTypeCounts: Record<string, number> = {};
     for (const log of recentLogs) {
       for (const b of blocksByLog[log.id] || []) {
+        if (!workedBlockIds.has(b.id)) continue;
         if (b.block_type === 'warm-up' || b.block_type === 'mobility' || b.block_type === 'cool-down') continue;
         blockTypeCounts[b.block_type] = (blockTypeCounts[b.block_type] || 0) + 1;
       }
     }
     return { workoutCount: recentLogs.length, blockTypeCounts };
-  }, [logs, blocksByLog]);
+  }, [logs, blocksByLog, trainedLogIds, workedBlockIds]);
+  // Recent workouts lists the same logs: those with work in them.
+  const trainedLogs = useMemo(() => logs.filter(l => trainedLogIds.has(l.id)), [logs, trainedLogIds]);
 
   // Heaviest strength set in the last 7 days. Compared in lbs for ordering;
   // displayed in the user's original unit.
@@ -2244,6 +2256,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                       <div key={s.label} style={{ flex: 1, minWidth: 120, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px' }}>
                         <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.6, color: 'var(--text-muted)', marginBottom: 6 }}>{s.label}</div>
                         <div style={{ fontSize: 24, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{s.value}</div>
+                        {/* Both counts add programming days and Engine days
+                            (founder, 2026-12-13): say so to an athlete with
+                            both, until each product has its own breakdown. */}
+                        {hasProgramming && hasEngineAccess && (
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>Programming + Engine</div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2342,7 +2360,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                   );
                 })()}
                 {(() => {
-                  const recent = logs.slice(0, recentLimit);
+                  const recent = trainedLogs.slice(0, recentLimit);
                   return recent.length === 0 ? null : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     {recent.map(log => {
@@ -2581,7 +2599,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                         </div>
                       );
                     })}
-                    {logs.length > recentLimit && (
+                    {trainedLogs.length > recentLimit && (
                       <button
                         onClick={() => setRecentLimit(n => n + 10)}
                         style={{ width: '100%', padding: '8px 0', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-dim)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
