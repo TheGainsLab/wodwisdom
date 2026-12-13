@@ -8,7 +8,7 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import type { WriterPayload } from "./build-writer-payload.ts";
 import type { BlockPrescription } from "./v2-output-schema.ts";
 import {
-  buildDayWriterMessage, buildDayWriterTool, CHANGE_RULE_MINUTES, CHANGE_RULE_PLAN, CHANGE_RULE_SAVED_REQUESTS, CHANGE_RULE_WHAT_THEY_DID, DAY_WRITER_FRAME, DAY_WRITER_TIMEOUT_MS, dayWriterModel, dayWriterRules, dayWriterSystemPrompt,
+  buildDayWriterMessage, buildDayWriterTool, dayWriterContent, CHANGE_RULE_MINUTES, CHANGE_RULE_PLAN, CHANGE_RULE_SAVED_REQUESTS, CHANGE_RULE_WHAT_THEY_DID, DAY_WRITER_FRAME, DAY_WRITER_TIMEOUT_MS, dayWriterModel, dayWriterRules, dayWriterSystemPrompt,
   readDayChanges, roundBarbellWeights, THE_REQUEST_AND_THE_FILE,
 } from "./day-writer.ts";
 import { blockRulesForAChange, weekWriterSystemPrompt } from "./v2-system-prompt.ts";
@@ -187,8 +187,62 @@ Deno.test("reading the reply: a block keeps its type, an id that is not on a nam
   }, weekInput.days);
   assertEquals(week.changed.map((c) => c.block_id), ["a4"]);
   assertEquals(week.nothing, { 2: "No burpees on this day." });
-  assertEquals(readDayChanges(null, input.days), { changed: [], nothing: {} });
+  assertEquals(readDayChanges(null, input.days), { changed: [], nothing: {}, lowered: [] });
   assertEquals(roundBarbellWeights({ block_type: "metcon", movements: [{ movement: "Kettlebell Swing", weight: 53, weight_unit: "lbs", on_barbell: false }] } as unknown as BlockPrescription).movements?.[0].weight, 53);
+});
+
+Deno.test("it is sent the composer's reference articles and example workouts, in the composer's order; the articles are kept between calls", () => {
+  const withLibrary = { ...input, articles: "REFERENCE ARTICLES (background)\n\nZZ-ARTICLE", examples: "EXAMPLE WORKOUTS (100 real)\n\nZZ-EXAMPLE" };
+  const content = dayWriterContent(withLibrary);
+  // The articles first, in a part of their own that the provider keeps.
+  assertEquals(content.length, 2);
+  assertEquals([content[0].text, content[0].cache_control], ["REFERENCE ARTICLES (background)\n\nZZ-ARTICLE", { type: "ephemeral" }]);
+  // Then the examples, ahead of everything about the member. Nothing else is kept: it changes with every call.
+  assertEquals(content[1].cache_control, undefined);
+  const msg = content[1].text;
+  assert(msg.startsWith("EXAMPLE WORKOUTS (100 real)") && !msg.includes("ZZ-ARTICLE"));
+  assert(msg.indexOf("ZZ-EXAMPLE") < msg.indexOf("LOCATION: Week 3, Day 2.") && msg.indexOf("LOCATION:") < msg.indexOf("=== THE MEMBER'S FILE ==="));
+  // A library that could not be read: the change is written without it.
+  const none = dayWriterContent({ ...input, articles: "", examples: "" });
+  assertEquals(none.length, 1);
+  assert(none[0].text.startsWith("LOCATION: Week 3, Day 2."));
+  assertEquals(dayWriterContent(input).length, 1);
+  // Its instructions are the composer's, which say it is given both.
+  assert(dayWriterSystemPrompt().includes("REFERENCE ARTICLES: background on how CrossFit programming and conditioning work.") && dayWriterSystemPrompt().includes("EXAMPLE WORKOUTS: real CrossFit main site metcons"));
+  // The request sends that content, and the callers load the library as a program build does.
+  assert(read("./day-writer.ts").includes('messages: [{ role: "user", content: dayWriterContent(input) }],'));
+  for (const f of ["../chat/index.ts", "../metcon-dry-run/index.ts"]) {
+    const src = read(f);
+    assert(src.includes("loadExampleBlock(supa),") && src.includes("loadArticleBlock(supa, COMPOSER_ARTICLES),"), f);
+  }
+  assert(read("../chat/index.ts").includes("request: change, period, articles, examples, weekNum,"));
+});
+
+Deno.test("a weight above the member's max is lowered to it, as a program build lowers one; a max attempt is left alone", () => {
+  const strength = { block_type: "strength", movements: [{ movement: "Back Squat", sets: 5, reps: 3, weight: 300, weight_unit: "lbs" }] } as unknown as BlockPrescription;
+  const days = [{ dayNum: 2, blocks: [{ id: "s1", original: strength, purposeNow: "" }, { id: "s2", original: strength, purposeNow: "" }, { id: "s3", original: strength, purposeNow: "" }] }];
+  const squat = (weight: number, notes?: string) => ({ block_type: "strength", ...(notes ? { block_notes: notes } : {}), movements: [{ movement: "Back Squat", sets: 5, reps: 3, weight, weight_unit: "lbs", on_barbell: true, counts_toward: "back_squat" }] });
+  const reply = { changed: [
+    { block_id: "s1", block: squat(300), purpose: "", what_changed: "" },
+    { block_id: "s2", block: squat(250), purpose: "", what_changed: "" },
+    { block_id: "s3", block: squat(300, "1RM attempt"), purpose: "", what_changed: "" },
+  ] };
+  const out = readDayChanges(structuredClone(reply), days, { lifts: { back_squat: 287 }, weekNum: 3 });
+  // 300 against a 287 max: lowered to the max, down to loadable plates. 250 is under it. The attempt is left.
+  assertEquals(out.changed.map((c) => c.block.movements?.[0].weight), [285, 250, 300]);
+  assertEquals(out.lowered.length, 1);
+  assert(out.lowered[0].includes("Week 3 Day 2") && out.lowered[0].includes("Back Squat") && out.lowered[0].includes("300lbs → 285lbs"));
+  // It is the build's own check, not a second copy of it.
+  const src = read("./day-writer.ts");
+  assert(src.includes('import { clampLoadSanity } from "./programmatic-fixes.ts";') && src.includes("clampLoadSanity({ weeks:"));
+  // No max on file for the lift: nothing to judge against, nothing lowered.
+  assertEquals(readDayChanges(structuredClone(reply), days, { lifts: { back_squat: null }, weekNum: 3 }).changed[0].block.movements?.[0].weight, 300);
+  // The call checks every reply against the member's maxes, and a lowered weight is recorded as a build records it.
+  assert(src.includes("readDayChanges(toolUse.input, input.days, { lifts: input.payload.lifts ?? {}, weekNum: input.weekNum })"));
+  const chat = read("../chat/index.ts");
+  assert(chat.includes('stage: "load_clamp",') && chat.includes("violations: out.lowered!,") && chat.includes('meta: { source: "change" },'));
+  // Nobody is told: the coach's report is built from the writer's own sentences, as before.
+  assert(!chat.includes("lowered to the member's max") && !chat.includes("was saved at"));
 });
 
 Deno.test("the per-block writer is gone, not left beside the day writer", () => {

@@ -35,6 +35,13 @@
  * it read, and its checklist lacked the week writer's lines on the plan, the
  * time allocation, what the member did and their saved requests. It is not
  * shown how a block was first written, and never restores one.
+ *
+ * It is sent the composer's REFERENCE ARTICLES and EXAMPLE WORKOUTS
+ * (metcon-library.ts), in the composer's order (founder, 2026-12-12). Its
+ * instructions are the composer's, which say it is given them; until then
+ * it was not. And a weight above the member's max is lowered when its reply
+ * is read, exactly as a program build lowers one (programmatic-fixes.ts
+ * clampLoadSanity): silently, and logged.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { blockRulesForAChange } from "./v2-system-prompt.ts";
@@ -44,6 +51,8 @@ import { buildWriterPayload, fetchMovementsByBlock, type WriterPayload } from ".
 import { MODELS } from "./model-profiles.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "./counts-toward.ts";
 import { weightToStore } from "./save-program-v3.ts";
+import { clampLoadSanity } from "./programmatic-fixes.ts";
+import type { WriterOutput } from "./v2-output-schema.ts";
 import { memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_SKILL_CAPS_FIRST, WRITER_RULE_WORK } from "./writer-rules.ts";
 
 /** Every change is written on the top model. */
@@ -108,6 +117,10 @@ export interface DayChangeInput {
   weekNum: number | null;
   /** The days of that week the change covers, in order. */
   days: ChangeDayInput[];
+  /** The composer's reference articles (metcon-library.ts). "" = none loaded. */
+  articles?: string;
+  /** The composer's example workouts, a fresh draw. "" = none loaded. */
+  examples?: string;
   /** Problems found in a first attempt, sent back once. */
   retryProblems?: string[];
   /** How long the call may take. */
@@ -179,6 +192,9 @@ export function buildDayWriterMessage(input: DayChangeInput): string {
     ...(input.retryProblems?.length
       ? [`YOUR FIRST ATTEMPT HAD THESE PROBLEMS (fix every one):\n${input.retryProblems.map((p) => `  - ${p}`).join("\n")}`, "---"]
       : []),
+    // The composer's example workouts, where its message has them: after the
+    // articles and ahead of everything about the member.
+    ...(input.examples?.trim() ? [input.examples.trim()] : []),
     `LOCATION: ${where}.`,
     `THE DAYS AS THEY ARE WRITTEN NOW (every block of each, in order):\n\n${days}`,
     `THE MEMBER'S REQUEST:\nWhat they said, in their words:\n${said.length ? said.map((w) => `  "${w}"`).join("\n") : "  (not given)"}\nWhat the coach passed on: ${input.request.trim()}\nFor how long: ${input.period.trim() || "not stated"}`,
@@ -187,6 +203,19 @@ export function buildDayWriterMessage(input: DayChangeInput): string {
     `THE MOVEMENT LIST${payload.vocabulary_by_block ? " BY BLOCK" : ""}:\n${JSON.stringify(payload.vocabulary_by_block ?? payload.vocabulary)}`,
     dayWriterRules(payload).join("\n"),
   ].join("\n\n");
+}
+
+/** Pure: what the request's one message holds. The reference articles come
+ *  first, as in the composer's message, in a part of their own: they never
+ *  change, so the provider keeps them between calls (as it keeps the
+ *  instructions) and a change made soon after another does not pay for them
+ *  in full again. */
+export function dayWriterContent(input: DayChangeInput): Array<{ type: "text"; text: string; cache_control?: { type: "ephemeral" } }> {
+  const articles = input.articles?.trim() ?? "";
+  return [
+    ...(articles ? [{ type: "text" as const, text: articles, cache_control: { type: "ephemeral" as const } }] : []),
+    { type: "text" as const, text: buildDayWriterMessage(input) },
+  ];
 }
 
 export const DAY_WRITER_TOOL = "emit_day_changes";
@@ -268,25 +297,43 @@ export interface DayChangeResult {
   /** Why nothing on a day was touched, by day number, where the writer said. */
   nothing: Record<number, string>;
   model: string;
+  /** Weights above the member's max that were lowered to it, one line each. */
+  lowered?: string[];
   /** Set when the writer could not be read: nothing on these days changes. */
   error?: string;
 }
 
 /** Pure: read the tool's input into changes. A block id that is not on one
  *  of the days is dropped; a block keeps the type it had. */
-export function readDayChanges(toolInput: unknown, days: ChangeDayInput[]): { changed: DayChange[]; nothing: Record<number, string> } {
+export function readDayChanges(
+  toolInput: unknown,
+  days: ChangeDayInput[],
+  /** The member's maxes and the week, for the over-max check. Left out, no weight is checked. */
+  max?: { lifts: Record<string, number | null>; weekNum: number | null },
+): { changed: DayChange[]; nothing: Record<number, string>; lowered: string[] } {
   const input = (toolInput ?? {}) as { changed?: unknown; nothing_applies?: unknown };
   const byId = new Map(days.flatMap((d) => d.blocks).map((b) => [b.id, b]));
   const seen = new Set<string>();
   const changed: DayChange[] = [];
+  const lowered: string[] = [];
   for (const c of (Array.isArray(input.changed) ? input.changed : []) as Array<Record<string, unknown>>) {
     const id = typeof c?.block_id === "string" ? c.block_id : "";
     const original = byId.get(id);
     if (!original || seen.has(id) || !c.block || typeof c.block !== "object") continue;
     seen.add(id);
+    const block = { ...(c.block as BlockPrescription), block_type: original.original.block_type } as BlockPrescription;
+    // The one thing code changes in what was written, as on a program build
+    // (generate-program-v3 stageBenchmarkAudit): a weight above the member's
+    // own max for that lift is lowered to the max. A block that says it is a
+    // max attempt is left alone. Then plates are rounded, as a build's save does.
+    if (max) {
+      const dayNum = days.find((d) => d.blocks.some((b) => b.id === id))?.dayNum ?? 0;
+      const guard = clampLoadSanity({ weeks: [{ week_num: max.weekNum ?? 0, days: [{ day_num: dayNum, blocks: [block] }] }] } as unknown as WriterOutput, max.lifts);
+      lowered.push(...guard.log);
+    }
     changed.push({
       block_id: id,
-      block: roundBarbellWeights({ ...(c.block as BlockPrescription), block_type: original.original.block_type } as BlockPrescription),
+      block: roundBarbellWeights(block),
       purpose: typeof c.purpose === "string" ? c.purpose.trim().slice(0, 500) : "",
       what_changed: typeof c.what_changed === "string" ? c.what_changed.trim().slice(0, 300) : "",
     });
@@ -297,7 +344,7 @@ export function readDayChanges(toolInput: unknown, days: ChangeDayInput[]): { ch
     if (!days.some((d) => d.dayNum === day) || typeof n.why !== "string" || !n.why.trim()) continue;
     nothing[day] = n.why.trim().slice(0, 300);
   }
-  return { changed, nothing };
+  return { changed, nothing, lowered };
 }
 
 interface ClaudeResponse {
@@ -328,7 +375,7 @@ export async function writeDayChange(input: DayChangeInput): Promise<DayChangeRe
         system: [{ type: "text", text: dayWriterSystemPrompt(input.payload.basics.units === "kg" ? "kg" : "lbs"), cache_control: { type: "ephemeral" } }],
         tools: [buildDayWriterTool(units, input.payload.training_context.session_length_minutes ?? null, input.days.flatMap((d) => d.blocks.map((b) => b.id)), input.days.map((d) => d.dayNum))],
         tool_choice: { type: "tool", name: DAY_WRITER_TOOL },
-        messages: [{ role: "user", content: buildDayWriterMessage(input) }],
+        messages: [{ role: "user", content: dayWriterContent(input) }],
       }),
       signal: AbortSignal.timeout(input.timeoutMs ?? DAY_WRITER_TIMEOUT_MS),
     });
@@ -344,7 +391,12 @@ export async function writeDayChange(input: DayChangeInput): Promise<DayChangeRe
     // A reply cut off at the size limit is not whole: nothing is taken from it.
     if (data.stop_reason === "max_tokens") return { changed: [], nothing: {}, model, error: "the reply was cut off at the size limit" };
     console.log(`[day-writer] W${input.weekNum} D${input.days.map((d) => d.dayNum).join(",")} ${model} stop=${data.stop_reason} usage: input=${data.usage?.input_tokens} output=${data.usage?.output_tokens}`);
-    return { ...readDayChanges(toolUse.input, input.days), model };
+    const read = readDayChanges(toolUse.input, input.days, { lifts: input.payload.lifts ?? {}, weekNum: input.weekNum });
+    if (read.lowered.length > 0) {
+      console.log(`[day-writer] ${read.lowered.length} weight(s) above the member's max lowered`);
+      for (const line of read.lowered) console.log(`  - ${line}`);
+    }
+    return { ...read, model };
   } catch (e) {
     return { changed: [], nothing: {}, model, error: (e as Error).message };
   }
