@@ -228,7 +228,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
   // and "9 of 16" in its month review, and list unticked days. Day counts
   // don't survive a switch (3s don't divide into 4s), so month cards show a
   // percentage, not "n of 16" (founder, 2026-11-12). The "Days trained" tile
-  // counts dates.
+  // counts every completed session, any program.
   const isDone = (seq: number | null | undefined) => seq != null && completedDays.has(seq);
   const monthMap = groupByMonth(workouts);
   const months = Array.from(monthMap.keys()).sort((a, b) => a - b).filter(m => m <= monthsUnlocked);

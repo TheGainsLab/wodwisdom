@@ -323,6 +323,7 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
     - The leaderboard's "Days Completed" counts distinct program days in the last 30 days, not dates. Changing it needs a migration; the leaderboard stays admin-only (C-1), so this is low priority.
     - Engine Analytics "Workouts" and "Sessions" count sessions, not days, so they are a different measure. Keep them, but name them consistently (B-5).
     - A drill-down from the Overview totals into each product's detail has not been built.
+  - **Click-through (2026-12-13), local dev build with fixture data, no live database:** see section 9.
 - [x] **B-2 Decision: calendar "days completed" for athletes with both products.** *Resolved by B-1 (2026-12-12): the stat is removed. The calendar marks every trained date instead.* ~~Options: (a) keep the combined count but label it "days trained (all)"; (b) show a split by product; (c) count programming only on this page.~~
 - [x] **B-3 Decision: Engine month progress.** Should days behind the pointer count as done (dashboard) or only logged days (review)? Whichever you pick, both screens should agree.
   - **Decided (Matt, 2026-12-12):** Engine counts only what you logged.
@@ -398,3 +399,34 @@ These shape the rest of the plan, so they come first:
 - **Database row cap:** the default max-rows setting was not checked.
 - **Signature profile:** whether it reads program-log metcons was not checked.
 - **Metcon RPCs (C-4):** checked against the migrations, not the live database.
+
+## 9. Click-through, 2026-12-13
+
+Run on the branch's local dev build in a headless browser, desktop and phone width. Every Supabase request was answered inside the browser from a fake athlete with both products. No request reached the live project. "Total days trained", "Last 30 days" and the per-program counts came from the undeployed `my_training_counts` migration, run on a local Postgres loaded with the same athlete. The month reviews' counts are computed by the server function, so only their screens were checked, with made-up responses.
+
+The fake athlete:
+- 5 program logs. Two program days fall on one date, and one program day spans two dates. One log was finished with nothing done, and one is in progress with a metcon result.
+- 7 completed Engine sessions. Two are on one date, one is a time trial and one belongs to another program.
+- One outside run.
+
+**Looks right:**
+- [x] Calendar:
+  - A check mark on every trained date: program, Engine and the outside run. The date with only an empty log shows as scheduled only.
+  - Legend reads Trained / Scheduled / Today, and only "days scheduled" is shown. Fine at phone width.
+- [x] Analytics Overview: 11 total (4 program days + 7 Engine sessions), 10 in the last 30 days, and 4 days on this program (3 strength, 1 metcon, 1 skills). These are the expected values.
+- [x] Program page: "Days trained 4" with no total and no bar.
+- [x] Month in review, program: "9 days trained" with no "of N"; each week shows only its own count.
+- [x] Month in review, Engine: the count alone, still worded "days completed" as decided; each week shows only its own count.
+- [x] Month in review, no review for the month: "There is no review for that month." (A-9).
+- [x] Engine dashboard: "Days trained 7". The past month reads "25% logged" and the current month "5% · week 1 of 4". The month's day list ticks only the logged positions and agrees with the card.
+
+**Found:**
+- [ ] Program page Done badges and the week header's "x/4 logged" still use finished logs, not the day-trained rule. A day finished with nothing done shows Done and counts as logged. A day in progress with a metcon result counts as trained but has no Done badge. So Week 1 can read "3/4 logged" while the days counted differ. B-1 left the badges unchanged on purpose, but "logged" now reads against "Days trained". Needs a decision.
+- [ ] Overview "Last 7 days: N workouts" counts every log, including one with nothing done, and its block-type counts include empty blocks. The day with only an empty log is listed under Recent workouts although the calendar does not mark it trained.
+- [ ] The Overview total includes Engine sessions, but nothing on the page shows that. The program card and Recent workouts are programming only, so 11 sits above 4 with no explanation until the per-product drill-down is built.
+- [ ] Wording: the Engine month card says "25% logged" and the month view says "25% complete" (B-5).
+- [ ] Program page, a day in progress showed "1/0 blocks". The fake program had no v3 blocks, so this may be the fixture. Check whether a real non-v3 program can have a day in progress.
+- [x] A stale comment in the Engine dashboard said the tile counts dates. Fixed.
+
+**Not checked:** the live data (the migration is not deployed), the Overview before the migration, Engine Analytics views (group A changes), the leaderboard (admin only), editing or deleting entries, and the month-review list.
+
