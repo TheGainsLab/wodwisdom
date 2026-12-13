@@ -440,7 +440,22 @@ The fake athlete:
 - [x] The Overview total included Engine sessions, but nothing on the page said so.
   - **Decided (Matt, 2026-12-13):** add a label until the per-product breakdown is built.
   - **Done (2026-12-13):** "Total days trained" and "Last 30 days" each show "Programming + Engine" for an athlete with both products.
-  - **Edge:** the label follows entitlements, but the count follows data. An athlete whose Engine access has lapsed still has old Engine sessions counted, and sees no label. Showing it from the data would need the function to return the Engine count separately.
+  - **Edge (resolved by the breakdown below):** the label followed entitlements, but the count follows data.
+- [x] **Overview per-product breakdown.**
+  - **Decided (Matt, 2026-12-13):**
+    - Under each total, show the programming and Engine days, and each opens that product's detail.
+    - Show a product by whether the athlete has days in it, not by what they subscribe to now.
+    - With one product, show the total alone.
+    - A lapsed product's days stay in the total and the split, and its link still opens its analytics so they can look back.
+  - **Done (2026-12-13):**
+    - The undeployed migration also returns `program_days_total`, `program_days_30d`, `engine_days_total` and `engine_days_30d`.
+    - "Total days trained" and "Last 30 days" each show "Programming N · Engine M" when the athlete has days in both. Programming scrolls to Program progress (or Recent workouts when that section is not shown). Engine opens Engine Analytics.
+    - With one product, no split and no label. This replaces the entitlement-based "Programming + Engine" label.
+    - Browser-checked: both products, programming only, and lapsed Engine.
+  - **Waiting for Matt (access):** a lapsed athlete is still blocked in two places.
+    - Engine Analytics shows the paywall to anyone without current Engine access (`src/pages/EngineAnalyticsPage.tsx`, `hasAccess = hasEngineAccess`).
+    - The Analytics view of Calendar & Analytics, including the Overview, is shown only to programming subscribers (`src/pages/TrainingLogPage.tsx`: the effect that forces the calendar for `!hasProgramming`, and the Calendar/Analytics toggle).
+    - The calendar's own data load is not gated, so lapsed history already shows there.
 - [x] Wording: the Engine month card said "25% logged" and the month view "25% complete". **Decided (Matt, 2026-12-13):** both say "logged". **Done.**
 - [ ] Program page, a day in progress showed "1/0 blocks". The fake program had no v3 blocks, so this may be the fixture. Check whether a real non-v3 program can have a day in progress.
 - [x] A stale comment in the Engine dashboard said the tile counts dates. Fixed.

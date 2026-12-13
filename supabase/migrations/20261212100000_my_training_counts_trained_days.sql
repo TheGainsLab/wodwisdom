@@ -24,6 +24,11 @@
 -- work and an Engine session is two training days. Per program, days_trained
 -- (program days) and the block counts use that program's logged work only.
 --
+-- The two parts are returned too (program_days_total / _30d and
+-- engine_days_total / _30d), so the Overview can show each product's share
+-- and link to it (founder, 2026-12-13). They come from the data, not from
+-- what the athlete subscribes to now: a lapsed product's days still count.
+--
 -- Self-scoped (auth.uid()); safe for every authenticated user.
 
 CREATE OR REPLACE FUNCTION my_training_counts()
@@ -106,6 +111,10 @@ BEGIN
       ) bc ON bc.program_id = up.id
     )
   SELECT json_build_object(
+    'program_days_total', (SELECT COUNT(*) FROM program_days),
+    'program_days_30d', (SELECT COUNT(*) FROM program_days WHERE day >= (CURRENT_DATE - interval '30 days')::date),
+    'engine_days_total', (SELECT COUNT(*) FROM engine_days),
+    'engine_days_30d', (SELECT COUNT(*) FROM engine_days WHERE day >= (CURRENT_DATE - interval '30 days')::date),
     'days_trained_total', (SELECT COUNT(*) FROM program_days) + (SELECT COUNT(*) FROM engine_days),
     'days_trained_30d', (
       (SELECT COUNT(*) FROM program_days WHERE day >= (CURRENT_DATE - interval '30 days')::date)

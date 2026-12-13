@@ -637,14 +637,27 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     strength_blocks: number; metcon_blocks: number; skills_blocks: number; accessory_blocks: number;
   }
   const [overviewPrograms, setOverviewPrograms] = useState<OverviewProgram[]>([]);
-  const [overviewCounts, setOverviewCounts] = useState<{ total: number; last30: number } | null>(null);
+  // Both totals add programming days and Engine days; the parts come back
+  // too, from the data rather than from current entitlements, so a lapsed
+  // product's days still show (founder, 2026-12-13).
+  const [overviewCounts, setOverviewCounts] = useState<{
+    total: number; last30: number;
+    program: { total: number; last30: number }; engine: { total: number; last30: number };
+  } | null>(null);
   useEffect(() => {
     if (view !== 'analytics' || overviewCounts != null) return;
     (async () => {
       const counts = await supabase.rpc('my_training_counts');
-      const c = counts.data as { days_trained_total?: number; days_trained_30d?: number; programs?: OverviewProgram[] } | null;
+      const c = counts.data as {
+        days_trained_total?: number; days_trained_30d?: number; programs?: OverviewProgram[];
+        program_days_total?: number; program_days_30d?: number; engine_days_total?: number; engine_days_30d?: number;
+      } | null;
       setOverviewPrograms(c?.programs ?? []);
-      setOverviewCounts({ total: c?.days_trained_total ?? 0, last30: c?.days_trained_30d ?? 0 });
+      setOverviewCounts({
+        total: c?.days_trained_total ?? 0, last30: c?.days_trained_30d ?? 0,
+        program: { total: c?.program_days_total ?? 0, last30: c?.program_days_30d ?? 0 },
+        engine: { total: c?.engine_days_total ?? 0, last30: c?.engine_days_30d ?? 0 },
+      });
     })();
   }, [view, overviewCounts]);
 
@@ -2250,17 +2263,34 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 {overviewCounts && (
                   <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 12 }}>
                     {[
-                      { label: 'Total days trained', value: overviewCounts.total },
-                      { label: 'Last 30 days', value: overviewCounts.last30 },
+                      { label: 'Total days trained', value: overviewCounts.total, program: overviewCounts.program.total, engine: overviewCounts.engine.total },
+                      { label: 'Last 30 days', value: overviewCounts.last30, program: overviewCounts.program.last30, engine: overviewCounts.engine.last30 },
                     ].map(s => (
                       <div key={s.label} style={{ flex: 1, minWidth: 120, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px' }}>
                         <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.6, color: 'var(--text-muted)', marginBottom: 6 }}>{s.label}</div>
                         <div style={{ fontSize: 24, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{s.value}</div>
-                        {/* Both counts add programming days and Engine days
-                            (founder, 2026-12-13): say so to an athlete with
-                            both, until each product has its own breakdown. */}
-                        {hasProgramming && hasEngineAccess && (
-                          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>Programming + Engine</div>
+                        {/* Each product's share, when the athlete has trained
+                            in both (by their data, not what they subscribe to
+                            now). Each opens that product's detail: programming
+                            is this page's Program progress, Engine its own
+                            analytics (founder, 2026-12-13). */}
+                        {overviewCounts.program.total > 0 && overviewCounts.engine.total > 0 && (
+                          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}>
+                            <button
+                              type="button"
+                              className="tl-overview-split"
+                              onClick={() => (document.getElementById('tl-program-progress') ?? document.getElementById('tl-recent-workouts'))?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                            >
+                              Programming <b>{s.program}</b>
+                            </button>
+                            <button
+                              type="button"
+                              className="tl-overview-split"
+                              onClick={() => navigate('/engine/analytics')}
+                            >
+                              Engine <b>{s.engine}</b>
+                            </button>
+                          </div>
                         )}
                       </div>
                     ))}
@@ -2268,7 +2298,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 )}
                 {overviewPrograms.length > 0 && (
                   <>
-                    <h3 style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12 }}>Program progress</h3>
+                    <h3 id="tl-program-progress" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12, scrollMarginTop: 72 }}>Program progress</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {overviewPrograms.map(p => {
                         // Positive counts only — typed work banked, no
@@ -2319,7 +2349,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 )}
                 {/* Recent workouts (formerly the History tab): the last-7-days
                     rollup, then logged workouts newest first, 10 at a time. */}
-                <h3 style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12 }}>Recent workouts</h3>
+                <h3 id="tl-recent-workouts" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12, scrollMarginTop: 72 }}>Recent workouts</h3>
                 {/* Last-7d rollup — descriptive only; never flags gaps. */}
                 {last7dStats.workoutCount > 0 && (() => {
                   const segments = Object.entries(last7dStats.blockTypeCounts).sort((a, b) => b[1] - a[1]);
