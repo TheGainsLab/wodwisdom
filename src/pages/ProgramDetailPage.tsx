@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { type SavedBlock, TRAINED_LOG_STATUSES, trainedDayLogs } from '../../supabase/functions/_shared/day-trained-rule.ts';
+import { TRAINED_LOG_STATUSES } from '../../supabase/functions/_shared/day-trained-rule.ts';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { useMovementVocab, matchMovements } from '../lib/movementVocab';
 import { GainsName } from '../components/GainsLogo';
@@ -19,7 +19,7 @@ import { UNCOUNTED_BLOCK_TYPES_FILTER } from '../../supabase/functions/_shared/d
 import { loggedHead, loggedLines, benchmarkLine, loggedOneLine } from '../lib/loggedBlockSummary';
 import BlockLog, { type DayLogController, type SavedBlockSnapshot, loggedMovementNames, blockFullyLogged, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
-import { nextProgramDay } from '../lib/nextProgramDay';
+import { nextProgramDay, trainedDayIds, toSavedBlock, SAVED_BLOCK_SELECT, type SavedBlockRow } from '../lib/nextProgramDay';
 import { formatMovementName } from '../lib/movementName';
 
 interface ProgramBlock {
@@ -316,7 +316,6 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     const week = Math.min(...outline.filter((w) => (w.month_number ?? 1) === month).map((w) => w.week_num));
     return arrivalFor(month, week);
   })();
-  const [completedWorkoutIds, setCompletedWorkoutIds] = useState<Set<string>>(new Set());
   // Days trained, by the shared day-trained rule (logged work, finished or
   // not). Drives the Days trained count, the per-day Done badges and the
   // "x/N logged" week and month headers, so they all agree (founder,
@@ -347,12 +346,10 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(new Set());
   const [expandedMonths, setExpandedMonths] = useState<Set<number>>(new Set());
   // The next day: the first written day with no training logged (the rule
-  // Home uses too, lib/nextProgramDay). Its week opens by itself, once per
-  // program, and the day is marked "Next".
-  const nextDay = loading ? null : nextProgramDay(allWorkouts, new Set([
-    ...completedWorkoutIds,
-    ...[...inProgressWorkouts].filter(([, ip]) => ip.savedCount > 0).map(([wid]) => wid),
-  ]));
+  // Home uses too, lib/nextProgramDay), so a day marked finished with nothing
+  // logged is still next (founder, 2026-12-13). Its week opens by itself,
+  // once per program, and the day is marked "Next".
+  const nextDay = loading ? null : nextProgramDay(allWorkouts, trainedWorkoutIds);
   const openedFor = useRef<string | null>(null);
   const openWeekOf = (d: { month_number?: number | null; week_num: number }) => {
     const month = d.month_number ?? 1;
@@ -645,7 +642,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     }
 
     if (!wk?.length) {
-      setCompletedWorkoutIds(new Set());
+      setTrainedWorkoutIds(new Set());
       setInProgressWorkouts(new Map());
       setLoading(false);
       return;
@@ -750,11 +747,11 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
       // Each saved block with its count of logged sets (a set marked not done
       // is left out), for the day-trained rule. Same read as the server's
       // pullTrainedRows.
-      fetchInBatches<{ log_id: string; block_type: string | null; score: string | null; workout_log_entries?: Array<{ count: number }> | null }>(
+      fetchInBatches<SavedBlockRow>(
         logs.filter((l) => l.source_id && trainedStatuses.includes(l.status ?? '')).map((l) => l.id),
         (batch) => supabase
           .from('workout_log_blocks')
-          .select('log_id, block_type, score, workout_log_entries(count)')
+          .select(SAVED_BLOCK_SELECT)
           .or('completed.is.null,completed.eq.true', { referencedTable: 'workout_log_entries' })
           .in('log_id', batch),
       ),
@@ -785,10 +782,6 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     const totalBySource = new Map<string, number>();
     for (const r of totalRows) totalBySource.set(r.program_workout_id, (totalBySource.get(r.program_workout_id) ?? 0) + 1);
 
-    const allCompleted = new Set<string>();
-    for (const l of logs) {
-      if (l.source_id && l.status === 'completed') allCompleted.add(l.source_id);
-    }
     const ipMap = new Map<string, { logId: string; savedCount: number; totalBlocks: number }>();
     for (const l of inProgress) {
       const sourceId = l.source_id as string;
@@ -798,25 +791,11 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
         totalBlocks: totalBySource.get(sourceId) ?? 0,
       });
     }
-    setCompletedWorkoutIds(allCompleted);
     setInProgressWorkouts(ipMap);
-    const savedBlocks: SavedBlock[] = workedRows.map((b) => ({
-      log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: b.workout_log_entries?.[0]?.count ?? 0,
-    }));
-    const dayLogs = logs
-      .filter((l) => !!l.source_id)
-      .map((l) => ({ id: l.id, source_id: l.source_id as string, workout_date: null, status: l.status }));
-    const trained = new Set(trainedDayLogs(dayLogs, savedBlocks).keys());
-    // A v1 prose log has no saved blocks and no sets to read, so a finished
-    // one counts as trained, as on the calendar and in the Overview. v3 days
-    // are logged block by block, so there a log needs a block with work.
-    if (!isV3) {
-      const logsWithBlocks = new Set(workedRows.map((b) => b.log_id));
-      for (const l of logs) {
-        if (l.source_id && l.status === 'completed' && !logsWithBlocks.has(l.id)) trained.add(l.source_id);
-      }
-    }
-    setTrainedWorkoutIds(trained);
+    // The shared rule (lib/nextProgramDay, which Home reads too). A v1 prose
+    // log has no saved blocks and no sets to read, so on an older program a
+    // finished one counts, as on the calendar and in the Overview.
+    setTrainedWorkoutIds(trainedDayIds(logs, workedRows.map(toSavedBlock), { proseCounts: !isV3 }));
 
     setLoading(false);
   };

@@ -280,7 +280,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
                 </button>
                 <h2 className="engine-header" style={{ flex: 1 }}>Month {selectedMonth}</h2>
                 <span style={{ fontSize: 13, color: 'var(--text-dim)' }}>
-                  {monthDetailPct}% complete
+                  {monthDetailPct}% logged
                 </span>
               </div>
 

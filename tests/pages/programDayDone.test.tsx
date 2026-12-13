@@ -41,6 +41,10 @@ describe('program page: a day is done when work was logged', () => {
     expect(badge(page.container, 1)).not.toBeNull();
     expect(badge(page.container, 2)).toBeNull();
     expect(badge(page.container, 3)).not.toBeNull();
+    // Next is the first day with no training logged: the day marked finished
+    // with nothing in it (founder, 2026-12-13).
+    expect(page.container.querySelectorAll('.program-next-badge').length).toBe(1);
+    expect(page.container.querySelector('#day-m1w1d2 .program-next-badge')).not.toBeNull();
   });
 
   it('a finished prose day (no saved blocks) on an older program is done', async () => {

@@ -25,16 +25,29 @@ test('month two comes after month one', () => {
   assert.equal(nextProgramDay(days, new Set())?.id, 'm1');
 });
 
-test('a day is trained once anything is logged on it: a part-logged day is not next', () => {
+test('a day is trained when work is logged on it, finished or not (the day-trained rule)', () => {
   const logs = [
-    { id: 'l1', source_id: 'w1d1', status: 'completed' },
-    { id: 'l2', source_id: 'w1d2', status: 'in_progress' }, // one block saved
-    { id: 'l3', source_id: 'w2d1', status: 'in_progress' }, // opened, nothing saved
+    { id: 'l1', source_id: 'w1d1', status: 'completed' }, // sets logged
+    { id: 'l2', source_id: 'w1d2', status: 'in_progress' }, // a metcon result, not finished
+    { id: 'l3', source_id: 'w2d1', status: 'completed' }, // marked finished, nothing logged
     { id: 'l4', source_id: null, status: 'completed' },
   ];
-  const trained = trainedDayIds(logs, new Map([['l2', 1]]));
+  const blocks = [
+    { log_id: 'l1', block_type: 'strength', score: null, sets_logged: 3 },
+    { log_id: 'l2', block_type: 'metcon', score: '7:45', sets_logged: 0 },
+    { log_id: 'l3', block_type: 'strength', score: null, sets_logged: 0 },
+    { log_id: 'l3', block_type: 'metcon', score: ' ', sets_logged: 0 },
+  ];
+  const trained = trainedDayIds(logs, blocks, { proseCounts: false });
   assert.deepEqual([...trained].sort(), ['w1d1', 'w1d2']);
+  // The day finished with nothing logged is next (founder, 2026-12-13).
   assert.equal(nextProgramDay(DAYS, trained)?.id, 'w2d1');
+});
+
+test('a finished prose log (no saved blocks) counts only on an older program', () => {
+  const logs = [{ id: 'l1', source_id: 'w1d1', status: 'completed' }, { id: 'l2', source_id: 'w1d2', status: 'in_progress' }];
+  assert.deepEqual([...trainedDayIds(logs, [], { proseCounts: true })], ['w1d1']);
+  assert.deepEqual([...trainedDayIds(logs, [], { proseCounts: false })], []);
 });
 
 test('the day is named with its month only when the program has more than one', () => {
