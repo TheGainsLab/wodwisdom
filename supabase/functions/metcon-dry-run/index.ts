@@ -344,10 +344,12 @@ Deno.serve(async (req) => {
       const dayRow = (rows as Array<{ id: string; week_num: number; day_num: number; month_number?: number | null; status?: string | null }>)
         .find((r) => (r.month_number ?? 1) === view.position!.month && r.week_num === body.week && r.day_num === body.day && r.status !== "outline");
       if (!dayRow) return json({ error: "that day is not written in this member's current month" }, 404);
-      const [payload, file, blocksByDay] = await Promise.all([
+      const [payload, file, blocksByDay, examples, articles] = await Promise.all([
         loadDayWriterPayload(supa, userId, { programId: view.position.programId, month: view.position.month }, { readOnly: true }),
         Promise.resolve(memberTextFromRecord(record)),
         loadDaysBlocks(supa, [dayRow.id]),
+        loadExampleBlock(supa),
+        loadArticleBlock(supa, COMPOSER_ARTICLES),
       ]);
       const stored = blocksByDay.get(dayRow.id) ?? [];
       const blocks = stored.map((b) => {
@@ -356,7 +358,7 @@ Deno.serve(async (req) => {
       });
       const started = Date.now();
       const out = await writeDayChange({
-        payload, memberFile: file.text, request,
+        payload, memberFile: file.text, request, articles, examples,
         memberWords: typeof body.member_words === "string" ? [body.member_words] : [],
         period: typeof body.period === "string" ? body.period : "today only",
         weekNum: dayRow.week_num, days: [{ dayNum: dayRow.day_num, blocks }],
@@ -379,6 +381,7 @@ Deno.serve(async (req) => {
           };
         }),
         nothing: out.nothing[dayRow.day_num] || null,
+        lowered: out.lowered ?? [],
         error: out.error ?? null,
         saved: "nothing",
       });
