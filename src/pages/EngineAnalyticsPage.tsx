@@ -206,7 +206,11 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   const [baselines, setBaselines] = useState<EngineTimeTrial[]>([]);
   const [allTrials, setAllTrials] = useState<EngineTimeTrial[]>([]);
   const { hasFeature, hasEngineAccess } = useEntitlements(session.user.id);
-  const hasAccess = hasEngineAccess;
+  // An athlete whose Engine access has lapsed can still look back at their
+  // own sessions here, read-only (founder, 2026-12-13: it makes them more
+  // likely to come back). Starting a workout, the dashboard and the training
+  // days stay behind the subscription. hasAccess is computed below, once the
+  // sessions are loaded.
 
   // View-level state
   const [selModality, setSelModality] = useState('');
@@ -228,6 +232,9 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
       setLoading(false);
     })();
   }, [session.user.id]);
+
+  const lookBack = !hasEngineAccess && sessions.length > 0;
+  const hasAccess = hasEngineAccess || lookBack;
 
   // Reset sub-selectors when switching views
   function goTo(v: View) {
@@ -1020,8 +1027,23 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
         ) : (
           <div className="engine-page">
             <div className="engine-section">
+              {/* Look-back for a lapsed athlete: their history, and a way back
+                  in. The dashboard is not open to them, so no back link. */}
+              {view === 'menu' && lookBack && (
+                <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5 }}>
+                  Your Engine history.{' '}
+                  <button
+                    type="button"
+                    onClick={() => navigate('/engine')}
+                    style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: 'var(--accent)', cursor: 'pointer', textDecoration: 'underline' }}
+                  >
+                    Pick Engine back up
+                  </button>{' '}
+                  to keep training.
+                </div>
+              )}
               {/* Back link to dashboard – only shown on the analytics menu */}
-              {view === 'menu' && (
+              {view === 'menu' && !lookBack && (
                 <button
                   className="engine-btn engine-btn-secondary engine-btn-sm"
                   onClick={() => navigate('/engine')}

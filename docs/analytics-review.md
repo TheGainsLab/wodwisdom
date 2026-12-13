@@ -452,8 +452,11 @@ The fake athlete:
     - "Total days trained" and "Last 30 days" each show "Programming N · Engine M" when the athlete has days in both. Programming scrolls to Program progress (or Recent workouts when that section is not shown). Engine opens Engine Analytics.
     - With one product, no split and no label. This replaces the entitlement-based "Programming + Engine" label.
     - Browser-checked: both products, programming only, and lapsed Engine.
-  - **Waiting for Matt (access):** a lapsed athlete is still blocked in two places.
-    - Engine Analytics shows the paywall to anyone without current Engine access (`src/pages/EngineAnalyticsPage.tsx`, `hasAccess = hasEngineAccess`).
+  - **Access 1, Engine Analytics: decided (Matt, 2026-12-13: "it makes them more likely to come back") and done.**
+    - An athlete whose Engine access has lapsed, but who has at least one completed Engine session, can open Engine Analytics read-only to look back at their own sessions. The analytics menu shows "Your Engine history. Pick Engine back up to keep training." in place of the Dashboard link; the link opens the Engine page, which shows the subscribe screen.
+    - Starting a workout, the dashboard and the training days stay gated. With no Engine sessions, the paywall shows as before.
+    - Test: tests/pages/engineLookBack.test.tsx (the look-back case fails on the old page). Browser-checked: lapsed with history, lapsed without, subscriber.
+  - **Waiting for Matt (access 2):**
     - The Analytics view of Calendar & Analytics, including the Overview, is shown only to programming subscribers (`src/pages/TrainingLogPage.tsx`: the effect that forces the calendar for `!hasProgramming`, and the Calendar/Analytics toggle).
     - The calendar's own data load is not gated, so lapsed history already shows there.
 - [x] Wording: the Engine month card said "25% logged" and the month view "25% complete". **Decided (Matt, 2026-12-13):** both say "logged". **Done.**
