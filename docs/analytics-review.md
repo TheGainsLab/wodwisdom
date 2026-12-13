@@ -462,7 +462,12 @@ The fake athlete:
     - Scheduling and starting program days still need programming. The calendar's own data load was never gated.
     - Test: tests/pages/programmingLookBack.test.tsx (the look-back case fails on the old page). Browser-checked: programming lapsed with Engine kept, Engine only with no logs, subscriber.
 - [x] Wording: the Engine month card said "25% logged" and the month view "25% complete". **Decided (Matt, 2026-12-13):** both say "logged". **Done.**
-- [ ] Program page, a day in progress showed "1/0 blocks". The fake program had no v3 blocks, so this may be the fixture. Check whether a real non-v3 program can have a day in progress.
+- [x] Program page, a day in progress showed "1/0 blocks".
+  - **Checked (2026-12-13):** real, on older (non-v3) programs, and not caused by today's changes.
+    - The logger offers Save Block on every program, so a day can be in progress. The block total comes only from v3 blocks; older programs' block rows are deliberately no longer read, so the total was 0.
+    - Today's Done change made it rarer, not more common.
+  - **Decided (Matt, 2026-12-13):** with no total, show "In progress" with no count.
+  - **Done.** Test: tests/pages/programDayDone.test.tsx (fails on the old page).
 - [x] A stale comment in the Engine dashboard said the tile counts dates. Fixed.
 
 **Not checked:** the live data (the migration is not deployed), the Overview before the migration, Engine Analytics views (group A changes), the leaderboard (admin only), editing or deleting entries, and the month-review list.

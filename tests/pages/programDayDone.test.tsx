@@ -47,6 +47,19 @@ describe('program page: a day is done when work was logged', () => {
     expect(page.container.querySelector('#day-m1w1d2 .program-next-badge')).not.toBeNull();
   });
 
+  it('an older program keeps no block total: a day in progress reads "In progress", never "1/0 blocks"', async () => {
+    const tables = programTables({ weeks: [[1, 1, 'written']], inProgressDay: 2 }, ['programming']) as unknown as Record<string, Row[]>;
+    tables.programs = tables.programs.map((p) => ({ ...p, program_version: 'v2' }));
+    // One block saved, nothing in it yet.
+    tables.workout_log_blocks = tables.workout_log_blocks.map((b) => ({ ...b, workout_log_entries: [{ count: 0 }] }));
+    const page = await open(tables);
+    expectNoCrash(page);
+    await page.findAllByText(/Week 1/);
+    const text = page.container.textContent ?? '';
+    expect(text).not.toMatch(/\d+\/0 blocks/);
+    expect(page.container.querySelector('#day-m1w1d2 .program-in-progress-badge')?.textContent).toBe('In progress');
+  });
+
   it('a finished prose day (no saved blocks) on an older program is done', async () => {
     const tables = programTables({ weeks: [[1, 1, 'written']], loggedDays: [1] }, ['programming']) as unknown as Record<string, Row[]>;
     tables.programs = tables.programs.map((p) => ({ ...p, program_version: 'v2' }));

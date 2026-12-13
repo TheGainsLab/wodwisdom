@@ -1240,7 +1240,9 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                                       </span>
                                     )}
                                     {done && <span className="program-completed-badge">Done</span>}
-                                    {ip && <span className="program-in-progress-badge">{ip.savedCount}/{ip.totalBlocks} blocks</span>}
+                                    {/* Older (non-v3) programs keep no block total, which read "1/0
+                                        blocks": with no total, just "In progress" (founder, 2026-12-13). */}
+                                    {ip && <span className="program-in-progress-badge">{ip.totalBlocks > 0 ? `${ip.savedCount}/${ip.totalBlocks} blocks` : 'In progress'}</span>}
                                     {nextDay?.id === w.id && <span className="program-next-badge" style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 999, padding: '1px 8px', marginLeft: 6 }}>Next</span>}
                                   </div>
                                   {!isExpanded && (
