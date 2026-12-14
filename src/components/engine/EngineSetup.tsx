@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Play, Target } from 'lucide-react';
+import { ListChecks, Loader2, Play, Sparkles, Target } from 'lucide-react';
 import {
   enableAiSequencing,
   loadPrograms,
@@ -8,27 +8,29 @@ import {
   saveProgramVersion,
   type EngineProgram,
 } from '../../lib/engineService';
+import ProgramSelection from './ProgramSelection';
 import { GOAL_BOX_MAX_CHARS } from '../../lib/profileFormRules';
 
 /**
- * EngineSetup — the first-visit flow for a new Engine subscriber, replacing
- * the eight-track picker (founder decisions, 2026-11-10; see
- * docs/engine_self_sequencing_plan.md "New-subscriber sequence").
+ * EngineSetup — the first-visit flow for a new Engine subscriber.
  *
- *  ONE screen, two answers: days per week (3 / 4 / 5 → the main_* program
- *  of that cadence) and ONE free-text goal. The goal is shared with AI
- *  Programming (saveEngineGoal writes both columns); for an All Access
- *  athlete who set up Programming first it is pre-filled. Start Day 1
- *  persists the program (position 1), turns the sequencer on, saves the
- *  goal, and hands off to the Day 1 screen.
+ * The first screen is a choice between the two ways to train (founder,
+ * 2026-12-14). The choice was always in the app but setup hid it: every new
+ * subscriber was put on the sequencer, and two cancelled within minutes. One
+ * could not find the Hyrox track. One typed "no anaerobic intervals" as a
+ * goal and met a time trial and an anaerobic day, because nothing had said
+ * month one is an assessment.
  *
- *  There is deliberately NO briefing about the assessment month (founder,
- *  2026-11-12: "they see month 1 and then they see month 2 — this is just
- *  confusion"). Pace targets adapt from day one; the curated-vs-sequenced
- *  distinction is ours, not theirs. The Coach explains it if asked.
- *
- * Existing subscribers keep the old picker behind Switch Program until the
- * tracks → settings migration.
+ *  1. The choice. "Follow a track" first, "Let the Engine build my days"
+ *     second, neither chosen for them. The second says month one is an
+ *     assessment, before it is chosen. Under both: you can switch any time.
+ *  2a. A track: the list of every track (ProgramSelection). No goal is
+ *     asked: a track does not read it. The pick turns the sequencer off.
+ *  2b. The Engine builds the days: days per week (3 / 4 / 5 → the main_*
+ *     program of that cadence) and ONE free-text goal, shared with AI
+ *     Programming (saveEngineGoal writes both columns; pre-filled for an
+ *     All Access athlete who set it there first). Start Day 1 saves the
+ *     program (position 1), turns the sequencer on and saves the goal.
  */
 
 const MAIN_BY_CADENCE: Record<number, string> = { 3: 'main_3day', 4: 'main_4day', 5: 'main_5day' };
@@ -41,6 +43,8 @@ interface Props {
 export default function EngineSetup({ onDone }: Props) {
   const [programs, setPrograms] = useState<EngineProgram[]>([]);
   const [loading, setLoading] = useState(true);
+  // Which screen: the choice, the track list, or days-and-goal.
+  const [mode, setMode] = useState<'choose' | 'track' | 'sequencer'>('choose');
   const [cadence, setCadence] = useState<number | null>(null);
   const [goal, setGoal] = useState('');
   // True when the goal arrived from the profile (an All Access athlete who
@@ -74,8 +78,8 @@ export default function EngineSetup({ onDone }: Props) {
     setSaving(true);
     try {
       await saveProgramVersion(chosen.id);
-      // New subscribers get the sequencer on (founder decision 2026-11-11);
-      // Settings is the opt-out. Explicit here, never inside the program save.
+      // They chose to have the Engine build their days. Explicit here, never
+      // inside the program save.
       await enableAiSequencing();
       // Best-effort: the goal must never block the start (blank is a no-op).
       await saveEngineGoal(goal).catch(() => {});
@@ -94,11 +98,63 @@ export default function EngineSetup({ onDone }: Props) {
     );
   }
 
+  if (mode === 'track') {
+    return <ProgramSelection trackSetup onBack={() => setMode('choose')} onSelected={onDone} />;
+  }
+
+  if (mode === 'choose') {
+    const choiceStyle = { display: 'flex', gap: 12, alignItems: 'flex-start', textAlign: 'left' as const, width: '100%', cursor: 'pointer' };
+    const titleStyle = { fontSize: 16, fontWeight: 700, color: 'var(--text)' };
+    const bodyStyle = { fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5, marginTop: 4 };
+    return (
+      <div className="engine-page" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
+        <div className="engine-card" style={{ maxWidth: 560, width: '100%' }}>
+          <div className="engine-section">
+            <h2 className="engine-header">Welcome to the Year of the Engine</h2>
+            <p className="engine-subheader">There are two ways to train with us.</p>
+
+            <button type="button" className="engine-card" style={choiceStyle} onClick={() => setMode('track')}>
+              <ListChecks size={20} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 2 }} />
+              <div>
+                <div style={titleStyle}>Follow a track</div>
+                <div style={bodyStyle}>
+                  A written program you follow day by day. Nine to choose from, including Year of the Engine,
+                  VO2 Max and Hyrox Race Prep.
+                </div>
+              </div>
+            </button>
+
+            <button type="button" className="engine-card" style={choiceStyle} onClick={() => setMode('sequencer')}>
+              <Sparkles size={20} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 2 }} />
+              <div>
+                <div style={titleStyle}>Let the Engine build my days</div>
+                <div style={bodyStyle}>
+                  You choose how many days a week. Month one is an assessment: a time trial on Day 1, then a
+                  set month of sessions. From month two, the Engine writes your days from your results and
+                  your goal.
+                </div>
+              </div>
+            </button>
+
+            <p style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
+              You can switch at any time: change track, or turn the Engine building your days on or off.
+            </p>
+
+            {error && <div style={{ fontSize: 13, color: 'var(--accent)' }}>{error}</div>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="engine-page" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
       <div className="engine-card" style={{ maxWidth: 560, width: '100%' }}>
         <div className="engine-section">
-          <h2 className="engine-header">Set up your Engine</h2>
+          <button type="button" onClick={() => setMode('choose')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer', textAlign: 'left' }}>
+            Back
+          </button>
+          <h2 className="engine-header">Let the Engine build my days</h2>
           <p className="engine-subheader">Two answers, then Day 1.</p>
 
           <div>

@@ -44,8 +44,8 @@ const SYSTEM_PROMPT =
   `(2) the day-type catalogue with each type's parameter envelope — it contains exactly the day-types ` +
   `available at this point in the athlete's program, (3) how many days to generate, (4) when present, ` +
   `ATHLETE CONTEXT — their age (factor recovery capacity into intensity placement and the hard/easy mix; ` +
-  `weigh it against the actual signals, never as a rulebook) and their stated goal (weigh day-type selection, ` +
-  `modality emphasis, and intensity placement toward this goal where the signals permit; the program's intent ` +
+  `weigh it against the actual signals, never as a rulebook) and their stated goal (weigh day-type selection ` +
+  `and intensity placement toward this goal where the signals permit; the program's intent ` +
   `is the frame and the goal refines within it — where they conflict, honor the program), and (5) when present, ` +
   `their OTHER TRAINING LOAD — ` +
   `real recent training Engine did not prescribe (program strength days, self-logged activities). ` +

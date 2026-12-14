@@ -170,9 +170,8 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
     );
   }
 
-  // ── No program version → first-visit setup (days per week + goal, then
-  // the assessment-month briefing, then Day 1). The old track picker stays
-  // behind Switch Program for existing subscribers. ──
+  // ── No program version → first-visit setup: the choice between a track
+  // and the Engine building the days, then Day 1 (EngineSetup). ──
 
   if (!loading && (!progress || !progress.engine_program_version)) {
     return (
