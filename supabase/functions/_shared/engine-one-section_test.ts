@@ -118,8 +118,10 @@ Deno.test("4. a session type with no target says so", () => {
 
 Deno.test("5. the days ahead, and the next time trial", () => {
   // The day the sequencer wrote is the one written, with what their day page says.
-  assert(TEXT.includes(`- Day 19 (Month 2, Week 7): Hybrid Anaerobic — 4 x (1:00 Work @ 110–115%, 2:15 Rest); 4:00 of work. Written for them by the AI sequencer; their day page says: "Efforts of a minute or two are where you have the most room."`), TEXT);
+  assert(TEXT.includes(`- Day 19 (Month 2, Week 7): Hybrid Anaerobic — 4 x (1:00 Work @ 110–115%, 2:15 Rest); 4:00 of work; 10 minutes 45 seconds in total (work plus rest). Written for them by the AI sequencer; their day page says: "Efforts of a minute or two are where you have the most room."`), TEXT);
   assert(TEXT.includes("- Day 20 (Month 2, Week 7): Devour — 4 x (3:00 Work @ 92–96%, 1:00 Rest); 12:00 of work"), TEXT);
+  // Each day's length is summed from the session itself, work plus rest (2026-12-14).
+  assert(TEXT.includes("12:00 of work; 15 minutes in total (work plus rest)"), TEXT);
   assert(TEXT.includes("Next scheduled time trial: Day 21."), TEXT);
   // Days before their next one are not written.
   assert(!TEXT.includes("- Day 18 "), TEXT);
@@ -207,4 +209,14 @@ Deno.test("8. the section is in the coach's text and a builder's, in the same wo
 Deno.test("9. a logged session's line carries the intensity the day asked for", () => {
   const line = formatEngineSession({ ...session(), workout: MAP_DAY });
   assert(line.includes("4 x (4:00 Work @ 85–105%, 4:00 Rest)"), line);
+});
+
+// 2026-12-14: a brand-new member's section said nothing about time trials.
+Deno.test("11. a member with no time trial is told so outright, with the time-trial day of their month", () => {
+  const none = engineSectionText(PROFILE, { ...ENGINE, timeTrials: [] });
+  assert(none.includes("NO TIME TRIAL RECORDED YET, on any machine. Until they do one there is no personal target on any day."), none);
+  assert(/The time trial of the month they are in is Day \d+\./.test(none), none);
+  // With one on record, the machines without one are said to have none.
+  assert(TEXT.includes("A machine or a unit not listed above has NO time trial recorded: there is no personal target on it."), TEXT);
+  assert(!TEXT.includes("NO TIME TRIAL RECORDED YET"), TEXT);
 });

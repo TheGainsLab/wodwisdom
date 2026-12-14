@@ -92,9 +92,10 @@ export function noTimeTrialAnswer(opts: {
       `It's a 10-minute effort${opts.trialDay != null ? ` on Day ${opts.trialDay}` : ""}, and your result sets your pace from then on, so we suggest starting there.`;
   } else if (which.kind === "other_machine") {
     const other = opts.otherMachine ?? "other machine";
+    const a = /^[aeiou]/i.test(other) ? "an" : "a";
     lead =
       `You haven't recorded a time trial on the ${machine} yet. Your ${other} time trial is on record, but each machine measures output differently, ` +
-      `so a ${other} pace doesn't translate reliably to the ${machine}. A 10-minute time trial on the ${machine} lets us give you a personalized target here.`;
+      `so ${a} ${other} pace doesn't translate reliably to the ${machine}. A 10-minute time trial on the ${machine} lets us give you a personalized target here.`;
   } else {
     const other = opts.otherUnits ?? which.units;
     lead =

@@ -23,7 +23,7 @@
 //      day-types table and the tracks that use it;
 //   6. the text holds facts only: nothing tells the coach what to do.
 import { assert, assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { ENGINE_DAY_KINDS_TITLE, ENGINE_TRACKS_TITLE, engineDayKindsText, type EngineTracks, engineTracksText } from "./engine-tracks.ts";
+import { ENGINE_DAY_KINDS_TITLE, ENGINE_TRACKS_TITLE, ENGINE_WORKS_RULES, engineDayKindsText, type EngineTracks, engineTracksText } from "./engine-tracks.ts";
 
 const day = (program_sequence_order: number, engine_workout_day_number: number, month: number) => ({
   program_sequence_order, engine_workout_day_number, month, week_number: null,
@@ -132,4 +132,37 @@ Deno.test("6. the text holds facts only: nothing tells the coach what to do", ()
 Deno.test("a day whose kind the tables do not hold is an error, not a guess", () => {
   const broken: EngineTracks = { ...TRACKS, days: { ...TRACKS.days, small: [day(1, 99, 1)] } };
   assertThrows(() => engineTracksText(broken), Error, "Small Track Day 1");
+});
+
+// ── SESSION LENGTHS (founder, 2026-12-14) ────────────────────────────────────
+// A member asked how long sessions take and was told "20 to 45 minutes", then
+// "60 to 90". The coach had no figure to read. Every length is now summed
+// from the session itself and written here; the coach answers from these only.
+Deno.test("7. every track gives its session lengths, and every month its shortest and longest", () => {
+  const t = engineTracksText(TRACKS);
+  assert(t.includes("Across every track: in month one, sessions other than the time trial run 23 to 40 minutes; over the whole of every track, the longest session of all is 40 minutes."), t);
+  // Big Track: 23:30, 23:30, 40:00 and 29:00. A shortest is rounded down, a longest up.
+  assert(t.includes("Session lengths in it, time trials aside: the middle session is 24 minutes; 3 of the 4 sessions are 30 minutes or under; the longest is 40 minutes (Flux, Day 5)."), t);
+  assert(t.includes("- Month 1, Days 1–3: 1 Time Trial (Day 1), 2 Towers.\n  Sessions other than the time trial run: 23 to 24 minutes."), t);
+  assert(t.includes("- Month 2, Days 4–6: 1 Time Trial (Day 4), 1 Flux, 1 Towers.\n  Sessions other than the time trial run: 29 to 40 minutes."), t);
+  // No month is left without its lengths.
+  const lines = t.split("\n");
+  lines.forEach((l, i) => { if (l.startsWith("- Month")) assert(lines[i + 1]?.startsWith("  Sessions other than the time trial run: "), `no lengths after: ${l}`); });
+});
+
+Deno.test("7b. months written once still give each month's own lengths", () => {
+  const rep: EngineTracks = { ...TRACKS, days: { ...TRACKS.days, small: [day(1, 10, 1), day(2, 20, 1), day(3, 11, 2), day(4, 21, 2)] } };
+  assert(engineTracksText(rep).includes("  Sessions other than the time trial run: Month 1, 23 to 24 minutes; Month 2, 29 minutes."), engineTracksText(rep));
+});
+
+Deno.test("7c. a session with no length is an error, never a guess", () => {
+  const broken: EngineTracks = { ...TRACKS, catalog: TRACKS.catalog.map((c) => (c.day_number === 30 ? { ...c, seconds: 0 } : c)) };
+  assertThrows(() => engineTracksText(broken), Error, "no session length");
+});
+
+Deno.test("7d. the kinds of day give the sequencer's limits, and the coach is told to answer lengths only from what is written", () => {
+  const k = engineDayKindsText({ ...TRACKS, dayTypes: TRACKS.dayTypes.map((d) => (d.id === "flux" ? { ...d, max_duration_minutes: 42 } : d)) });
+  assert(k.includes("A session the AI sequencer writes is never longer than 60 minutes in total, work plus rest."), k);
+  assert(k.includes("Flux. In: Big Track, Small Track.\n  Written by the AI sequencer: at most 42 minutes of work."), k);
+  for (const said of ["answer only from the lengths written", "Never estimate a length", "a warm-up is extra", "Across every track"]) assert(ENGINE_WORKS_RULES.includes(said), said);
 });

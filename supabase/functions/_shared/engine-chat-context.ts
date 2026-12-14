@@ -14,6 +14,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
+import { ENGINE_EFFORT_LINES, noTrialCase } from "./engine-no-time-trial.ts";
 import { SCREEN_TARGETS_RULES, screenTargetsBlock } from "./engine-screen-targets.ts";
 import type { EngineDetailRows } from "./member-record.ts";
 
@@ -22,8 +23,12 @@ type Row = Record<string, unknown>;
 /** What the coach does with THEIR ENGINE (the section holds facts only). */
 export const ENGINE_SECTION_RULES =
   "\n\nUSING THEIR ENGINE: Use it to ground Engine questions — trends, readiness, time trials, summaries and insights on recent sessions. " +
-  "Exact pacing targets for a specific training day are computed on that day's screen; for \"what's my target today\" questions, give your best read from " +
+  "Exact pacing targets for a specific training day are computed on that day's screen; for \"what's my target today\" questions, where they have a time trial on that machine, give your best read from " +
   "their time trials and sessions, and point the athlete to the training day page for the precise number. " +
+  // Founder, 2026-12-14: the time trial sets the pacing for every other day.
+  "TIME TRIAL FIRST: where THEIR ENGINE says no time trial is recorded, or none on the machine or in the unit they are asking about, there is no personal target there. " +
+  "Whenever pacing, targets or how they are doing comes up, say so plainly and encourage them to do the time trial, naming its day: it is 10 minutes and it sets the pacing for every other session. " +
+  "Encourage it; never refuse to help and never make it a condition. Until they have one, never give them a pace or any number as a target on that machine: describe the effort instead. " +
   "When they ask which program they're on, the answer is the program named there — never tell them they're \"on Year of the Engine\" unless that is the program named. " +
   "Connect your coaching to their stated goal where it's relevant. " +
   "For machine-specific answers, use the machine the athlete names; if they don't name one, use the machine they chose last, and say which machine you're assuming. " +
@@ -113,6 +118,29 @@ export async function buildEngineDayOnScreen(
 
   if (selectedModality) {
     parts.push(`\nMachine they picked on that page: ${selectedModality.replace(/_/g, " ")}${selectedUnits ? ` (measured in ${selectedUnits})` : ""}.`);
+  }
+  // Whether a time trial is recorded on the machine and unit picked, said
+  // outright (2026-12-14). With none, the page still sends its rows, as
+  // percentages or "—", and nothing told the coach there was no target: two
+  // new members were paced on Day 3 as if one existed.
+  if (selectedModality && selectedUnits && workout.day_type !== "time_trial") {
+    const trials = (engine.timeTrials as Row[])
+      .filter((t) => t.is_current === true && Number(t.calculated_rpm) > 0 && typeof t.modality === "string")
+      .map((t) => ({ modality: String(t.modality), units: typeof t.units === "string" ? t.units : null }));
+    const which = noTrialCase(trials, selectedModality, selectedUnits);
+    if (which) {
+      const machine = selectedModality.replace(/_/g, " ");
+      parts.push(
+        `\nNO TIME TRIAL is recorded on ${machine} in ${selectedUnits}, so this day has NO personal target for them. ` +
+        (which.kind === "none" ? "They have no time trial on any machine."
+          : which.kind === "other_unit" ? `Their only time trial on ${machine} is in ${which.units}; a pace in one unit does not convert reliably to another.`
+          : `They have a time trial on ${which.modality.replace(/_/g, " ")}, not on ${machine}; each machine measures output differently, so a pace on one does not carry over to another.`),
+      );
+      const trialDay = engine.program.days.find((d) => d.month === at.month)?.program_sequence_order;
+      if (trialDay != null) parts.push(`The time trial of this month is Day ${trialDay}: 10 minutes, on the machine and in the unit they pick.`);
+      const feel = ENGINE_EFFORT_LINES[workout.day_type];
+      if (feel) parts.push(`Without a target, this kind of day is paced by feel (the app's own words): ${feel}`);
+    }
   }
   // The screen's own rows when the page sent them; else the average, said to
   // be an average. See engine-screen-targets.ts (2026-11-26).

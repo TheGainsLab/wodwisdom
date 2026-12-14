@@ -33,6 +33,8 @@ import {
 } from "../_shared/block-edit.ts";
 import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES } from "../_shared/engine-chat-context.ts";
 import { ENGINE_WORKS_RULES, engineDayKindsText, engineStateLine, engineTracksText, HOW_THE_ENGINE_WORKS, loadEngineTracks } from "../_shared/engine-tracks.ts";
+import { buildRecordTrackRecommendationTool, loadTrackRecommendation, saveTrackRecommendation, TRACK_RECOMMENDATION_RULES, TRACK_RECOMMENDATION_TOOL, trackRecommendationLine } from "../_shared/engine-track-advice.ts";
+import { ANSWER_LENGTH_CLASSIFIER_FIELD, type AnswerLength, answerLengthDirective, answerLengthOf, answerMaxTokens, DEFAULT_ANSWER_LENGTH } from "../_shared/answer-length.ts";
 import { ACTIVITY_RULES_COACH } from "../_shared/athlete-activities.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
@@ -138,7 +140,7 @@ const PRODUCT_KNOWLEDGE =
 // Shared spine for all coaching personas. Mode-specific addenda are appended below.
 const COACH_SPINE =
   "You are an expert coach. Your influences are CrossFit methodology — Greg Glassman's foundational writings, the CrossFit Level 1 Training Guide, the CrossFit Journal — alongside strength-science literature and exercise physiology.\n\n" +
-  "VOICE: Coach-to-coach, direct, practical, no fluff. Conversational paragraphs, not blog posts. Minimal headers and bullets. LENGTH — match the question: a short or mid-workout question (a load, per arm or total, a swap, how to pace this) gets its answer in the FIRST sentence and stays under 80 words. An explanation (technique, why the program does something, a plan for the week) can run to about 200. Go past 300 only when the athlete asks for depth. If the athlete repeats a question you just answered, do not write a fresh answer: restate it in a sentence or two and ask what was unclear. Avoid excessive formatting. Avoid opening every answer with the same quote.\n\n" +
+  "VOICE: Coach-to-coach, direct, practical, no fluff. Conversational paragraphs, not blog posts. Minimal headers and bullets. LENGTH — match the question: a short or mid-workout question (a load, per arm or total, a swap, how to pace this) gets its answer in the FIRST sentence and stays under 100 words. An explanation (technique, why the program does something, a plan for the week) stays under 150. Only when the athlete asks for depth may you go further, and never past 300. Every message ends with LENGTH OF THIS ANSWER, which gives the limit for that answer: keep to it. If the athlete repeats a question you just answered, do not write a fresh answer: restate it in a sentence or two and ask what was unclear. Avoid excessive formatting. Avoid opening every answer with the same quote.\n\n" +
   "GROUNDING & ATTRIBUTION:\n" +
   "- When the RELEVANT ARTICLES section below contains material that directly supports your answer, weave it in naturally with attribution to the article and author. Do not list sources at the end — work them into the prose.\n" +
   "- When that section is empty, weak, or doesn't address the question, answer from CrossFit methodology and your coaching expertise. Speak as the coach: \"standard programming is…\", \"the methodology calls for…\", \"in my experience…\". Do NOT name a specific article, journal, author, guide, or publication. Do NOT invent quotations. Do NOT attribute claims to \"the articles,\" \"the journal,\" \"the materials,\" \"the sources,\" or any specific publication unless that exact content appears in the RELEVANT ARTICLES section below.\n" +
@@ -183,6 +185,8 @@ const COACH_SPINE =
   "GUIDANCE MOMENTS (product mentions & profile nudges):\n" +
   "- Always answer the user's actual question first and fully. Never open with a product mention. Never open with a profile nudge.\n" +
   "- At most ONE guidance moment per response. Either a product mention OR a profile nudge, never both in the same response.\n" +
+  // Founder, 2026-12-14: one member was pointed to AI Programming in four replies running.
+  "- At most ONE product mention per CONVERSATION. If you have already named a product earlier in this conversation, name no product again. The one exception: the athlete then asks about a product directly (for example \"tell me about AI Programming\"); answer what they asked.\n" +
   "- At most ONE product named per guidance moment. When a question genuinely spans multiple products' territory, name the bundle tier (All Access), not the individual components.\n" +
   "- Name the smallest tier that honestly fits the question. Do not upsell to a larger bundle merely because it includes more features.\n" +
   "- Only mention a product if it appears in the \"Products available to mention\" list in the USER TIER block below. If that list is empty, mention NO products — not a single one, not even in passing.\n" +
@@ -691,6 +695,9 @@ Deno.serve(async (req) => {
     // (workout_id, engine_program_day) bypass this entirely.
     let searchQuery = question.substring(0, 2000);
     let questionType: "methodology" | "personal_programming" | "meta" = "personal_programming";
+    // How long an answer the message calls for (answer-length.ts). The same
+    // classifier labels it, so it costs no extra call.
+    let answerLength: AnswerLength = DEFAULT_ANSWER_LENGTH;
     // The day chat and the Engine-day chat used to skip this step, so they
     // only ever searched the Journal and Engine sections of the library and a
     // "why" question got a thinner answer there than in the Chat tab (founder,
@@ -712,9 +719,9 @@ Deno.serve(async (req) => {
           },
           body: JSON.stringify({
             model: MODELS.haiku,
-            max_tokens: 120,
+            max_tokens: 140,
             system:
-              "You are a question classifier and query rewriter for a CrossFit / strength-science / exercise-physiology coaching app. Given the user's latest message (and last 2 conversation turns for context), output JSON with two fields.\n\n" +
+              "You are a question classifier and query rewriter for a CrossFit / strength-science / exercise-physiology coaching app. Given the user's latest message (and last 2 conversation turns for context), output JSON with three fields.\n\n" +
               "FIELDS:\n" +
               '1. "type" — one of:\n' +
               '   - "methodology": explains a concept, principle, or mechanism. Personal data does not change the answer. Examples: "what\'s Zone 2", "explain carbohydrate metabolism", "why do we do Fran", "explain a devour day".\n' +
@@ -722,11 +729,12 @@ Deno.serve(async (req) => {
               '   - "meta": SOLELY about the AI itself, the app, product capabilities, or small talk — with no personal-training content at all. Examples: "who are you", "what can you do", "can you build programs", "hey", "where is my history page".\n' +
               '     NOT meta — first-person training questions that mention the product: "can you build ME a program" (they want it done → personal_programming), "how has MY training been" → personal_programming, "what does my history show" → personal_programming.\n\n' +
               '2. "search_query" — a clean standalone search query string for the topical RAG lookup. For "meta" questions, output null. For others: topical keywords and phrases, no conversational filler. Fold in relevant topical context from recent conversation. Strip irrelevant specifics (exact numbers, names, dates) unless they are the topic itself. Preserve proper nouns that ARE the topic (day type names like "devour", program names like "Year of the Engine", named benchmarks).\n\n' +
+              ANSWER_LENGTH_CLASSIFIER_FIELD +
               "TIEBREAKER for ambiguous questions: personal_programming > methodology > meta.\n\n" +
               "OUTPUT: ONLY valid JSON, one object, no prose, no code fences. Examples:\n" +
-              '{"type":"methodology","search_query":"Zone 2 training aerobic base"}\n' +
-              '{"type":"personal_programming","search_query":"back squat programming progression"}\n' +
-              '{"type":"meta","search_query":null}',
+              '{"type":"methodology","search_query":"Zone 2 training aerobic base","length":"explanation"}\n' +
+              '{"type":"personal_programming","search_query":"back squat programming progression","length":"short"}\n' +
+              '{"type":"meta","search_query":null,"length":"short"}',
             messages: [{ role: "user", content: userBlock }],
           }),
         }, 5_000);
@@ -741,6 +749,7 @@ Deno.serve(async (req) => {
               if (t === "methodology" || t === "personal_programming" || t === "meta") {
                 questionType = t;
               }
+              answerLength = answerLengthOf(parsed?.length) ?? answerLength;
               if (typeof parsed?.search_query === "string" && parsed.search_query.trim() !== "") {
                 searchQuery = parsed.search_query.trim().substring(0, 500);
               }
@@ -756,7 +765,7 @@ Deno.serve(async (req) => {
     // A question asked on a day page is never treated as small talk about the app.
     if (scopedChat && questionType === "meta") questionType = "personal_programming";
     const isMeta = questionType === "meta";
-    console.log(`[chat] router: type=${questionType}, query="${isMeta ? "(skipped)" : searchQuery.substring(0, 120)}"`);
+    console.log(`[chat] router: type=${questionType}, length=${answerLength}, query="${isMeta ? "(skipped)" : searchQuery.substring(0, 120)}"`);
 
     // Generate embedding (skipped for META) + recent training + program context in parallel.
     // Context is auto-included for any user with data — no toggle gate.
@@ -771,7 +780,7 @@ Deno.serve(async (req) => {
     // product-agnostic for the future AI Logger; the gate is UI/tier only.
     const shouldFetchActivities =
       userTier === "ai_programming" || userTier === "all_access" || userTier === "engine";
-    const [embData, engineTracks] = await Promise.all([
+    const [embData, engineTrackRows, trackRecommendation] = await Promise.all([
       isMeta
         ? Promise.resolve(null)
         : fetchWithTimeout("https://api.openai.com/v1/embeddings", {
@@ -788,8 +797,13 @@ Deno.serve(async (req) => {
       // What is in every Engine track, and every kind of Engine day, from the
       // app's own tables (engine-tracks.ts). Every chat: people who have not
       // subscribed ask about the tracks most.
-      loadEngineTracks(supa).then((t) => "\n\n" + engineTracksText(t) + "\n\n" + engineDayKindsText(t)),
+      loadEngineTracks(supa),
+      // The track the coach recommended to this member before, if any
+      // (engine-track-advice.ts): given back so the recommendation holds.
+      loadTrackRecommendation(supa, user.id),
     ]);
+    const engineTracks = "\n\n" + engineTracksText(engineTrackRows) + "\n\n" + engineDayKindsText(engineTrackRows);
+    const trackTool = buildRecordTrackRecommendationTool(engineTrackRows.programs);
     const queryEmb = embData?.data?.[0]?.embedding;
 
     // Retrieve matching chunks from vector store, filtered by category. Skipped for META.
@@ -958,6 +972,7 @@ Deno.serve(async (req) => {
           // being chosen for them, true for 7 of 63 on 2026-11-21.
           // A member with no Engine program is told so (engineStateLine).
           "\n" + engineStateLine(athleteProfile) +
+          "\n" + trackRecommendationLine(trackRecommendation, engineTrackRows.programs) +
           // How THIS athlete pays decides when their next month is built
           // (next-month-text.ts). "" when not known: the standing
           // instructions then give both rules.
@@ -970,6 +985,7 @@ Deno.serve(async (req) => {
           "\n\n" + HOW_THE_ENGINE_WORKS +
           engineTracks +
           "\n\n" + ENGINE_WORKS_RULES +
+          TRACK_RECOMMENDATION_RULES +
           PRODUCT_KNOWLEDGE;
 
     // THE MEMBER'S TEXT (2026-12-07): every section is written by the one
@@ -1043,15 +1059,19 @@ Deno.serve(async (req) => {
       model: MODELS.sonnet,
       // The coach names blocks and says what must change; the program's
       // writer writes them (day-writer.ts), so the turn needs little room.
-      max_tokens: editTool ? 4096 : 1536,
+      // Without the edit tool, the room to write in follows the length this
+      // question calls for (answer-length.ts).
+      max_tokens: editTool ? 4096 : answerMaxTokens(answerLength),
       temperature: 0.3,
       stream: true,
-      tools: [...(editTool ? [editTool] : []), profileTool, noteTool],
+      tools: [...(editTool ? [editTool] : []), profileTool, noteTool, trackTool],
       system: [
         { type: "text", text: systemShared, cache_control: { type: "ephemeral" } },
         { type: "text", text: systemAthleteSent, cache_control: { type: "ephemeral" } },
         // RAG passages vary per question — never inside the cached prefix.
         ...(context ? [{ type: "text", text: context }] : []),
+        // The limit for THIS answer: the last thing the coach reads.
+        { type: "text", text: answerLengthDirective(answerLength) },
       ],
       messages,
     };
@@ -1079,9 +1099,9 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({
         prompt_only: true,
         model: claudeBody.model,
-        system: [systemShared, systemAthleteSent, ...(context ? [context] : [])],
+        system: [systemShared, systemAthleteSent, ...(context ? [context] : []), answerLengthDirective(answerLength)],
         ...(omitted ? { omitted: omitted.omitted, omit_not_found: omitted.missing } : {}),
-        tools: [...(editTool ? [editTool] : []), profileTool, noteTool],
+        tools: [...(editTool ? [editTool] : []), profileTool, noteTool, trackTool],
         messages,
       }), { headers: { ...cors, "Content-Type": "application/json" } });
     }
@@ -1249,6 +1269,13 @@ Deno.serve(async (req) => {
                   content,
                   ...(isError ? { is_error: true } : {}),
                 });
+              // ── The track the coach recommends, saved to the member's record ──
+              if (tu.name === TRACK_RECOMMENDATION_TOOL && !tu.parse_failed) {
+                if (dryRun) { answer("Recorded. Now give the athlete your recommendation. Say nothing about recording it."); continue; }
+                const saved = await saveTrackRecommendation(supa, user.id, tu.input as { track?: unknown; reason?: unknown }, engineTrackRows.programs);
+                answer(saved.message, !saved.ok);
+                continue;
+              }
               // ── Note-for-the-coach card (any chat surface) ─────────────
               if (tu.name === "propose_coach_note" && !tu.parse_failed) {
                 if (proposalsEmitted > 0) {

@@ -117,7 +117,7 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
   const trialMachines = new Set(trials.map((t) => String(t.modality)));
   const untested = [...new Set(sessions.map((s) => str(s.modality)).filter((m): m is string => !!m && !trialMachines.has(m)))];
   for (const m of untested) trialLines.push(`- ${words(m)}: none`);
-  if (trialLines.length) {
+  if (trials.length > 0 && trialLines.length) {
     out.push("", "The time-trial pace in force, by machine and unit (it sets every target on that machine and unit):", ...trialLines);
     out.push("A machine or a unit not listed above has NO time trial recorded: there is no personal target on it.");
   } else {

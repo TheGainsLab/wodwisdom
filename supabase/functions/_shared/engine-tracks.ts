@@ -265,7 +265,12 @@ export const HOW_THE_ENGINE_WORKS = [
 export const ENGINE_WORKS_RULES =
   "USING HOW THE ENGINE WORKS, THE ENGINE TRACKS AND THE KINDS OF ENGINE DAY: answer questions about the Engine, its tracks and its kinds of day from these. " +
   "A track or a kind of day not listed there does not exist: say so. " +
-  "Asked whether the program adapts, say plainly how; never deny the sequencer exists, and never tell a member with it OFF that their days are being chosen for them.";
+  "Asked whether the program adapts, say plainly how; never deny the sequencer exists, and never tell a member with it OFF that their days are being chosen for them. " +
+  // Founder, 2026-12-14: "We can't have a situation where the coach guesses."
+  "HOW LONG SESSIONS TAKE: answer only from the lengths written in THE ENGINE TRACKS, in THEIR ENGINE and for the day open on their screen. They are added up from the sessions themselves. " +
+  "Never estimate a length, never give a range that is not written there, and never round one into another. Say that a warm-up is extra. " +
+  "Asked before they have chosen a track, give the figures written under \"Across every track\", and each track's own if they ask about one. " +
+  "For a member with the AI sequencer ON: month one and the days already written for them have their lengths in THEIR ENGINE. Days not yet written have no length yet: say they are written a few at a time, give the lengths of the ones that exist, and give the limits written in THE KINDS OF ENGINE DAY.";
 
 /**
  * One line on this member's Engine state, sent with every chat. Without the

@@ -111,6 +111,24 @@ function db(tables: Record<string, unknown[]>) {
 }
 const record = () => loadMemberRecord(db(TABLES), "u", { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["engine_detail"]);
 
+// 2026-12-14: the day's length, and whether a time trial exists for the machine picked.
+Deno.test("4a. the day on screen gives its length, and says outright when the machine picked has no time trial", async () => {
+  const r = await record();
+  const at = (modality: string, units: string) => buildEngineDayOnScreen(db({ ...TABLES, engine_workouts: [WRITTEN], engine_day_types: [TABLES.engine_day_types[1]] }), r.sections.engine_detail!.data, "main_3day", 19, modality, units, null, 19, []);
+  // 4 x 1:00 work with 3 rests of 2:15 is 10:45: summed from the session, never stored.
+  const has = await at("echo_bike", "meters");
+  assert(has.includes("This session runs 10 minutes 45 seconds in total (work plus rest). A warm-up is not part of it and is extra."), has);
+  assert(!has.includes("NO TIME TRIAL"), has);
+  // Another machine: no time trial there, and why the other one does not carry over.
+  const other = await at("c2_row_erg", "cal");
+  assert(other.includes("NO TIME TRIAL is recorded on c2 row erg in cal, so this day has NO personal target for them."), other);
+  assert(other.includes("They have a time trial on echo bike, not on c2 row erg"), other);
+  assert(other.includes("Without a target, this kind of day is paced by feel (the app's own words): very hard on every effort."), other);
+  // The same machine in another unit.
+  const unit = await at("echo_bike", "cal");
+  assert(unit.includes("Their only time trial on echo bike is in meters"), unit);
+});
+
 Deno.test("4. on an Engine day the chat adds only what is on the member's screen", async () => {
   const r = await record();
   // The catalog answers the day the sequencer wrote first; the day text must be that one.
