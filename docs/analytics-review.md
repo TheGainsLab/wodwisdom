@@ -350,7 +350,8 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
   - **Decided (Matt, 2026-12-14):** "users can keep access to what they did but can no longer use the coach or the programs. However they can see their numbers."
     - Keep: their history and numbers (analytics, month reviews, calendar sessions).
     - Lose: the Coach chat and the programs (starting or scheduling training).
-  - **To do:** gate the Coach chat for lapsed members; check that month reviews and calendar sessions stay open. Engine Analytics look-back is already done (section 9).
+    - The Coach chat is blocked only when the member has no active subscription at all; a member who lapses on Engine but keeps programming keeps the Coach (Matt, 2026-12-14).
+  - **To do:** gate the Coach chat for members with no active subscription; check that month reviews and calendar sessions stay open. Engine Analytics look-back is already done (section 9).
 - [ ] **C-6 Change: entitlement-aware page copy.** Engine-only athletes shouldn't see "Back to Training Program". Give the page one name everywhere (suggested: "Calendar & Analytics" for programming athletes, "Calendar" for Engine-only athletes) and rename the Engine dashboard's "Training Log" button to match.
 - [ ] **C-7 Change: bottom bar highlighting.** Highlight Training for `/day` and `/review/program`, Engine for `/review/engine`, and nothing for `/athletedata`.
 - [ ] **C-8 Change: keep the Analytics tab in the URL** (`?view=analytics&tab=strength`).
