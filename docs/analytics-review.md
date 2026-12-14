@@ -346,11 +346,16 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 - [ ] **C-3 Change: put Month in review inside each product.** Link Engine months from the Engine dashboard and program months from the Analytics Overview. Keep the Profile list if you like. Fix the review page's back and menu buttons on phones.
 - [x] **C-4 Security check: `get_metcon_frequency` and `get_metcon_drilldown`.** Checked 2026-12-12 against the migrations: **no leak.** Both are plain `LANGUAGE sql` functions without `SECURITY DEFINER`, so they run with the caller's rights. `workout_logs`, `workout_log_blocks` and `workout_log_entries` all have row-level security with own-rows-only select policies (`supabase/migrations/20260229000000_workout_logs.sql:21-58`, `20260231000000_workout_log_blocks.sql:20-25`), and no later migration widens them. Passing another athlete's id returns nothing. `get_metcon_heatmap` follows the same pattern. Not verified against the live database.
   - [ ] **C-4a Decision (optional hardening):** drop the `p_user_id` argument and use `auth.uid()` inside the functions, so the safety doesn't rest on row-level security alone. Needs a migration, a deploy and a small change in `src/components/MetconHeatmap.tsx`.
-- [ ] **C-5 Decision: access after a lapse.** Should a lapsed Engine member keep the Coach chat page (no gate today), Engine month reviews and Engine sessions on the calendar? Suggested: keep history (reviews, calendar) and gate the Coach.
+- [x] **C-5 Decision: access after a lapse.** Should a lapsed Engine member keep the Coach chat page (no gate today), Engine month reviews and Engine sessions on the calendar? Suggested: keep history (reviews, calendar) and gate the Coach.
+  - **Decided (Matt, 2026-12-14):** "users can keep access to what they did but can no longer use the coach or the programs. However they can see their numbers."
+    - Keep: their history and numbers (analytics, month reviews, calendar sessions).
+    - Lose: the Coach chat and the programs (starting or scheduling training).
+  - **To do:** gate the Coach chat for lapsed members; check that month reviews and calendar sessions stay open. Engine Analytics look-back is already done (section 9).
 - [ ] **C-6 Change: entitlement-aware page copy.** Engine-only athletes shouldn't see "Back to Training Program". Give the page one name everywhere (suggested: "Calendar & Analytics" for programming athletes, "Calendar" for Engine-only athletes) and rename the Engine dashboard's "Training Log" button to match.
 - [ ] **C-7 Change: bottom bar highlighting.** Highlight Training for `/day` and `/review/program`, Engine for `/review/engine`, and nothing for `/athletedata`.
 - [ ] **C-8 Change: keep the Analytics tab in the URL** (`?view=analytics&tab=strength`).
-- [ ] **C-9 Decision: `/engine/taxonomy`.** It has no links. Link to it or remove it.
+- [x] **C-9 Decision: `/engine/taxonomy`.** It has no links. Link to it or remove it.
+  - **Decided (Matt, 2026-12-14):** not needed. **To do:** remove the page and its route.
 
 ### D. Trim and restructure (Decisions; bigger)
 
@@ -366,7 +371,8 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
 - [ ] **D-4 Metcons: one weakness view.** Keep the Performance Grid **or** the Heatmap as the main one and make the other its drill-down, so the two can't disagree.
 - [ ] **D-5 Top set / PR:** one definition ("best ever" or "best in window", clearly labelled) used by Strength and Accessory.
 - [ ] **D-6 Strength card:** label the sparkline (e1RM) and choose between showing the profile 1RM and the estimated 1RM, or explain both.
-- [ ] **D-7 Decision: Cardio vs Engine.** For athletes with both, should the Cardio tab mention or link to Engine data? Or keep the two strictly separate (suggested, per the entitlement split)?
+- [x] **D-7 Decision: Cardio vs Engine.** For athletes with both, should the Cardio tab mention or link to Engine data? Or keep the two strictly separate (suggested, per the entitlement split)?
+  - **Decided (Matt, 2026-12-14):** keep them separate. No change.
 
 ### E. Cleanup (no visible change)
 
