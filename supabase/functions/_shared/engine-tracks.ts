@@ -70,22 +70,36 @@ export function engineTracksText(t: EngineTracks): string {
       `${p.name}: ${p.days_per_week} days a week, ${p.total_days} training days over ${plural(p.total_months, "month")}.${p.description ? ` ${p.description.trim()}` : ""}`,
       `Kinds of day in it (${has.length} of the ${allNames.length}): ${has.join(", ")}.`,
       `Kinds of day not in it: ${hasNot.length ? hasNot.join(", ") : "none"}.`,
-      "Month by month (a day number is the day's place in this track):",
+      "Month by month (a day number is the day's place in this track; months in a row with the same days are written once):",
     );
-    for (const month of [...new Set(days.map((d) => d.month))].sort((a, b) => a - b)) {
+    // One entry per month: its days and how many of each kind. Months in a
+    // row that hold the same kinds in the same numbers are written once
+    // (Year of the Engine repeats a month three times running).
+    const groups: Array<{ months: number[]; days: typeof days; counts: Map<string, number>; key: string }> = [];
+    for (const month of [...new Set(days.map((d) => d.month))].sort((x, y) => x - y)) {
       const inMonth = days.filter((d) => d.month === month);
       const counts = new Map<string, number>();
       for (const d of inMonth) counts.set(d.kind, (counts.get(d.kind) ?? 0) + 1);
+      const key = [...counts.entries()].sort().map(([k, n]) => `${k}:${n}`).join("|");
+      const last = groups[groups.length - 1];
+      if (last && last.key === key) { last.months.push(month); last.days = [...last.days, ...inMonth]; }
+      else groups.push({ months: [month], days: inMonth, counts, key });
+    }
+    for (const g of groups) {
       // The time trial first, then the most frequent kind, then by name.
-      const kinds = [...counts.keys()].sort((a, b) =>
-        Number(b === TIME_TRIAL) - Number(a === TIME_TRIAL) || counts.get(b)! - counts.get(a)! || nameOf.get(a)!.localeCompare(nameOf.get(b)!));
+      const kinds = [...g.counts.keys()].sort((x, y) =>
+        Number(y === TIME_TRIAL) - Number(x === TIME_TRIAL) || g.counts.get(y)! - g.counts.get(x)! || nameOf.get(x)!.localeCompare(nameOf.get(y)!));
       const parts = kinds.map((k) => {
-        const n = counts.get(k)!;
+        const n = g.counts.get(k)!;
         if (k !== TIME_TRIAL) return `${n} ${nameOf.get(k)}`;
-        const on = inMonth.filter((d) => d.kind === TIME_TRIAL).map((d) => d.position);
+        const on = g.days.filter((d) => d.kind === TIME_TRIAL).map((d) => d.position);
         return `${n} ${nameOf.get(k)} (Day${on.length === 1 ? "" : "s"} ${listed(on)})`;
       });
-      out.push(`- Month ${month}, Days ${inMonth[0].position}–${inMonth[inMonth.length - 1].position}: ${parts.join(", ")}.`);
+      const many = g.months.length > 1;
+      out.push(
+        `- Month${many ? "s" : ""} ${many ? `${g.months[0]}–${g.months[g.months.length - 1]}` : g.months[0]}, ` +
+          `Days ${g.days[0].position}–${g.days[g.days.length - 1].position}${many ? ", each month" : ""}: ${parts.join(", ")}.`,
+      );
     }
   }
   return out.join("\n");

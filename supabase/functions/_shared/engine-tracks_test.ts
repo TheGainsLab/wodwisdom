@@ -13,6 +13,9 @@
 //   2. every month of every track is written: its day numbers and how many of
 //      each kind of day, counted from the track's own days;
 //   3. a time trial is written with the day it falls on;
+//   3b. months in a row that hold the same kinds of day in the same numbers
+//      are written once, as "Months 1–3 … each month", with every time-trial
+//      day (Year of the Engine repeats a month three times running);
 //   4. each track says which kinds of day it has and which it does not;
 //   5. every kind of day is written once, with its description from the
 //      day-types table and the tracks that use it;
@@ -65,6 +68,18 @@ Deno.test("2. every month is written with its day numbers and how many of each k
 Deno.test("3. a time trial is written with every day it falls on", () => {
   const two: EngineTracks = { ...TRACKS, days: { ...TRACKS.days, small: [day(1, 10, 1), day(2, 11, 1)] } };
   assert(engineTracksText(two).includes("- Month 1, Days 1–2: 2 Time Trial (Days 1 and 2)."), engineTracksText(two));
+});
+
+Deno.test("3b. months in a row with the same days are written once, with every time-trial day", () => {
+  // Months 1 and 2 are the same (trial, towers); month 3 differs (trial, flux).
+  const rep: EngineTracks = {
+    ...TRACKS,
+    days: { ...TRACKS.days, small: [day(1, 10, 1), day(2, 20, 1), day(3, 11, 2), day(4, 21, 2), day(5, 10, 3), day(6, 30, 3)] },
+  };
+  const t = engineTracksText(rep);
+  assert(t.includes("- Months 1–2, Days 1–4, each month: 1 Time Trial (Days 1 and 3), 1 Towers."), t);
+  assert(t.includes("- Month 3, Days 5–6: 1 Time Trial (Day 5), 1 Flux."), t);
+  assert(!t.includes("- Month 2, Days 3–4"), t);
 });
 
 Deno.test("4. each track says which kinds of day it has and which it does not", () => {
