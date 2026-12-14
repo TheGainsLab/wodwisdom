@@ -41,9 +41,9 @@ const TRACKS: EngineTracks = {
   },
   // Catalog day -> its kind of day.
   catalog: [
-    { day_number: 10, day_type: "time_trial" }, { day_number: 11, day_type: "time_trial" },
-    { day_number: 20, day_type: "towers" }, { day_number: 21, day_type: "towers" },
-    { day_number: 30, day_type: "flux" },
+    { day_number: 10, day_type: "time_trial", seconds: 600 }, { day_number: 11, day_type: "time_trial", seconds: 600 },
+    { day_number: 20, day_type: "towers", seconds: 1410 }, { day_number: 21, day_type: "towers", seconds: 1740 },
+    { day_number: 30, day_type: "flux", seconds: 2400 },
   ],
   dayTypes: [
     { id: "flux", name: "Flux", coaching_intent: "Structure: Zone 2 base with surges\nPrimary Stimulus: Repeatable surges" },

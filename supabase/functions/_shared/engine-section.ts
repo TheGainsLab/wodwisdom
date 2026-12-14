@@ -17,7 +17,7 @@
  * what a number means: the reader judges.
  */
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
-import { describeEngineDay } from "./engine-day-text.ts";
+import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
 import { resetCutoff } from "./engine-reset.ts";
 import { restartAtFor } from "./engine-restart.ts";
 import { type EngineDetailRows, engineSettingsOf, type ProfileRow } from "./member-record.ts";
@@ -119,7 +119,19 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
   for (const m of untested) trialLines.push(`- ${words(m)}: none`);
   if (trialLines.length) {
     out.push("", "The time-trial pace in force, by machine and unit (it sets every target on that machine and unit):", ...trialLines);
+    out.push("A machine or a unit not listed above has NO time trial recorded: there is no personal target on it.");
+  } else {
+    // Said outright (2026-12-14). A brand-new member's section said nothing
+    // about time trials, and the coach gave two of them pacing as if a target
+    // existed.
+    out.push("", "NO TIME TRIAL RECORDED YET, on any machine. Until they do one there is no personal target on any day.");
   }
+  // The time trial of the month they are in. The first day of every month of
+  // every track is a time trial (counted over all nine tracks, 2026-12-14),
+  // and the sequencer never replaces one.
+  const here = currentDay != null ? catalog.days.find((d) => d.program_sequence_order === currentDay) : undefined;
+  const monthTrial = here?.month != null ? catalog.days.find((d) => d.month === here.month) : undefined;
+  if (monthTrial) out.push(`The time trial of the month they are in is Day ${monthTrial.program_sequence_order}. It is 10 minutes and can be done on any machine.`);
 
   // ── The days ahead ────────────────────────────────────────────────────────
   const ahead = currentDay != null ? catalog.days.filter((d) => d.program_sequence_order >= currentDay) : [];
@@ -180,8 +192,9 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
       }
       const { day, sequenced, reason } = dayAt(d);
       const what = day ? describeEngineDay(day) : "";
+      const length = day ? describeEngineDayLength(day) : "";
       out.push(
-        `- Day ${d.program_sequence_order} (Month ${d.month}, Week ${d.week_number})${day ? `: ${nameOfType(day.day_type)}` : ""}${what ? ` — ${what}` : ""}` +
+        `- Day ${d.program_sequence_order} (Month ${d.month}, Week ${d.week_number})${day ? `: ${nameOfType(day.day_type)}` : ""}${what ? ` — ${what}` : ""}${length ? `; ${length}` : ""}` +
           (sequenced ? `. Written for them by the AI sequencer${reason ? `; their day page says: "${reason}"` : ""}` : ""),
       );
     }

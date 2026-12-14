@@ -38,6 +38,7 @@ import { useEntitlements } from '../hooks/useEntitlements';
 import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, AlertTriangle, Share2, Lock } from 'lucide-react';
 import { buildBreakdown, breakdownLines, workRowAt, type BreakdownBlock, type BreakdownRow } from '../lib/engineBreakdown';
 import { describeWorkout } from '../lib/engineStructure';
+import { noTimeTrialAnswer, noTrialCase } from '../../supabase/functions/_shared/engine-no-time-trial.ts';
 import { heartRateProblem } from '../lib/engineHeartRate';
 import { outputProblem, offTargetNote, offBaselineNote, baselineNote } from '../lib/engineOutputCheck';
 import { readEngineTimer, saveEngineTimer, clearEngineTimer } from '../lib/engineTimerStore';
@@ -1395,6 +1396,38 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const overallProgress = totalDur > 0 ? totalElapsed / totalDur : 0;
   const isTimeTrial = workout?.day_type === 'time_trial';
 
+  /** "Pace this". With a time trial on this machine and unit, the coach is
+   *  asked. With none, there is no target to pace from, so the member gets
+   *  the app's own fixed answer (engine-no-time-trial.ts): it says no time
+   *  trial is recorded, encourages one, and gives the day's effort by feel.
+   *  The AI is not asked (2026-12-14: two new members were paced on Day 3 as
+   *  if a target existed). A time-trial day is all-out and needs no target. */
+  const handlePaceThis = async () => {
+    const coachState = { modality, units: selectedUnit, targetPace: workout ? computeTargetPace(generateSegments(workout)) : null, screenTargets: workout ? screenTargetLines() : null };
+    const ask = () => navigate(`/engine/training/${dayNumber}/review`, { state: { autoQuestion: 'How should I pace this?', ...coachState } });
+    if (!modality || !selectedUnit || isTimeTrial || hasMatchingBaseline) return ask();
+    let trials: EngineTimeTrial[];
+    try {
+      trials = await loadTimeTrialBaselines();
+    } catch {
+      return ask();
+    }
+    const which = noTrialCase(trials, modality, selectedUnit);
+    if (!which) return ask();
+    const machineLabel = (value: string) => MODALITIES.find((m) => m.value === value)?.label ?? value.replace(/_/g, ' ');
+    const unitLabel = (value: string) => (SCORE_UNITS.find((u) => u.value === value)?.label ?? value).toLowerCase();
+    const answer = noTimeTrialAnswer({
+      which,
+      machine: machineLabel(modality),
+      units: unitLabel(selectedUnit),
+      otherMachine: which.kind === 'other_machine' ? machineLabel(which.modality) : undefined,
+      otherUnits: which.kind === 'other_unit' ? unitLabel(which.units) : undefined,
+      trialDay: timeTrialPosition,
+      dayType: workout?.day_type ?? null,
+    });
+    navigate(`/engine/training/${dayNumber}/review`, { state: { paceWithoutTrial: { answer, trialDay: timeTrialPosition }, ...coachState } });
+  };
+
   // ── Block preview data ──
   function getBlocks(): { index: number; bp: BlockParams; }[] {
     if (!workout) return [];
@@ -1883,7 +1916,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                     </button>
                     <button
                       className="engine-btn engine-btn-secondary"
-                      onClick={() => navigate(`/engine/training/${dayNumber}/review`, { state: { autoQuestion: 'How should I pace this?', modality, units: selectedUnit, targetPace: workout ? computeTargetPace(generateSegments(workout)) : null, screenTargets: workout ? screenTargetLines() : null } })}
+                      onClick={handlePaceThis}
                       style={{ flex: 1, color: '#ffffff' }}
                     >
                       Pace this

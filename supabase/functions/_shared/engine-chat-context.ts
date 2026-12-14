@@ -13,7 +13,7 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
-import { describeEngineDay } from "./engine-day-text.ts";
+import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
 import { SCREEN_TARGETS_RULES, screenTargetsBlock } from "./engine-screen-targets.ts";
 import type { EngineDetailRows } from "./member-record.ts";
 
@@ -90,6 +90,11 @@ export async function buildEngineDayOnScreen(
 
   const inWords = describeEngineDay(workout);
   parts.push(`\nThe session on that page: ${dayType?.name ?? workout.day_type.replace(/_/g, " ")}${inWords ? ` — ${inWords}` : ""}`);
+  // Its length, summed from the session itself: the same segments the timer
+  // plays. A member asked how long sessions take and was told "20 to 45
+  // minutes", then "60 to 90" (July 2026): the coach had no figure to read.
+  const length = describeEngineDayLength(workout);
+  if (length) parts.push(`This session runs ${length}. A warm-up is not part of it and is extra.`);
   if (written) {
     const reason = typeof override?.reason === "string" && override.reason.trim() !== "" ? override.reason.trim() : null;
     parts.push(`It was written for them by the AI sequencer, in place of the catalogue day.${reason ? ` Their day page says: "${reason}"` : ""}`);
