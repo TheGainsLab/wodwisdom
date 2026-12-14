@@ -343,6 +343,9 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
     - **62nd percentile** for ranking (replaces "%ile").
   - **To do:** apply on every athlete screen.
 - [ ] **B-6 Change: one performance-colour scale** used by Engine Analytics, the completion screen and the share card.
+  - **Checked (2026-12-14):** the bands already agree except below 85%: Engine Analytics shows red (`EngineAnalyticsPage.tsx:89-92`), the completion screen yellow (`EngineTrainingDayPage.tsx:2445`). The share card labels only "% above target" (105%+) and "Held target" (95–105%), and nothing below.
+  - **Decided (Matt, 2026-12-14):** drop red. 105%+ green, 95–105% normal, below 95% yellow, everywhere. The share card stays as it is.
+  - **To do:** remove the red band in Engine Analytics.
 - [ ] **B-7 Change: one W/kg.** Always use the personalised figure, falling back to the stored one when there's no bodyweight. Apply it in Overview, Cardio and Metcons.
 - [ ] **B-8 Change: honest windows.** Either make "All" really mean all time, or label it "last 200 workouts". Say when Program progress shows only the latest 3 programs.
 
