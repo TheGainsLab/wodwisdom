@@ -38,6 +38,17 @@ const TIME_TRIAL = "time_trial";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const listed = (xs: Array<string | number>) => xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 
+/** Numbers in order as their runs: 1, 2, 3 is "1–3"; 1, 13, 25 is "1, 13 and 25". */
+function runs(ns: number[]): string {
+  const out: Array<[number, number]> = [];
+  for (const n of ns) {
+    const last = out[out.length - 1];
+    if (last && n === last[1] + 1) last[1] = n;
+    else out.push([n, n]);
+  }
+  return listed(out.map(([a, b]) => a === b ? `${a}` : `${a}–${b}`));
+}
+
 /** Each track's days with the kind of day each one is. */
 function kindsByTrack(t: EngineTracks): Map<string, Array<{ position: number; month: number; kind: string }>> {
   const kindOf = new Map(t.catalog.map((c) => [c.day_number, c.day_type]));
@@ -60,7 +71,12 @@ export function engineTracksText(t: EngineTracks): string {
   const nameOf = new Map(t.dayTypes.map((d) => [d.id, d.name]));
   const allNames = t.dayTypes.map((d) => d.name).sort();
   const byTrack = kindsByTrack(t);
-  const out: string[] = [ENGINE_TRACKS_TITLE];
+  const out: string[] = [
+    ENGINE_TRACKS_TITLE,
+    "",
+    // Founder's wording, 2026-12-14. Not counted from the tables.
+    "When a month's days come round again, the sessions are the next step on: more rounds or longer work.",
+  ];
   for (const p of t.programs) {
     const days = byTrack.get(p.id)!;
     const has = [...new Set(days.map((d) => nameOf.get(d.kind)!))].sort();
@@ -70,19 +86,20 @@ export function engineTracksText(t: EngineTracks): string {
       `${p.name}: ${p.days_per_week} days a week, ${p.total_days} training days over ${plural(p.total_months, "month")}.${p.description ? ` ${p.description.trim()}` : ""}`,
       `Kinds of day in it (${has.length} of the ${allNames.length}): ${has.join(", ")}.`,
       `Kinds of day not in it: ${hasNot.length ? hasNot.join(", ") : "none"}.`,
-      "Month by month (a day number is the day's place in this track; months in a row with the same days are written once):",
+      "Month by month (a day number is the day's place in this track; months with the same days are written once):",
     );
-    // One entry per month: its days and how many of each kind. Months in a
-    // row that hold the same kinds in the same numbers are written once
-    // (Year of the Engine repeats a month three times running).
+    // One entry per month: its days and how many of each kind. Months that
+    // hold the same kinds in the same numbers are written once, wherever they
+    // fall: Year of the Engine repeats a month three times running, the Mini
+    // Cycle brings a month back a year later.
     const groups: Array<{ months: number[]; days: typeof days; counts: Map<string, number>; key: string }> = [];
     for (const month of [...new Set(days.map((d) => d.month))].sort((x, y) => x - y)) {
       const inMonth = days.filter((d) => d.month === month);
       const counts = new Map<string, number>();
       for (const d of inMonth) counts.set(d.kind, (counts.get(d.kind) ?? 0) + 1);
       const key = [...counts.entries()].sort().map(([k, n]) => `${k}:${n}`).join("|");
-      const last = groups[groups.length - 1];
-      if (last && last.key === key) { last.months.push(month); last.days = [...last.days, ...inMonth]; }
+      const same = groups.find((g) => g.key === key);
+      if (same) { same.months.push(month); same.days = [...same.days, ...inMonth]; }
       else groups.push({ months: [month], days: inMonth, counts, key });
     }
     for (const g of groups) {
@@ -96,10 +113,7 @@ export function engineTracksText(t: EngineTracks): string {
         return `${n} ${nameOf.get(k)} (Day${on.length === 1 ? "" : "s"} ${listed(on)})`;
       });
       const many = g.months.length > 1;
-      out.push(
-        `- Month${many ? "s" : ""} ${many ? `${g.months[0]}–${g.months[g.months.length - 1]}` : g.months[0]}, ` +
-          `Days ${g.days[0].position}–${g.days[g.days.length - 1].position}${many ? ", each month" : ""}: ${parts.join(", ")}.`,
-      );
+      out.push(`- Month${many ? "s" : ""} ${runs(g.months)}, Days ${runs(g.days.map((d) => d.position))}${many ? ", each month" : ""}: ${parts.join(", ")}.`);
     }
   }
   return out.join("\n");

@@ -13,9 +13,11 @@
 //   2. every month of every track is written: its day numbers and how many of
 //      each kind of day, counted from the track's own days;
 //   3. a time trial is written with the day it falls on;
-//   3b. months in a row that hold the same kinds of day in the same numbers
-//      are written once, as "Months 1–3 … each month", with every time-trial
-//      day (Year of the Engine repeats a month three times running);
+//   3b. months that hold the same kinds of day in the same numbers are
+//      written once, wherever they fall, with every time-trial day: Year of
+//      the Engine repeats a month three times running ("Months 1–3"), the
+//      Mini Cycle brings a month back a year later ("Months 1, 13 and 25");
+//   3c. it says once that a month that comes round again is the next step on;
 //   4. each track says which kinds of day it has and which it does not;
 //   5. every kind of day is written once, with its description from the
 //      day-types table and the tracks that use it;
@@ -80,6 +82,25 @@ Deno.test("3b. months in a row with the same days are written once, with every t
   assert(t.includes("- Months 1–2, Days 1–4, each month: 1 Time Trial (Days 1 and 3), 1 Towers."), t);
   assert(t.includes("- Month 3, Days 5–6: 1 Time Trial (Day 5), 1 Flux."), t);
   assert(!t.includes("- Month 2, Days 3–4"), t);
+});
+
+Deno.test("3b. months apart with the same days are written once too, each with its own days", () => {
+  // Months 1 and 3 are the same (trial, towers); month 2 between them differs.
+  const apart: EngineTracks = {
+    ...TRACKS,
+    days: { ...TRACKS.days, small: [day(1, 10, 1), day(2, 20, 1), day(3, 10, 2), day(4, 30, 2), day(5, 11, 3), day(6, 21, 3)] },
+  };
+  const t = engineTracksText(apart);
+  assert(t.includes("- Months 1 and 3, Days 1–2 and 5–6, each month: 1 Time Trial (Days 1 and 5), 1 Towers."), t);
+  assert(t.includes("- Month 2, Days 3–4: 1 Time Trial (Day 3), 1 Flux."), t);
+  // In the order of each group's first month.
+  assert(t.indexOf("- Months 1 and 3") < t.indexOf("- Month 2, Days 3–4"), t);
+});
+
+Deno.test("3c. it says once that a month that comes round again is the next step on", () => {
+  const t = engineTracksText(TRACKS);
+  const line = "When a month's days come round again, the sessions are the next step on: more rounds or longer work.";
+  assertEquals(t.split(line).length - 1, 1, t);
 });
 
 Deno.test("4. each track says which kinds of day it has and which it does not", () => {
