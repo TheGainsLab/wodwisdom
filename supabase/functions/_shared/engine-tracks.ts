@@ -151,3 +151,38 @@ export async function loadEngineTracks(supa: SupabaseClient): Promise<EngineTrac
     dayTypes: (typesRes.data ?? []) as EngineTracks["dayTypes"],
   };
 }
+
+/**
+ * How the Engine works, said once (founder, 2026-12-14/15). Facts only. Each
+ * was checked in code before it was written here: the sequencer
+ * (run-resequence.ts, engine-readiness.ts, engine-resequence-cron), the
+ * switch (SettingsPage.tsx), the gear icon and its two screens
+ * (EngineDashboardPage.tsx, ProgramSelection.tsx), the side menu (Nav.tsx),
+ * what a change of track does (engine-switch.ts, engineService.ts). Two are
+ * the founder's statements: no track has implements, and the sequencer needs
+ * a baseline.
+ */
+export const HOW_THE_ENGINE_WORKS = [
+  "HOW THE ENGINE WORKS",
+  "- Two ways to train. A member trains the Engine one of two ways, and can change at any time. With the AI sequencer on, there is no track: they choose how many days a week and the sequencer writes their days. With it off, they follow a written track. The USER TIER block says which this member has.",
+  "- With the AI sequencer on. Their only choice is days per week: 3, 4 or 5. Month one is an assessment month. It is fixed, because the sequencer needs a baseline: the Day 1 time trial and the first month's sessions. From month two the sequencer writes their next 3, 4 or 5 days at a time, and writes the next lot once those are trained. It chooses each day from every kind of day they are ready for, out of all 22, and sets that session's rounds, work, rest and pace. It reads their time trials and sessions, how recently and how often they have trained, their goal, and their other training. The first day of every month is a time trial, which the sequencer never replaces.",
+  "- Ready. A kind of day is ready once the kinds it builds on have each been done twice, or once it has itself been done twice. So the range of days opens up as they train.",
+  "- With the AI sequencer off. They follow one of the tracks in THE ENGINE TRACKS, in its written order. There is no assessment month. Day 1 of every track is a time trial.",
+  "- Setup. A new Engine subscriber gives two answers, days per week and one goal, and starts Day 1 with the sequencer on. The setup screen says month one is an assessment. The goal is the same one AI Programming reads.",
+  "- What the goal does. With the sequencer on, the goal shapes which kinds of day are chosen and how hard they are, from month two. It never changes the number of days and never chooses the machine. On a written track the goal changes nothing in the days.",
+  "- Pace targets. They adapt from the very first sessions, whichever way the member trains (Engine pacing, below, says how).",
+  "- Machines. The member picks the machine at the start of every day. The app never chooses it: not the track, not the goal, not the sequencer.",
+  "- What an Engine day is. Every Engine day in every track is conditioning on a machine or running. No track includes sleds, wall balls, weights or any other implement.",
+  '- Turning the sequencer on or off. Open the side menu with the three-line button at the top left, and tap Settings at the bottom. The "AI Sequencing" card has one tick box, "Let the Engine choose my days". Ticked is on; unticked is off.',
+  '- Choosing days per week or a track. On the Engine dashboard, tap the gear icon at the top right. It has no label. With the sequencer on it opens "Days per week", with three choices. With the sequencer off it opens "Switch Program", which lists every track; tap one, then "Confirm Switch". So to follow a track such as Hyrox Race Prep: untick the box in Settings, then tap the gear icon and choose the track.',
+  "- Turning the sequencer on. If their next day is in month two or later, the sequencer writes their next days at its next check, usually within the hour. If they are still in month one, it starts with month two. Their day number and days per week do not change.",
+  "- Turning the sequencer off. Nothing moves: same day number, same days per week. The days already written for them stay until trained, never more than 3, 4 or 5. From the next day number on, they get the written days of the Program named in THEIR ENGINE, which is Year of the Engine for anyone who began with the sequencer. A member on Day 81 carries on from Day 81; they do not go back to month 1. They can also choose a different track.",
+  "- Changing track or days per week. A member who has trained nothing starts at Day 1. A member who has trained joins the new track at the first day of the next week, by week number: week 6 of one track becomes week 7 of the other, and the earlier weeks of the new track are not trained. Completed sessions and unlocked months are kept, and they can change back.",
+  '- Starting a track from its beginning. "Restart current program from Day 1", on the same screen as the track list, starts the current track again. It also clears their pace calibration, so Day 1\'s time trial sets it afresh.',
+].join("\n");
+
+/** What the coach does with HOW THE ENGINE WORKS and the two texts above. */
+export const ENGINE_WORKS_RULES =
+  "USING HOW THE ENGINE WORKS, THE ENGINE TRACKS AND THE KINDS OF ENGINE DAY: answer questions about the Engine, its tracks and its kinds of day from these. " +
+  "A track or a kind of day not listed there does not exist: say so. " +
+  "Asked whether the program adapts, say plainly how; never deny the sequencer exists, and never tell a member with it OFF that their days are being chosen for them.";

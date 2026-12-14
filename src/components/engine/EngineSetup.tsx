@@ -22,10 +22,11 @@ import { GOAL_BOX_MAX_CHARS } from '../../lib/profileFormRules';
  *  persists the program (position 1), turns the sequencer on, saves the
  *  goal, and hands off to the Day 1 screen.
  *
- *  There is deliberately NO briefing about the assessment month (founder,
- *  2026-11-12: "they see month 1 and then they see month 2 — this is just
- *  confusion"). Pace targets adapt from day one; the curated-vs-sequenced
- *  distinction is ours, not theirs. The Coach explains it if asked.
+ *  One line says month one is an assessment (founder, 2026-12-14). A new
+ *  subscriber typed "no anaerobic intervals" as their goal, met a time
+ *  trial and an anaerobic day, and cancelled within minutes: nothing had
+ *  said the goal takes effect from month two. This replaces the 2026-11-12
+ *  decision to say nothing here. It is one line, not a briefing screen.
  *
  * Existing subscribers keep the old picker behind Switch Program until the
  * tracks → settings migration.
@@ -140,6 +141,11 @@ export default function EngineSetup({ onDone }: Props) {
                 : 'The more you tell it, the better it sequences. This is your training goal across the app — you can update it anytime from your profile or the Engine dashboard.'}
             </div>
           </div>
+
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
+            Month one is your assessment: a time trial on Day 1, then a set month of sessions, so the Engine
+            can see where you are. From month two, your days are built from your results and your goal.
+          </p>
 
           {error && <div style={{ fontSize: 13, color: 'var(--accent)' }}>{error}</div>}
 
