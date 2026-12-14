@@ -333,6 +333,15 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
   - **Done:** "Progress x / N days" and its bar are now "Days trained {n}".
   - **Also decided and done (Matt, 2026-12-12):** Month in review drops the "of N" as well. Attendance shows the count alone, and each week shows its count. The day dots stay. This applies to both the program and the Engine reviews.
 - [ ] **B-5 Change: one vocabulary.** Suggested: **Machine**, **Session**, **Day type**, **RPE**, **Percentile** (written "62nd percentile"), **1RM**, **Best**. Apply it across both products.
+  - **Decided (Matt, 2026-12-14):**
+    - **Modality** for the rower, bike, ski erg, run and so on ("some people run"). Replaces Equipment and Machines.
+    - **Session** for one Engine workout (replaces Workouts).
+    - **Days trained** for days counted (the leaderboard's "Days Completed").
+    - **RPE** for how hard it felt (replaces Effort in Month in review).
+    - **% of target** for performance (replaces Avg Perf and Avg Performance).
+    - **Day type**, written the same way everywhere (replaces "type of day").
+    - **62nd percentile** for ranking (replaces "%ile").
+  - **To do:** apply on every athlete screen.
 - [ ] **B-6 Change: one performance-colour scale** used by Engine Analytics, the completion screen and the share card.
 - [ ] **B-7 Change: one W/kg.** Always use the personalised figure, falling back to the stored one when there's no bodyweight. Apply it in Overview, Cardio and Metcons.
 - [ ] **B-8 Change: honest windows.** Either make "All" really mean all time, or label it "last 200 workouts". Say when Program progress shows only the latest 3 programs.
