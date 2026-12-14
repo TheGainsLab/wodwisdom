@@ -5,7 +5,7 @@
  *
  *   "10 x (1:30 Work @ 85–105%, 1:30 Rest); 15:00 of work"
  */
-import { type CatalogEngineDay, type ResolvedSegment, resolveSegments } from "./engine-block-resolve.ts";
+import { type CatalogEngineDay, type ResolvedSegment, resolveSegments, sessionSeconds } from "./engine-block-resolve.ts";
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 /** "70–70%" is one number written as a range: say "70%". */
@@ -66,4 +66,25 @@ export function describeEngineDayWork(day: CatalogEngineDay): string {
  *  the day asked for: "10 x (1:30 Work @ 85–105%, 1:30 Rest)". */
 export function describeEngineDayPattern(day: CatalogEngineDay, opts: { intensity?: boolean } = {}): string {
   return dayParts(resolveSegments(day), opts.intensity === true, true).join("; then ");
+}
+
+/** A length in words: "28 minutes", "23 minutes 30 seconds". */
+export function sessionLengthText(seconds: number): string {
+  const whole = Math.round(seconds);
+  const m = Math.floor(whole / 60), s = whole % 60;
+  const mins = `${m} minute${m === 1 ? "" : "s"}`;
+  return s === 0 ? mins : m === 0 ? `${s} seconds` : `${mins} ${s} seconds`;
+}
+
+/** How long the whole day runs, work plus every rest, in seconds: the sum of
+ *  the segments the timer plays. 0 when the day has no playable segments.
+ *  A warm-up is not part of a session and is not counted. */
+export function engineDaySeconds(day: CatalogEngineDay): number {
+  return sessionSeconds(resolveSegments(day));
+}
+
+/** "28 minutes in total (work plus rest)". "" when the day has no playable segments. */
+export function describeEngineDayLength(day: CatalogEngineDay): string {
+  const seconds = engineDaySeconds(day);
+  return seconds > 0 ? `${sessionLengthText(seconds)} in total (work plus rest)` : "";
 }

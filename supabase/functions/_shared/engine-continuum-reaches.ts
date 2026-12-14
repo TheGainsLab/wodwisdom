@@ -72,7 +72,6 @@ function dayAtExtreme(row: EngineDayTypeRow, which: Extreme): CatalogEngineDay {
     block_2_params: concreteBlock(row.block_2_params, which),
     block_3_params: concreteBlock(row.block_3_params, which),
     block_4_params: concreteBlock(row.block_4_params, which),
-    total_duration_minutes: row.max_duration_minutes,
   };
 }
 

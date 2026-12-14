@@ -17,6 +17,11 @@
  */
 
 import type { EngineDayTypeRow } from "./engine-catalogue.ts";
+import { resolveSegments, sessionSeconds } from "./engine-block-resolve.ts";
+
+/** No session the sequencer writes may run longer than this, work plus every
+ *  rest, as the timer plays it. The per-kind cap above it covers work only. */
+export const MAX_SESSION_MINUTES = 60;
 
 // ─── The contract the AI must return ─────────────────────────────────────────
 
@@ -278,6 +283,7 @@ export function parseProposal(raw: string): SequenceProposal | null {
  *  - wrong number of blocks for the day_type
  *  - any generated block value outside its authored envelope
  *  - total work exceeding the day_type's max_duration_minutes
+ *  - work plus rest exceeding MAX_SESSION_MINUTES
  * Returns the accepted subset (in order) + per-rejection errors. ok=true only
  * when at least one day is accepted and nothing was rejected.
  */
@@ -332,6 +338,18 @@ export function validateProposal(
     }
     if (dt.max_duration_minutes != null && totalWork > dt.max_duration_minutes * 60) {
       blockErrs.push(`"${day.day_type}": work ${Math.round(totalWork / 60)}min exceeds cap ${dt.max_duration_minutes}min.`);
+    }
+    // The whole session, work plus rest, summed the way the timer plays it.
+    if (!blockErrs.length) {
+      const b = (i: number) => (filledBlocks[i] as Record<string, unknown> | undefined) ?? null;
+      const total = sessionSeconds(resolveSegments({
+        day_number: 0, day_type: day.day_type, phase: null, month: null,
+        block_count: dt.block_count, set_rest_seconds: dt.set_rest_seconds ?? null,
+        block_1_params: b(0), block_2_params: b(1), block_3_params: b(2), block_4_params: b(3),
+      }));
+      if (total > MAX_SESSION_MINUTES * 60) {
+        blockErrs.push(`"${day.day_type}": the session runs ${Math.round(total / 60)}min with its rests; no session may run longer than ${MAX_SESSION_MINUTES}min in total.`);
+      }
     }
 
     if (blockErrs.length) {

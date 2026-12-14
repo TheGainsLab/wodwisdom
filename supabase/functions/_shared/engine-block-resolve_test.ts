@@ -6,8 +6,7 @@ function day(over: Partial<CatalogEngineDay>): CatalogEngineDay {
   return {
     day_number: 1, day_type: "interval", phase: 1, month: 1,
     block_count: 1, set_rest_seconds: null,
-    block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null,
-    total_duration_minutes: 30, ...over,
+    block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null, ...over,
   };
 }
 

@@ -81,7 +81,7 @@ export async function loadCurves(supa: SupabaseClient): Promise<PdCurves> {
 
 /** The program_type every catalogue day is stored under; variant programs map onto its day numbers. */
 export const CATALOG_PROGRAM = "main_5day";
-const CATALOG_SEL = "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
+const CATALOG_SEL = "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params";
 
 /**
  * Compute (and by default write) one athlete's continuum. Returns null when

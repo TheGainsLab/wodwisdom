@@ -9,7 +9,8 @@
  *
  *   engine_programs         the tracks
  *   engine_program_mapping  each track's days, in order, with their month
- *   engine_workouts         which kind of day each catalog day is
+ *   engine_workouts         which kind of day each catalog day is, and the
+ *                           session itself, from which its length is summed
  *   engine_day_types        the name and description of every kind of day
  *
  * Two texts: the tracks, month by month; and the kinds of day, each with its
@@ -17,6 +18,9 @@
  * with them is said in the chat's own instructions.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { CatalogEngineDay } from "./engine-block-resolve.ts";
+import { engineDaySeconds } from "./engine-day-text.ts";
+import { MAX_SESSION_MINUTES } from "./engine-sequence.ts";
 import { type EngineProgramDay, pullEngineProgramDays } from "./member-record.ts";
 
 export const ENGINE_TRACKS_TITLE = "THE ENGINE TRACKS (every track a member can follow, and what is in each, month by month)";
@@ -28,10 +32,14 @@ export interface EngineTracks {
   programs: EngineTrackRow[];
   /** Each track's days, in order, by track id. */
   days: Record<string, EngineProgramDay[]>;
-  /** Every catalog day and the kind of day it is. */
-  catalog: Array<{ day_number: number; day_type: string }>;
-  /** Every kind of day. */
-  dayTypes: Array<{ id: string; name: string; coaching_intent: string | null }>;
+  /** Every catalog day: the kind of day it is and how long it runs, work plus
+   *  every rest, in seconds. The length is summed from the session's own
+   *  segments, the ones the timer plays (engineDaySeconds); it is never a
+   *  stored or estimated figure. */
+  catalog: Array<{ day_number: number; day_type: string; seconds: number }>;
+  /** Every kind of day. max_duration_minutes is the most work time a session
+   *  of that kind may have when the sequencer writes it. */
+  dayTypes: Array<{ id: string; name: string; coaching_intent: string | null; max_duration_minutes?: number | null }>;
 }
 
 const TIME_TRIAL = "time_trial";
@@ -50,21 +58,38 @@ function runs(ns: number[]): string {
 }
 
 /** Each track's days with the kind of day each one is. */
-function kindsByTrack(t: EngineTracks): Map<string, Array<{ position: number; month: number; kind: string }>> {
+function kindsByTrack(t: EngineTracks): Map<string, Array<{ position: number; month: number; kind: string; seconds: number }>> {
   const kindOf = new Map(t.catalog.map((c) => [c.day_number, c.day_type]));
+  const secondsOf = new Map(t.catalog.map((c) => [c.day_number, c.seconds]));
   const known = new Set(t.dayTypes.map((d) => d.id));
-  const out = new Map<string, Array<{ position: number; month: number; kind: string }>>();
+  const out = new Map<string, Array<{ position: number; month: number; kind: string; seconds: number }>>();
   for (const p of t.programs) {
     out.set(p.id, (t.days[p.id] ?? []).map((d) => {
       const kind = d.engine_workout_day_number != null ? kindOf.get(d.engine_workout_day_number) : undefined;
       if (!kind || !known.has(kind) || d.month == null) {
         throw new Error(`engine tracks: ${p.name} Day ${d.program_sequence_order} has no kind of day or no month in the tables`);
       }
-      return { position: d.program_sequence_order, month: d.month, kind };
+      // A length is never guessed: a day with no playable session is an error.
+      const seconds = secondsOf.get(d.engine_workout_day_number!);
+      if (!(typeof seconds === "number" && seconds > 0)) {
+        throw new Error(`engine tracks: ${p.name} Day ${d.program_sequence_order} has no session length in the tables`);
+      }
+      return { position: d.program_sequence_order, month: d.month, kind, seconds };
     }));
   }
   return out;
 }
+
+/** Whole minutes. A shortest is rounded down and a longest up, so a session
+ *  is never outside the range it is given in. */
+const minDown = (seconds: number) => Math.floor(seconds / 60);
+const minUp = (seconds: number) => Math.ceil(seconds / 60);
+const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor((s.length - 1) / 2)]; };
+/** "17 to 30 minutes", or "30 minutes" when they are the same. */
+const range = (secs: number[]) => {
+  const lo = minDown(Math.min(...secs)), hi = minUp(Math.max(...secs));
+  return lo === hi ? `${hi} minutes` : `${lo} to ${hi} minutes`;
+};
 
 /** The tracks, month by month. */
 export function engineTracksText(t: EngineTracks): string {
@@ -76,7 +101,25 @@ export function engineTracksText(t: EngineTracks): string {
     "",
     // Founder's wording, 2026-12-14. Not counted from the tables.
     "When a month's days come round again, the sessions are the next step on: more rounds or longer work.",
+    "",
+    // Summed from every session's own segments, the ones the timer plays.
+    "SESSION LENGTHS. Every length here is the whole session as the timer runs it, work plus every rest, added up from the session itself. " +
+    "A warm-up is not part of a session and is extra. A time trial is always 10 minutes. Lengths are in whole minutes: a shortest is rounded down and a longest up.",
   ];
+  const firstMonth: number[] = [], everySession: number[] = [];
+  for (const p of t.programs) {
+    for (const d of byTrack.get(p.id)!) {
+      if (d.kind === TIME_TRIAL) continue;
+      everySession.push(d.seconds);
+      if (d.month === 1) firstMonth.push(d.seconds);
+    }
+  }
+  if (everySession.length) {
+    out.push(
+      `Across every track: ${firstMonth.length ? `in month one, sessions other than the time trial run ${range(firstMonth)}; ` : ""}` +
+      `over the whole of every track, the longest session of all is ${minUp(Math.max(...everySession))} minutes.`,
+    );
+  }
   for (const p of t.programs) {
     const days = byTrack.get(p.id)!;
     const has = [...new Set(days.map((d) => nameOf.get(d.kind)!))].sort();
@@ -86,6 +129,17 @@ export function engineTracksText(t: EngineTracks): string {
       `${p.name}: ${p.days_per_week} days a week, ${p.total_days} training days over ${plural(p.total_months, "month")}.${p.description ? ` ${p.description.trim()}` : ""}`,
       `Kinds of day in it (${has.length} of the ${allNames.length}): ${has.join(", ")}.`,
       `Kinds of day not in it: ${hasNot.length ? hasNot.join(", ") : "none"}.`,
+      ...(() => {
+        const work = days.filter((d) => d.kind !== TIME_TRIAL);
+        if (!work.length) return [];
+        const longest = work.reduce((a, b) => (b.seconds > a.seconds ? b : a));
+        const within30 = work.filter((d) => d.seconds <= 30 * 60).length;
+        return [
+          `Session lengths in it, time trials aside: the middle session is ${Math.round(median(work.map((d) => d.seconds)) / 60)} minutes; ` +
+          `${within30} of the ${work.length} sessions are 30 minutes or under; ` +
+          `the longest is ${minUp(longest.seconds)} minutes (${nameOf.get(longest.kind)}, Day ${longest.position}).`,
+        ];
+      })(),
       "Month by month (a day number is the day's place in this track; months with the same days are written once):",
     );
     // One entry per month: its days and how many of each kind. Months that
@@ -114,6 +168,12 @@ export function engineTracksText(t: EngineTracks): string {
       });
       const many = g.months.length > 1;
       out.push(`- Month${many ? "s" : ""} ${runs(g.months)}, Days ${runs(g.days.map((d) => d.position))}${many ? ", each month" : ""}: ${parts.join(", ")}.`);
+      // Every month's own shortest and longest session, the time trial aside.
+      const lengths = g.months.map((m) => {
+        const secs = g.days.filter((d) => d.month === m && d.kind !== TIME_TRIAL).map((d) => d.seconds);
+        return secs.length ? `${many ? `Month ${m}, ` : ""}${range(secs)}` : null;
+      }).filter((x): x is string => x !== null);
+      if (lengths.length) out.push(`  Sessions other than the time trial run: ${lengths.join("; ")}.`);
     }
   }
   return out.join("\n");
@@ -122,22 +182,42 @@ export function engineTracksText(t: EngineTracks): string {
 /** Every kind of day: its description and the tracks that have it. */
 export function engineDayKindsText(t: EngineTracks): string {
   const byTrack = kindsByTrack(t);
-  const out: string[] = [ENGINE_DAY_KINDS_TITLE];
+  const out: string[] = [
+    ENGINE_DAY_KINDS_TITLE,
+    "",
+    `A session the AI sequencer writes is never longer than ${MAX_SESSION_MINUTES} minutes in total, work plus rest. Each kind also has a limit on the work time of a session the sequencer writes, given with it below.`,
+  ];
   for (const kind of [...t.dayTypes].sort((a, b) => a.name.localeCompare(b.name))) {
     const tracks = t.programs.filter((p) => byTrack.get(p.id)!.some((d) => d.kind === kind.id)).map((p) => p.name);
     out.push("", `${kind.name}. In: ${tracks.length ? tracks.join(", ") : "no track"}.`);
+    if (typeof kind.max_duration_minutes === "number") out.push(`  Written by the AI sequencer: at most ${kind.max_duration_minutes} minutes of work.`);
     for (const line of (kind.coaching_intent ?? "").split("\n").map((l) => l.trim()).filter(Boolean)) out.push(`  ${line}`);
   }
   return out.join("\n");
 }
 
-/** Read the tracks from the app's tables. A failed read is an error. */
-export async function loadEngineTracks(supa: SupabaseClient): Promise<EngineTracks> {
+/** The tracks are the same for every member and change only when the catalog
+ *  is edited, and the read now carries every session (to sum its length). So
+ *  one read is kept for ten minutes per running function, not made per chat. */
+const KEEP_MS = 10 * 60 * 1000;
+let kept: { at: number; tracks: Promise<EngineTracks> } | null = null;
+
+/** Read the tracks from the app's tables. A failed read is an error, and is not kept. */
+export function loadEngineTracks(supa: SupabaseClient): Promise<EngineTracks> {
+  if (kept && Date.now() - kept.at < KEEP_MS) return kept.tracks;
+  const tracks = readEngineTracks(supa);
+  kept = { at: Date.now(), tracks };
+  tracks.catch(() => { if (kept?.tracks === tracks) kept = null; });
+  return tracks;
+}
+
+async function readEngineTracks(supa: SupabaseClient): Promise<EngineTracks> {
   const [programsRes, catalogRes, typesRes] = await Promise.all([
     supa.from("engine_programs").select("id, name, days_per_week, total_days, total_months, description").eq("is_active", true).order("sort_order"),
     // The catalog is program_type 'main_5day': every track's days point into it.
-    supa.from("engine_workouts").select("day_number, day_type").eq("program_type", "main_5day").order("day_number").limit(2000),
-    supa.from("engine_day_types").select("id, name, coaching_intent"),
+    // The session itself is read so its length can be summed (engineDaySeconds).
+    supa.from("engine_workouts").select("day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params").eq("program_type", "main_5day").order("day_number").limit(2000),
+    supa.from("engine_day_types").select("id, name, coaching_intent, max_duration_minutes"),
   ]);
   for (const [res, what] of [[programsRes, "engine_programs"], [catalogRes, "engine_workouts"], [typesRes, "engine_day_types"]] as const) {
     if (res.error) throw new Error(`${what}: ${res.error.message ?? "read failed"}`);
@@ -147,7 +227,7 @@ export async function loadEngineTracks(supa: SupabaseClient): Promise<EngineTrac
   return {
     programs,
     days: Object.fromEntries(programs.map((p, i) => [p.id, dayRows[i]])),
-    catalog: (catalogRes.data ?? []) as EngineTracks["catalog"],
+    catalog: ((catalogRes.data ?? []) as unknown as CatalogEngineDay[]).map((d) => ({ day_number: d.day_number, day_type: d.day_type, seconds: engineDaySeconds(d) })),
     dayTypes: (typesRes.data ?? []) as EngineTracks["dayTypes"],
   };
 }
@@ -185,7 +265,12 @@ export const HOW_THE_ENGINE_WORKS = [
 export const ENGINE_WORKS_RULES =
   "USING HOW THE ENGINE WORKS, THE ENGINE TRACKS AND THE KINDS OF ENGINE DAY: answer questions about the Engine, its tracks and its kinds of day from these. " +
   "A track or a kind of day not listed there does not exist: say so. " +
-  "Asked whether the program adapts, say plainly how; never deny the sequencer exists, and never tell a member with it OFF that their days are being chosen for them.";
+  "Asked whether the program adapts, say plainly how; never deny the sequencer exists, and never tell a member with it OFF that their days are being chosen for them. " +
+  // Founder, 2026-12-14: "We can't have a situation where the coach guesses."
+  "HOW LONG SESSIONS TAKE: answer only from the lengths written in THE ENGINE TRACKS, in THEIR ENGINE and for the day open on their screen. They are added up from the sessions themselves. " +
+  "Never estimate a length, never give a range that is not written there, and never round one into another. Say that a warm-up is extra. " +
+  "Asked before they have chosen a track, give the figures written under \"Across every track\", and each track's own if they ask about one. " +
+  "For a member with the AI sequencer ON: month one and the days already written for them have their lengths in THEIR ENGINE. Days not yet written have no length yet: say they are written a few at a time, give the lengths of the ones that exist, and give the limits written in THE KINDS OF ENGINE DAY.";
 
 /**
  * One line on this member's Engine state, sent with every chat. Without the

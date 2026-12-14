@@ -159,7 +159,7 @@ const DAY = (id: string, extra: Record<number, Partial<TargetBlockParams>> = {})
     for (const k of ["rounds", "workDuration", "baseDuration", "fluxDuration"]) if (Array.isArray(out[k])) out[k] = (out[k] as number[])[1];
     return out;
   };
-  return { day_number: 0, day_type: id, phase: null, month: null, block_count: t.block_count, set_rest_seconds: null, block_1_params: concrete(b(1, t.block_1_params)), block_2_params: concrete(b(2, t.block_2_params)), block_3_params: concrete(b(3, t.block_3_params)), block_4_params: concrete(b(4, t.block_4_params)), total_duration_minutes: t.max_duration_minutes };
+  return { day_number: 0, day_type: id, phase: null, month: null, block_count: t.block_count, set_rest_seconds: null, block_1_params: concrete(b(1, t.block_1_params)), block_2_params: concrete(b(2, t.block_2_params)), block_3_params: concrete(b(3, t.block_3_params)), block_4_params: concrete(b(4, t.block_4_params))};
 };
 const BASE = { trialPace: 18.4, machineCurve: ECHO_BIKE_CAL_CURVE_V1, kEffort: 1, athleteCurve: null, rollingRatio: 1.04, isGenerated: false };
 

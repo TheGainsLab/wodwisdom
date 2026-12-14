@@ -305,7 +305,7 @@ Deno.test("fill: a generated flux day gets workDuration = rounds × (base + flux
   const filled = fillDeterministicParams({ rounds: 6, baseDuration: 300, fluxDuration: 60, fluxPaceRange: [0.8, 0.9] }, FLUX_LIVE.block_1_params);
   assertEquals(filled.workDuration, 2160);
   assertEquals(validateBlock(filled, FLUX_LIVE.block_1_params!, "flux"), []);
-  const segs = resolveSegments({ day_number: 0, day_type: "flux", phase: null, month: null, block_count: 1, set_rest_seconds: null, block_1_params: filled, block_2_params: null, block_3_params: null, block_4_params: null, total_duration_minutes: 42 });
+  const segs = resolveSegments({ day_number: 0, day_type: "flux", phase: null, month: null, block_count: 1, set_rest_seconds: null, block_1_params: filled, block_2_params: null, block_3_params: null, block_4_params: null});
   const work = segs.filter((x) => x.type === "work");
   assertEquals(work.reduce((a, x) => a + x.duration_seconds, 0), 2160);
   assertEquals(work.filter((x) => x.label === "Flux").length, 6);
@@ -326,4 +326,22 @@ Deno.test("fill: a model-emitted intensityShare is dropped and the envelope's is
   const filled = fillDeterministicParams({ workDuration: 720, paceRange: [0.88, 0.92], intensityShare: 0.9 }, env);
   assertEquals(filled.intensityShare, undefined);
   assertEquals(validateBlock(filled, env, "threshold"), []);
+});
+
+// 2026-12-14: the per-kind cap covers work only, so a day with long rests could run well past an hour.
+Deno.test("a day that runs over 60 minutes with its rests is rejected, though its work is inside the cap", () => {
+  const LONG = row("long_rest", 1, {
+    max_duration_minutes: 60,
+    block_1_params: { rounds: [4, 20], paceRange: [0.8, 1.1], restDuration: [60, 240], workDuration: [30, 240], workProgression: "consistent" },
+  });
+  const one = (rounds: number, restDuration: number) => validateProposal(
+    { summary: "", days: [{ day_type: "long_rest", reason: "r", blocks: [{ rounds, workDuration: 240, restDuration, paceRange: [0.8, 1.1] }] }] },
+    [LONG], { allowedDayTypes: new Set(["long_rest"]) },
+  );
+  // 12 x 4:00 is 48 minutes of work; 11 rests of 2:00 make it 70 in total.
+  const over = one(12, 120);
+  assert(!over.ok && over.errors.some((e) => e.includes("no session may run longer than 60min in total")), over.errors.join("; "));
+  // 12 x 4:00 with 11 rests of 1:00 is 59 minutes: accepted.
+  const within = one(12, 60);
+  assert(within.ok, within.errors.join("; "));
 });

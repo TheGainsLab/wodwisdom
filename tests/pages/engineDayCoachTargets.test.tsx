@@ -29,7 +29,7 @@ function tables(blocks: Record<string, unknown>) {
     user_entitlements: ['engine', 'ai_chat', 'nutrition'].map((feature, i) => ({ id: `e${i}`, user_id: USER, feature, source: 'admin', expires_at: null })),
     athlete_profiles: [{ user_id: USER, engine_program_version: 'main_5day', engine_current_day: 1, engine_months_unlocked: 1, engine_goal: null, engine_ai_sequencing: false, engine_restarts: null, engine_targets_v2: false, units: 'lbs' }],
     engine_program_mapping: [{ id: 'm1', engine_program_id: 'main_5day', program_sequence_order: 1, engine_workout_day_number: 1, month: 1, week_number: 1 }],
-    engine_workouts: [{ id: 'w1', program_type: 'main_5day', day_number: 1, day_type: 'interval', phase: 1, block_count: 2, set_rest_seconds: 180, total_duration_minutes: 30, base_intensity_percent: 85, month: 1, ...blocks }],
+    engine_workouts: [{ id: 'w1', program_type: 'main_5day', day_number: 1, day_type: 'interval', phase: 1, block_count: 2, set_rest_seconds: 180, base_intensity_percent: 85, month: 1, ...blocks }],
     engine_day_types: [{ id: 'interval', name: 'Interval', max_duration_minutes: 40 }],
     engine_user_modality_preferences: [{ id: 'p1', user_id: USER, modality: 'last_selected', primary_unit: 'cal', secondary_unit: 'echo_bike' }],
     engine_time_trials: [{ id: 't1', user_id: USER, modality: 'echo_bike', units: 'cal', total_output: 200, calculated_rpm: 20, is_current: true, date: today, created_at: new Date().toISOString() }],

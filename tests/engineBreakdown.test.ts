@@ -86,8 +86,13 @@ test('the day page draws from these rows and sends the same rows to the coach', 
   assert.ok(!details.includes('goalFor('), 'Workout Details computes a target outside the shared rows');
   // Every way into the coach from the day page carries the screen's rows.
   const navs = page.match(/navigate\(`\/engine\/training\/\$\{dayNumber\}\/review`[^\n]*/g) ?? [];
-  assert.equal(navs.length, 3);
-  for (const n of navs) assert.ok(n.includes('screenTargets: workout ? screenTargetLines() : null'), n.slice(0, 80));
+  // Four (2026-12-14): Warm-up, AI Coach, and the two "Pace this" takes (asked
+  // of the coach, or the app's fixed answer when no time trial is recorded).
+  // Both of those spread coachState, which carries the rows.
+  assert.equal(navs.length, 4);
+  const carried = 'screenTargets: workout ? screenTargetLines() : null';
+  assert.ok(page.includes(`const coachState = { modality, units: selectedUnit, targetPace: workout ? computeTargetPace(generateSegments(workout)) : null, ${carried} };`));
+  for (const n of navs) assert.ok(n.includes(carried) || n.includes('...coachState'), n.slice(0, 80));
   // The lines are made with the page's own goal formatter, the one the row uses.
   assert.ok(page.includes('goalText: (goal, durationSeconds) => formatGoalWithPace(goal, durationSeconds, selectedUnit, modality)'));
   const review = readFileSync(new URL('../src/pages/EngineTrainingDayReviewPage.tsx', import.meta.url), 'utf8');
