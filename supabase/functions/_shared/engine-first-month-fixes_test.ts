@@ -125,3 +125,41 @@ Deno.test("6. a session's length is summed from its segments; no code reads or w
     assert(!src(f).includes("total_duration_minutes"), `${f} still names the stored length`);
   }
 });
+
+// ── The coach's length instruction never reaches a member (2026-12-14) ──
+import { lengthEchoFilter, stripLengthEcho } from "./answer-length.ts";
+
+const ECHOED = [
+  "Go all-out for the full 10 minutes.\n\nLENGTH OF THIS ANSWER: at most 100 words.",
+  "Six rounds. Go.\n\nLENGTH OF THIS ANSWER: 150 words.",
+  "Warm-up is extra.\n\n**Length of this answer:** at most 100 words in total.\n",
+];
+
+Deno.test("length instruction: removed from a whole answer, nothing else touched", () => {
+  for (const a of ECHOED) {
+    const s = stripLengthEcho(a);
+    assert(!/length of this answer/i.test(s), s);
+    assertEquals(s, a.split("\n\n")[0]);
+  }
+  const plain = "Hold 2:05.\n\n- Length matters less than pace.\n- LEN is short.";
+  assertEquals(stripLengthEcho(plain), plain);
+});
+
+Deno.test("length instruction: removed from streamed text however it is split", () => {
+  const cases = [...ECHOED, "Hold 2:05.\n\n- Length matters less than pace.\nLENGTHEN the stroke.\n\nL", "One line only", "A\n\nLENGTH OF THIS ANSWER: 100 words.\n\nWant more?"];
+  for (const a of cases) {
+    for (const size of [1, 2, 3, 7, 1000]) {
+      const f = lengthEchoFilter();
+      let out = "";
+      for (let i = 0; i < a.length; i += size) out += f.push(a.slice(i, i + size));
+      out += f.end();
+      assert(!/length of this answer/i.test(out), `${size}: ${out}`);
+      const want = a.split("\n").filter((l) => !/^[\s*_#>-]*length of this answer/i.test(l)).join("\n");
+      assertEquals(out.replace(/\s+/g, " ").trim(), want.replace(/\s+/g, " ").trim(), `size ${size}`);
+    }
+  }
+});
+
+Deno.test("length instruction: the coach is told never to write it", () => {
+  assert(answerLengthDirective("short").includes("never write it, the limit or a word count in your answer"));
+});

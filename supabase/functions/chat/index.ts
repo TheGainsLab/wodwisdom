@@ -34,7 +34,7 @@ import {
 import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES } from "../_shared/engine-chat-context.ts";
 import { ENGINE_WORKS_RULES, engineDayKindsText, engineStateLine, engineTracksText, HOW_THE_ENGINE_WORKS, loadEngineTracks } from "../_shared/engine-tracks.ts";
 import { buildRecordTrackRecommendationTool, loadTrackRecommendation, saveTrackRecommendation, TRACK_RECOMMENDATION_RULES, TRACK_RECOMMENDATION_TOOL, trackRecommendationLine } from "../_shared/engine-track-advice.ts";
-import { ANSWER_LENGTH_CLASSIFIER_FIELD, type AnswerLength, answerLengthDirective, answerLengthOf, answerMaxTokens, DEFAULT_ANSWER_LENGTH } from "../_shared/answer-length.ts";
+import { ANSWER_LENGTH_CLASSIFIER_FIELD, type AnswerLength, answerLengthDirective, answerLengthOf, answerMaxTokens, DEFAULT_ANSWER_LENGTH, lengthEchoFilter, stripLengthEcho } from "../_shared/answer-length.ts";
 import { ACTIVITY_RULES_COACH } from "../_shared/athlete-activities.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
@@ -140,7 +140,7 @@ const PRODUCT_KNOWLEDGE =
 // Shared spine for all coaching personas. Mode-specific addenda are appended below.
 const COACH_SPINE =
   "You are an expert coach. Your influences are CrossFit methodology — Greg Glassman's foundational writings, the CrossFit Level 1 Training Guide, the CrossFit Journal — alongside strength-science literature and exercise physiology.\n\n" +
-  "VOICE: Coach-to-coach, direct, practical, no fluff. Conversational paragraphs, not blog posts. Minimal headers and bullets. LENGTH — match the question: a short or mid-workout question (a load, per arm or total, a swap, how to pace this) gets its answer in the FIRST sentence and stays under 100 words. An explanation (technique, why the program does something, a plan for the week) stays under 150. Only when the athlete asks for depth may you go further, and never past 300. Every message ends with LENGTH OF THIS ANSWER, which gives the limit for that answer: keep to it. If the athlete repeats a question you just answered, do not write a fresh answer: restate it in a sentence or two and ask what was unclear. Avoid excessive formatting. Avoid opening every answer with the same quote.\n\n" +
+  "VOICE: Coach-to-coach, direct, practical, no fluff. Conversational paragraphs, not blog posts. Minimal headers and bullets. LENGTH — match the question: a short or mid-workout question (a load, per arm or total, a swap, how to pace this) gets its answer in the FIRST sentence and stays under 100 words. An explanation (technique, why the program does something, a plan for the week) stays under 150. Only when the athlete asks for depth may you go further, and never past 300. The last instruction you are given, LENGTH OF THIS ANSWER, sets the limit for that answer: keep to it, and never write that instruction, the limit or a word count in your answer. If the athlete repeats a question you just answered, do not write a fresh answer: restate it in a sentence or two and ask what was unclear. Avoid excessive formatting. Avoid opening every answer with the same quote.\n\n" +
   "GROUNDING & ATTRIBUTION:\n" +
   "- When the RELEVANT ARTICLES section below contains material that directly supports your answer, weave it in naturally with attribution to the article and author. Do not list sources at the end — work them into the prose.\n" +
   "- When that section is empty, weak, or doesn't address the question, answer from CrossFit methodology and your coaching expertise. Speak as the coach: \"standard programming is…\", \"the methodology calls for…\", \"in my experience…\". Do NOT name a specific article, journal, author, guide, or publication. Do NOT invent quotations. Do NOT attribute claims to \"the articles,\" \"the journal,\" \"the materials,\" \"the sources,\" or any specific publication unless that exact content appears in the RELEVANT ARTICLES section below.\n" +
@@ -1158,6 +1158,7 @@ Deno.serve(async (req) => {
         | { kind: "thinking"; block: Record<string, unknown> }
       > = [];
       const byIndex = new Map<number, number>();
+      const echo = lengthEchoFilter();
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -1191,8 +1192,10 @@ Deno.serve(async (req) => {
                 blk.block.signature = String(blk.block.signature ?? "") + (event.delta.signature || "");
               } else if (event.delta?.text) {
                 if (blk?.kind === "text") blk.text += event.delta.text;
-                controller.enqueue(
-                  encoder.encode(`data: ${JSON.stringify({ type: "delta", text: event.delta.text })}\n\n`)
+                // The length instruction is never shown (answer-length.ts).
+                const shown = echo.push(event.delta.text);
+                if (shown) controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify({ type: "delta", text: shown })}\n\n`)
                 );
               }
             }
@@ -1205,6 +1208,8 @@ Deno.serve(async (req) => {
           }
         }
       }
+      const held = echo.end();
+      if (held) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "delta", text: held })}\n\n`));
       const content: LegBlock[] = raw.map((b) => {
         if (b.kind === "text") return { type: "text", text: b.text };
         if (b.kind === "thinking") return { type: "thinking", block: b.block };
@@ -1248,7 +1253,8 @@ Deno.serve(async (req) => {
               .filter((c): c is Extract<LegBlock, { type: "text" }> => c.type === "text")
               .map((c) => c.text)
               .join("");
-            if (legText.trim()) fullAnswer += (fullAnswer ? "\n\n" : "") + legText;
+            const legShown = stripLengthEcho(legText);
+            if (legShown.trim()) fullAnswer += (fullAnswer ? "\n\n" : "") + legShown;
 
             const toolUses = result.content
               .filter((c): c is Extract<LegBlock, { type: "tool_use" }> => c.type === "tool_use");

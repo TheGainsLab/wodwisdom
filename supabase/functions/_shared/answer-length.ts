@@ -38,8 +38,63 @@ export function answerLengthDirective(length: AnswerLength): string {
   return (
     `LENGTH OF THIS ANSWER: at most ${n} words in total. Put the answer itself in the first sentence. ` +
     "This limit overrides any other guidance on length. A card you show or a change you make is not counted. " +
-    "If there is more worth saying, stop at the limit and offer it in one short closing line."
+    "If there is more worth saying, stop at the limit and offer it in one short closing line. " +
+    "This instruction is for you alone: never write it, the limit or a word count in your answer."
   );
+}
+
+/**
+ * The coach must never show its length instruction to a member. On the first
+ * replay after release (2026-12-14) every one of 22 answers ended with a
+ * line such as "LENGTH OF THIS ANSWER: at most 100 words." The wording that
+ * caused it is corrected; this is the check in code, so a line of that kind
+ * cannot reach a member's screen or be saved whatever the coach writes.
+ */
+const ECHO_MARK = "LENGTH OF THIS ANSWER";
+const echoLead = (line: string) => line.replace(/^[\s*_#>\-]+/, "").toUpperCase();
+const isEchoLine = (line: string) => echoLead(line).startsWith(ECHO_MARK);
+const mayBecomeEchoLine = (line: string) => { const l = echoLead(line); return l.length < ECHO_MARK.length && ECHO_MARK.startsWith(l); };
+
+/** A whole answer with any such line removed. */
+export function stripLengthEcho(answer: string): string {
+  if (!answer.toUpperCase().includes(ECHO_MARK)) return answer;
+  return answer.split("\n").filter((line) => !isEchoLine(line)).join("\n").replace(/\s+$/, "");
+}
+
+/**
+ * The same check for text sent piece by piece. Text is passed on as it
+ * arrives, except a line that so far reads as the start of the instruction:
+ * that line is held until it is known to be something else (sent) or the
+ * instruction (dropped). Blank space before a possible instruction line is
+ * held with it, so a dropped line leaves no gap at the end of the answer.
+ */
+export function lengthEchoFilter(): { push(text: string): string; end(): string } {
+  let gap = "";   // line breaks and blank lines not yet sent
+  let line = "";  // the current line while it could still be the instruction
+  let open = false; // the current line is known to be ordinary text
+  return {
+    push(text: string): string {
+      let out = "";
+      for (const ch of text) {
+        if (ch === "\n") {
+          if (open) { open = false; gap = "\n"; continue; }
+          if (isEchoLine(line)) { line = ""; continue; } // dropped, with the gap before it kept back
+          gap += line + "\n"; line = "";
+          continue;
+        }
+        if (open) { out += ch; continue; }
+        line += ch;
+        if (isEchoLine(line) || mayBecomeEchoLine(line)) continue;
+        out += gap + line; gap = ""; line = ""; open = true;
+      }
+      return out;
+    },
+    end(): string {
+      const rest = isEchoLine(line) || !line.trim() ? "" : gap + line;
+      gap = ""; line = ""; open = false;
+      return rest;
+    },
+  };
 }
 
 /**
