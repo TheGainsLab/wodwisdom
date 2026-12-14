@@ -164,7 +164,7 @@ export async function loadEngineTracks(supa: SupabaseClient): Promise<EngineTrac
  */
 export const HOW_THE_ENGINE_WORKS = [
   "HOW THE ENGINE WORKS",
-  "- Two ways to train. A member trains the Engine one of two ways, and can change at any time. With the AI sequencer on, there is no track: they choose how many days a week and the sequencer writes their days. With it off, they follow a written track. The USER TIER block says which this member has.",
+  "- Two ways to train. A member trains the Engine one of two ways, and can change at any time. With the AI sequencer on, there is no track: they choose how many days a week and the sequencer writes their days. With it off, they follow a written track. The USER TIER block says which this member has, or that they have not set up the Engine.",
   "- With the AI sequencer on. Their only choice is days per week: 3, 4 or 5. Month one is an assessment month. It is fixed, because the sequencer needs a baseline: the Day 1 time trial and the first month's sessions. From month two the sequencer writes their next 3, 4 or 5 days at a time, and writes the next lot once those are trained. It chooses each day from every kind of day they are ready for, out of all 22, and sets that session's rounds, work, rest and pace. It reads their time trials and sessions, how recently and how often they have trained, their goal, and their other training. The first day of every month is a time trial, which the sequencer never replaces.",
   "- Ready. A kind of day is ready once the kinds it builds on have each been done twice, or once it has itself been done twice. So the range of days opens up as they train.",
   "- With the AI sequencer off. They follow one of the tracks in THE ENGINE TRACKS, in its written order. There is no assessment month. Day 1 of every track is a time trial.",
@@ -186,3 +186,17 @@ export const ENGINE_WORKS_RULES =
   "USING HOW THE ENGINE WORKS, THE ENGINE TRACKS AND THE KINDS OF ENGINE DAY: answer questions about the Engine, its tracks and its kinds of day from these. " +
   "A track or a kind of day not listed there does not exist: say so. " +
   "Asked whether the program adapts, say plainly how; never deny the sequencer exists, and never tell a member with it OFF that their days are being chosen for them.";
+
+/**
+ * One line on this member's Engine state, sent with every chat. Without the
+ * "not set up" case the coach told a member with no Engine program to untick
+ * the sequencer box (preview answers, 2026-12-14).
+ */
+export function engineStateLine(
+  profile: { engine_program_version?: string | null; engine_ai_sequencing?: boolean | null } | null | undefined,
+): string {
+  if (!profile?.engine_program_version) {
+    return "THE ENGINE for this athlete: NOT SET UP. They have chosen neither a track nor the AI sequencer.";
+  }
+  return `AI SEQUENCING for this athlete: ${profile.engine_ai_sequencing === true ? "ON" : "OFF"}.`;
+}

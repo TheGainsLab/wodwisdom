@@ -32,7 +32,7 @@ import {
   sameWork,
 } from "../_shared/block-edit.ts";
 import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES } from "../_shared/engine-chat-context.ts";
-import { ENGINE_WORKS_RULES, engineDayKindsText, engineTracksText, HOW_THE_ENGINE_WORKS, loadEngineTracks } from "../_shared/engine-tracks.ts";
+import { ENGINE_WORKS_RULES, engineDayKindsText, engineStateLine, engineTracksText, HOW_THE_ENGINE_WORKS, loadEngineTracks } from "../_shared/engine-tracks.ts";
 import { ACTIVITY_RULES_COACH } from "../_shared/athlete-activities.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
@@ -956,9 +956,8 @@ Deno.serve(async (req) => {
           // The sequencer is opt-in per athlete (athlete_profiles.engine_ai_sequencing).
           // Without this line the coach told every Engine athlete their days were
           // being chosen for them, true for 7 of 63 on 2026-11-21.
-          (athleteProfile?.engine_program_version
-            ? `\nAI SEQUENCING for this athlete: ${athleteProfile.engine_ai_sequencing === true ? "ON" : "OFF"}.`
-            : "") +
+          // A member with no Engine program is told so (engineStateLine).
+          "\n" + engineStateLine(athleteProfile) +
           // How THIS athlete pays decides when their next month is built
           // (next-month-text.ts). "" when not known: the standing
           // instructions then give both rules.

@@ -25,7 +25,7 @@
 //   8. the sequencer is not told to weigh "modality";
 //   9. the setup screen says month one is an assessment.
 import { assert } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { ENGINE_WORKS_RULES, HOW_THE_ENGINE_WORKS } from "./engine-tracks.ts";
+import { ENGINE_WORKS_RULES, engineStateLine, HOW_THE_ENGINE_WORKS } from "./engine-tracks.ts";
 
 const read = (p: string) => Deno.readTextFileSync(new URL(p, import.meta.url));
 const has = (text: string, ...parts: string[]) => { for (const p of parts) assert(text.includes(p), `missing: "${p}"`); };
@@ -131,4 +131,18 @@ Deno.test("9. setup starts with the choice of a track or the Engine building the
     "days per week and one goal, and starts Day 1 with the sequencer on",
   );
   assert(!HOW_THE_ENGINE_WORKS.includes("gives two answers, days per week and one goal"), "the old setup is still described");
+});
+
+Deno.test("10. the coach is told this member's Engine state: sequencer on, sequencer off, or not set up", () => {
+  assert(engineStateLine({ engine_program_version: "main_5day", engine_ai_sequencing: true }) === "AI SEQUENCING for this athlete: ON.");
+  assert(engineStateLine({ engine_program_version: "hyrox_5day", engine_ai_sequencing: false }) === "AI SEQUENCING for this athlete: OFF.");
+  assert(engineStateLine({ engine_program_version: "hyrox_5day", engine_ai_sequencing: null }) === "AI SEQUENCING for this athlete: OFF.");
+  const none = "THE ENGINE for this athlete: NOT SET UP. They have chosen neither a track nor the AI sequencer.";
+  assert(engineStateLine({ engine_program_version: null, engine_ai_sequencing: false }) === none);
+  assert(engineStateLine(null) === none);
+  // The chat sends this line for every member, and the section says where to find it.
+  const chat = read("../chat/index.ts");
+  has(chat, "engineStateLine(athleteProfile)");
+  assert(!chat.includes("AI SEQUENCING for this athlete"), "the chat still writes its own copy of the line");
+  has(HOW_THE_ENGINE_WORKS, "The USER TIER block says which this member has, or that they have not set up the Engine.");
 });
