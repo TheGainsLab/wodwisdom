@@ -139,6 +139,11 @@ export function machineUnit(sessions: AnalyticsSession[], trials: AnalyticsTrial
   return t?.units ?? null;
 }
 
+/** Keep only rows in `unit` (rows with no unit are kept). `unit` null = keep all. */
+export function inUnit<T extends { units?: string | null }>(rows: T[], unit: string | null): T[] {
+  return unit == null ? rows : rows.filter((r) => r.units == null || r.units === unit);
+}
+
 export function energySystemPaces(sessions: AnalyticsSession[], trials: AnalyticsTrial[], modality: string): EnergySystemPaces {
   // One unit per machine: the one most of its sessions were logged in (else
   // its latest trial's). Sessions and trials in another unit are left out, so
@@ -163,19 +168,29 @@ export function energySystemPaces(sessions: AnalyticsSession[], trials: Analytic
   };
 }
 
-// ─── Personal Records (per modality, best output per day type) ──────────────
+// ─── Personal Records (per modality, best pace per day type) ────────────────
 
 export interface PersonalRecord { day_type: string; pace: number; output: number; units: string; date: string }
 
+/** The best pace per day type on one machine, in the machine's main unit.
+ *  Same rule as the PR badge on the completion screen and share card
+ *  (engineService.isPersonalBestSession: highest pace for the day type,
+ *  machine and unit). Until 2026-12-12 this picked the highest-OUTPUT session
+ *  and charted its pace, across units, so it could name a different session
+ *  from the one that earned the badge. */
 export function personalRecords(sessions: AnalyticsSession[], modality: string): PersonalRecord[] {
-  const best = new Map<string, AnalyticsSession>();
+  const unit = machineUnit(sessions, [], modality);
+  const best = new Map<string, { s: AnalyticsSession; pace: number }>();
   for (const s of regular(sessions)) {
-    if (s.modality !== modality || !s.day_type || !s.total_output) continue;
+    if (s.modality !== modality || !s.day_type) continue;
+    if (unit != null && s.units != null && s.units !== unit) continue;
+    const pace = calculatePace(s);
+    if (pace == null || pace <= 0) continue;
     const cur = best.get(s.day_type);
-    if (!cur || (s.total_output ?? 0) > (cur.total_output ?? 0)) best.set(s.day_type, s);
+    if (!cur || pace > cur.pace) best.set(s.day_type, { s, pace });
   }
   return [...best.entries()]
-    .map(([day_type, s]) => ({ day_type, pace: calculatePace(s) ?? 0, output: s.total_output ?? 0, units: s.units ?? "", date: s.date }))
+    .map(([day_type, { s, pace }]) => ({ day_type, pace, output: s.total_output ?? 0, units: s.units ?? unit ?? "", date: s.date }))
     .sort((a, b) => b.pace - a.pace);
 }
 
@@ -184,7 +199,9 @@ export function personalRecords(sessions: AnalyticsSession[], modality: string):
 export interface DayTypeComparison { day_type: string; count: number; avg_output: number; avg_pace: number; units: string }
 
 export function comparisons(sessions: AnalyticsSession[], modality: string, dayTypes?: string[]): DayTypeComparison[] {
-  const reg = regular(sessions).filter((s) => s.modality === modality && s.total_output);
+  // One unit per machine (its main unit), so outputs and paces in different
+  // units are never averaged together.
+  const reg = inUnit(regular(sessions), machineUnit(sessions, [], modality)).filter((s) => s.modality === modality && s.total_output);
   const types = dayTypes ?? [...new Set(reg.map((s) => s.day_type).filter((d): d is string => !!d))].sort();
   return types.map((dt) => {
     const dtSessions = reg.filter((s) => s.day_type === dt);
@@ -209,7 +226,10 @@ export interface HeartRateStats {
 
 /** `modality` empty/null = all machines (the page's unselected state); the baseline is then per session's own machine. */
 export function heartRate(sessions: AnalyticsSession[], trials: AnalyticsTrial[], modality: string | null): HeartRateStats[] {
-  const reg = regular(sessions).filter((s) => (!modality || s.modality === modality) && (s.average_heart_rate || s.peak_heart_rate));
+  // With a machine chosen, keep its main unit so Efficiency (pace ÷ HR) never
+  // averages paces in different units.
+  const base = modality ? inUnit(regular(sessions), machineUnit(sessions, trials, modality)) : regular(sessions);
+  const reg = base.filter((s) => (!modality || s.modality === modality) && (s.average_heart_rate || s.peak_heart_rate));
   const types = [...new Set(reg.map((s) => s.day_type).filter((d): d is string => !!d))].sort();
   return types.map((dt) => {
     const dtSessions = reg.filter((s) => s.day_type === dt);
@@ -241,7 +261,7 @@ export interface WorkRestStat { ratio: string; count: number; avg_pace: number; 
 
 export function workRest(sessions: AnalyticsSession[], modality: string, ratios?: string[]): WorkRestStat[] {
   const groups = new Map<string, AnalyticsSession[]>();
-  for (const s of regular(sessions)) {
+  for (const s of inUnit(regular(sessions), machineUnit(sessions, [], modality))) {
     const wr = s.workout_data?.avg_work_rest_ratio;
     if (s.modality !== modality || typeof wr !== "number" || !wr || !s.actual_pace) continue;
     const label = formatWorkRestRatio(wr);

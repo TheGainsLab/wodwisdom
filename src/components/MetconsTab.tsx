@@ -21,6 +21,7 @@ import { PerformanceGrid, SkillCostTable } from './PerformanceGrid';
 import { computeGrid, computeSkillCost, hasBarbellMovementNames, skillsInMovementNames, type GridSourceRow } from '../lib/performanceGrid';
 import { BucketLegend, Stat, WkgBarChart } from './WkgBarChart';
 import { BUCKET_COLOR, BUCKET_LABEL } from '../lib/powerBuckets';
+import { ordinal } from '../lib/ordinal';
 
 interface MetconBlockLite {
   id: string;
@@ -346,7 +347,7 @@ export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props
           if (b.score) stats.push({ label: 'Score', value: b.score });
           if (b.time_domain) stats.push({ label: 'Time domain', value: b.time_domain });
           if (b.work_seconds != null) stats.push({ label: 'Work time', value: fmtSeconds(b.work_seconds) });
-          if (b.percentile != null) stats.push({ label: 'Percentile', value: `${Math.round(b.percentile)}th` });
+          if (b.percentile != null) stats.push({ label: 'Percentile', value: ordinal(Math.round(b.percentile)) });
           const title = new Date(b.workout_date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
           const sub = [b.block_label, b.rx ? 'Rx' : null].filter(Boolean).join(' · ') || undefined;
           return <MetconDetailCard title={title} sub={sub} stats={stats} body={b.block_text} notes={b.notes} faults={b.faults} onClose={() => setSelected(null)} />;

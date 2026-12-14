@@ -33,6 +33,8 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
   const [impBucketKey, setImpBucketKey] = useState<string>('');
   const [impRows, setImpRows] = useState<ImpRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // A failed RPC used to fall through to the "not enough athletes" copy.
+  const [loadError, setLoadError] = useState(false);
   const [ttLoading, setTtLoading] = useState(false);
   const [impLoading, setImpLoading] = useState(false);
 
@@ -45,6 +47,7 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
         supabase.rpc('engine_leaderboard_tt_buckets', { p_viewer: uid }),
         supabase.rpc('engine_leaderboard_tt_improvement_buckets', { p_viewer: uid }),
       ]);
+      if (d.error || b.error || ib.error) setLoadError(true);
       setDays((d.data as DaysRow[]) ?? []);
       const bk = (b.data as TtBucket[]) ?? [];
       setBuckets(bk);
@@ -64,9 +67,10 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
     const [modality, units] = bucketKey.split('|');
     (async () => {
       setTtLoading(true);
-      const { data } = await supabase.rpc('engine_leaderboard_time_trials', {
+      const { data, error } = await supabase.rpc('engine_leaderboard_time_trials', {
         p_viewer: uid, p_modality: modality, p_units: units,
       });
+      if (error) setLoadError(true);
       setTtRows((data as TtRow[]) ?? []);
       setTtLoading(false);
     })();
@@ -78,9 +82,10 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
     const [modality, units] = impBucketKey.split('|');
     (async () => {
       setImpLoading(true);
-      const { data } = await supabase.rpc('engine_leaderboard_tt_improvement', {
+      const { data, error } = await supabase.rpc('engine_leaderboard_tt_improvement', {
         p_viewer: uid, p_modality: modality, p_units: units,
       });
+      if (error) setLoadError(true);
       setImpRows((data as ImpRow[]) ?? []);
       setImpLoading(false);
     })();
@@ -159,6 +164,12 @@ export default function EngineLeaderboardPage({ session }: { session: Session })
               <Menu size={20} />
             </button>
           </header>
+
+          {loadError && (
+            <div className="engine-card" style={{ padding: 14, margin: '8px 0', fontSize: 13, color: 'var(--text-dim)' }}>
+              We couldn't load some of the leaderboards. Please try again later.
+            </div>
+          )}
 
           {/* Tabs */}
           <div style={{ display: 'flex', gap: 8, margin: '8px 0 16px' }}>

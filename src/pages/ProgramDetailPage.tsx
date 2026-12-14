@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { TRAINED_LOG_STATUSES } from '../../supabase/functions/_shared/day-trained-rule.ts';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { useMovementVocab, matchMovements } from '../lib/movementVocab';
 import { GainsName } from '../components/GainsLogo';
@@ -18,7 +19,7 @@ import { UNCOUNTED_BLOCK_TYPES_FILTER } from '../../supabase/functions/_shared/d
 import { loggedHead, loggedLines, benchmarkLine, loggedOneLine } from '../lib/loggedBlockSummary';
 import BlockLog, { type DayLogController, type SavedBlockSnapshot, loggedMovementNames, blockFullyLogged, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
-import { nextProgramDay } from '../lib/nextProgramDay';
+import { nextProgramDay, trainedDayIds, toSavedBlock, SAVED_BLOCK_SELECT, type SavedBlockRow } from '../lib/nextProgramDay';
 import { formatMovementName } from '../lib/movementName';
 
 interface ProgramBlock {
@@ -315,18 +316,20 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     const week = Math.min(...outline.filter((w) => (w.month_number ?? 1) === month).map((w) => w.week_num));
     return arrivalFor(month, week);
   })();
-  const [completedWorkoutIds, setCompletedWorkoutIds] = useState<Set<string>>(new Set());
+  // Days trained, by the shared day-trained rule (logged work, finished or
+  // not). Drives the Days trained count, the per-day Done badges and the
+  // "x/N logged" week and month headers, so they all agree (founder,
+  // 2026-12-13). A day finished with nothing logged is not done; a day in
+  // progress with work logged is.
+  const [trainedWorkoutIds, setTrainedWorkoutIds] = useState<Set<string>>(new Set());
   const [inProgressWorkouts, setInProgressWorkouts] = useState<Map<string, { logId: string; savedCount: number; totalBlocks: number }>>(new Map());
   // The weeks that carry an open "tell your coach" box: the latest written
   // week, and the earliest written week that still has a day not done (see
-  // coachNotesWeeks). "Done" is the page's own rule for a finished day.
-  const notesWeeks = coachNotesWeeks(allWorkouts.map((w) => {
-    const ip = inProgressWorkouts.get(w.id);
-    return {
-      month_number: w.month_number, week_num: w.week_num, status: w.status,
-      done: completedWorkoutIds.has(w.id) || (!!ip && ip.totalBlocks > 0 && ip.savedCount >= ip.totalBlocks),
-    };
-  }));
+  // coachNotesWeeks). "Done" is the badge's rule: the day was trained.
+  const notesWeeks = coachNotesWeeks(allWorkouts.map((w) => ({
+    month_number: w.month_number, week_num: w.week_num, status: w.status,
+    done: trainedWorkoutIds.has(w.id),
+  })));
   const [workoutBlocks, setWorkoutBlocks] = useState<Map<string, ProgramBlock[]>>(new Map());
   // v3-only: structured blocks + movements per program_workout_id.
   const [v3BlocksByWorkout, setV3BlocksByWorkout] = useState<Map<string, ProgramBlockV2[]>>(new Map());
@@ -343,12 +346,10 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(new Set());
   const [expandedMonths, setExpandedMonths] = useState<Set<number>>(new Set());
   // The next day: the first written day with no training logged (the rule
-  // Home uses too, lib/nextProgramDay). Its week opens by itself, once per
-  // program, and the day is marked "Next".
-  const nextDay = loading ? null : nextProgramDay(allWorkouts, new Set([
-    ...completedWorkoutIds,
-    ...[...inProgressWorkouts].filter(([, ip]) => ip.savedCount > 0).map(([wid]) => wid),
-  ]));
+  // Home uses too, lib/nextProgramDay), so a day marked finished with nothing
+  // logged is still next (founder, 2026-12-13). Its week opens by itself,
+  // once per program, and the day is marked "Next".
+  const nextDay = loading ? null : nextProgramDay(allWorkouts, trainedWorkoutIds);
   const openedFor = useRef<string | null>(null);
   const openWeekOf = (d: { month_number?: number | null; week_num: number }) => {
     const month = d.month_number ?? 1;
@@ -641,7 +642,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     }
 
     if (!wk?.length) {
-      setCompletedWorkoutIds(new Set());
+      setTrainedWorkoutIds(new Set());
       setInProgressWorkouts(new Map());
       setLoading(false);
       return;
@@ -711,7 +712,8 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
 
     // ── Wave B/C: everything keyed by block id (from A) or by log id ───
     // (from A). B and C depend on A but not on each other, so they overlap.
-    const [movements, savedRows, totalRows] = await Promise.all([
+    const trainedStatuses = TRAINED_LOG_STATUSES as readonly string[];
+    const [movements, savedRows, totalRows, workedRows] = await Promise.all([
       fetchInBatches<ProgramMovementV2>(
         blockIds,
         (batch) => supabase
@@ -742,6 +744,17 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
           .in('program_workout_id', batch)
           .not('block_type', 'in', SKIP_BLOCK_TYPES),
       ),
+      // Each saved block with its count of logged sets (a set marked not done
+      // is left out), for the day-trained rule. Same read as the server's
+      // pullTrainedRows.
+      fetchInBatches<SavedBlockRow>(
+        logs.filter((l) => l.source_id && trainedStatuses.includes(l.status ?? '')).map((l) => l.id),
+        (batch) => supabase
+          .from('workout_log_blocks')
+          .select(SAVED_BLOCK_SELECT)
+          .or('completed.is.null,completed.eq.true', { referencedTable: 'workout_log_entries' })
+          .in('log_id', batch),
+      ),
     ]);
 
     if (isV3) {
@@ -769,10 +782,6 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     const totalBySource = new Map<string, number>();
     for (const r of totalRows) totalBySource.set(r.program_workout_id, (totalBySource.get(r.program_workout_id) ?? 0) + 1);
 
-    const allCompleted = new Set<string>();
-    for (const l of logs) {
-      if (l.source_id && l.status === 'completed') allCompleted.add(l.source_id);
-    }
     const ipMap = new Map<string, { logId: string; savedCount: number; totalBlocks: number }>();
     for (const l of inProgress) {
       const sourceId = l.source_id as string;
@@ -782,8 +791,11 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
         totalBlocks: totalBySource.get(sourceId) ?? 0,
       });
     }
-    setCompletedWorkoutIds(allCompleted);
     setInProgressWorkouts(ipMap);
+    // The shared rule (lib/nextProgramDay, which Home reads too). A v1 prose
+    // log has no saved blocks and no sets to read, so on an older program a
+    // finished one counts, as on the calendar and in the Overview.
+    setTrainedWorkoutIds(trainedDayIds(logs, workedRows.map(toSavedBlock), { proseCounts: !isV3 }));
 
     setLoading(false);
   };
@@ -798,7 +810,8 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   const workouts = monthFilter
     ? allWorkouts.filter((w: any) => (w.month_number || 1) === monthFilter)
     : allWorkouts;
-  const completedCount = workouts.filter(w => completedWorkoutIds.has(w.id)).length;
+  // Days trained (founder, 2026-12-12): logged work counts, finished or not.
+  const completedCount = workouts.filter(w => trainedWorkoutIds.has(w.id)).length;
   const isGenerated = program?.source === 'generated' || program?.name?.startsWith('Month ');
 
   /** Poll one generation job to completion, keeping the button truthful. */
@@ -957,17 +970,14 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                     Archived {formatArchiveDate(program.archived_at)}. Everything you logged is still here and in your training log.
                   </div>
                 )}
+                {/* Days trained only, no "of N" and no bar (founder, 2026-12-12):
+                    N counted days not yet written, and analytics credits what
+                    was done rather than measuring against a total. */}
                 {workouts.length > 0 && (
                   <div className="program-progress">
                     <div className="program-progress-header">
-                      <span className="program-progress-label">Progress</span>
-                      <span className="program-progress-count">{completedCount} / {workouts.length} days</span>
-                    </div>
-                    <div className="program-progress-bar">
-                      <div
-                        className="program-progress-fill"
-                        style={{ width: `${(completedCount / workouts.length) * 100}%` }}
-                      />
+                      <span className="program-progress-label">Days trained</span>
+                      <span className="program-progress-count">{completedCount}</span>
                     </div>
                   </div>
                 )}
@@ -1092,10 +1102,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                       // as Month 1 | Month 2 | … headers; a single-month
                       // program has no month layer to collapse.
                       const monthOpen = !hasMultipleMonths || expandedMonths.has(month);
-                      const monthDone = monthWorkouts.filter((d) => {
-                        const dIp = inProgressWorkouts.get(d.id);
-                        return completedWorkoutIds.has(d.id) || (!!dIp && dIp.totalBlocks > 0 && dIp.savedCount >= dIp.totalBlocks);
-                      }).length;
+                      const monthDone = monthWorkouts.filter((d) => trainedWorkoutIds.has(d.id)).length;
                       return (
                         <div key={month}>
                           {hasMultipleMonths && (
@@ -1122,10 +1129,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                           )}
                           {monthOpen && weeks.map((week, wi) => {
                             const weekOpen = expandedWeeks.has(week.weekNum);
-                            const doneCount = week.days.filter((d) => {
-                              const dIp = inProgressWorkouts.get(d.id);
-                              return completedWorkoutIds.has(d.id) || (!!dIp && dIp.totalBlocks > 0 && dIp.savedCount >= dIp.totalBlocks);
-                            }).length;
+                            const doneCount = week.days.filter((d) => trainedWorkoutIds.has(d.id)).length;
                             return (
                       <div key={wi} className="program-week-group">
                         <button
@@ -1190,12 +1194,10 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                             );
                           }
                           const rawIp = inProgressWorkouts.get(w.id);
-                          // Treat an in-progress log whose savedCount has reached
-                          // totalBlocks as completed in the UI, even if the server
-                          // hasn't flipped status yet (covers existing logs from
-                          // before the save-workout-block auto-complete fix).
-                          const allBlocksSaved = !!rawIp && rawIp.totalBlocks > 0 && rawIp.savedCount >= rawIp.totalBlocks;
-                          const done = completedWorkoutIds.has(w.id) || allBlocksSaved;
+                          // Done = trained by the day-trained rule: work was
+                          // logged, finished or not. An in-progress day with
+                          // nothing logged yet keeps its "x/y blocks" badge.
+                          const done = trainedWorkoutIds.has(w.id);
                           const ip = done ? undefined : rawIp;
                           const isExpanded = expandedDays.has(w.id);
                           return (
@@ -1238,7 +1240,9 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                                       </span>
                                     )}
                                     {done && <span className="program-completed-badge">Done</span>}
-                                    {ip && <span className="program-in-progress-badge">{ip.savedCount}/{ip.totalBlocks} blocks</span>}
+                                    {/* Older (non-v3) programs keep no block total, which read "1/0
+                                        blocks": with no total, just "In progress" (founder, 2026-12-13). */}
+                                    {ip && <span className="program-in-progress-badge">{ip.totalBlocks > 0 ? `${ip.savedCount}/${ip.totalBlocks} blocks` : 'In progress'}</span>}
                                     {nextDay?.id === w.id && <span className="program-next-badge" style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 999, padding: '1px 8px', marginLeft: 6 }}>Next</span>}
                                   </div>
                                   {!isExpanded && (

@@ -1,7 +1,7 @@
 // deno test supabase/functions/_shared/engine-analytics_test.ts --no-check
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
-  calculatePace, energySystemPaces, formatWorkRestRatio,
+  calculatePace, comparisons, energySystemPaces, formatWorkRestRatio,
   heartRate, overview, personalRecords, workRest, type AnalyticsSession, type AnalyticsTrial,
 } from "./engine-analytics.ts";
 
@@ -48,10 +48,18 @@ Deno.test("energy system paces: ratios against the LATEST trial and between syst
   assertEquals(e.units, "cal");
 });
 
-Deno.test("personal records: best output per day type, sorted by pace", () => {
+Deno.test("personal records: best PACE per day type in the machine's unit, sorted by pace", () => {
   const r = personalRecords(sessions, "echo_bike");
   assertEquals(r.map((x) => x.day_type), ["anaerobic", "max_aerobic_power", "endurance"]);
+  assertEquals(r[1].pace, 14.8);
   assertEquals(r[1].output, 237);
+  assertEquals(r[1].date, "2026-10-06");
+  // A longer session with more output but a slower pace is not the record.
+  const more = [...sessions, S({ date: "2026-10-09", day_type: "max_aerobic_power", actual_pace: 13, total_output: 400 })];
+  assertEquals(personalRecords(more, "echo_bike")[1].pace, 14.8);
+  // A faster pace in another unit is left out (cal is this machine's main unit).
+  const other = [...sessions, S({ date: "2026-10-10", day_type: "max_aerobic_power", units: "watts", actual_pace: 250, total_output: 250 })];
+  assertEquals(personalRecords(other, "echo_bike")[1].pace, 14.8);
 });
 
 Deno.test("work:rest and heart rate per modality", () => {
@@ -61,4 +69,14 @@ Deno.test("work:rest and heart rate per modality", () => {
   assertEquals(hr.length, 1);
   assertEquals(hr[0].avg_hr, 169);
   assertEquals(hr[0].max_peak_hr, 182);
+});
+
+Deno.test("one unit per machine: comparisons, work:rest and HR leave out another unit's sessions", () => {
+  const watts = S({ date: "2026-10-11", day_type: "max_aerobic_power", units: "watts", actual_pace: 250, total_output: 250, average_heart_rate: 150, workout_data: { total_work_seconds: 960, avg_work_rest_ratio: 1.0 } });
+  const mixed = [...sessions, watts];
+  const mapComp = comparisons(mixed, "echo_bike").find((c) => c.day_type === "max_aerobic_power")!;
+  assertEquals(mapComp.count, 2);
+  assertEquals(mapComp.avg_pace, 14.5);
+  assertEquals(workRest(mixed, "echo_bike"), [{ ratio: "1:1", count: 2, avg_pace: 14.5, units: "cal" }]);
+  assertEquals(heartRate(mixed, trials, "echo_bike")[0].avg_hr, 169);
 });

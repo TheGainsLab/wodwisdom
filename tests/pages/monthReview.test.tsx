@@ -48,7 +48,8 @@ describe('Month in review', () => {
     expectNoCrash(page);
     expect(page.getByText('Month 1 in review')).toBeTruthy();
     expect(page.getByText('Nov 2 to Nov 29 · from your own logs')).toBeTruthy();
-    expect(page.getByText('of 4 days trained')).toBeTruthy();
+    expect(page.getByText('days trained')).toBeTruthy();
+    expect(page.container.textContent).not.toMatch(/of \d+ days/);
     expect(page.getByText('8 lifts')).toBeTruthy();
     expect(page.getByText('230 reps')).toBeTruthy();
     expect(page.getByText('1 logged')).toBeTruthy();
@@ -81,7 +82,8 @@ describe('Month in review', () => {
     const page = await open('/review/engine/1', { review: ENGINE });
     expectNoCrash(page);
     expect(page.getByText('Engine: month 1 in review')).toBeTruthy();
-    expect(page.getByText('of 3 days completed')).toBeTruthy();
+    expect(page.getByText('days completed')).toBeTruthy();
+    expect(page.container.textContent).not.toMatch(/of \d+ days/);
     expect(page.getByText('92 cal')).toBeTruthy();
     expect(page.queryByText('145 cal')).toBeNull();
     fireEvent.click(page.getByText('Max Aerobic Power'));

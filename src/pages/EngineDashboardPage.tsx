@@ -79,12 +79,18 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
   const navigate = useNavigate();
   const [navOpen, setNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  // A failed load used to read as Day 1 / 0 completed / no months.
+  const [loadError, setLoadError] = useState(false);
   const [progress, setProgress] = useState<EngineUserProgress | null>(null);
   const [workouts, setWorkouts] = useState<EngineWorkout[]>([]);
   const [completedDays, setCompletedDays] = useState<Set<number>>(new Set());
   // Sessions logged across EVERY program — the athlete's real count, which a
   // cadence switch must not reset to zero (founder, 2026-11-12).
-  const [sessionsAllPrograms, setSessionsAllPrograms] = useState(0);
+  // Days trained: every completed Engine session, any program, time trials
+  // included. Each Engine program day is a training day, so two done on one
+  // date are two training days (founder, 2026-12-12). Engine only logs
+  // completed workouts.
+  const [daysTrained, setDaysTrained] = useState(0);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [showSwitcher, setShowSwitcher] = useState(false);
   // Goal row: one quiet line between the stat tiles and Start. Tap to edit
@@ -105,6 +111,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
 
   const load = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const p = await loadUserProgress();
       setProgress(p);
@@ -115,14 +122,14 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
           loadCompletedSessions().catch(() => []),
         ]);
         setWorkouts(wk);
-        setSessionsAllPrograms(allSessions.length);
+        setDaysTrained(allSessions.length);
         // A day is ticked when a session was logged at its position, and
         // only then (2026-12-09). The fallback that stood here looked a
         // position-less session up by its catalog day and ticked that day.
         setCompletedDays(new Set(sessions.map((s) => s.sequence_position).filter((n): n is number => n != null)));
       }
     } catch {
-      // silently degrade — user sees empty state
+      setLoadError(true);
     }
     setLoading(false);
   };
@@ -214,14 +221,15 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
 
   // Use engine_months_unlocked from the database — incremented by payment webhooks
   const monthsUnlocked = progress?.engine_months_unlocked ?? 1;
-  // Progress is by POSITION, and a position behind the pointer that was
-  // never trained here was credited by a cadence switch (engine-switch) —
-  // it counts as done. Weeks survive a switch, day counts don't (3s don't
-  // divide into 4s), so month cards show a percentage, not "n of 16"
-  // (founder, 2026-11-12). "Completed" is sessions across all programs.
-  const isDone = (seq: number | null | undefined) =>
-    seq != null && (completedDays.has(seq) || seq < currentDay);
-  const completedCount = Math.max(sessionsAllPrograms, completedDays.size);
+  // A position is done only when a session was logged at it (founder,
+  // 2026-12-12: Engine month progress counts only what you logged). Until then
+  // a position behind the pointer counted as done even if it was never
+  // trained (credited by a cadence switch), so a month could read 100% here
+  // and "9 of 16" in its month review, and list unticked days. Day counts
+  // don't survive a switch (3s don't divide into 4s), so month cards show a
+  // percentage, not "n of 16" (founder, 2026-11-12). The "Days trained" tile
+  // counts every completed session, any program.
+  const isDone = (seq: number | null | undefined) => seq != null && completedDays.has(seq);
   const monthMap = groupByMonth(workouts);
   const months = Array.from(monthMap.keys()).sort((a, b) => a - b).filter(m => m <= monthsUnlocked);
 
@@ -272,7 +280,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
                 </button>
                 <h2 className="engine-header" style={{ flex: 1 }}>Month {selectedMonth}</h2>
                 <span style={{ fontSize: 13, color: 'var(--text-dim)' }}>
-                  {monthDetailPct}% complete
+                  {monthDetailPct}% logged
                 </span>
               </div>
 
@@ -361,6 +369,12 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
                   program it read "0% · 432 days" for the first sessions and about
                   5% after a month. The count below and each month's own bar say
                   the same at a scale where progress shows. */}
+              {loadError && (
+                <div className="engine-card" style={{ padding: 14, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <span style={{ fontSize: 13, color: 'var(--text-dim)' }}>We couldn't load your Engine progress. The numbers below may be out of date.</span>
+                  <button type="button" className="engine-btn engine-btn-secondary" onClick={() => load()}>Try again</button>
+                </div>
+              )}
               {/* Stats */}
               <div className="engine-grid">
                 <div className="engine-stat">
@@ -368,8 +382,8 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
                   <div className="engine-stat-label">Current Day</div>
                 </div>
                 <div className="engine-stat">
-                  <div className="engine-stat-value">{completedCount}</div>
-                  <div className="engine-stat-label">Completed</div>
+                  <div className="engine-stat-value">{daysTrained}</div>
+                  <div className="engine-stat-label">Days trained</div>
                 </div>
               </div>
 
@@ -518,17 +532,19 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 10 }}>
                 {months.map((m) => {
                   const days = monthMap.get(m) ?? [];
-                  const logged = days.filter((d) => d.sequence_position != null && completedDays.has(d.sequence_position)).length;
                   const done = days.filter((d) => isDone(d.sequence_position)).length;
                   const monthPct = days.length > 0 ? Math.round((done / days.length) * 100) : 0;
                   const isLocked = m > monthsUnlocked;
                   const isCurrent = days.some((d) => d.sequence_position === currentDay);
                   const isComplete = done === days.length && days.length > 0;
-                  // Credited by a cadence switch and never trained here.
-                  const isCarried = isComplete && logged === 0;
-                  // Weeks are the unit that survives a switch.
+                  // Every position is behind the pointer: the athlete has moved
+                  // on (finished, or a schedule change skipped them past it).
+                  const isPast = days.length > 0 && days.every((d) => d.sequence_position != null && d.sequence_position < currentDay);
+                  // "Week x of y" says where the athlete is in the current month,
+                  // read from the pointer (weeks are the unit that survives a switch).
                   const weeks = Array.from(new Set(days.map((d) => d.week_number).filter((w): w is number => w != null))).sort((a, b) => a - b);
-                  const weeksDone = weeks.filter((w) => days.filter((d) => d.week_number === w).every((d) => isDone(d.sequence_position))).length;
+                  const currentWeek = days.find((d) => d.sequence_position === currentDay)?.week_number ?? null;
+                  const weekIndex = currentWeek != null ? weeks.indexOf(currentWeek) + 1 : 0;
 
                   return (
                     <button
@@ -568,10 +584,10 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
                       {!isLocked && (
                         <>
                           <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 6 }}>
-                            {isCarried
-                              ? 'Carried over from your previous schedule'
-                              : weeks.length > 0
-                                ? `${monthPct}% · week ${Math.min(weeksDone + 1, weeks.length)} of ${weeks.length}`
+                            {isPast && !isComplete
+                              ? `${monthPct}% logged`
+                              : isCurrent && weekIndex > 0
+                                ? `${monthPct}% · week ${weekIndex} of ${weeks.length}`
                                 : `${monthPct}%`}
                           </div>
                           <div className="engine-progress-bar" style={{ height: 4 }}>

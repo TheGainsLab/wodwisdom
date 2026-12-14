@@ -8,7 +8,7 @@ import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullDayBlocks,
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
-import { loadDayWriterPayload, writeDayChange } from "../_shared/day-writer.ts";
+import { loadDayWriterPayload, loweredLine, type LoweredWeight, writeDayChange } from "../_shared/day-writer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "../_shared/metcon-library.ts";
 import { logGenerationAudit } from "../_shared/generation-audit-log.ts";
 import { COACH_SECTIONS, loadMemberText, memberTextFromRecord, sectionsText } from "../_shared/member-record-text.ts";
@@ -1436,7 +1436,7 @@ Deno.serve(async (req) => {
                 continue;
               }
               const whereOf = (d: ChangeDay, blockType: string) => `${dayName(d)} ${blockType}`;
-              interface ChangedBlock { day: ChangeDay; block_id: string; original: BlockPrescription; block: BlockPrescription; purpose: string; what: string }
+              interface ChangedBlock { day: ChangeDay; block_id: string; original: BlockPrescription; block: BlockPrescription; purpose: string; what: string; lowered: LoweredWeight[] }
               const changedBlocks: ChangedBlock[] = [];
               /** Days the writer read and left alone, with its reason. */
               const untouched: string[] = [];
@@ -1499,7 +1499,7 @@ Deno.serve(async (req) => {
                     }
                     // A weight above the member's max was lowered to it when
                     // the reply was read, as on a program build, and is
-                    // recorded the same way. Nobody is told.
+                    // recorded the same way. The coach tells the member (below).
                     if (!dryRun && (out.lowered?.length ?? 0) > 0) {
                       await logGenerationAudit(supa, {
                         user_id: userId,
@@ -1538,7 +1538,7 @@ Deno.serve(async (req) => {
                       dryListed.push({ where: whereOf(r.d, before.original.block_type), block_id: c.block_id, change, what_changed: c.what_changed, outcome, purpose: c.purpose, before: before.stored, after: c.block });
                       if (stillMalformed.length > 0 || same) continue;
                       any = true;
-                      changedBlocks.push({ day: r.d, block_id: c.block_id, original: before.stored, block: c.block, purpose: c.purpose, what: c.what_changed });
+                      changedBlocks.push({ day: r.d, block_id: c.block_id, original: before.stored, block: c.block, purpose: c.purpose, what: c.what_changed, lowered: c.lowered ?? [] });
                     }
                     if (!any) untouched.push(`${dayName(r.d)}${r.out.nothing ? ` (${r.out.nothing})` : ""}`);
                   }
@@ -1686,6 +1686,9 @@ Deno.serve(async (req) => {
                   listed: dryListed,
                 })}\n\n`));
               }
+              // A weight above the athlete's max was lowered when the writer's
+              // reply was read: the coach says so, one line each (Matt, 2026-12-13).
+              const loweredLines = saved.flatMap((c) => c.lowered.map((l) => `${dayName(c.day)}: ${loweredLine(l)}`));
               const keptLine = !horizon
                 ? ""
                 : noteId
@@ -1703,7 +1706,9 @@ Deno.serve(async (req) => {
                 (failedDays.length ? ` NOT changed (the writer could not be reached): ${failedDays.join(", ")}.` : "") +
                 (notSaved.length ? ` NOT changed (could not be saved): ${notSaved.join("; ")}.` : "") +
                 keptLine +
-                " Tell the athlete in one or two plain sentences what is now different and for how long, from THIS report and nothing else, naming the days. Say nothing changed on a day or in a block that is not under CHANGED. NEVER say a block is 'as it was', 'restored' or 'as originally written'; say what it holds now. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads.",
+                (loweredLines.length ? ` WEIGHTS LOWERED to the athlete's max: ${loweredLines.join(" | ")}.` : "") +
+                " Tell the athlete in one or two plain sentences what is now different and for how long, from THIS report and nothing else, naming the days. Say nothing changed on a day or in a block that is not under CHANGED. NEVER say a block is 'as it was', 'restored' or 'as originally written'; say what it holds now. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads" +
+                (loweredLines.length ? ", except: add one short line for each weight under WEIGHTS LOWERED, as written there (e.g. \"Back squat set to 285, your max is 287.\")." : "."),
               );
             }
 

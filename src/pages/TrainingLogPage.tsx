@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { Calendar, Plus, X, ChevronDown } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { ordinal } from '../lib/ordinal';
+import { blockHasWork, TRAINED_LOG_STATUSES } from '../../supabase/functions/_shared/day-trained-rule.ts';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -209,6 +211,8 @@ interface WorkoutLogEntry {
   variation: string | null;
   faults_observed: string[] | null;
   sort_order: number;
+  /** false = a set marked not done (skipped); it is not logged work. */
+  completed?: boolean | null;
   /** What the AI said this movement counts toward (see counts-toward.ts);
    *  absent on entries nobody has labelled. Loaded separately, so the page
    *  works whether or not the column exists yet. */
@@ -593,12 +597,20 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const [tab, setTab] = useState<'overview' | 'strength' | 'skills' | 'accessory' | 'cardio' | 'metcons'>('overview');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
-  // Engine-only users only have the Calendar section; never leave them stranded
-  // on the hidden Analytics section. Wait for entitlements to load first —
-  // otherwise hasProgramming is briefly false on mount and clobbers ?view=analytics.
+  // The Analytics section (Overview and the Strength/Skills/Accessory/Metcons
+  // tabs) is for programming: a current subscriber, or anyone with logged
+  // workouts, so an athlete who drops programming and keeps Engine can still
+  // look back at their history (founder, 2026-12-13). An Engine-only athlete
+  // with no workouts logged has only the Calendar (founder, 2026-12-13);
+  // Engine Analytics is theirs. Scheduling and starting program days still
+  // need programming (hasProgramming).
+  const showAnalytics = hasProgramming || logs.length > 0;
+  // Never leave anyone stranded on the hidden Analytics section. Wait for
+  // entitlements and the logs to load first — otherwise showAnalytics is
+  // briefly false on mount and clobbers ?view=analytics.
   useEffect(() => {
-    if (!entLoading && !hasProgramming && view !== 'calendar') setView('calendar');
-  }, [entLoading, hasProgramming, view]);
+    if (!entLoading && !loading && !showAnalytics && view !== 'calendar') setView('calendar');
+  }, [entLoading, loading, showAnalytics, view]);
   const [strengthSearch, setStrengthSearch] = useState('');
   const [expandedLiftGroups, setExpandedLiftGroups] = useState<Set<string>>(new Set());
   const [oneRMs, setOneRMs] = useState<Record<string, number>>({});
@@ -622,9 +634,10 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // ── Overview tab data (count-based redesign, Sep '26) ──
   // Positive counts only, no denominators, no prescription math (founder
   // ruling: "adherence" framing scolds; counts credit). my_training_counts
-  // returns days trained (distinct dates with a completed log — sidesteps
-  // finish-button/partial-day semantics) plus per-program logged blocks by
-  // type. Loaded once when the Analytics section is open. (Monthly
+  // returns days trained — the dates on which training occurred in the app,
+  // programming or Engine, by the day-trained rule (logged work, finished or
+  // not; outside activities never count; founder 2026-12-12) — plus
+  // per-program logged blocks by type. Loaded once when the Analytics section is open. (Monthly
   // evaluations live on the Profile page only — they are reports, not
   // analytics.)
   interface OverviewProgram {
@@ -632,14 +645,27 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     strength_blocks: number; metcon_blocks: number; skills_blocks: number; accessory_blocks: number;
   }
   const [overviewPrograms, setOverviewPrograms] = useState<OverviewProgram[]>([]);
-  const [overviewCounts, setOverviewCounts] = useState<{ total: number; last30: number } | null>(null);
+  // Both totals add programming days and Engine days; the parts come back
+  // too, from the data rather than from current entitlements, so a lapsed
+  // product's days still show (founder, 2026-12-13).
+  const [overviewCounts, setOverviewCounts] = useState<{
+    total: number; last30: number;
+    program: { total: number; last30: number }; engine: { total: number; last30: number };
+  } | null>(null);
   useEffect(() => {
     if (view !== 'analytics' || overviewCounts != null) return;
     (async () => {
       const counts = await supabase.rpc('my_training_counts');
-      const c = counts.data as { days_trained_total?: number; days_trained_30d?: number; programs?: OverviewProgram[] } | null;
+      const c = counts.data as {
+        days_trained_total?: number; days_trained_30d?: number; programs?: OverviewProgram[];
+        program_days_total?: number; program_days_30d?: number; engine_days_total?: number; engine_days_30d?: number;
+      } | null;
       setOverviewPrograms(c?.programs ?? []);
-      setOverviewCounts({ total: c?.days_trained_total ?? 0, last30: c?.days_trained_30d ?? 0 });
+      setOverviewCounts({
+        total: c?.days_trained_total ?? 0, last30: c?.days_trained_30d ?? 0,
+        program: { total: c?.program_days_total ?? 0, last30: c?.program_days_30d ?? 0 },
+        engine: { total: c?.engine_days_total ?? 0, last30: c?.engine_days_30d ?? 0 },
+      });
     })();
   }, [view, overviewCounts]);
 
@@ -697,7 +723,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       });
       setEditingEntryId(null);
     } catch {
-      // silently fail for now — entry stays in edit mode
+      // Entry stays in edit mode so nothing typed is lost.
+      window.alert("We couldn't save that change. Please try again.");
     } finally {
       setEditSaving(false);
     }
@@ -723,7 +750,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       });
       setEditingEntryId(null);
     } catch {
-      // silently fail
+      window.alert("We couldn't delete that entry. Please try again.");
     } finally {
       setEditSaving(false);
     }
@@ -1015,7 +1042,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
             .in('log_id', logIds),
           supabase
             .from('workout_log_entries')
-            .select('id, log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, quality, variation, faults_observed, sort_order')
+            .select('id, log_id, movement, sets, reps, weight, weight_unit, rpe, scaling_note, block_id, block_label, set_number, reps_completed, hold_seconds, distance, distance_unit, quality, variation, faults_observed, sort_order, completed')
             .in('log_id', logIds),
         ]);
 
@@ -1146,44 +1173,51 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   }, [engineTimeTrials]);
 
   // Journal core: a workout's blocks can land on different calendar days
-  // (per-block performed_date). Group each log's blocks by the date performed,
-  // and derive which dates show a COMPLETION (a workout finished there, i.e. the
-  // last block of a completed log) vs PARTIAL progress (blocks done, nothing
-  // finished there). A date can hold blocks from several workouts.
-  const { logBlocksByDate, completedDates, partialDates } = useMemo(() => {
+  // (per-block performed_date). Group each log's blocks by the date performed
+  // (for the day sheet), and mark the dates on which training occurred
+  // (founder, 2026-12-12): a date with a block in which work was done, by the
+  // shared day-trained rule — a logged set, or a metcon result — whether the
+  // log is finished or still in progress. Finishing is not the test.
+  const { logBlocksByDate, trainedDates, trainedLogIds, workedBlockIds } = useMemo(() => {
     const byDate = new Map<string, Map<string, WorkoutLogBlock[]>>();
-    const completed = new Set<string>();
-    const partial = new Set<string>();
+    const trained = new Set<string>();
+    // The logs and blocks with work in them, by the same rule, for the
+    // Overview's "Last 7 days" and Recent workouts (founder, 2026-12-13).
+    const trainedLogs = new Set<string>();
+    const workedBlocks = new Set<string>();
     const place = (date: string, logId: string, block: WorkoutLogBlock | null) => {
       if (!byDate.has(date)) byDate.set(date, new Map());
       const m = byDate.get(date)!;
       if (!m.has(logId)) m.set(logId, []);
       if (block) m.get(logId)!.push(block);
     };
+    const statuses = TRAINED_LOG_STATUSES as readonly string[];
     for (const log of logs) {
       const blocks = blocksByLog[log.id] || [];
-      const datesForLog = new Set<string>();
+      const countsAsTraining = statuses.includes(log.status);
       if (blocks.length === 0) {
-        // v1 prose log (no structured blocks): anchor on its workout_date.
-        datesForLog.add(log.workout_date);
+        // v1 prose log (no structured blocks): anchor on its workout_date. It
+        // has no sets to read, so a finished one counts as trained.
         place(log.workout_date, log.id, null);
-      } else {
-        for (const b of blocks) {
-          const d = b.performed_date || log.workout_date;
-          datesForLog.add(d);
-          place(d, log.id, b);
+        if (log.status === 'completed') { trained.add(log.workout_date); trainedLogs.add(log.id); }
+        continue;
+      }
+      const setsByBlock = new Map<string, number>();
+      for (const e of entriesByLog[log.id] || []) {
+        if (e.block_id && e.completed !== false) setsByBlock.set(e.block_id, (setsByBlock.get(e.block_id) ?? 0) + 1);
+      }
+      for (const b of blocks) {
+        const d = b.performed_date || log.workout_date;
+        place(d, log.id, b);
+        if (countsAsTraining && blockHasWork({ block_type: b.block_type, score: b.score, sets_logged: setsByBlock.get(b.id) ?? 0 })) {
+          trained.add(d);
+          trainedLogs.add(log.id);
+          workedBlocks.add(b.id);
         }
       }
-      if (log.status === 'completed' && datesForLog.size > 0) {
-        const finish = [...datesForLog].sort().at(-1)!;
-        completed.add(finish);
-        for (const d of datesForLog) if (d !== finish) partial.add(d);
-      } else {
-        for (const d of datesForLog) partial.add(d);
-      }
     }
-    return { logBlocksByDate: byDate, completedDates: completed, partialDates: partial };
-  }, [logs, blocksByLog]);
+    return { logBlocksByDate: byDate, trainedDates: trained, trainedLogIds: trainedLogs, workedBlockIds: workedBlocks };
+  }, [logs, blocksByLog, entriesByLog]);
 
   // source_id (program_workout_id) → its scheduled entry, for day-detail labels.
   const scheduleBySource = useMemo(() => {
@@ -1198,18 +1232,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     [logs, archivedDayIds],
   );
   const isArchivedLog = (logId: string | null | undefined) => !!logId && archivedLogIds.has(logId);
-  // Blocks completed per date (numerator only — a date can hold blocks from
-  // several workouts, so no denominator). Shown on in-progress cells.
-  const blockCounts = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const [date, byLog] of logBlocksByDate) {
-      let n = 0;
-      for (const blocks of byLog.values()) n += blocks.length;
-      if (n > 0) map[date] = n;
-    }
-    return map;
-  }, [logBlocksByDate]);
-
   // Month-grid inputs: completed-day counts (heatmap fallback) + per-date status.
   const workoutCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1226,21 +1248,20 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     }
     return map;
   }, [activities]);
-  // Completed wins over partial wins over scheduled; scheduled+completed = both.
+  // The calendar is a record of what was done: a date shows as trained when
+  // program work was logged on it, an Engine session was done, or an outside
+  // activity was added. Scheduled + trained = both. (No "in progress" state:
+  // logged work is training, finished or not — founder, 2026-12-12.)
   const dayStatus = useMemo(() => {
-    const map: Record<string, 'scheduled' | 'partial' | 'completed' | 'both'> = {};
-    for (const d of completedDates) map[d] = 'completed';
-    for (const d of Object.keys(engineByDate)) map[d] = 'completed';
-    for (const d of Object.keys(activitiesByDate)) if (!map[d]) map[d] = 'completed';
-    for (const d of partialDates) if (map[d] !== 'completed') map[d] = 'partial';
-    for (const d of Object.keys(scheduledByDate)) {
-      map[d] = map[d] === 'completed' ? 'both' : map[d] === 'partial' ? 'partial' : 'scheduled';
-    }
-    for (const d of Object.keys(engineScheduledByDate)) {
-      map[d] = (map[d] === 'completed' || map[d] === 'both') ? 'both' : map[d] === 'partial' ? 'partial' : 'scheduled';
+    const map: Record<string, 'scheduled' | 'trained' | 'both'> = {};
+    for (const d of trainedDates) map[d] = 'trained';
+    for (const d of Object.keys(engineByDate)) map[d] = 'trained';
+    for (const d of Object.keys(activitiesByDate)) map[d] = 'trained';
+    for (const d of [...Object.keys(scheduledByDate), ...Object.keys(engineScheduledByDate)]) {
+      map[d] = map[d] === 'trained' || map[d] === 'both' ? 'both' : 'scheduled';
     }
     return map;
-  }, [completedDates, partialDates, engineByDate, activitiesByDate, scheduledByDate, engineScheduledByDate]);
+  }, [trainedDates, engineByDate, activitiesByDate, scheduledByDate, engineScheduledByDate]);
 
   // Today (local) — calendar-first add is offered for today-forward dates only.
   const todayStr = localDateString();
@@ -1279,7 +1300,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
 
     const map = new Map<string, LiftGroupData>();
     for (const cfg of LIFT_GROUPS) {
@@ -1322,11 +1343,15 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       for (const e of chrono) {
         days.add(e.workout_date);
         if (e.weight == null || e.weight <= 0) continue;
-        totalSets++;
+        // A row can stand for several sets ("5x3" saved once). The loggers save
+        // one row per set (sets = 1), but count `sets` like the ledger below,
+        // Accessory and Skills do, so the header and ledger agree on any row.
+        const nSets = e.sets != null && e.sets > 0 ? e.sets : 1;
+        totalSets += nSets;
         const lbs = toLbs(e.weight, e.weight_unit);
         if (lbs > bestLbs) { bestLbs = lbs; best = { weight: e.weight, unit: e.weight_unit, lbs, reps: e.reps ?? null, date: e.workout_date }; }
         if (lbs > runMax) { runMax = lbs; prIds.add(e.id); }
-        if (e.reps != null && e.reps > 0) { tonnage += lbs * e.reps; totalReps += e.reps; }
+        if (e.reps != null && e.reps > 0) { tonnage += lbs * e.reps * nSets; totalReps += e.reps * nSets; }
         // Estimated 1RM (Epley), the motion metric: 195x5 is ~227.
         // Reps capped at 15 — the formula degrades into fiction above that.
         const e1 = e.reps != null && e.reps > 1 ? lbs * (1 + Math.min(e.reps, 15) / 30) : lbs;
@@ -1436,7 +1461,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
 
     const map = new Map<string, AccessoryData>();
     for (const e of allEntries) {
@@ -1530,22 +1555,28 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // ── Sessions insights ──
   // Last-7-days descriptive rollup: workout count + per-block-type breakdown.
   // Reports only what was logged; never flags absence (the AI Programmer
-  // owns "what to train" — the log doesn't second-guess it).
+  // owns "what to train" — the log doesn't second-guess it). Only workouts
+  // and blocks with work in them count, by the day-trained rule, so a log
+  // opened or finished with nothing done is left out, as on the calendar
+  // (founder, 2026-12-13).
   const last7dStats = useMemo(() => {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - 7);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
-    const recentLogs = logs.filter(l => l.workout_date >= cutoffStr);
+    const cutoffStr = localDateString(cutoff);
+    const recentLogs = logs.filter(l => l.workout_date >= cutoffStr && trainedLogIds.has(l.id));
     const blockTypeCounts: Record<string, number> = {};
     for (const log of recentLogs) {
       for (const b of blocksByLog[log.id] || []) {
+        if (!workedBlockIds.has(b.id)) continue;
         if (b.block_type === 'warm-up' || b.block_type === 'mobility' || b.block_type === 'cool-down') continue;
         blockTypeCounts[b.block_type] = (blockTypeCounts[b.block_type] || 0) + 1;
       }
     }
     return { workoutCount: recentLogs.length, blockTypeCounts };
-  }, [logs, blocksByLog]);
+  }, [logs, blocksByLog, trainedLogIds, workedBlockIds]);
+  // Recent workouts lists the same logs: those with work in them.
+  const trainedLogs = useMemo(() => logs.filter(l => trainedLogIds.has(l.id)), [logs, trainedLogIds]);
 
   // Heaviest strength set in the last 7 days. Compared in lbs for ordering;
   // displayed in the user's original unit.
@@ -1553,7 +1584,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - 7);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
     let best: { movement: string; weight: number; unit: string; date: string; lbs: number } | null = null;
     for (const e of allEntries) {
       if (!e.block_id || blockTypeMap.get(e.block_id) !== 'strength') continue;
@@ -1587,7 +1618,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);
     cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = localDateString(cutoff);
 
     const map = new Map<string, SkillFamilyData>();
     for (const cfg of SKILL_FAMILIES) {
@@ -1714,12 +1745,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
           </button>
           {/* Engine-only athletes have no Analytics section, so their page is
               just "Calendar". */}
-          <h1>{hasProgramming ? 'Calendar & Analytics' : 'Calendar'}</h1>
+          <h1>{showAnalytics ? 'Calendar & Analytics' : 'Calendar'}</h1>
         </header>
 
         <div className="page-body">
           <div style={{ maxWidth: 720, margin: '0 auto', padding: '24px 0' }}>
-            {hasProgramming && (
+            {showAnalytics && (
               <div className="tl-view-switch" role="tablist" aria-label="Calendar or Analytics">
                 {([['calendar', 'Calendar'], ['analytics', 'Analytics']] as const).map(([id, label]) => (
                   <button
@@ -1734,7 +1765,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 ))}
               </div>
             )}
-            {hasProgramming && view === 'analytics' && (
+            {showAnalytics && view === 'analytics' && (
               <div className="tl-tabs">
                 {([['overview', 'Overview'], ['strength', 'Strength'], ['skills', 'Skills'], ['accessory', 'Accessory'], ['cardio', 'Cardio'], ['metcons', 'Metcons']] as const)
                   .filter(([id]) => id !== 'cardio' || cardioByModality.size > 0)
@@ -1783,14 +1814,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 <WorkoutCalendar
                   workoutCounts={workoutCounts}
                   dayStatus={dayStatus}
-                  blockCounts={blockCounts}
                   allowFuture
                   selectedDate={selectedDate}
                   onDayClick={(key) => setSelectedDate(selectedDate === key ? null : key)}
                 />
                 <div className="wc-legend">
-                  <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--completed" />Completed</span>
-                  <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--partial" />In progress</span>
+                  <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--trained" />Trained</span>
                   <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--scheduled" />Scheduled</span>
                   <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--today" />Today</span>
                 </div>
@@ -2048,7 +2077,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                   fontSize: 11, padding: '1px 6px', borderRadius: 4, fontWeight: 600,
                                   background: block.percentile >= 75 ? 'rgba(34,197,94,0.15)' : block.percentile >= 40 ? 'rgba(234,179,8,0.15)' : 'rgba(239,68,68,0.15)',
                                   color: block.percentile >= 75 ? '#22c55e' : block.percentile >= 40 ? '#eab308' : '#ef4444',
-                                }}>{block.percentile}th %ile</span>
+                                }}>{ordinal(Math.round(block.percentile))} %ile</span>
                               )}
                             </div>
                             <div className="wc-day-detail-text">{block.block_text}</div>
@@ -2242,19 +2271,42 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 {overviewCounts && (
                   <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 12 }}>
                     {[
-                      { label: 'Total days trained', value: overviewCounts.total },
-                      { label: 'Last 30 days', value: overviewCounts.last30 },
+                      { label: 'Total days trained', value: overviewCounts.total, program: overviewCounts.program.total, engine: overviewCounts.engine.total },
+                      { label: 'Last 30 days', value: overviewCounts.last30, program: overviewCounts.program.last30, engine: overviewCounts.engine.last30 },
                     ].map(s => (
                       <div key={s.label} style={{ flex: 1, minWidth: 120, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px' }}>
                         <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.6, color: 'var(--text-muted)', marginBottom: 6 }}>{s.label}</div>
                         <div style={{ fontSize: 24, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{s.value}</div>
+                        {/* Each product's share, when the athlete has trained
+                            in both (by their data, not what they subscribe to
+                            now). Each opens that product's detail: programming
+                            is this page's Program progress, Engine its own
+                            analytics (founder, 2026-12-13). */}
+                        {overviewCounts.program.total > 0 && overviewCounts.engine.total > 0 && (
+                          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}>
+                            <button
+                              type="button"
+                              className="tl-overview-split"
+                              onClick={() => (document.getElementById('tl-program-progress') ?? document.getElementById('tl-recent-workouts'))?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                            >
+                              Programming <b>{s.program}</b>
+                            </button>
+                            <button
+                              type="button"
+                              className="tl-overview-split"
+                              onClick={() => navigate('/engine/analytics')}
+                            >
+                              Engine <b>{s.engine}</b>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
                 )}
                 {overviewPrograms.length > 0 && (
                   <>
-                    <h3 style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12 }}>Program progress</h3>
+                    <h3 id="tl-program-progress" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12, scrollMarginTop: 72 }}>Program progress</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {overviewPrograms.map(p => {
                         // Positive counts only — typed work banked, no
@@ -2305,7 +2357,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 )}
                 {/* Recent workouts (formerly the History tab): the last-7-days
                     rollup, then logged workouts newest first, 10 at a time. */}
-                <h3 style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12 }}>Recent workouts</h3>
+                <h3 id="tl-recent-workouts" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12, scrollMarginTop: 72 }}>Recent workouts</h3>
                 {/* Last-7d rollup — descriptive only; never flags gaps. */}
                 {last7dStats.workoutCount > 0 && (() => {
                   const segments = Object.entries(last7dStats.blockTypeCounts).sort((a, b) => b[1] - a[1]);
@@ -2346,7 +2398,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                   );
                 })()}
                 {(() => {
-                  const recent = logs.slice(0, recentLimit);
+                  const recent = trainedLogs.slice(0, recentLimit);
                   return recent.length === 0 ? null : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     {recent.map(log => {
@@ -2421,7 +2473,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                                 background: block.percentile >= 75 ? 'rgba(34,197,94,0.15)' : block.percentile >= 40 ? 'rgba(234,179,8,0.15)' : 'rgba(239,68,68,0.15)',
                                                 color: block.percentile >= 75 ? '#22c55e' : block.percentile >= 40 ? '#eab308' : '#ef4444',
                                               }}>
-                                                {block.percentile}th %ile
+                                                {ordinal(Math.round(block.percentile))} %ile
                                               </span>
                                             )}
                                           </div>
@@ -2585,7 +2637,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                         </div>
                       );
                     })}
-                    {logs.length > recentLimit && (
+                    {trainedLogs.length > recentLimit && (
                       <button
                         onClick={() => setRecentLimit(n => n + 10)}
                         style={{ width: '100%', padding: '8px 0', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-dim)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
@@ -2639,7 +2691,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                               <div style={track}>
                                 <div style={{ height: '100%', width: `${(v.tonnageLbs / maxVol) * 100}%`, background: 'var(--accent)' }} />
                               </div>
-                              <span style={value}>{Math.round(v.tonnageLbs).toLocaleString()} lb</span>
+                              {/* Shown in the athlete's profile unit, like the e1RM chart; was always "lb". */}
+                              <span style={value}>{Math.round(profileUnits === 'kg' ? v.tonnageLbs / LB_PER_KG : v.tonnageLbs).toLocaleString()} {profileUnits === 'kg' ? 'kg' : 'lb'}</span>
                             </div>
                           ))}
                         </div>
@@ -3480,7 +3533,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                             const dur = b.work_seconds != null ? Number(b.work_seconds) : null;
                             return (
                               <div key={i} className="tl-set-row">
-                                <span className="tl-set-date">{new Date(b.workout_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+                                <span className="tl-set-date">{fmtShortDate(b.workout_date)}</span>
                                 <span className="tl-set-value">
                                   {w != null && Number.isFinite(w) ? `${Math.round(w)} W` : '—'}
                                   {wkg != null && Number.isFinite(wkg) ? ` · ${wkg.toFixed(2)} W/kg` : ''}

@@ -73,8 +73,11 @@ export function programTables(shape: ProgramShape, features: string[]) {
     program_movements_v2: written.flatMap((w) => movementsFor(w.id)),
     workout_logs: logs,
     workout_log_blocks: [
-      ...(shape.loggedDays ?? []).flatMap((d) => [1, 2, 3].map((s) => ({ id: `lb-d${d}-${s}`, log_id: `log-d${d}`, sort_order: s, block_type: s === 1 ? 'strength' : 'metcon', rx: true, rpe: 7, notes: null, score: null, capped: false }))),
-      ...(shape.inProgressDay ? [{ id: 'lb-ip', log_id: 'log-ip', sort_order: 1, block_type: 'strength', rx: true, rpe: 7, notes: null, score: null, capped: false }] : []),
+      // workout_log_entries(count): the logged sets the day-trained rule reads
+      // (the fake client returns the rows as written). A logged day has sets
+      // in its strength block; the day in progress has one set saved.
+      ...(shape.loggedDays ?? []).flatMap((d) => [1, 2, 3].map((s) => ({ id: `lb-d${d}-${s}`, log_id: `log-d${d}`, sort_order: s, block_type: s === 1 ? 'strength' : 'metcon', rx: true, rpe: 7, notes: null, score: null, capped: false, workout_log_entries: [{ count: s === 1 ? 3 : 0 }] }))),
+      ...(shape.inProgressDay ? [{ id: 'lb-ip', log_id: 'log-ip', sort_order: 1, block_type: 'strength', rx: true, rpe: 7, notes: null, score: null, capped: false, workout_log_entries: [{ count: 1 }] }] : []),
     ],
     workout_log_entries: [],
     training_schedule: [],

@@ -148,9 +148,9 @@ describe('Engine: small fixes', () => {
   };
 
   // P2-09: "0% · 432 days" was the first thing on the dashboard.
-  it('the dashboard has no whole-program progress bar, and still counts sessions', async () => {
+  it('the dashboard has no whole-program progress bar, and still counts days trained', async () => {
     const view = show('/engine', '/engine', (s) => <EngineDashboardPage session={s} />);
-    await waitFor(() => expect(view.getByText('Completed')).toBeTruthy(), { timeout: 8000 });
+    await waitFor(() => expect(view.getByText('Days trained')).toBeTruthy(), { timeout: 8000 });
     expect(view.getByText('Current Day')).toBeTruthy();
     expect(view.getByText('Month 1')).toBeTruthy();
     expect(view.queryByText('Overall Progress')).toBeNull();

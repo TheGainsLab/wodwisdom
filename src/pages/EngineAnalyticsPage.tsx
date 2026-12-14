@@ -21,6 +21,8 @@ import {
   comparisons as computeComparisons,
   energySystemPaces,
   heartRate as computeHeartRate,
+  inUnit,
+  machineUnit,
   overview as computeOverview,
   personalRecords,
   workRest as computeWorkRest,
@@ -71,14 +73,16 @@ function dayTypeBadge(dayType: string): string {
   }
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+// Session and trial dates are calendar dates (YYYY-MM-DD). `new Date()` reads
+// those as UTC midnight, which shows the previous day west of UTC, so parse
+// them as local dates.
+function parseDate(iso: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
 }
 
-function formatDateShort(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+function formatDate(iso: string): string {
+  return parseDate(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function pctColor(ratio: number): string {
@@ -202,7 +206,11 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   const [baselines, setBaselines] = useState<EngineTimeTrial[]>([]);
   const [allTrials, setAllTrials] = useState<EngineTimeTrial[]>([]);
   const { hasFeature, hasEngineAccess } = useEntitlements(session.user.id);
-  const hasAccess = hasEngineAccess;
+  // An athlete whose Engine access has lapsed can still look back at their
+  // own sessions here, read-only (founder, 2026-12-13: it makes them more
+  // likely to come back). Starting a workout, the dashboard and the training
+  // days stay behind the subscription. hasAccess is computed below, once the
+  // sessions are loaded.
 
   // View-level state
   const [selModality, setSelModality] = useState('');
@@ -225,12 +233,17 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
     })();
   }, [session.user.id]);
 
+  const lookBack = !hasEngineAccess && sessions.length > 0;
+  const hasAccess = hasEngineAccess || lookBack;
+
   // Reset sub-selectors when switching views
   function goTo(v: View) {
     setSelModality('');
     setSelDayType('');
     setSelDayTypes([]);
-    setSelMetric('output');
+    // HR Analytics has its own metric ids; 'output' matched none of them, so
+    // the view opened on "No heart rate data" with no pill selected.
+    setSelMetric(v === 'heart-rate' ? 'avg_hr' : 'output');
     setSelRatios([]);
     setView(v);
   }
@@ -390,7 +403,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   </span>
                   <div style={{ flex: 1 }}>
                     <div className="engine-progress-bar" style={{ height: 8 }}>
-                      <div className="engine-progress-fill" style={{ width: barWidth(count, totalSessions), borderRadius: 4 }} />
+                      <div className="engine-progress-fill" style={{ width: barWidth(count, regularSessions.length), borderRadius: 4 }} />
                     </div>
                   </div>
                   <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: 'var(--text-dim)', minWidth: 28, textAlign: 'right' }}>
@@ -419,7 +432,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   </span>
                   <div style={{ flex: 1 }}>
                     <div className="engine-progress-bar" style={{ height: 8 }}>
-                      <div className="engine-progress-fill" style={{ width: barWidth(count, totalSessions), borderRadius: 4 }} />
+                      <div className="engine-progress-fill" style={{ width: barWidth(count, regularSessions.length), borderRadius: 4 }} />
                     </div>
                   </div>
                   <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: 'var(--text-dim)', minWidth: 28, textAlign: 'right' }}>
@@ -531,8 +544,9 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: Filtered History ──
 
   function renderHistory() {
+    // One unit per machine (its main unit), so one chart never mixes units.
     const filteredSessions = (!selDayType || !selModality) ? [] :
-      regularSessions.filter(s =>
+      inUnit(regularSessions, machineUnit(regularSessions, allTrials, selModality)).filter(s =>
         s.day_type === selDayType && s.modality === selModality
       ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
@@ -584,13 +598,11 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                 {selMetric === 'output' ? 'Output Over Time' : 'Pace Over Time'}
               </h4>
               {(() => {
-                const sorted = [...filteredSessions].sort((a, b) => {
-                  const aVal = selMetric === 'output' ? (a.total_output ?? 0) : (calculatePace(a) ?? 0);
-                  const bVal = selMetric === 'output' ? (b.total_output ?? 0) : (calculatePace(b) ?? 0);
-                  return bVal - aVal;
-                });
+                // Newest first, like the Time Trials chart. (Was sorted by value,
+                // which made an "over time" chart a ranking.)
+                const sorted = [...filteredSessions].sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime());
                 const vals = sorted.map(s => selMetric === 'output' ? (s.total_output ?? 0) : (calculatePace(s) ?? 0));
-                const labels = sorted.map(s => formatDateShort(s.date));
+                const labels = sorted.map(s => formatDate(s.date));
                 const unit = selMetric === 'output' ? ` ${sorted[0]?.units ?? ''}` : ` ${sorted[0]?.units ?? ''}/min`;
                 return <HorizontalBarChart data={vals} labels={labels} maxValue={Math.max(...vals, 1)} unit={unit} />;
               })()}
@@ -671,8 +683,8 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
     })();
 
     const filteredTrials = !selModality ? [] :
-      allTrials.filter(t => t.modality === selModality && t.total_output > 0)
-        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      inUnit(allTrials, machineUnit(regularSessions, allTrials, selModality)).filter(t => t.modality === selModality && t.total_output > 0)
+        .sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime());
 
     if (allTrials.length === 0) {
       return (
@@ -701,7 +713,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
               </h4>
               <HorizontalBarChart
                 data={filteredTrials.map(t => t.total_output)}
-                labels={filteredTrials.map(t => formatDateShort(t.date))}
+                labels={filteredTrials.map(t => formatDate(t.date))}
                 maxValue={Math.max(...filteredTrials.map(t => t.total_output), 1)}
                 unit={` ${filteredTrials[0]?.units ?? ''}`}
               />
@@ -732,7 +744,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
 
   function renderTargets() {
     const filteredSessions = (!selDayType || !selModality) ? [] :
-      regularSessions.filter(s =>
+      inUnit(regularSessions, machineUnit(regularSessions, allTrials, selModality)).filter(s =>
         s.day_type === selDayType && s.modality === selModality && s.target_pace && s.actual_pace
       ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
@@ -757,6 +769,9 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
                     <span style={{ fontSize: 13, fontWeight: 600 }}>{formatDate(s.date)}</span>
                     <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Day {s.sequence_position ?? s.program_day_number}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+                    Pace in {s.units ?? 'cal'}/min{target > 0 ? ` · ${Math.round((actual / target) * 100)}% of target` : ''}
                   </div>
                   <div className="ea-dual-bar">
                     <div className="ea-dual-row">
@@ -811,12 +826,20 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
               maxValue={Math.max(...records.map(r => r.pace), 1)}
               unit={` ${records[0]?.units ?? ''}/min`}
             />
+            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {records.map(r => (
+                <div key={r.day_type} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--text-muted)' }}>
+                  <span>{formatDayType(r.day_type)}</span>
+                  <span>{formatDate(r.date)}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
         {selModality && records.length === 0 && (
           <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: 20 }}>
-            No sessions with output data for this modality.
+            No sessions with a pace for this modality.
           </div>
         )}
       </div>
@@ -895,6 +918,16 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   maxValue={Math.max(...chartData.map(d => d.value), 1)}
                   unit={currentMetric?.unit ?? ''}
                 />
+                {selMetric === 'efficiency' && (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+                    Pace per heartbeat: your pace divided by your average heart rate, × 1000. Higher means more output for the same effort.
+                  </div>
+                )}
+                {selMetric === 'training_load' && (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+                    A relative score per session from how hard you went against your time-trial pace, your average heart rate and how long you worked. Compare day types with each other; it has no unit.
+                  </div>
+                )}
               </div>
             ) : (
               <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: 20 }}>
@@ -994,8 +1027,23 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
         ) : (
           <div className="engine-page">
             <div className="engine-section">
+              {/* Look-back for a lapsed athlete: their history, and a way back
+                  in. The dashboard is not open to them, so no back link. */}
+              {view === 'menu' && lookBack && (
+                <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5 }}>
+                  Your Engine history.{' '}
+                  <button
+                    type="button"
+                    onClick={() => navigate('/engine')}
+                    style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: 'var(--accent)', cursor: 'pointer', textDecoration: 'underline' }}
+                  >
+                    Pick Engine back up
+                  </button>{' '}
+                  to keep training.
+                </div>
+              )}
               {/* Back link to dashboard – only shown on the analytics menu */}
-              {view === 'menu' && (
+              {view === 'menu' && !lookBack && (
                 <button
                   className="engine-btn engine-btn-secondary engine-btn-sm"
                   onClick={() => navigate('/engine')}

@@ -26,7 +26,8 @@
  * shown, as the time trial it was, in the month of the day it was started
  * from. It does not complete that day: the review shows what was done, and
  * the day's own workout was not (founder, 2026-12-08). The Engine dashboard
- * marks such a day completed, so the two can differ.
+ * counts a day done by the same test, a session logged at its position, so
+ * the dashboard's month cards and this review agree (founder, 2026-12-12).
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { restartAtFor, sinceRestart } from "./engine-restart.ts";

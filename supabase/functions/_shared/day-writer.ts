@@ -41,7 +41,8 @@
  * instructions are the composer's, which say it is given them; until then
  * it was not. And a weight above the member's max is lowered when its reply
  * is read, exactly as a program build lowers one (programmatic-fixes.ts
- * clampLoadSanity): silently, and logged.
+ * clampLoadSanity), and logged. The coach tells the member, one line per
+ * weight (Matt, 2026-12-13): "Back squat set to 285, your max is 287."
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { blockRulesForAChange } from "./v2-system-prompt.ts";
@@ -290,6 +291,26 @@ export interface DayChange {
   purpose: string;
   /** What the writer says it changed, for the coach to pass on. */
   what_changed: string;
+  /** Weights in this block that were above the member's max and were lowered:
+   *  the weight saved, and the max it was held to. The coach tells the member. */
+  lowered?: LoweredWeight[];
+}
+
+export interface LoweredWeight {
+  movement: string;
+  /** What the writer wrote. */
+  from: number;
+  /** What is saved. */
+  to: number;
+  /** The max it was held to. */
+  max: number;
+  unit: string;
+}
+
+/** Pure: one line the coach can pass on, e.g. "Back Squat set to 285 lbs, your max is 287 lbs". */
+export function loweredLine(l: LoweredWeight): string {
+  const u = l.unit ? ` ${l.unit}` : "";
+  return `${l.movement} set to ${l.to}${u}, your max is ${l.max}${u}`;
 }
 
 export interface DayChangeResult {
@@ -326,16 +347,33 @@ export function readDayChanges(
     // (generate-program-v3 stageBenchmarkAudit): a weight above the member's
     // own max for that lift is lowered to the max. A block that says it is a
     // max attempt is left alone. Then plates are rounded, as a build's save does.
+    const written = (block.movements ?? []).map((m) => m.weight);
+    let guardLog: string[] = [];
     if (max) {
       const dayNum = days.find((d) => d.blocks.some((b) => b.id === id))?.dayNum ?? 0;
       const guard = clampLoadSanity({ weeks: [{ week_num: max.weekNum ?? 0, days: [{ day_num: dayNum, blocks: [block] }] }] } as unknown as WriterOutput, max.lifts);
+      guardLog = guard.log;
       lowered.push(...guard.log);
+    }
+    const rounded = roundBarbellWeights(block);
+    // Which movements were lowered, and to what max, read from the check's own
+    // lines ("... movement[0] (Back Squat): 300lbs → 285lbs (clamped to back_squat 1RM 287)").
+    const blockLowered: LoweredWeight[] = [];
+    for (const line of guardLog) {
+      const m = line.match(/movement\[(\d+)\] \(.*\): .* \(clamped to .* ([\d.]+)\)$/);
+      if (!m) continue;
+      const mi = Number(m[1]);
+      const mv = rounded.movements?.[mi];
+      const from = written[mi];
+      if (!mv || typeof mv.weight !== "number" || typeof from !== "number") continue;
+      blockLowered.push({ movement: mv.movement, from, to: mv.weight, max: Number(m[2]), unit: mv.weight_unit ?? "" });
     }
     changed.push({
       block_id: id,
-      block: roundBarbellWeights(block),
+      block: rounded,
       purpose: typeof c.purpose === "string" ? c.purpose.trim().slice(0, 500) : "",
       what_changed: typeof c.what_changed === "string" ? c.what_changed.trim().slice(0, 300) : "",
+      ...(blockLowered.length ? { lowered: blockLowered } : {}),
     });
   }
   const nothing: Record<number, string> = {};

@@ -176,7 +176,7 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
                       {item.score || '—'}
                     </span>
                     <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      {item.workout_date ? new Date(item.workout_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}
+                      {item.workout_date ? new Date(item.workout_date + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}
                     </span>
                     <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 4 }}>
                       {isExpanded ? '▲' : '▼'}

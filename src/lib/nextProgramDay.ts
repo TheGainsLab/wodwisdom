@@ -1,12 +1,15 @@
 /**
  * The member's next program day: the first written day, in program order,
- * with no training logged (founder, 2026-12-11). A day counts as trained once
- * anything is logged on it — a finished log, or an open one with a block
- * saved — so a part-logged day is behind them, not next.
+ * with no training logged (founder, 2026-12-11). A day counts as trained by
+ * the day-trained rule (founder, 2026-12-13): work was logged on it, a set or
+ * a metcon result, finished or not. So a part-logged day is behind them, and
+ * a day marked finished with nothing logged is still next. A finished v1
+ * prose log, which has no blocks to read, counts.
  *
  * Home and the program page both read this, so they cannot disagree.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { type SavedBlock, TRAINED_LOG_STATUSES, trainedDayLogs } from '../../supabase/functions/_shared/day-trained-rule.ts';
 
 export interface DayRef { id: string; month_number?: number | null; week_num: number; day_num: number; status?: string | null }
 
@@ -19,18 +22,39 @@ export function nextProgramDay<T extends DayRef>(days: readonly T[], trained: Re
   return open.reduce((a, b) => (order(b) < order(a) ? b : a));
 }
 
-/** The days with training logged: a completed log, or an in-progress one with a block saved. */
+/**
+ * The days with training logged, by the day-trained rule: a log in progress
+ * or finished with a block in which work was done. With proseCounts (older,
+ * non-v3 programs) a finished log with no saved blocks counts too: it is a
+ * prose log, with no sets to read. savedBlocks are every saved block of the
+ * logs, with their logged-set counts.
+ */
 export function trainedDayIds(
   logs: ReadonlyArray<{ id: string; source_id: string | null; status: string }>,
-  savedBlocksByLog: ReadonlyMap<string, number>,
+  savedBlocks: readonly SavedBlock[],
+  opts: { proseCounts: boolean },
 ): Set<string> {
-  const out = new Set<string>();
-  for (const l of logs) {
-    if (!l.source_id) continue;
-    if (l.status === 'completed' || (savedBlocksByLog.get(l.id) ?? 0) > 0) out.add(l.source_id);
+  const dayLogs = logs
+    .filter((l) => !!l.source_id)
+    .map((l) => ({ id: l.id, source_id: l.source_id as string, workout_date: null, status: l.status }));
+  const out = new Set(trainedDayLogs(dayLogs, [...savedBlocks]).keys());
+  if (opts.proseCounts) {
+    const withBlocks = new Set(savedBlocks.map((b) => b.log_id));
+    for (const l of logs) {
+      if (l.source_id && l.status === 'completed' && !withBlocks.has(l.id)) out.add(l.source_id);
+    }
   }
   return out;
 }
+
+/** The read for trainedDayIds: each saved block of these logs, with its count
+ *  of logged sets (a set marked not done is left out). */
+export const SAVED_BLOCK_SELECT = 'log_id, block_type, score, workout_log_entries(count)';
+export type SavedBlockRow = { log_id: string; block_type: string | null; score: string | null; workout_log_entries?: Array<{ count: number }> | null };
+export const toSavedBlock = (b: SavedBlockRow): SavedBlock => ({
+  log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: b.workout_log_entries?.[0]?.count ?? 0,
+});
+export { TRAINED_LOG_STATUSES };
 
 /** "Week 2 · Day 1", with the month in front when the program has more than one. */
 export function dayName(d: DayRef, months: number): string {
@@ -67,14 +91,18 @@ export async function loadNextUp(supabase: SupabaseClient, userId: string): Prom
     const { data } = await supabase.from('workout_logs').select('id, source_id, status').eq('user_id', userId).in('source_id', ids);
     logs.push(...((data as typeof logs | null) ?? []));
   }
-  const saved = new Map<string, number>();
-  const openLogs = logs.filter((l) => l.status !== 'completed').map((l) => l.id);
-  for (const ids of chunks(openLogs, 60)) {
-    const { data } = await supabase.from('workout_log_blocks').select('log_id').in('log_id', ids);
-    for (const r of (data as Array<{ log_id: string }> | null) ?? []) saved.set(r.log_id, (saved.get(r.log_id) ?? 0) + 1);
+  const saved: SavedBlock[] = [];
+  const statuses = TRAINED_LOG_STATUSES as readonly string[];
+  const readLogs = logs.filter((l) => statuses.includes(l.status)).map((l) => l.id);
+  for (const ids of chunks(readLogs, 60)) {
+    const { data } = await supabase.from('workout_log_blocks')
+      .select(SAVED_BLOCK_SELECT)
+      .or('completed.is.null,completed.eq.true', { referencedTable: 'workout_log_entries' })
+      .in('log_id', ids);
+    saved.push(...((data as SavedBlockRow[] | null) ?? []).map(toSavedBlock));
   }
   const opensDayPage = program.program_version === 'v3';
-  const day = nextProgramDay(days, trainedDayIds(logs, saved));
+  const day = nextProgramDay(days, trainedDayIds(logs, saved, { proseCounts: !opensDayPage }));
   if (!day) return { programId: program.id, opensDayPage, day: null, name: null, summary: null };
 
   let summary: string | null = null;
