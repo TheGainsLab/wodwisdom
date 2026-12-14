@@ -61,7 +61,7 @@ Deno.test("3. the code that wrote the repeats is gone, with what told a reader t
 
 const day = (over: Any): Any => ({
   id: "w", program_type: "main_5day", day_number: 1, day_type: "interval", phase: 1, month: 2, block_count: 1, set_rest_seconds: null, base_intensity_percent: null,
-  block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null, total_duration_minutes: null, ...over,
+  block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null, ...over,
 });
 const MAP_DAY = day({ id: "c19", day_number: 119, day_type: "max_aerobic_power", block_1_params: { rounds: 4, paceRange: [0.85, 1.05], restDuration: 240, workDuration: 240 } });
 const WRITTEN = day({ id: "gen19", program_type: "gen:x", day_number: 0, day_type: "hybrid_anaerobic", block_1_params: { rounds: 4, paceRange: [1.1, 1.15], restDuration: 135, workDuration: 60 } });

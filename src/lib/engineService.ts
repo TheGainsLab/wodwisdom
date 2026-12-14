@@ -22,7 +22,6 @@ export interface EngineWorkout {
   block_2_params: Record<string, unknown> | null;
   block_3_params: Record<string, unknown> | null;
   block_4_params: Record<string, unknown> | null;
-  total_duration_minutes: number | null;
   base_intensity_percent: number | null;
   month: number | null;
   avg_work_rest_ratio: number | null;

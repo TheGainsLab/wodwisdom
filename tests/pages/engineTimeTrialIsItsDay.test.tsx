@@ -32,9 +32,9 @@ function tables(sessions: Array<Record<string, unknown>>) {
     athlete_profiles: [{ user_id: USER, engine_program_version: 'main_5day', engine_current_day: 3, engine_months_unlocked: 1, engine_goal: null, engine_ai_sequencing: false, engine_restarts: null, engine_targets_v2: false, units: 'lbs' }],
     engine_program_mapping: [1, 2, 3].map((n) => ({ id: `m${n}`, engine_program_id: 'main_5day', program_sequence_order: n, engine_workout_day_number: n, month: 1, week_number: 1 })),
     engine_workouts: [
-      { id: 'w1', program_type: 'main_5day', day_number: 1, day_type: 'time_trial', phase: 1, set_rest_seconds: 0, total_duration_minutes: 10, base_intensity_percent: 100, month: 1, block_count: 1, block_1_params: { rounds: 1, workDuration: 600, restDuration: 0, paceRange: 'max_effort', workProgression: 'single' } },
-      { id: 'w2', program_type: 'main_5day', day_number: 2, day_type: 'interval', phase: 1, set_rest_seconds: 180, total_duration_minutes: 30, base_intensity_percent: 85, month: 1, ...work },
-      { id: 'w3', program_type: 'main_5day', day_number: 3, day_type: 'interval', phase: 1, set_rest_seconds: 180, total_duration_minutes: 30, base_intensity_percent: 85, month: 1, ...work },
+      { id: 'w1', program_type: 'main_5day', day_number: 1, day_type: 'time_trial', phase: 1, set_rest_seconds: 0, base_intensity_percent: 100, month: 1, block_count: 1, block_1_params: { rounds: 1, workDuration: 600, restDuration: 0, paceRange: 'max_effort', workProgression: 'single' } },
+      { id: 'w2', program_type: 'main_5day', day_number: 2, day_type: 'interval', phase: 1, set_rest_seconds: 180, base_intensity_percent: 85, month: 1, ...work },
+      { id: 'w3', program_type: 'main_5day', day_number: 3, day_type: 'interval', phase: 1, set_rest_seconds: 180, base_intensity_percent: 85, month: 1, ...work },
     ],
     engine_day_types: [{ id: 'interval', name: 'Interval', max_duration_minutes: 40 }, { id: 'time_trial', name: 'Time Trial', max_duration_minutes: 10 }],
     engine_user_modality_preferences: [{ id: 'p1', user_id: USER, modality: 'last_selected', primary_unit: 'cal', secondary_unit: 'c2_row_erg' }],

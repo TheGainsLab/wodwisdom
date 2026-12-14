@@ -122,18 +122,6 @@ const SYSTEM_PROMPT =
   `Output ONLY JSON, no prose, in this shape:\n` +
   `{"summary":"one-line technical rationale (operator-facing)","days":[{"day_type":"<id>","reason":"<the athlete-facing line>","blocks":[{ ...params... }]}]}`;
 
-/** Rough total minutes for display: work (rounds×workDuration) + numeric rest per block. */
-function estimateMinutes(blocks: Record<string, unknown>[]): number {
-  let secs = 0;
-  for (const b of blocks) {
-    const rounds = typeof b.rounds === "number" ? b.rounds : 1;
-    const work = typeof b.workDuration === "number" ? b.workDuration : 0;
-    const rest = typeof b.restDuration === "number" ? b.restDuration : 0;
-    secs += rounds * work + Math.max(0, rounds - 1) * rest;
-  }
-  return Math.round(secs / 60);
-}
-
 export type ResequenceStatus = "skipped" | "preview" | "applied" | "unparseable" | "error";
 
 export interface ResequenceResult {
@@ -584,7 +572,6 @@ export async function runResequence(
           block_2_params: blocks[1] ?? null,
           block_3_params: blocks[2] ?? null,
           block_4_params: blocks[3] ?? null,
-          total_duration_minutes: estimateMinutes(blocks),
         })
         .select("id").single();
       if (wErr || !wrow) throw new Error(wErr?.message ?? "insert engine_workouts failed");

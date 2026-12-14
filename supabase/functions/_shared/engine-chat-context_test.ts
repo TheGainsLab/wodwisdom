@@ -5,7 +5,7 @@ import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
 Deno.test("an Engine day in words: repeats are folded, a single pace is not written as a range", async () => {
   const { describeEngineDay } = await import("./engine-day-text.ts");
-  const day = (over: Record<string, unknown>) => ({ day_number: 1, day_type: "x", phase: null, month: null, block_count: 1, set_rest_seconds: null, block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null, total_duration_minutes: null, ...over });
+  const day = (over: Record<string, unknown>) => ({ day_number: 1, day_type: "x", phase: null, month: null, block_count: 1, set_rest_seconds: null, block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null, ...over });
   assertEquals(describeEngineDay(day({ block_1_params: { rounds: 10, workDuration: 90, restDuration: 90, paceRange: [0.85, 1.05] } })), "10 x (1:30 Work @ 85–105%, 1:30 Rest); 15:00 of work");
   assertEquals(describeEngineDay(day({ block_1_params: { rounds: 1, workDuration: 1260, paceRange: [0.7, 0.7], workProgression: "continuous" } })), "21:00 Work @ 70%; 21:00 of work");
   assertEquals(describeEngineDay(day({})), "");

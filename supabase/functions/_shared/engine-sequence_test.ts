@@ -305,7 +305,7 @@ Deno.test("fill: a generated flux day gets workDuration = rounds × (base + flux
   const filled = fillDeterministicParams({ rounds: 6, baseDuration: 300, fluxDuration: 60, fluxPaceRange: [0.8, 0.9] }, FLUX_LIVE.block_1_params);
   assertEquals(filled.workDuration, 2160);
   assertEquals(validateBlock(filled, FLUX_LIVE.block_1_params!, "flux"), []);
-  const segs = resolveSegments({ day_number: 0, day_type: "flux", phase: null, month: null, block_count: 1, set_rest_seconds: null, block_1_params: filled, block_2_params: null, block_3_params: null, block_4_params: null, total_duration_minutes: 42 });
+  const segs = resolveSegments({ day_number: 0, day_type: "flux", phase: null, month: null, block_count: 1, set_rest_seconds: null, block_1_params: filled, block_2_params: null, block_3_params: null, block_4_params: null});
   const work = segs.filter((x) => x.type === "work");
   assertEquals(work.reduce((a, x) => a + x.duration_seconds, 0), 2160);
   assertEquals(work.filter((x) => x.label === "Flux").length, 6);

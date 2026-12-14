@@ -284,7 +284,7 @@ Deno.serve(async (req) => {
   const dayNumbers = [...new Set(mapping.map((m) => m.engine_workout_day_number))];
   const { data: rows, error: daysErr } = await supa
     .from("engine_workouts")
-    .select("day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes")
+    .select("day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params")
     .eq("program_type", PROGRAM)
     .in("day_number", dayNumbers);
   if (daysErr) return json({ error: "read_failed", detail: daysErr.message }, 500);

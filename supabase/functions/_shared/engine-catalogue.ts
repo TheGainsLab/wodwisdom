@@ -52,7 +52,8 @@ export const PARAM_LEGEND = `BLOCK PARAMETER VOCABULARY (how to read block_N_par
 - Flux family: basePace, baseDuration (Zone-2 segment), fluxDuration, fluxPaceRange, fluxIntensityByDuration {seconds:intensity},
     fluxStartIntensity + fluxIncrement (flux_stages increases flux pace each round).
 - Polarized: basePace + burstTiming (e.g. every_7_minutes), burstDuration, burstIntensity (max_effort).
-- HARD LIMITS to respect: max_duration_minutes (total session cap), and every chosen value must stay inside the
+- HARD LIMITS to respect: max_duration_minutes (the cap on a day's WORK time), a whole session never running
+    longer than 60 minutes with its rests counted, and every chosen value must stay inside the
     [min,max] / option set the day type defines. Never invent a new day type or a parameter outside these.`;
 
 /** Load all day-type definitions, ordered by when they're introduced. */

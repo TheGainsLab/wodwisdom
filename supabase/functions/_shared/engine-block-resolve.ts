@@ -25,7 +25,6 @@ export interface CatalogEngineDay {
   block_2_params: Record<string, unknown> | null;
   block_3_params: Record<string, unknown> | null;
   block_4_params: Record<string, unknown> | null;
-  total_duration_minutes: number | null;
 }
 
 interface BlockParams {
@@ -71,7 +70,8 @@ export interface ResolvedEngineDay {
   phase: number | null;
   month: number | null;
   is_time_trial: boolean;
-  total_duration_minutes: number | null;
+  /** Work plus rest, summed from the segments below. Never a stored figure. */
+  total_duration_minutes: number;
   segments: ResolvedSegment[];
   scoring_params: {
     formula: "engine_ratio_v1";
@@ -233,6 +233,14 @@ export function resolveSegments(day: CatalogEngineDay): ResolvedSegment[] {
   return segments;
 }
 
+/** How long a session runs, work plus every rest, in seconds: the sum of the
+ *  segments the timer plays. This is the ONE source for a session's length.
+ *  The catalog once stored a length per day (total_duration_minutes); it
+ *  disagreed with the real session on most days and was removed 2026-12-14. */
+export function sessionSeconds(segments: ResolvedSegment[]): number {
+  return segments.reduce((sum, s) => sum + s.duration_seconds, 0);
+}
+
 /** Resolve a catalog day into the seam-shippable shape. */
 export function resolveEngineDay(
   day: CatalogEngineDay,
@@ -249,7 +257,7 @@ export function resolveEngineDay(
     phase: day.phase,
     month: day.month,
     is_time_trial: day.day_type === "time_trial",
-    total_duration_minutes: day.total_duration_minutes,
+    total_duration_minutes: Math.round(sessionSeconds(segments) / 6) / 10,
     segments,
     scoring_params: {
       formula: "engine_ratio_v1",

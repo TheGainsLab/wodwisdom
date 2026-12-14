@@ -782,7 +782,7 @@ export const ENGINE_SESSION_COLUMNS =
   "continuum_r, continuum_effort_s, continuum_bout_s, continuum_sustain, continuum_evidence";
 /** What is read of a day the sequencer wrote. */
 export const SEQUENCED_DAY_COLUMNS =
-  "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, base_intensity_percent, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
+  "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, base_intensity_percent, block_1_params, block_2_params, block_3_params, block_4_params";
 /** Every completed Engine session of the member, newest first. The ONE read
  *  of them: the Analytics page, the coach's analytics and the Engine month
  *  in review are all worked out from these. */

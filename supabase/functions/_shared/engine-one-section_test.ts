@@ -30,7 +30,7 @@ type Any = any;
 
 const day = (over: Any): Any => ({
   id: "w", program_type: "main_5day", day_number: 1, day_type: "interval", phase: 1, month: 2, block_count: 1, set_rest_seconds: null,
-  block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null, total_duration_minutes: null, ...over,
+  block_1_params: null, block_2_params: null, block_3_params: null, block_4_params: null, ...over,
 });
 const MAP_DAY = day({ id: "c19", day_number: 119, day_type: "max_aerobic_power", block_1_params: { rounds: 4, paceRange: [0.85, 1.05], restDuration: 240, workDuration: 240 } });
 const DEVOUR = day({ id: "c20", day_number: 120, day_type: "devour", block_1_params: { rounds: 4, paceRange: [0.92, 0.96], restDuration: 60, workDuration: 180 } });

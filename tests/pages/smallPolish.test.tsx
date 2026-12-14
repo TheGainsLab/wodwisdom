@@ -122,7 +122,7 @@ describe('Engine: small fixes', () => {
     user_entitlements: ['engine', 'ai_chat'].map((feature, i) => ({ id: `e${i}`, user_id: USER, feature, source: 'admin', expires_at: null })),
     athlete_profiles: [{ user_id: USER, engine_program_version: 'main_5day', engine_current_day: 2, engine_months_unlocked: 1, engine_goal: null, engine_ai_sequencing: false, engine_restarts: null, engine_targets_v2: false, units: 'lbs' }],
     engine_program_mapping: [1, 2, 3].map((n) => ({ id: `m${n}`, engine_program_id: 'main_5day', program_sequence_order: n, engine_workout_day_number: n, month: 1, week_number: 1 })),
-    engine_workouts: [1, 2, 3].map((n) => ({ id: `w${n}`, program_type: 'main_5day', day_number: n, day_type: 'interval', phase: 1, set_rest_seconds: 180, total_duration_minutes: 30, base_intensity_percent: 85, month: 1, block_count: 1, block_1_params: { rounds: 4, workDuration: 120, restDuration: 60, paceRange: [0.8, 0.9] } })),
+    engine_workouts: [1, 2, 3].map((n) => ({ id: `w${n}`, program_type: 'main_5day', day_number: n, day_type: 'interval', phase: 1, set_rest_seconds: 180, base_intensity_percent: 85, month: 1, block_count: 1, block_1_params: { rounds: 4, workDuration: 120, restDuration: 60, paceRange: [0.8, 0.9] } })),
     engine_day_types: [{ id: 'interval', name: 'Interval', max_duration_minutes: 40 }],
     engine_user_modality_preferences: [], engine_time_trials: [], engine_user_performance_metrics: [], engine_user_day_overrides: [],
     engine_workout_sessions: [{ id: 's1', user_id: USER, program_version: 'main_5day', completed: true, date: now.slice(0, 10), created_at: now, day_type: 'interval', modality: 'echo_bike', units: 'cal', sequence_position: 1, program_day_number: 1 }],

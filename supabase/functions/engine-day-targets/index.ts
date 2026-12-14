@@ -33,7 +33,7 @@ const SNAPSHOT_VERSION = 1;
 interface WorkoutRow extends CatalogEngineDay { id: string; program_type: string }
 
 async function loadDay(supa: SupabaseClient, userId: string, body: { workout_id?: string; position?: number }, version: string, currentDay: number): Promise<{ workout: WorkoutRow | null; position: number | null }> {
-  const SEL = "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params, total_duration_minutes";
+  const SEL = "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params";
   if (body.workout_id) {
     const { data } = await supa.from("engine_workouts").select(SEL).eq("id", body.workout_id).maybeSingle();
     return { workout: (data as WorkoutRow | null) ?? null, position: null };
