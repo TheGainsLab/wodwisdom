@@ -112,8 +112,23 @@ Deno.test("8. the sequencer is not told to weigh modality", () => {
   has(seq, "(weigh day-type selection ` +", "`and intensity placement toward this goal where the signals permit");
 });
 
-Deno.test("9. the setup screen says month one is an assessment", () => {
+Deno.test("9. setup starts with the choice of a track or the Engine building the days, and the coach is told so", () => {
   const setup = read("../../../src/components/engine/EngineSetup.tsx");
-  has(setup, "Month one is your assessment", "From month two, your days are built from your results and your goal.");
+  has(
+    setup,
+    "There are two ways to train with us.",
+    "Follow a track",
+    "Let the Engine build my days",
+    "Month one is an assessment",
+    "You can switch at any time",
+  );
   assert(!setup.includes("There is deliberately NO briefing"), "the old decision is still recorded as current");
+  has(
+    HOW_THE_ENGINE_WORKS,
+    'first chooses one of the two ways to train: "Follow a track" or "Let the Engine build my days"',
+    "The second says, before it is chosen, that month one is an assessment.",
+    "they pick one and start its Day 1 with the sequencer off, and no goal is asked",
+    "days per week and one goal, and starts Day 1 with the sequencer on",
+  );
+  assert(!HOW_THE_ENGINE_WORKS.includes("gives two answers, days per week and one goal"), "the old setup is still described");
 });

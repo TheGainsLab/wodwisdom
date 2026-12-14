@@ -3,6 +3,7 @@ import { Zap, Activity, Shuffle, Loader2, Check, RotateCcw, Target } from 'lucid
 import {
   loadPrograms,
   loadUserProgress,
+  disableAiSequencing,
   saveEngineGoal,
   saveProgramVersion,
   switchProgram,
@@ -17,6 +18,12 @@ interface Props {
   onSelected: (version: string) => void;
   /** If set, this is a switch (not initial pick) — shows confirmation. */
   currentProgram?: string | null;
+  /** Set by the Engine setup when a new subscriber chose to follow a track:
+   *  every track is listed, no goal is asked (a track does not read the
+   *  goal), and the pick turns the sequencer off. */
+  trackSetup?: boolean;
+  /** Shown as a Back link above the title when set. */
+  onBack?: () => void;
 }
 
 function programIcon(id: string) {
@@ -28,7 +35,7 @@ function programIcon(id: string) {
 /** The three main cadences — the only choices while the sequencer is on. */
 const CADENCE_IDS = new Set(['main_3day', 'main_4day', 'main_5day']);
 
-export default function ProgramSelection({ onSelected, currentProgram }: Props) {
+export default function ProgramSelection({ onSelected, currentProgram, trackSetup = false, onBack }: Props) {
   const [programs, setPrograms] = useState<EngineProgram[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -65,7 +72,7 @@ export default function ProgramSelection({ onSelected, currentProgram }: Props) 
   useEffect(() => {
     Promise.all([
       loadPrograms().then(setPrograms),
-      loadUserProgress().then((p) => { setGoal(p?.engine_goal ?? ''); setSequencing(!!p?.engine_ai_sequencing); }).catch(() => {}),
+      loadUserProgress().then((p) => { setGoal(p?.engine_goal ?? ''); setSequencing(!trackSetup && !!p?.engine_ai_sequencing); }).catch(() => {}),
     ])
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -83,11 +90,12 @@ export default function ProgramSelection({ onSelected, currentProgram }: Props) 
       if (isSwitching) {
         await switchProgram(programId);
       } else {
+        if (trackSetup) await disableAiSequencing();
         await saveProgramVersion(programId);
       }
       // Best-effort: the goal riding along must never block the program pick.
       // Untouched box = no goal write at all (see goalEdited above).
-      const goalToSave = goalToSaveOnProgramPick(goal, goalEdited);
+      const goalToSave = trackSetup ? null : goalToSaveOnProgramPick(goal, goalEdited);
       if (goalToSave != null) await saveEngineGoal(goalToSave).catch(() => {});
       onSelected(programId);
     } catch {
@@ -109,11 +117,18 @@ export default function ProgramSelection({ onSelected, currentProgram }: Props) 
     <div className="engine-page" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
       <div className="engine-card" style={{ maxWidth: 560, width: '100%' }}>
         <div className="engine-section">
+          {onBack && (
+            <button type="button" onClick={onBack} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer', textAlign: 'left' }}>
+              Back
+            </button>
+          )}
           <h2 className="engine-header">
-            {sequencing ? 'Days per week' : isSwitching ? 'Switch Program' : 'Choose Your Program'}
+            {trackSetup ? 'Choose your track' : sequencing ? 'Days per week' : isSwitching ? 'Switch Program' : 'Choose Your Program'}
           </h2>
           <p className="engine-subheader">
-            {sequencing
+            {trackSetup
+              ? 'Pick the written program you will follow, day by day. You can change track at any time.'
+              : sequencing
               ? 'The Engine chooses your days; you choose how many. Change it any time — you keep your month and week.'
               : isSwitching
                 ? 'Select a new program variant. You\'ll pick up where you left off — completed workouts and unlocked months carry over.'
@@ -213,9 +228,10 @@ export default function ProgramSelection({ onSelected, currentProgram }: Props) 
 
           {/* Optional goal — saved with the program pick (shared with AI
               Programming). The AI sequencer weighs upcoming days toward it
-              once it engages (from month two); blank changes nothing. */}
-          <hr className="engine-divider" />
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              once it engages (from month two); blank changes nothing. Not
+              shown when setup is picking a track: a track does not read it. */}
+          {!trackSetup && <hr className="engine-divider" />}
+          {!trackSetup && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>
               <Target size={16} style={{ color: 'var(--accent)' }} /> What are you working toward? <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: 12 }}>(optional)</span>
             </div>
@@ -231,7 +247,7 @@ export default function ProgramSelection({ onSelected, currentProgram }: Props) 
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               As you train, the AI starts personalizing your upcoming days — this is what it aims at. Saved when you pick a program; edit any time from the dashboard.
             </div>
-          </div>
+          </div>}
 
           {/* Restart current program — the "start over" affordance users kept
               asking the AI Coach for. Archive semantics: history and PRs are

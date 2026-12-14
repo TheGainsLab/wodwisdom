@@ -907,9 +907,9 @@ export async function loadSharedGoal(): Promise<string> {
   return (data?.engine_goal as string | null) || (data?.goal as string | null) || '';
 }
 
-/** Turn the AI sequencer on. Called ONLY by the Engine setup for a new
- *  subscriber (founder decision 2026-11-11: new subscribers get the sequencer
- *  on; Settings is the opt-out). Deliberately separate from
+/** Turn the AI sequencer on. Called ONLY by the Engine setup, when a new
+ *  subscriber chooses to have the Engine build their days (founder,
+ *  2026-12-14; Settings turns it on or off afterwards). Deliberately separate from
  *  saveProgramVersion so no other program write — the switcher, an admin
  *  tool, a future caller — can flip an athlete who opted out. */
 export async function enableAiSequencing(): Promise<void> {
@@ -920,6 +920,23 @@ export async function enableAiSequencing(): Promise<void> {
     .from('athlete_profiles')
     .upsert(
       { user_id: user.id, engine_ai_sequencing: true },
+      { onConflict: 'user_id' }
+    );
+
+  if (error) throw error;
+}
+
+/** Turn the AI sequencer off. Called by the Engine setup when a new
+ *  subscriber chooses to follow a track (founder, 2026-12-14): a track pick
+ *  always means the sequencer is off, whatever the flag held before. */
+export async function disableAiSequencing(): Promise<void> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Not authenticated');
+
+  const { error } = await supabase
+    .from('athlete_profiles')
+    .upsert(
+      { user_id: user.id, engine_ai_sequencing: false },
       { onConflict: 'user_id' }
     );
 
