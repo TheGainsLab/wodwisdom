@@ -350,6 +350,23 @@ Ranked within each group: athlete-visible correctness first, then consistency, n
   - **Decided (Matt, 2026-12-14):** yes. Overview (Recent workouts) and Cardio recalculate W/kg from the athlete's profile bodyweight, as the Metcons tab does; the stored figure (84 kg men / 64 kg women basis) only when no bodyweight is on file. Old workouts use today's bodyweight, as Metcons already does.
   - **To do:** apply in Overview and Cardio, sharing the Metcons tab's calculation.
 - [ ] **B-8 Change: honest windows.** Either make "All" really mean all time, or label it "last 200 workouts". Say when Program progress shows only the latest 3 programs.
+  - **Decided (Matt, 2026-12-14):**
+    - "All" on Strength, Skills and Accessory loads every workout, not the latest 200.
+    - Program progress: leave as is. A card is a whole program (its months inside it), so the 3-program limit matters only to an athlete who started more than 3 programs.
+  - **To do:** with B-9.
+- [ ] **B-9 Bug: history cut off at 1,000 rows.** Found 2026-12-14. The database returns at most 1,000 rows per request (seen in production 2026-11-16, `engine-continuum-backfill/index.ts:59-61`; `member-record.ts:162-165`). Reads that can pass it lose rows silently, in no set order.
+  - **Decided (Matt, 2026-12-14):** load in batches on every athlete screen that reads history. Admin screens not for now.
+  - Checked, by screen:
+    - **Calendar & Analytics** (`TrainingLogPage.tsx`), at risk now:
+      - the sets of the latest 200 workouts, one request (:1044), and their counts-toward labels (:1073). About two months of full logging passes 1,000, so the 30/90/180-day stats can already be missing sets;
+      - the blocks of those workouts, one request (:1040): about 5 a workout, so near the cap;
+      - archived programs' days, `.limit(5000)` (:1001), which the cap holds to 1,000;
+      - Engine sessions and time trials, `.limit(400)` each (:1008, :1030): complete up to 400.
+    - **Program page** (`ProgramDetailPage.tsx`): logs and blocks are already read 100 logs at a time; safe. The program's own days (:630) are one request, safe below about 1,000 days.
+    - **Home, Next up** (`nextProgramDay.ts:98`): a program's saved blocks in one request; a long program with many logged days can pass 1,000, so Next up could be wrong.
+    - **Engine screens** (`engineService.ts:485, :524`): all completed sessions in one request, cut off after 1,000 (about 4 years of Engine). Rare.
+    - **Member record** (the coach's view): already batched, no change.
+  - **User experience:** batches run side by side, so the extra wait is small (a fraction of a second for a few thousand sets). Athletes under the cap see no difference.
 
 ### C. Navigation and access (Changes, some Decisions)
 
