@@ -1,0 +1,18 @@
+{
+ "screen": "program_day",
+ "member": "00084e78",
+ "question": "What weight should I use for today's strength?",
+ "sent": {
+  "workout_id": "7dd5f1ff-30dd-4f31-b811-75e9bd2aa2c5"
+ },
+ "asked_at": "2026-12-15T20:11:34.877285+00:00",
+ "prompt_captured_at": "2026-12-15T20:10:20.860513+00:00",
+ "ran": "chat-preview",
+ "seconds": 5,
+ "saved": "nothing",
+ "reply": "185 lbs — that's 82% of your 225 lb bench press 1RM, already loaded into the day as written.",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

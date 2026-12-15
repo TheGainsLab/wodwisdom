@@ -1,0 +1,16 @@
+{
+ "screen": "chat_numbers",
+ "member": "00084e78",
+ "question": "What are my current numbers?",
+ "sent": {},
+ "asked_at": "2026-12-15T20:10:38.533837+00:00",
+ "prompt_captured_at": "2026-12-15T20:09:33.988207+00:00",
+ "ran": "chat-preview",
+ "seconds": 9,
+ "saved": "nothing",
+ "reply": "Here's what your profile has on file:\n\n**1-Rep Maxes**\n- Back Squat: 230 lb | Front Squat: 190 lb | Overhead Squat: 180 lb\n- Deadlift: 200 lb | Bench Press: 225 lb\n- Strict Press: 145 lb | Push Press: 145 lb | Push Jerk: 135 lb\n- Clean: 135 lb | Power Clean: 135 lb | Clean & Jerk: 135 lb\n- Snatch: 135 lb | Power Snatch: 135 lb | Jerk: 135 lb\n\n**Conditioning**\n- 1k Row: 3:30 | 2k Row: 7:00 | 5k Row: 20:00\n- 1-Mile Run: 8:00 | 5k Run: 24:00\n- 1-Min Bike Cals: 7 | 10-Min Bike Cals: 49\n\n**Body**\n- Age: 51 | Bodyweight: 195 lb | Height: 70 in\n\nWant a breakdown of what any of these mean relative to your goals?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

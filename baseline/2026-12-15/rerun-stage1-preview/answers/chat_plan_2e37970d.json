@@ -1,0 +1,16 @@
+{
+ "screen": "chat_plan",
+ "member": "2e37970d",
+ "question": "What does my plan include and how many questions do I have left?",
+ "sent": {},
+ "asked_at": "2026-12-15T20:11:05.788136+00:00",
+ "prompt_captured_at": "2026-12-15T20:10:10.905804+00:00",
+ "ran": "chat-preview",
+ "seconds": 7,
+ "saved": "nothing",
+ "reply": "Your profile shows a goal focused on a 10-mile race at 11:30–12:00/mile pace, with a December 10k milestone. Your Engine goal targets that same run pace. You have strength numbers on file across 14 lifts, 20 skills rated, and conditioning benchmarks for rowing, running, and the bike. Session length is set to 60 minutes; AI Programming days per week isn't set yet.\n\nYou have **2 questions left** today on the free trial.\n\nWant to use one to dig into your running program or Engine track options?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}
