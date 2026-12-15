@@ -33,12 +33,24 @@ const note = () => [...document.querySelectorAll('.save-note')].map((n) => n.tex
 
 describe('Profile: a save that leaves something the step still needs', () => {
   // P1-02: "Save Basics" with nothing entered did nothing a member could see.
-  it('Save Basics with fields empty: says it saved, and names what is missing', async () => {
+  // 2026-12-15 (founder): gender is asked, never assumed. The section does
+  // not save until Male or Female is tapped, and it says so.
+  it('Save Basics with no gender tapped: nothing is saved, and it says to tap one', async () => {
     const page = await openProfile(null);
     fireEvent.click(page.getByText('Basics'));
     fireEvent.click(await waitFor(() => page.getByText('Save Basics')));
-    await waitFor(() => expect(note()).toEqual(['Saved. Add your age, height, bodyweight and gender to run your free evaluation.']));
+    await waitFor(() => expect(note()).toEqual(['Tap Male or Female to save this section. Nothing was saved.']));
     // Step 1 stays open: the fields are still on screen.
+    expect(page.getByText('Save Basics')).toBeTruthy();
+    expectNoCrash(page);
+  });
+
+  it('Save Basics with a gender tapped and the rest empty: says it saved, and names what is missing', async () => {
+    const page = await openProfile(null);
+    fireEvent.click(page.getByText('Basics'));
+    fireEvent.click(await waitFor(() => page.getByText('Female')));
+    fireEvent.click(page.getByText('Save Basics'));
+    await waitFor(() => expect(note()).toEqual(['Saved. Add your age, height and bodyweight to run your free evaluation.']));
     expect(page.getByText('Save Basics')).toBeTruthy();
     expectNoCrash(page);
   });

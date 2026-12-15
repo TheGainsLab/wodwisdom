@@ -307,7 +307,7 @@ Deno.test("what is added beside the member's text inside a request: the list onl
     // member that reaches an AI from somewhere other than the member's text.
     /\bengineTargetPace,\s*\n/.test(chat) ? "chat coach: the target pace the BROWSER worked out is written into the Engine day block" : "",
     chat.includes("- Engine pacing: target = ") ? "chat coach: given the pace formula, to work a target out for itself" : "",
-    ["They already have AI Nutrition bundled", "This athlete has NO generated program", "(no program, no nutrition tracking)"].some((t) => chat.includes(t))
+    ["They already have AI Nutrition bundled", "This athlete has NO generated program", "(no program, no nutrition tracking)", "The user has everything"].some((t) => chat.includes(t))
       ? "chat coach: facts about the member stated from their plan, not read from their record (USER TIER lines)" : "",
     /history\s*=\s*\[\]/.test(chat) ? "chat coach: the conversation so far is taken from the browser, not from the saved messages" : "",
     briefing.includes("calculate specific working weights") || briefing.includes("specific loads from their 1RMs")
@@ -323,7 +323,6 @@ const EXPECTED_IN_A_REQUEST: string[] = [
   // Found 2026-12-15. Each goes when its stage of the build order removes it.
   "chat coach: the target pace the BROWSER worked out is written into the Engine day block", // stage 3
   "chat coach: given the pace formula, to work a target out for itself", // stage 3
-  "chat coach: facts about the member stated from their plan, not read from their record (USER TIER lines)", // stage 1
   "chat coach: the conversation so far is taken from the browser, not from the saved messages", // stage 2
   "briefing: told to work out working weights from the member's maxes, instead of quoting the stored weight", // stage 4
 ];

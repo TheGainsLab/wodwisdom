@@ -2209,6 +2209,12 @@ export default function AthletePage({ session }: { session: Session }) {
                         disabled={saving}
                         onClick={async () => {
                           setSaveNote(null);
+                          // Gender is asked, never assumed (founder, 2026-12-15):
+                          // this section does not save until one is tapped.
+                          if (gender === '') {
+                            setSaveNote({ at: 'basics', text: 'Tap Male or Female to save this section. Nothing was saved.' });
+                            return;
+                          }
                           if (!(await saveProfile())) return;
                           const missing = tierStatus.tier1.missing.filter((m) => m !== 'units');
                           if (missing.length > 0) {

@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { fireEvent, waitFor } from '@testing-library/react';
 import DayPage from '../../src/pages/DayPage';
 import { openPage, expectNoCrash, USER } from './harness';
-import { programTables } from './fixtures';
+import { programTables, DAY_INTENT } from './fixtures';
 
 const open = () => openPage({
   data: { userId: USER, tables: programTables({ weeks: [[1, 1, 'written'], [1, 2, 'outline']] }, ['programming', 'ai_chat', 'nutrition']) },
@@ -14,6 +14,27 @@ const open = () => openPage({
 });
 
 describe('program day', () => {
+  // 2026-12-15 (founder): the day's intent is the line the planner stored
+  // with the day. It is shown as stored; the AI review is not asked for it.
+  it("Today's training intent shows the planner's stored line, not an AI answer", async () => {
+    const page = await openPage({
+      data: {
+        userId: USER,
+        tables: programTables({ weeks: [[1, 1, 'written'], [1, 2, 'outline']] }, ['programming', 'ai_chat', 'nutrition']),
+        functions: { 'workout-review': { review: { intent: 'AN AI WROTE THIS INTENT', blocks: [], sources: [] } } },
+      },
+      path: '/day/m1w1d1', route: '/day/:workoutId', element: (s) => <DayPage session={s} />,
+    });
+    expect(page.container.textContent ?? '').not.toContain(DAY_INTENT); // closed until opened
+    fireEvent.click(page.getByText("Today's training intent"));
+    await waitFor(() => expect(page.container.textContent ?? '').toContain(DAY_INTENT));
+    await new Promise((r) => setTimeout(r, 50));
+    const text = page.container.textContent ?? '';
+    expect(text).not.toContain('AN AI WROTE THIS INTENT');
+    expect(text).not.toContain('Loading coaching');
+    expectNoCrash(page);
+  });
+
   it('shows the day, the purpose of a conditioning piece, and the human-coach button', async () => {
     const page = await open();
     expectNoCrash(page);

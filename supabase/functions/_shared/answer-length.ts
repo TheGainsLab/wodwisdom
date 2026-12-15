@@ -106,3 +106,62 @@ export function lengthEchoFilter(): { push(text: string): string; end(): string 
 export function answerMaxTokens(length: AnswerLength): number {
   return Math.round(ANSWER_WORD_LIMITS[length] * 2.5) + 300;
 }
+
+/**
+ * An answer that hits its hard stop is cut wherever the stop falls, often in
+ * the middle of a sentence (seen on the December replay). The member is never
+ * shown that half sentence: the answer ends at its last finished sentence or
+ * line instead (founder, 2026-12-15). No second AI call is made.
+ *
+ * A sentence is finished by . ! or ? (with any closing quote, bracket or
+ * markdown mark after it) followed by a space or the end of the text; a line
+ * is finished by its line break. "16.1" is not an end: no space follows.
+ */
+const SENTENCE_END = /[.!?][)\]"'*_`”’]*(?=\s|$)|\n/g;
+
+function lastFinishedEnd(text: string, needsSpaceAfter: boolean): number {
+  let end = -1;
+  for (const m of text.matchAll(SENTENCE_END)) {
+    const stop = m.index! + m[0].length;
+    if (needsSpaceAfter && m[0] !== "\n" && stop >= text.length) continue; // more may follow: "16." then "1"
+    end = stop;
+  }
+  return end;
+}
+
+/** A whole answer that was cut at its hard stop, ended at its last finished
+ *  sentence. An answer with no finished sentence at all is left as it is:
+ *  a half sentence is better than nothing. */
+export function trimToLastSentence(answer: string): string {
+  const end = lastFinishedEnd(answer, false);
+  return end <= 0 || !answer.slice(0, end).trim() ? answer : answer.slice(0, end).replace(/\s+$/, "");
+}
+
+/**
+ * The same for text sent piece by piece: text is passed on only up to the
+ * last finished sentence, and the unfinished rest is held. At the end the
+ * rest is sent, unless the answer was cut at its stop: then it is dropped.
+ */
+export function sentenceHold(): { push(text: string): string; end(cut: boolean): string } {
+  let held = "";
+  let sentAny = false;
+  return {
+    push(text: string): string {
+      held += text;
+      const end = lastFinishedEnd(held, true);
+      if (end <= 0) return "";
+      const out = held.slice(0, end);
+      held = held.slice(end);
+      if (out.trim()) sentAny = true;
+      return out;
+    },
+    end(cut: boolean): string {
+      const rest = held;
+      held = "";
+      if (!cut) return rest;
+      const end = lastFinishedEnd(rest, false);
+      if (end > 0 && rest.slice(0, end).trim()) return rest.slice(0, end).replace(/\s+$/, "");
+      return sentAny ? "" : rest;
+    },
+  };
+}

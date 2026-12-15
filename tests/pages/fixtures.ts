@@ -25,12 +25,14 @@ const workout = (month: number, week: number, day: number, status: 'written' | '
   workout_text: null, sort_order: (month - 1) * 100 + (week - 1) * 10 + day,
 });
 
+/** The planner's stored line for the day, the same on each of its blocks. */
+export const DAY_INTENT = 'Squat volume day: back squat technical volume; steady mixed piece.';
 const blocksFor = (wid: string) => [
-  { id: `${wid}-b0`, program_workout_id: wid, block_type: 'warm-up', block_label: null, block_scheme: null, scheme_format: null, time_cap_seconds: null, block_notes: null, sort_order: 0, expected_benchmark: null },
-  { id: `${wid}-b1`, program_workout_id: wid, block_type: 'strength', block_label: null, block_scheme: 'Same weight across all sets. 2 min rest.', scheme_format: { format: 'work_sets', rest_seconds: 120 }, time_cap_seconds: null, block_notes: 'internal', sort_order: 1, expected_benchmark: null },
-  { id: `${wid}-b2`, program_workout_id: wid, block_type: 'metcon', block_label: null, block_scheme: '4 rounds: 5:00 on / 1:15 off', scheme_format: { format: 'intervals', rounds: 4, work_seconds: 300, rest_seconds: 75 }, time_cap_seconds: null, block_notes: 'Even pace.', stimulus_note: 'Sustained aerobic cruise; repeat round 1 pace.', sort_order: 2, expected_benchmark: null },
-  { id: `${wid}-b3`, program_workout_id: wid, block_type: 'metcon', block_label: null, block_scheme: 'AMRAP 12', scheme_format: { format: 'amrap', minutes: 12 }, time_cap_seconds: 720, block_notes: null, sort_order: 3, expected_benchmark: { median_score: '5+10', excellent_score: '7+0' } },
-  { id: `${wid}-b4`, program_workout_id: wid, block_type: 'active-recovery', block_label: null, block_scheme: null, scheme_format: null, time_cap_seconds: null, block_notes: null, sort_order: 4, expected_benchmark: null },
+  { id: `${wid}-b0`, program_workout_id: wid, block_type: 'warm-up', block_label: null, block_scheme: null, scheme_format: null, time_cap_seconds: null, block_notes: null, sort_order: 0, expected_benchmark: null, block_intent: { day_intent: DAY_INTENT } },
+  { id: `${wid}-b1`, program_workout_id: wid, block_type: 'strength', block_label: null, block_scheme: 'Same weight across all sets. 2 min rest.', scheme_format: { format: 'work_sets', rest_seconds: 120 }, time_cap_seconds: null, block_notes: 'internal', sort_order: 1, expected_benchmark: null, block_intent: { day_intent: DAY_INTENT } },
+  { id: `${wid}-b2`, program_workout_id: wid, block_type: 'metcon', block_label: null, block_scheme: '4 rounds: 5:00 on / 1:15 off', scheme_format: { format: 'intervals', rounds: 4, work_seconds: 300, rest_seconds: 75 }, time_cap_seconds: null, block_notes: 'Even pace.', stimulus_note: 'Sustained aerobic cruise; repeat round 1 pace.', sort_order: 2, expected_benchmark: null, block_intent: { day_intent: DAY_INTENT } },
+  { id: `${wid}-b3`, program_workout_id: wid, block_type: 'metcon', block_label: null, block_scheme: 'AMRAP 12', scheme_format: { format: 'amrap', minutes: 12 }, time_cap_seconds: 720, block_notes: null, sort_order: 3, expected_benchmark: { median_score: '5+10', excellent_score: '7+0' }, block_intent: { day_intent: DAY_INTENT } },
+  { id: `${wid}-b4`, program_workout_id: wid, block_type: 'active-recovery', block_label: null, block_scheme: null, scheme_format: null, time_cap_seconds: null, block_notes: null, sort_order: 4, expected_benchmark: null, block_intent: { day_intent: DAY_INTENT } },
 ];
 const movementsFor = (wid: string) => [
   { id: `${wid}-m0`, block_id: `${wid}-b0`, movement: 'Row', sort_order: 0 },

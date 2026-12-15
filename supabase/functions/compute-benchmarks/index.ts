@@ -19,8 +19,8 @@
  *   }
  *
  * Gender is read server-side from athlete_profiles for the authenticated user.
- * If gender is missing on the profile, defaults to "men" (with a warning log
- * including user_id for audit).
+ * If no gender is on file the workout is not scored: the answer is
+ * { "data": null, "reason": "gender_not_on_file" } and the page says so.
  *
  * Response (200):
  *   {
@@ -71,11 +71,10 @@ Deno.serve(async (req) => {
     const { data: { user }, error: authErr } = await supa.auth.getUser(token);
     if (authErr || !user) return json({ error: "UNAUTHORIZED" }, 401);
 
-    // 2. Gender, from the member record. A member with no gender on file is
-    //    null → computeBenchmarks defaults to "men" and logs the warning with
-    //    user_id. A read that FAILS is different: nothing is computed, because
-    //    the default would give a woman men's standards. The caller gets the
-    //    same empty answer as when upstream is unavailable and falls back.
+    // 2. Gender, from the member record. With none on file nothing is
+    //    computed and the answer says why (see below). A read that FAILS is
+    //    the same: nothing is computed, and the caller gets the same empty
+    //    answer as when upstream is unavailable.
     let gender: Gender | null = null;
     const profileRead = await loadMemberProfile(supa, user.id);
     if (profileRead.status === "failed") {
@@ -85,6 +84,13 @@ Deno.serve(async (req) => {
     const profileGender = (profileRead.data as { gender?: string | null } | null)?.gender?.toLowerCase();
     if (profileGender === "men" || profileGender === "male") gender = "men";
     else if (profileGender === "women" || profileGender === "female") gender = "women";
+    // No gender on file: the workout is NOT scored (founder, 2026-12-15). It
+    // used to be scored against men's standards, which gave a woman who had
+    // not answered a man's percentile. The page says so and asks for it.
+    if (gender === null) {
+      console.log(JSON.stringify({ tag: "not_scored", fn: "compute-benchmarks", user: user.id, reason: "gender_not_on_file" }));
+      return json({ data: null, reason: "gender_not_on_file" }, 200);
+    }
 
     // 3. Parse + validate body.
     const body = await req.json().catch(() => ({})) as Record<string, unknown>;

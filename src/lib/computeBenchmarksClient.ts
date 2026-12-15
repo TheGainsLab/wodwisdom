@@ -196,6 +196,11 @@ export async function computeBenchmarksClient(
       console.warn("[computeBenchmarksClient] edge fn error:", error.message);
       return null;
     }
+    if (data && !data.data && data.reason === "gender_not_on_file") {
+      // The server did not score it because no gender is on file. Not a
+      // failure to fall back from: the page says "not scored" and why.
+      return { medianScore: "--", excellentScore: "--", cohortAnchors: [], notScored: "gender" };
+    }
     if (!data || !data.data) {
       // 200 envelope with `data: null` (upstream unavailable) — silent fallback.
       return null;
