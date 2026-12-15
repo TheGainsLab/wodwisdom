@@ -82,6 +82,8 @@ const PROFILE = {
   days_per_week: 5, session_length_minutes: 73,
   goal: "ZZ-GOAL", injuries_constraints: "ZZ-INJURY",
   equipment: { rower: false },
+  // The Engine (added 2026-12-15, with the lock): their program and where they are in it.
+  engine_program_version: "main_4day", engine_current_day: 4, engine_months_unlocked: 2, engine_ai_sequencing: false,
 };
 const TABLES = {
   athlete_profiles: [PROFILE],
@@ -99,7 +101,11 @@ const TABLES = {
   workout_logs: [{ id: "l1", source_id: "d1", workout_date: today, workout_text: "squats", workout_type: "strength", status: "completed" }],
   workout_log_blocks: [{ id: "lb1", log_id: "l1", workout_log_entries: [{ count: 1 }], block_type: "strength", block_label: "Strength", block_text: "Back Squat 5x5", score: null, rx: null, rpe: 7, capped: null, capped_reps: null, notes: "ZZ-LOGNOTE", sort_order: 1, performed_date: today }],
   workout_log_entries: [],
-  engine_workout_sessions: [],
+  // One Engine session, one time trial and the running average for that
+  // session type. Each figure appears nowhere else in the fixture.
+  engine_workout_sessions: [{ id: "es1", date: today, created_at: today + "T10:00:00Z", program_version: "main_4day", sequence_position: 3, program_day_number: 3, program_day: 3, day_type: "endurance", modality: "c2_row_erg", units: "meters", actual_pace: 238.7, target_pace: 244.1, total_output: 4774, performance_ratio: 0.978, perceived_exertion: 6, average_heart_rate: 151, peak_heart_rate: 169, workout_data: { total_work_time: 1200, intervals_completed: 1, total_intervals: 1 }, completed: true }],
+  engine_time_trials: [{ id: "tt1", user_id: "u", date: today, created_at: today + "T09:00:00Z", modality: "c2_row_erg", units: "meters", total_output: 2613, calculated_rpm: 261.3, is_current: true, program_version: "main_4day" }],
+  engine_user_performance_metrics: [{ day_type: "endurance", modality: "c2_row_erg", rolling_avg_ratio: 0.963, rolling_count: 5, learned_max_pace: 271.9 }],
   athlete_activities: [{ date: today, raw_text: "ran", workout_type: null, activity_type: "run", duration_minutes: 37, distance: null, distance_unit: null, calories: null, score: "ZZ-SCORE", rpe: 5, avg_hr: null, peak_hr: null, parsed: null, is_benchmark: false }],
   athlete_benchmarks: [],
   movements: [{ display_name: "Back Squat" }, { display_name: "Rope Climb" }],
@@ -129,6 +135,12 @@ function factsOf(doNotProgram: string[]): Array<[string, RegExp]> {
     ["last month's written weight (143)", /(?<![\d.])143(?![\d.]*\d)/g],
     ["a note they logged", /ZZ-LOGNOTE/g],
     ["an outside activity's score", /ZZ-SCORE/g],
+    // The Engine (2026-12-15): what they did, what they were set, and what sets their targets.
+    ["an Engine session's pace (238.7)", /(?<![\d.])238\.7(?![\d.]*\d)/g],
+    ["an Engine session's target (244.1)", /(?<![\d.])244\.1(?![\d.]*\d)/g],
+    ["an Engine session's output (4774)", /(?<![\d.])4774(?![\d.]*\d)/g],
+    ["the time-trial pace in force (261.3)", /(?<![\d.])261\.3(?![\d.]*\d)/g],
+    ["their Engine program (main_4day)", /main_4day/g],
     // Not entered by the member: worked out or listed by code.
     ["comparison lines", /against a standard of/g],
     ["the list of maxes not entered", /No max entered for/g],
@@ -224,7 +236,22 @@ Deno.test("the made-up member's facts all reach the member's text", opts, async 
   for (const marker of ["87.3", "317", "ZZ-GOAL", "ZZ-INJURY", "ZZ-REQUEST", "ZZ-LOGNOTE", "ZZ-SCORE", "Units: kg", "7:03", "143"]) {
     assertEquals(messages.planner.includes(marker), true, `the planner's message has no ${marker}`);
   }
+  // The Engine session reaches the writers too, inside the member's text.
+  for (const marker of ["238.7", "244.1", "4774"]) assertEquals(messages.planner.includes(marker), true, `the planner's message has no ${marker}`);
   for (const reader of Object.keys(messages)) assertEquals(messages[reader].length > 200, true, `${reader}: no message was built`);
+});
+
+// The coach is given the Engine sections as well (the chat asks for them on
+// every message). The made-up member's Engine figures have to be IN that
+// text: a figure that is not there is one the coach would have to be handed
+// some other way, or work out.
+Deno.test("the made-up member's Engine facts reach the coach's member text", opts, async () => {
+  const record = await loadMemberRecord(db(TABLES), "u", { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes", "schedule"] as Any);
+  const coachText = sectionsText(memberTextFromRecord(record, { reader: "coach" }), COACH_SECTIONS);
+  for (const [what, marker] of [
+    ["their Engine program", "main_4day"], ["their next Engine day", "Their next session is Day 4"], ["months unlocked", "Months unlocked: 2"],
+    ["the time-trial pace in force", "261.3"], ["a session's pace", "238.7"], ["a session's target", "244.1"], ["a session's output", "4774"],
+  ]) assertEquals(coachText.includes(marker), true, `the coach's member text has no ${what} (${marker})`);
 });
 
 Deno.test("the check itself: a fact planted beside the member's text is found, and one inside it is not", () => {
@@ -276,6 +303,15 @@ Deno.test("what is added beside the member's text inside a request: the list onl
     chat.includes("TODAY'S TRAINING (Week") ? "chat coach: the open day, written out again as TODAY'S TRAINING" : "",
     chat.includes("RECENT OUTSIDE TRAINING: ${") ? "chat coach: the last 7 days of outside training, as RECENT OUTSIDE TRAINING" : "",
     briefing.includes("detectSessionIntent(") ? "briefing: code decides what kind of session a block is, and adds coaching instructions to match" : "",
+    // Added 2026-12-15 with the lock. Each is a figure or a fact about the
+    // member that reaches an AI from somewhere other than the member's text.
+    /\bengineTargetPace,\s*\n/.test(chat) ? "chat coach: the target pace the BROWSER worked out is written into the Engine day block" : "",
+    chat.includes("- Engine pacing: target = ") ? "chat coach: given the pace formula, to work a target out for itself" : "",
+    ["They already have AI Nutrition bundled", "This athlete has NO generated program", "(no program, no nutrition tracking)"].some((t) => chat.includes(t))
+      ? "chat coach: facts about the member stated from their plan, not read from their record (USER TIER lines)" : "",
+    /history\s*=\s*\[\]/.test(chat) ? "chat coach: the conversation so far is taken from the browser, not from the saved messages" : "",
+    briefing.includes("calculate specific working weights") || briefing.includes("specific loads from their 1RMs")
+      ? "briefing: told to work out working weights from the member's maxes, instead of quoting the stored weight" : "",
   ].filter(Boolean);
   assertEquals(found, EXPECTED_IN_A_REQUEST);
 });
@@ -283,4 +319,11 @@ Deno.test("what is added beside the member's text inside a request: the list onl
 /** STILL TO FIX. Each line is one member fact sent outside the member's text. */
 const EXPECTED: string[] = [];
 
-const EXPECTED_IN_A_REQUEST: string[] = [];
+const EXPECTED_IN_A_REQUEST: string[] = [
+  // Found 2026-12-15. Each goes when its stage of the build order removes it.
+  "chat coach: the target pace the BROWSER worked out is written into the Engine day block", // stage 3
+  "chat coach: given the pace formula, to work a target out for itself", // stage 3
+  "chat coach: facts about the member stated from their plan, not read from their record (USER TIER lines)", // stage 1
+  "chat coach: the conversation so far is taken from the browser, not from the saved messages", // stage 2
+  "briefing: told to work out working weights from the member's maxes, instead of quoting the stored weight", // stage 4
+];
