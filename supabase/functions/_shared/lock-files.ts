@@ -1,6 +1,6 @@
 // lock-files.ts — which files the lock reads (2026-12-15). Used by the
 // lock-*_test.ts files only; nothing here runs in a deployed function.
-import { bump, dbCalls, estimateLines, rpcCalls } from "./lock-scan.ts";
+import { arithmeticLines, bump, dbCalls, estimateLines, rpcCalls } from "./lock-scan.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
 
@@ -83,6 +83,16 @@ export function estimateWordCounts(): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const file of serverFiles()) {
     const n = estimateLines(repoFile(file) ?? "").length;
+    if (n > 0) counts[file] = n;
+  }
+  return counts;
+}
+
+/** Browser: how many lines of each file do arithmetic. */
+export function browserArithmeticCounts(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const file of browserFiles()) {
+    const n = arithmeticLines(repoFile(file) ?? "").length;
     if (n > 0) counts[file] = n;
   }
   return counts;

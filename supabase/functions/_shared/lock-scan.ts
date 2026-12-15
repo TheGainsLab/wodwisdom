@@ -128,3 +128,37 @@ export function compareCounts(now: Record<string, number>, locked: Record<string
 export function bump(counts: Record<string, number>, key: string): void {
   counts[key] = (counts[key] ?? 0) + 1;
 }
+
+// ── part 7: arithmetic in a page ────────────────────────────────────────────
+
+/** A line with its comments, quoted text and tags taken out, so that only
+ *  code is left to look at. Text inside ${...} in a template is kept. */
+export function codeOnly(line: string): string {
+  let s = line;
+  if (/^\s*(\/\/|\*|\/\*)/.test(s)) return "";
+  s = s.replace(/`[^`]*`/g, (t) => "`" + (t.match(/\$\{[^}]*\}/g) ?? []).join(" ") + "`");
+  s = s.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  s = s.replace(/\/\/.*$/, "").replace(/\/\*.*?\*\//g, "");
+  s = s.replace(/<\/?[A-Za-z][\w.]*|\/>/g, " ");
+  return s;
+}
+
+const ARITHMETIC = [
+  /\bMath\.(round|floor|ceil|min|max|abs|pow|sqrt|trunc)\(/,
+  /\.reduce\(/,
+  /\.toFixed\(/,
+  /[\w)\]]\s*[*%]\s*[\w(]/, // times, remainder
+  /[\w)\]]\s*\/\s*[\w(]/, // divided by
+  /[\w)\]]\s+[-+]\s+[\w(]/, // minus, plus (between two values, not joined to quoted text)
+  /[-+*/]=/, // add to, take from, scale
+];
+
+/** The lines of a file that do arithmetic. A tripwire: it cannot tell a
+ *  member's figure from a layout sum, so every such line is counted. */
+export function arithmeticLines(source: string): string[] {
+  return source.split("\n").filter((line) => {
+    if (/^\s*import\b/.test(line)) return false;
+    const code = codeOnly(line);
+    return ARITHMETIC.some((re) => re.test(code));
+  });
+}
