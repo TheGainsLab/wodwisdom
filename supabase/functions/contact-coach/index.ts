@@ -4,7 +4,7 @@
  * into ONE email to the coach inbox and nothing else:
  *
  *   - Auth'd user posts { message, include_chat, images[] (≤2, base64 jpeg/png) }.
- *   - Rate limit: 2 accepted sends per rolling 24h (coach_messages rows).
+ *   - Limit: 2 accepted sends a day, to the member's own midnight (account status).
  *   - The email goes via Resend to COACH_INBOX_EMAIL (default
  *     coach@thegainslab.com) with Reply-To set to the USER's email — the
  *     coach replies from his ordinary mailbox and the platform is out of
@@ -18,6 +18,8 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { loadAccountStatus } from "../_shared/account-status-load.ts";
+import { usedUp } from "../_shared/account-status.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -26,7 +28,6 @@ const FROM_EMAIL = Deno.env.get("ADMIN_FROM_EMAIL") || "coach@thegainslab.com";
 const COACH_INBOX = Deno.env.get("COACH_INBOX_EMAIL") || "coach@thegainslab.com";
 const ADMIN_BASE_URL = "https://www.thegainslab.com";
 
-const DAILY_LIMIT = 2;
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_IMAGES = 2;
 // 4MB binary ≈ 5.6MB base64. Enforced client-side too; this is the backstop.
@@ -97,27 +98,26 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Rate limit — 2 DELIVERED sends per rolling 24h. send_failed rows don't
-  // count: "try again in a minute" after a Resend hiccup must not burn the
-  // day's quota (two failures would otherwise lock the user out with zero
-  // messages delivered). INVARIANT (project law): no limit ever applies to
-  // an admin, on any access point, client or server.
-  const { data: roleRow } = await supa.from("profiles").select("role").eq("id", user.id).maybeSingle();
-  if (roleRow?.role !== "admin") {
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const { count: recentCount, error: countErr } = await supa
-      .from("coach_messages")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id)
-      .eq("status", "sent")
-      .gte("created_at", since);
-    if (countErr) return json(cors, 500, { error: "Could not check your send limit — try again." });
-    if ((recentCount ?? 0) >= DAILY_LIMIT) {
-      return json(cors, 429, {
-        error: "You've reached today's limit — your earlier message is with the coach.",
-        code: "LIMIT",
-      });
-    }
+  // Limit: 2 DELIVERED sends a day, the day ending at the member's own
+  // midnight (founder, 2026-12-15; it used to be a rolling 24 hours). The
+  // count and the limit are the account status's, the one place.
+  // send_failed rows don't count: "try again in a minute" after a Resend
+  // hiccup must not burn the day's quota. INVARIANT (project law): no limit
+  // ever applies to an admin, on any access point, client or server.
+  let account;
+  try {
+    account = await loadAccountStatus(supa, user.id);
+  } catch (e) {
+    console.error(JSON.stringify({ tag: "account_read_failed", fn: "contact-coach", user: user.id, error: (e as Error).message }));
+    return json(cors, 500, { error: "Could not check your send limit — try again." });
+  }
+  if (usedUp(account.human_coach)) {
+    return json(cors, 429, {
+      error: "You've reached today's limit — your earlier message is with the coach.",
+      code: "LIMIT",
+      limit: account.human_coach.limit,
+      resets_at: account.human_coach.resets_at,
+    });
   }
 
   // Context: account header + recent chat.

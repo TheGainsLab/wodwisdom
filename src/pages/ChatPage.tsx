@@ -17,6 +17,7 @@ import CoachNoteCard, { type NoteProposalData, type NoteCardStatus } from '../co
 import { addCoachNote } from '../lib/coachNotes';
 import ChangeReceipt from '../components/ChangeReceipt';
 import { changeReceiptFromEvent, type ChangeReceiptData } from '../lib/coachCards';
+import { type Meter, meterOfAllowance, meterOfUsage, useAccountStatus, usedUp } from '../hooks/useAccountStatus';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -49,12 +50,13 @@ export default function ChatPage({ session }: { session: Session }) {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
-  const [dailyUsage, setDailyUsage] = useState(0);
-  const [dailyLimit, setDailyLimit] = useState(20);
-  const [tier, setTier] = useState<'free' | 'paid'>('free');
-  const [totalQuestions, setTotalQuestions] = useState(0);
-  const [freeLimit, setFreeLimit] = useState(3);
-  const [tierLoaded, setTierLoaded] = useState(false);
+  // THE ACCOUNT STATUS (2026-12-15): free or paid, questions used, the limit
+  // and how many are left are the server's. This page counts nothing and
+  // holds no limit: `meter` is the server's numbers, from the status when the
+  // page opens and from each answer after that.
+  const { status: account, loaded: tierLoaded } = useAccountStatus();
+  const [answered, setAnswered] = useState<Meter | null>(null);
+  const meter: Meter | null = answered ?? meterOfAllowance(account?.coach);
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const online = useOnlineStatus();
@@ -108,37 +110,11 @@ export default function ChatPage({ session }: { session: Session }) {
     }
   }, [messages]);
 
-  // Load subscription tier and usage on mount
-  useEffect(() => {
-    (async () => {
-      const [{ data: profile }, { data: entitlements }] = await Promise.all([
-        supabase.from('profiles').select('role').eq('id', session.user.id).single(),
-        supabase.from('user_entitlements').select('id')
-          .eq('user_id', session.user.id)
-          .eq('feature', 'ai_chat')
-          .or('expires_at.is.null,expires_at.gt.' + new Date().toISOString())
-          .limit(1),
-      ]);
-
-      const isPaid = profile?.role === 'admin' || (entitlements && entitlements.length > 0);
-      setTier(isPaid ? 'paid' : 'free');
-
-      if (!isPaid) {
-        const { count } = await supabase
-          .from('chat_messages')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', session.user.id);
-        setTotalQuestions(count || 0);
-      }
-      setTierLoaded(true);
-    })();
-  }, []);
-
   useEffect(() => {
     if (messagesRef.current) messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
   }, [messages, isLoading]);
 
-  const isPaywalled = tier === 'free' && totalQuestions >= freeLimit;
+  const isPaywalled = meter?.tier === 'free' && usedUp(meter);
 
   const maybeAppendNudge = async (assistantIdx: number, question: string, answer: string) => {
     if (!answer || answer.startsWith('Error:')) return;
@@ -183,8 +159,8 @@ export default function ChatPage({ session }: { session: Session }) {
       if (!resp.ok) {
         const data = await resp.json();
         if (resp.status === 402 && data.code === 'FREE_LIMIT') {
-          setTotalQuestions(freeLimit);
-          throw new Error("You've used your 3 free questions");
+          setAnswered(meterOfUsage(data.usage) ?? (meter ? { ...meter, left: 0 } : { tier: 'free', used: 0, limit: null, left: 0 }));
+          throw new Error("You've used your free questions");
         }
         throw new Error(data.error || 'Something went wrong');
       }
@@ -197,15 +173,7 @@ export default function ChatPage({ session }: { session: Session }) {
             ? { ...m, content: data.answer, sources: data.sources, message_id: data.message_id, bookmarked: false, rating: null, streaming: false }
             : m
         ));
-        if (data.usage) {
-          if (data.usage.tier === 'free') {
-            setTotalQuestions(data.usage.total_questions);
-            setFreeLimit(data.usage.free_limit);
-          } else {
-            setDailyUsage(data.usage.daily_questions);
-            setDailyLimit(data.usage.daily_limit);
-          }
-        }
+        if (data.usage) setAnswered(meterOfUsage(data.usage));
         maybeAppendNudge(assistantIdx, question, data.answer);
       } else {
         // Handle streaming SSE response
@@ -318,15 +286,7 @@ export default function ChatPage({ session }: { session: Session }) {
                     ? { ...m, content: accumulatedContent, sources, message_id: event.message_id, bookmarked: false, rating: null, streaming: false }
                     : m
                 ));
-                if (event.usage) {
-                  if (event.usage.tier === 'free') {
-                    setTotalQuestions(event.usage.total_questions);
-                    setFreeLimit(event.usage.free_limit);
-                  } else {
-                    setDailyUsage(event.usage.daily_questions);
-                    setDailyLimit(event.usage.daily_limit);
-                  }
-                }
+                if (event.usage) setAnswered(meterOfUsage(event.usage));
               }
 
               if (event.type === 'error') {
@@ -421,9 +381,11 @@ export default function ChatPage({ session }: { session: Session }) {
 
 
 
-  const usagePill = tier === 'free'
-    ? <div className="usage-pill">{totalQuestions}/{freeLimit} free</div>
-    : <div className="usage-pill">{dailyUsage}/{dailyLimit}</div>;
+  // No pill until the server has said: no number is shown that it did not give.
+  const usagePill = !meter || meter.limit == null ? null
+    : meter.tier === 'free'
+    ? <div className="usage-pill">{meter.used}/{meter.limit} free</div>
+    : <div className="usage-pill">{meter.used}/{meter.limit}</div>;
 
   return (
     <div className="app-layout">
@@ -457,7 +419,7 @@ export default function ChatPage({ session }: { session: Session }) {
                 <div className="paywall-icon">
                   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
                 </div>
-                <h3>You've used your 3 free questions</h3>
+                <h3>You've used your {meter?.limit ?? ''} free questions</h3>
                 <p>Upgrade to get unlimited access to the full coaching knowledge base.</p>
                 <button className="paywall-btn" onClick={() => navigate('/checkout')}>Upgrade Now</button>
               </div>
@@ -611,7 +573,7 @@ export default function ChatPage({ session }: { session: Session }) {
           <div className="paywall-bar">
             <div className="paywall-bar-inner">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-              <span>You've used your 3 free questions.</span>
+              <span>You've used your {meter?.limit ?? ''} free questions.</span>
               <button className="paywall-btn-sm" onClick={() => navigate('/checkout')}>Upgrade to keep asking</button>
             </div>
           </div>

@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { DISCUSS_PAPER_ENDPOINT, getAuthHeaders, supabase } from '../lib/supabase';
 import { formatMarkdown } from '../lib/formatMarkdown';
 import { logKnowledgeEvent } from '../lib/knowledgeEvents';
-import { useEntitlements } from '../hooks/useEntitlements';
-import { AI_RESEARCH_CHECKOUT, AI_RESEARCH_PRICE, RESEARCH_FREE_QUESTIONS } from '../lib/pricingPlans';
+import { AI_RESEARCH_CHECKOUT } from '../lib/pricingPlans';
+import { type Meter, meterOfAllowance, meterOfUsage, planOf, useAccountStatus, usePlansAndLimits, usedUp } from '../hooks/useAccountStatus';
 
 /**
  * Discuss this paper — the research chat panel on a knowledge entry page —
@@ -68,13 +68,16 @@ export default function KnowledgeDiscuss({ slug, signedIn, noHistory = false, do
   // signup row. The server is the authority (402 FREE_LIMIT); the hook
   // (admin bypass included) and the meter decide what renders. INVARIANT:
   // never paywall an admin.
-  const [used, setUsed] = useState<number | null>(null);
-  const [freeLimit, setFreeLimit] = useState(RESEARCH_FREE_QUESTIONS);
-  const { hasFeature, loading: entitlementsLoading } = useEntitlements();
-  // Paid research access: the AI Research sub, or All Access (checked as
-  // programming + engine together — no backfill rows for existing subs).
-  // hasFeature covers admin. Mirrors the server's check in discuss-paper.
-  const entitled = hasFeature('research_chat') || (hasFeature('programming') && hasFeature('engine'));
+  // THE ACCOUNT STATUS (2026-12-15): whether they have the research plan,
+  // how many questions this pool has used and how many are left are the
+  // server's. This box counts nothing and holds no limit; `meter` is the
+  // server's own numbers, from the status or from the last answer.
+  const { status } = useAccountStatus();
+  const { plans, limits } = usePlansAndLimits();
+  const [answered, setAnswered] = useState<Meter | null>(null);
+  const meter: Meter | null = answered ?? meterOfAllowance(slug ? status?.research_papers : status?.research_library);
+  const researchMonthly = planOf(plans, 'ai_research')?.monthly ?? null;
+  const freeQuestions = meter?.tier === 'free' ? meter.limit : limits?.research_free ?? null;
   const endRef = useRef<HTMLDivElement>(null);
   const clickLogged = useRef(false);
 
@@ -95,18 +98,10 @@ export default function KnowledgeDiscuss({ slug, signedIn, noHistory = false, do
       const threadPromise = noHistory
         ? null
         : supabase.from('knowledge_conversations').select('messages').eq('slug', threadSlug).maybeSingle();
-      const { data: meterRows } = await supabase.from('knowledge_conversations').select('slug, question_count');
       const thread = threadPromise ? (await threadPromise).data : null;
       if (cancelled) return;
       if (thread?.messages) {
         setMessages((thread.messages as Msg[]).map((m) => ({ role: m.role, content: m.content })));
-      }
-      // Two separate lifetime pools (founder's call): the library thread
-      // meters Ask-the-library; the paper threads, summed, meter Discuss.
-      if (meterRows) {
-        setUsed(meterRows
-          .filter((r) => (slug ? r.slug !== '_library' : r.slug === '_library'))
-          .reduce((a, r) => a + (r.question_count || 0), 0));
       }
     })();
     return () => { cancelled = true; };
@@ -117,8 +112,7 @@ export default function KnowledgeDiscuss({ slug, signedIn, noHistory = false, do
   // Locked = no input to type into and bounce from; a compact row offers
   // the one next step. Signed-out: create an account. Free member over
   // the lifetime pool: upgrade. Saved threads stay readable above it.
-  const locked = !signedIn ||
-    (!entitlementsLoading && !entitled && used !== null && used >= freeLimit);
+  const locked = !signedIn || usedUp(meter);
 
   const send = async (questionArg?: string) => {
     const question = (questionArg ?? input).trim();
@@ -139,8 +133,7 @@ export default function KnowledgeDiscuss({ slug, signedIn, noHistory = false, do
           // Server is the meter's authority: sync and roll back the
           // pending bubbles; the locked row takes over.
           if (data.code === 'FREE_LIMIT') {
-            setUsed(data.usage?.total_questions ?? freeLimit);
-            setFreeLimit(data.usage?.free_limit ?? freeLimit);
+            setAnswered(meterOfUsage(data.usage) ?? (meter ? { ...meter, left: 0 } : { tier: 'free', used: 0, limit: null, left: 0 }));
           }
           setMessages((prev) => prev.slice(0, -2));
           return;
@@ -168,8 +161,7 @@ export default function KnowledgeDiscuss({ slug, signedIn, noHistory = false, do
               setMessages((prev) => prev.map((m, i) => (i === prev.length - 1 ? { ...m, content: acc } : m)));
             }
             if (ev.type === 'done' && ev.usage?.tier === 'free') {
-              setUsed(ev.usage.total_questions);
-              setFreeLimit(ev.usage.free_limit ?? freeLimit);
+              setAnswered(meterOfUsage(ev.usage));
             }
             if (ev.type === 'error') throw new Error(ev.error || 'Stream error');
           } catch (e) {
@@ -240,8 +232,8 @@ export default function KnowledgeDiscuss({ slug, signedIn, noHistory = false, do
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: '2px 0' }}>
           <span style={{ fontSize: 13.5, color: 'var(--text-dim)', lineHeight: 1.45, flex: 1, minWidth: 170 }}>
             {signedIn
-              ? `You've used your ${freeLimit} free questions. Unlimited research answers for ${AI_RESEARCH_PRICE.monthly}/month, or included with All Access.`
-              : `Create a free account to try the AI Research Assistant. ${freeLimit} questions free.`}
+              ? `You've used your ${freeQuestions ?? ''} free questions. ${researchMonthly ? `Unlimited research answers for ${researchMonthly}/month, or included with All Access.` : 'Unlimited research answers come with AI Research, or with All Access.'}`
+              : `Create a free account to try the AI Research Assistant.${freeQuestions != null ? ` ${freeQuestions} questions free.` : ''}`}
           </span>
           <button
             className="paywall-btn-sm"
@@ -273,11 +265,11 @@ export default function KnowledgeDiscuss({ slug, signedIn, noHistory = false, do
           </button>
         </div>
       )}
-      {signedIn && !entitled && !locked && used !== null && (
+      {signedIn && meter != null && meter.tier === 'free' && !locked && meter.left != null && meter.limit != null && (
         <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: '8px 0 0', lineHeight: 1.5 }}>
-          {Math.max(freeLimit - used, 0)} of {freeLimit} free questions left ·{' '}
+          {meter.left} of {meter.limit} free questions left ·{' '}
           <Link to={AI_RESEARCH_CHECKOUT} style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none', whiteSpace: 'nowrap' }}>
-            Unlimited for {AI_RESEARCH_PRICE.monthly}/month &rarr;
+            {researchMonthly ? `Unlimited for ${researchMonthly}/month` : 'Unlimited with AI Research'} &rarr;
           </Link>
         </p>
       )}

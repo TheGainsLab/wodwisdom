@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { planOf, usePlanList } from '../../hooks/useAccountStatus';
 import { Link, useNavigate } from 'react-router-dom';
 import GainsLogo from '../../components/GainsLogo';
 import PublicMenu from '../../components/PublicMenu';
@@ -175,6 +176,8 @@ function ProgramsLibrary() {
 }
 
 export default function EngineFeaturePage({ signedIn = false }: { signedIn?: boolean }) {
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
   const navigate = useNavigate();
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [interval, setInterval] = useState<'monthly' | 'quarterly'>('monthly');
@@ -346,7 +349,7 @@ export default function EngineFeaturePage({ signedIn = false }: { signedIn?: boo
         <div className="feature-container">
           <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, padding: 28, textAlign: 'center', maxWidth: 430, margin: '0 auto' }}>
             <h2 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>AI Year of the Engine</h2>
-            <div style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 2px' }}>{interval === 'monthly' ? '$29.99' : '$74.99'}</div>
+            <div style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 2px' }}>{planOf(plans, 'engine')?.[interval] ?? ''}</div>
             <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>{interval === 'monthly' ? 'per month' : 'per quarter'}</div>
             <div style={{ display: 'flex', maxWidth: 240, margin: '0 auto 16px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
               {(['monthly', 'quarterly'] as const).map(iv => (

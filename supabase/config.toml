@@ -315,3 +315,8 @@ verify_jwt = false
 # clean-mainsite-examples trust a role written inside
 # the token, which is only safe while the platform verifies that token;
 # score-program answers one request (selftest) before it checks the caller.
+
+[functions.account-status]
+# The account status for the pages: plan, allowances, plan list. A signed-out
+# visitor gets the plan list only. Auth is verified in-function.
+verify_jwt = false

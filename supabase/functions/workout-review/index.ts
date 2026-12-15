@@ -3,7 +3,8 @@ import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shar
 import { callClaude, warmClaudeCache } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
-import { featuresInForce, loadMemberRecord, pullDayBlocks } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberRecord, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
+import { accountStatus, usagePayload, usedUp } from "../_shared/account-status.ts";
 import { MEMBER_PROFILE_RULES_BRIEFING } from "../_shared/profile-on-file.ts";
 import { STANDINGS_RULES_COACH } from "../_shared/standings.ts";
 import { SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
@@ -15,8 +16,6 @@ const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
 const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
 
-const FREE_LIMIT = 3;
-const DAILY_LIMIT = 75;
 
 // ---------------------------------------------------------------------------
 // Focused prompts for parallel per-block coaching calls
@@ -652,47 +651,41 @@ Deno.serve(async (req) => {
       }), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });
     }
 
-    const isAdmin = (account.person as { role?: string | null } | null)?.role === "admin";
-    const isFreeTier = !isAdmin && !featuresInForce(account).has("programming");
-
-    // Usage limits: count chat_messages + workout_reviews.
-    // INVARIANT (project law): no limit ever applies to an admin — free OR
-    // daily — on any access point, client or server.
-    if (isAdmin) {
-      // unlimited — skip both meters
-    } else if (isFreeTier) {
-      const [{ count: chatCount }, { count: reviewCount }] = await Promise.all([
-        supa.from("chat_messages").select("id", { count: "exact", head: true }).eq("user_id", user.id),
-        supa.from("workout_reviews").select("id", { count: "exact", head: true }).eq("user_id", user.id),
-      ]);
-      const totalCount = (chatCount || 0) + (reviewCount || 0);
-      if (totalCount >= FREE_LIMIT) {
+    // TWO THINGS SHARE THIS FUNCTION (founder, 2026-12-15):
+    //  - the BRIEFING for a day of the member's own program (source_id is a
+    //    day they own): part of the program, never counted, never refused;
+    //  - the STANDALONE REVIEW of a workout they typed or pasted: follows the
+    //    Coach's rule and counts as one of their questions.
+    // The plan and the count come from the account status, the one place.
+    let isBriefing = false;
+    if (source_id) {
+      try {
+        isBriefing = (await pullProgramDay(supa, user.id, String(source_id))) != null;
+      } catch (e) {
+        // A limit is never decided from a read that failed.
+        console.error(JSON.stringify({ tag: "day_read_failed", fn: "workout-review", user: user.id, error: (e as Error).message }));
         return new Response(
-          JSON.stringify({ error: "Free limit reached", code: "FREE_LIMIT" }),
-          { status: 402, headers: { ...cors, "Content-Type": "application/json" } }
+          JSON.stringify({ error: "We couldn't load that day. Please try again.", code: "DAY_UNAVAILABLE" }),
+          { status: 503, headers: { ...cors, "Content-Type": "application/json" } }
         );
       }
-    } else {
-      const today = new Date().toISOString().slice(0, 10);
-      const [{ count: chatToday }, { count: reviewToday }] = await Promise.all([
-        supa
-          .from("chat_messages")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", user.id)
-          .gte("created_at", today),
-        supa
-          .from("workout_reviews")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", user.id)
-          .gte("created_at", today),
-      ]);
-      const dailyCount = (chatToday || 0) + (reviewToday || 0);
-      if (dailyCount >= DAILY_LIMIT) {
-        return new Response(
-          JSON.stringify({ error: "Daily limit reached" }),
-          { status: 429, headers: { ...cors, "Content-Type": "application/json" } }
-        );
-      }
+    }
+    const person = account.person as { role?: string | null; timezone?: string | null } | null;
+    const status = accountStatus({
+      role: person?.role ?? null,
+      timezone: person?.timezone ?? null,
+      features: featuresInForce(account),
+      questionsToday: account.questionsToday,
+      questionsTotal: account.questionsTotal,
+      standaloneReviewsTotal: account.standaloneReviewsTotal,
+    });
+    if (!isBriefing && usedUp(status.coach)) {
+      return new Response(
+        JSON.stringify(status.coach.tier === "free"
+          ? { error: "Free limit reached", code: "FREE_LIMIT", usage: usagePayload(status.coach) }
+          : { error: "Daily limit reached", code: "DAILY_LIMIT", usage: usagePayload(status.coach) }),
+        { status: status.coach.tier === "free" ? 402 : 429, headers: { ...cors, "Content-Type": "application/json" } }
+      );
     }
 
     // -----------------------------------------------------------------------
@@ -723,6 +716,13 @@ Deno.serve(async (req) => {
         JSON.stringify({ error: "Failed to start workout review" }),
         { status: 500, headers: { ...cors, "Content-Type": "application/json" } },
       );
+    }
+
+    // A standalone review is a question: it joins today's count, the same
+    // count the chat reads (their own date; the database keeps it).
+    if (!isBriefing) {
+      const { error: countErr } = await supa.rpc("increment_usage", { p_user_id: user.id, p_input_tokens: 0, p_output_tokens: 0 });
+      if (countErr) console.error(JSON.stringify({ tag: "review_not_counted", fn: "workout-review", user: user.id, error: countErr.message }));
     }
 
     EdgeRuntime.waitUntil(

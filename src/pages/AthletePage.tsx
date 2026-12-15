@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { planOf, usePlanList } from '../hooks/useAccountStatus';
 import { track } from '../lib/appEvents';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
@@ -149,6 +150,8 @@ function StructuredEvalView({ e, onUpgrade, hasEngine = false }: { e: SafeEvalua
  *  markdown render, so pre-structured evaluations end with the same
  *  ask instead of trailing off. */
 function EvalUpgradeCta({ onUpgrade, hasEngine = false }: { onUpgrade?: (plan: 'programming' | 'all_access' | 'engine') => void; hasEngine?: boolean }) {
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
   if (!onUpgrade) return null;
   return (
         <div style={{ marginTop: 16, padding: '20px 22px', background: 'var(--surface2)', border: '1px solid rgba(255,255,255,0.35)', borderRadius: 10 }}>
@@ -185,8 +188,7 @@ function EvalUpgradeCta({ onUpgrade, hasEngine = false }: { onUpgrade?: (plan: '
           {!hasEngine && (
             <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)', textAlign: 'center' }}>
               <div style={{ fontSize: 13.5, color: 'var(--text-dim)', marginBottom: 10 }}>
-                Want Engine too? <strong style={{ color: 'var(--text)' }}>Best value</strong> — save 15%,
-                $49.99/month for both.
+                Want Engine too? <strong style={{ color: 'var(--text)' }}>Best value</strong> — save 15%{planOf(plans, 'all_access') ? `, ${planOf(plans, 'all_access')!.monthly}/month for both` : ''}.
               </div>
               <button
                 type="button"

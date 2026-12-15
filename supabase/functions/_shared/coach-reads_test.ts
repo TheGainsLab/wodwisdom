@@ -8,7 +8,7 @@ import { type AccountRows, featuresInForce, programmingCadenceOf, pullAccount, p
 
 type Any = any;
 const src = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
-const account = (over: Partial<AccountRows> = {}): AccountRows => ({ person: { role: "user", timezone: "UTC" }, entitlements: [], paidPeriods: [], questionsToday: 0, questionsTotal: 0, ...over });
+const account = (over: Partial<AccountRows> = {}): AccountRows => ({ person: { role: "user", timezone: "UTC" }, entitlements: [], paidPeriods: [], questionsToday: 0, questionsTotal: 0, standaloneReviewsTotal: 0, ...over });
 
 Deno.test("a feature is in force with no end date or a later one, and not after it ends", () => {
   const now = new Date("2026-12-06T12:00:00Z");

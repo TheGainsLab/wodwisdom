@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { planOf, usePlanList } from '../hooks/useAccountStatus';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
@@ -51,20 +52,17 @@ const FEATURE_NEXT_STEPS: { feature: string; label: string; path: string; descri
 // anchors at $29.99, then All Access prices relationally against it (+$20
 // adds Engine; separately the pair is $59.98 — save $120/year). Engine and
 // the standalone Coach stay quietly available below.
-const PLANS: { key: PlanKey; name: string; monthly: string; quarterly: string; features: string[]; badge?: string; featured?: boolean; compact?: boolean }[] = [
+// PRICES ARE NOT HERE: each plan's price comes from the server's plan list.
+const PLAN_COPY: { key: PlanKey; name: string; features: string[]; badge?: string; featured?: boolean; compact?: boolean }[] = [
   {
     key: 'programming',
     name: 'AI Programming',
-    monthly: '$29.99',
-    quarterly: '$74.99',
     badge: 'Includes AI Coach & Nutrition',
     features: ['Personalized program generation', 'AI profile evaluation', 'Program analysis & modifications', 'Session-by-session coaching cues'],
   },
   {
     key: 'all_access',
     name: 'All Access',
-    monthly: '$49.99',
-    quarterly: '$119.99',
     badge: 'Best value',
     featured: true,
     features: ['Everything in AI Programming', 'Plus Year of the Engine — save $120/year vs buying both', 'Plus AI Research — the research library, included', 'AI Coach & full Nutrition tracking', 'All future features included'],
@@ -72,24 +70,18 @@ const PLANS: { key: PlanKey; name: string; monthly: string; quarterly: string; f
   {
     key: 'engine',
     name: 'Year of the Engine',
-    monthly: '$29.99',
-    quarterly: '$74.99',
     badge: 'Includes AI Coach & Nutrition',
     features: ['20 distinct training frameworks', 'Machine-learning calibrated targets', 'Real-time pacing coach', 'An AI coach that knows your training data'],
   },
   {
     key: 'ai_research',
     name: 'AI Research',
-    monthly: '$9.99',
-    quarterly: '$24.99',
     badge: 'For coaches',
     features: ['Talk to the Research — AI answers from the research library, with citations', 'AI Coach chat grounded in the training methodology', 'Every paper, translated into plain coaching language', 'Included with All Access'],
   },
   {
     key: 'coach',
     name: 'AI Coach',
-    monthly: '$7.99',
-    quarterly: '$17.99',
     compact: true,
     features: ['Just want the coach? Unlimited questions, grounded in the methodology and your training history.'],
   },
@@ -108,6 +100,12 @@ interface PreviewData {
 interface CheckoutPageProps { session: Session; }
 
 export default function CheckoutPage({ session }: CheckoutPageProps) {
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
+  const PLANS = PLAN_COPY.map((p) => {
+    const listed = planOf(plans, p.key as 'programming' | 'engine' | 'all_access' | 'ai_research' | 'coach');
+    return { ...p, monthly: listed?.monthly ?? '', quarterly: listed?.quarterly ?? '' };
+  });
   const [loading, setLoading] = useState<PlanKey | null>(null);
   const [error, setError] = useState('');
   const [navOpen, setNavOpen] = useState(false);

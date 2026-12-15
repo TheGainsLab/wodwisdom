@@ -4,7 +4,8 @@ import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, NOTE_TTL_DAYS, SAVED_REQU
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
-import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullConversation, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
+import { accountStatus, coachAccountLines, COACH_DAILY_LIMIT, HISTORY_MESSAGES, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
@@ -61,8 +62,8 @@ const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY_CHAT") ?? Deno.env.get("ANTHROPIC_API_KEY");
 const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
 
-const FREE_LIMIT = 3;
-const DAILY_LIMIT = 20;
+// The limits are the account status's (account-status.ts): one place.
+const DAILY_LIMIT = COACH_DAILY_LIMIT;
 
 /** How long a request is kept for the weeks not written yet, in plain words. */
 const KEEP_WORDS: Record<string, string> = {
@@ -123,7 +124,7 @@ const PRODUCT_KNOWLEDGE =
   "- We are The Gains Lab — a web app at thegainslab.com (works great in any phone browser). Products: Year of the Engine (conditioning), AI Programming (personalized monthly programs), AI Coach (this chat), AI Nutrition; All Access bundles everything. We are NOT affiliated with CrossFit Inc — never direct anyone to crossfit.com — and NEVER name any other company's app as ours or recommend competitor apps.\n" +
   "- Mobile app: long-term plans, no timeline. Don't promise dates.\n" +
   "- Pricing: don't quote numbers — plans and pricing live on the website.\n" +
-  "- Support: BILLING IS SELF-SERVICE FIRST (2026-11-24): Settings has 'Manage Billing' (opens the billing portal for their payment details and invoices; say only that, do not promise what else it offers) and, for anyone not already on All Access, 'Upgrade Plan'. Send billing questions THERE; a human is only for what the portal cannot do (a charge that looks wrong, a refund). For anything else that needs a human (a duplicate or whole logged session to remove, wrong Engine data, bugs — NOT a program log the athlete can edit themselves), point to the 'Message a human coach' button — it sits under the message box in EVERY chat, this one included. A real person reads every message and replies by email, usually within 24 hours. An athlete can send TWO such messages per 24 hours, so tell them to put everything in one message. coach@thegainslab.com is the fallback only if they can't use the button. Answer what you can yourself FIRST; deflect to support only when the fix genuinely needs us.\n" +
+  "- Support: BILLING IS SELF-SERVICE FIRST (2026-11-24): Settings has 'Manage Billing' (opens the billing portal for their payment details and invoices; say only that, do not promise what else it offers) and, for anyone not already on All Access, 'Upgrade Plan'. Send billing questions THERE; a human is only for what the portal cannot do (a charge that looks wrong, a refund). For anything else that needs a human (a duplicate or whole logged session to remove, wrong Engine data, bugs — NOT a program log the athlete can edit themselves), point to the 'Message a human coach' button — it sits under the message box in EVERY chat, this one included. A real person reads every message and replies by email, usually within 24 hours. An athlete can send TWO such messages a day (their day ends at their own midnight), so tell them to put everything in one message. coach@thegainslab.com is the fallback only if they can't use the button. Answer what you can yourself FIRST; deflect to support only when the fix genuinely needs us.\n" +
   "- YOUR abilities: you can see the athlete context provided to you and coach. For an AI Programming athlete, when you see WHAT A CHANGE CAN REACH, you can CHANGE the training on those days (the written days they have not trained yet) from the Chat tab or from a program day with change_blocks; the change is saved at once and the athlete gets an Undo under your message. Proposals and edits have no limit of their own, but every message the athlete sends counts toward their DAILY MESSAGE CAP of " + DAILY_LIMIT + " across all chats — never call anything 'unlimited'; if they have a lot to change, suggest putting several requests in one message. In ANY chat you can PROPOSE a profile update (propose_profile_update: days per week, session length, a goal addition, injuries/constraints, equipment they have or don't have) when the athlete states a durable change — it renders as an Apply / Not now card and nothing changes unless they tap Apply. Beyond change_blocks and the proposal cards you CANNOT edit programs, logs, settings, or accounts — never claim you made a change or promise to make one. A block change exists only when change_blocks answered that it was saved in this message.\n" +
   "- Engine navigation: the Engine dashboard shows a 'Start Day N' button for the athlete's current day and, below it, a Months section with one card per month ('View days'). Tapping a month card opens that month's day list, where every day shows its type, minutes, and structure (rounds, work/rest) — the place to see what's coming. Every day in an unlocked month is tappable, past or future (browsing ahead is fine — a banner shows when viewing a non-current day). Opening a day shows its structure at the top, then the equipment picker; 'See workout' shows the full plan with pace targets WITHOUT starting anything — only 'Start Workout' on that next screen begins the session. There is no day grid on the dashboard itself. Day numbers are program positions (Day 1..N).\n" +
   "- Engine pacing: target = the time-trial pace in force on that machine and unit × the day's intensity (the middle of the range shown for the work, so 85–105% means 95%) × the average of their last five actual pace ÷ target pace for that session type on that machine. So beating targets on a session type raises the next target for it, and falling short eases it. On a day the AI sequencer wrote, that average is not applied. Max-effort work has no target: it is all-out. A machine and unit with no time trial has no target of its own. A new time trial changes every target on that machine from the next session; the exact number is always the one on the day's screen. Scheduled monthly time trials recalibrate. To RE-DO a time trial anytime: open any completed time-trial day from the dashboard and train it again — the new result automatically becomes the current baseline.\n" +
@@ -289,14 +290,26 @@ Deno.serve(async (req) => {
     const account = accountRead.data;
     const profile = account.person as { role?: string | null; timezone?: string | null } | null;
     const features = featuresInForce(account);
-    const isAdmin = profile?.role === "admin";
+    // THE ACCOUNT STATUS (2026-12-15): the plan, whether they have the Coach,
+    // and how many questions they have used, worked out in one place
+    // (account-status.ts) that the review, the research discussion and the
+    // pages read too. Nothing below decides a plan or a limit for itself.
+    const status = accountStatus({
+      role: profile?.role ?? null,
+      timezone: profile?.timezone ?? null,
+      features,
+      questionsToday: account.questionsToday,
+      questionsTotal: account.questionsTotal,
+      standaloneReviewsTotal: account.standaloneReviewsTotal,
+    });
+    const isAdmin = status.plan.is_admin;
 
     // Body is parsed BEFORE the tier is decided: the embedded Engine day-coach
     // (requests scoped to a day via engine_program_day) is part of the Engine product
     // (Decision 10(b)), so its tier follows Engine access — not `ai_chat`. This applies
     // ONLY to day-scoped requests; a request without engine_program_day (the standalone
     // coach) is tiered exactly as before.
-    const { question, history = [], source_filter, workout_id, engine_program_day, engine_sequence_position, engine_modality, engine_units, engine_screen_targets, engine_target_pace } = body;
+    const { question, source_filter, workout_id, engine_program_day, engine_sequence_position, engine_modality, engine_units, engine_screen_targets, engine_target_pace } = body;
     // SEQUENCE IDENTITY: the day scope is a program-sequence position.
     // engine_sequence_position is the current contract; engine_program_day is
     // the legacy field from pre-refactor cached bundles, which sent CATALOG
@@ -320,18 +333,12 @@ Deno.serve(async (req) => {
         ? engine_target_pace
         : null;
     const engineScreenTargets = cleanScreenTargets(engine_screen_targets);
-    const engineDayCoachAccess = isEngineDayRequest && features.has("engine");
-
-    const isFreeTier = !isAdmin && !features.has("ai_chat") && !engineDayCoachAccess;
+    // The Coach comes with any Engine or Programming plan, on every screen
+    // (founder, 2026-12-15): the Engine day needs no rule of its own.
+    const isFreeTier = !status.plan.coach_access;
     type UserTier = "free_trial" | "coach_standalone" | "engine" | "ai_programming" | "all_access";
-    const hasEngineTier = features.has("engine") || engineDayCoachAccess;
-    const userTier: UserTier =
-      isAdmin ? "all_access" :
-      hasEngineTier && features.has("programming") ? "all_access" :
-      hasEngineTier ? "engine" :
-      features.has("programming") ? "ai_programming" :
-      features.has("ai_chat") ? "coach_standalone" :
-      "free_trial";
+    const hasEngineTier = features.has("engine");
+    const userTier: UserTier = status.plan.tier;
 
     // How a Programming athlete pays, from their latest counted payment
     // (2026-11-24): monthly members get a month at renewal, quarterly members
@@ -341,7 +348,6 @@ Deno.serve(async (req) => {
     if (features.has("programming")) {
       programmingNextMonthLine = nextMonthLine(programmingCadenceOf(account) ?? undefined);
     }
-
     // The member's profile: ONE read per message, the member record's profile
     // section (2026-12-04). Until then this function read the row with its own
     // column list, the change-a-day code read it again with another, and the
@@ -352,32 +358,31 @@ Deno.serve(async (req) => {
     // deno-lint-ignore no-explicit-any
     const athleteProfile = profileSection.data as any;
 
-    let dailyCount = 0;
-    let totalCount = 0;
+    // Used before this question: the lifetime count on a free account, today's
+    // count (from their own midnight) otherwise. A dry run is never refused.
+    if (usedUp(status.coach) && !dryRun) {
+      return new Response(
+        JSON.stringify(status.coach.tier === "free"
+          ? { error: "Free limit reached", code: "FREE_LIMIT", usage: usageOf(status.coach) }
+          : { error: "Daily limit reached", code: "DAILY_LIMIT", usage: usageOf(status.coach) }),
+        { status: status.coach.tier === "free" ? 402 : 429, headers: { ...cors, "Content-Type": "application/json" } }
+      );
+    }
 
-    if (isFreeTier) {
-      // Free tier: 3 lifetime questions
-      totalCount = account.questionsTotal;
-
-      if (totalCount >= FREE_LIMIT && !dryRun) {
-        return new Response(
-          JSON.stringify({ error: "Free limit reached", code: "FREE_LIMIT" }),
-          { status: 402, headers: { ...cors, "Content-Type": "application/json" } }
-        );
-      }
-    } else {
-      // Paid tier: 20 questions per day (admins unlimited)
-      const isAdmin = profile?.role === "admin";
-      if (!isAdmin) {
-        dailyCount = account.questionsToday;
-
-        if (dailyCount >= DAILY_LIMIT && !dryRun) {
-          return new Response(
-            JSON.stringify({ error: "Daily limit reached" }),
-            { status: 429, headers: { ...cors, "Content-Type": "application/json" } }
-          );
-        }
-      }
+    // THE CONVERSATION SO FAR, from the stored messages (2026-12-15): their
+    // latest exchanges with the Coach on every screen. What the browser sends
+    // as "history" is not read: only whether it sent any earlier turn, which
+    // says if this is the first tap on the screen (the saved quick answers).
+    const firstOnScreen = !(Array.isArray(body.history) && body.history.length > 1);
+    let history: { role: string; content: string }[];
+    try {
+      history = await pullConversation(supa, user.id, HISTORY_MESSAGES);
+    } catch (e) {
+      console.error(JSON.stringify({ tag: "history_read_failed", fn: "chat", user: user.id, effect: "message not answered", error: (e as Error).message }));
+      return new Response(
+        JSON.stringify({ error: "We couldn't load your conversation. Please try again.", code: "HISTORY_UNAVAILABLE" }),
+        { status: 503, headers: { ...cors, "Content-Type": "application/json" } }
+      );
     }
 
     console.log(`[chat] tier: ${userTier}, hasProfile: ${!!athleteProfile}, pointerSeq: ${athleteProfile?.engine_current_day || "n/a"}, scopedSeq: ${engineSeqParam ?? "n/a"}, legacyCatalog: ${engineLegacyCatalogDay ?? "n/a"}`);
@@ -427,7 +432,7 @@ Deno.serve(async (req) => {
     const isBrowsingOtherDay =
       engineCoachingMode && engineAthleteCurrentDay != null && engineSeq != null &&
       engineAthleteCurrentDay !== engineSeq;
-    const chipKey = (engineCoachingMode && engineSeq != null && !isBrowsingOtherDay && (history?.length ?? 0) <= 1)
+    const chipKey = (engineCoachingMode && engineSeq != null && !isBrowsingOtherDay && firstOnScreen)
       ? (ENGINE_CHIP_KEYS[(question || "").trim().toLowerCase()] ?? null)
       : null;
     const cacheKey = chipKey
@@ -451,9 +456,7 @@ Deno.serve(async (req) => {
         .maybeSingle();
       if (cached?.answer) {
         const enc = new TextEncoder();
-        const usagePayload = isFreeTier
-          ? { tier: "free", total_questions: totalCount, free_limit: FREE_LIMIT }
-          : { tier: "paid", daily_questions: dailyCount, daily_limit: DAILY_LIMIT };
+        const usagePayload = usageOf(status.coach);
         const hitStream = new ReadableStream({
           start(controller) {
             controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "sources", sources: [] })}\n\n`));
@@ -548,9 +551,7 @@ Deno.serve(async (req) => {
                 controller.enqueue(encoder.encode(`data: ${JSON.stringify({
                   type: "done",
                   summary: "",
-                  usage: isFreeTier
-                    ? { tier: "free", total_questions: totalCount, free_limit: FREE_LIMIT }
-                    : { tier: "paid", daily_questions: dailyCount, daily_limit: DAILY_LIMIT },
+                  usage: usageOf(status.coach),
                 })}\n\n`));
                 controller.close();
               },
@@ -961,7 +962,7 @@ Deno.serve(async (req) => {
           // else: what the member has (a program, nutrition, an Engine track) is
           // read from their record, never stated here by plan (founder, 2026-12-15).
           (userTier === "free_trial"
-            ? `\n\nUSER TIER: Free trial (question ${totalCount + 1} of ${FREE_LIMIT}). The user is new — this is their first exposure to the coach. Be warm and make this answer land. Warmth does not mean upselling. The first question almost never needs a product mention — answer it well so the user feels what coaching from you is like. \nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access.`
+            ? "\n\nUSER TIER: Free trial. Be warm and make this answer land. Warmth does not mean upselling. The first question almost never needs a product mention — answer it well so the user feels what coaching from you is like. \nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access."
             : userTier === "coach_standalone"
             ? "\n\nUSER TIER: AI Coach subscriber. Answer as a pure coach.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access."
             : userTier === "engine"
@@ -970,6 +971,9 @@ Deno.serve(async (req) => {
             ? "\n\nUSER TIER: AI Programming subscriber. Ground answers in their current program structure and training.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, All Access."
             : "\n\nUSER TIER: All Access subscriber.\nProducts available to mention: NONE. Mention no products under any circumstances."
           ) +
+          // Their plan by name and their questions used and left, from the
+          // account status: the numbers the pages show (founder, 2026-12-15).
+          "\n" + coachAccountLines(status) +
           // The sequencer is opt-in per athlete (athlete_profiles.engine_ai_sequencing).
           // Without this line the coach told every Engine athlete their days were
           // being chosen for them, true for 7 of 63 on 2026-11-21.
@@ -1808,9 +1812,7 @@ Deno.serve(async (req) => {
           }
 
           // Send final event with message_id and usage
-          const usagePayload = isFreeTier
-            ? { tier: "free", total_questions: totalCount + 1, free_limit: FREE_LIMIT }
-            : { tier: "paid", daily_questions: dailyCount + 1, daily_limit: DAILY_LIMIT };
+          const usagePayload = usageOf(status.coach, 1);
 
           controller.enqueue(
             encoder.encode(

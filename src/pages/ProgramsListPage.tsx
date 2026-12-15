@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { planOf, usePlanList } from '../hooks/useAccountStatus';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
@@ -21,6 +22,8 @@ interface Program {
 }
 
 export default function ProgramsListPage({ session }: { session: Session }) {
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
   const navigate = useNavigate();
   const [programs, setPrograms] = useState<Program[]>([]);
   // Archived programs (2026-11-21): kept to look back on, view only. They
@@ -226,10 +229,10 @@ export default function ProgramsListPage({ session }: { session: Session }) {
                   const hasAnySub = has('ai_chat') || has('engine') || has('nutrition');
 
                   const options = [
-                    { key: 'programming', name: 'AI Programming', price: '$29.99/mo',
+                    { key: 'programming' as const, name: 'AI Programming',
                       includes: ['AI Coach', 'Nutrition', 'AI Programming'],
                       features: ['programming', 'ai_chat', 'nutrition'] },
-                    { key: 'all_access', name: 'All Access', price: '$49.99/mo',
+                    { key: 'all_access' as const, name: 'All Access',
                       includes: ['AI Coach', 'Nutrition', 'AI Programming', 'Year of the Engine'],
                       features: ['ai_chat', 'programming', 'engine', 'nutrition'],
                       featured: true },
@@ -268,7 +271,7 @@ export default function ProgramsListPage({ session }: { session: Session }) {
                           style={{ width: '100%', display: 'flex', flexDirection: 'column', padding: '16px 20px', gap: 4,
                             border: opt.featured ? '2px solid var(--accent)' : undefined }}
                         >
-                          <span style={{ fontWeight: 700 }}>{opt.name} — {opt.price}</span>
+                          <span style={{ fontWeight: 700 }}>{opt.name}{planOf(plans, opt.key) ? ` — ${planOf(plans, opt.key)!.monthly}/mo` : ''}</span>
                           <span style={{ fontSize: 11, fontWeight: 400, opacity: 0.8 }}>{desc(opt, idx)}</span>
                         </button>
                       ))}

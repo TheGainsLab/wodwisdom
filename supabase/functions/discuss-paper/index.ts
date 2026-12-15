@@ -35,7 +35,9 @@
  * thread) — so each hook gets its own taste. Then 402 FREE_LIMIT.
  * PAID (the AI Research sub's research_chat entitlement, or All Access =
  * programming + engine together): DAILY_LIMIT questions per surface per
- * UTC day (fair use — generous for any human), then 429 DAILY_LIMIT.
+ * day, ending at the member's own midnight (fair use), then 429 DAILY_LIMIT.
+ * The plan, the counts and the limits are the account status's
+ * (_shared/account-status.ts): this function decides none of them.
  * Admin: unlimited — no limit ever applies to an admin, anywhere.
  *
  * Conversations persist server-side: one thread per (user, slug); library-
@@ -47,6 +49,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
+import { loadAccountStatus } from "../_shared/account-status-load.ts";
+import { RESEARCH_LIBRARY_SLUG, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
 
 export const FUNCTION_VERSION = "2026-10-21.1";
 
@@ -55,8 +59,6 @@ const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 // Research-family key for spend attribution; falls back to the shared key.
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY_RESEARCH") ?? Deno.env.get("ANTHROPIC_API_KEY");
 
-const FREE_LIMIT = 3;
-const DAILY_LIMIT = 20;
 const MAX_TOKENS = 1024;
 const MAX_HISTORY_TURNS = 10;
 const MAX_QUESTION_CHARS = 2000;
@@ -67,7 +69,7 @@ const MAX_QUESTION_CHARS = 2000;
 const MAX_ROUTED_PAPERS = 3;
 // Reserved thread slug for library-mode conversations. Paper slugs match
 // /^[a-z0-9][a-z0-9-]*$/, so the leading underscore can never collide.
-const LIBRARY_SLUG = "_library";
+const LIBRARY_SLUG = RESEARCH_LIBRARY_SLUG;
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -249,60 +251,22 @@ Deno.serve(async (req) => {
     }
 
     // ── Access: entitlement, or the lifetime free meter ─────────────────
-    const nowIso = new Date().toISOString();
-    const [{ data: profile }, { data: entitlements }] = await Promise.all([
-      supa.from("profiles").select("role").eq("id", user.id).maybeSingle(),
-      supa.from("user_entitlements").select("feature")
-        .eq("user_id", user.id)
-        .in("feature", ["research_chat", "programming", "engine"])
-        .or("expires_at.is.null,expires_at.gt." + nowIso),
-    ]);
-    const isAdmin = profile?.role === "admin";
-    // Paid research access: the AI Research sub (research_chat), or All
-    // Access — checked at runtime as programming + engine together, so
-    // existing All Access subscribers need no entitlement backfill.
-    const features = new Set((entitlements ?? []).map((e: { feature: string }) => e.feature));
-    const entitled = isAdmin || features.has("research_chat") ||
-      (features.has("programming") && features.has("engine"));
-    // Free accounts: FREE_LIMIT lifetime per SURFACE — the library thread
-    // meters library mode, the paper threads (summed) meter paper mode.
-    // Each hook keeps its own taste. INVARIANT: no limit ever applies to
-    // an admin (entitled covers it — admins are always entitled).
-    let totalQuestions = 0;
-    let dailyQuestions = 0;
-    if (!entitled) {
-      const { data: rows } = await supa
-        .from("knowledge_conversations").select("slug, question_count").eq("user_id", user.id);
-      totalQuestions = (rows ?? [])
-        .filter((r: { slug: string }) => libraryMode ? r.slug === LIBRARY_SLUG : r.slug !== LIBRARY_SLUG)
-        .reduce((a: number, r: { question_count: number }) => a + (r.question_count || 0), 0);
-      if (totalQuestions >= FREE_LIMIT) {
-        return json(
-          { error: "Free limit reached", code: "FREE_LIMIT", usage: { tier: "free", total_questions: totalQuestions, free_limit: FREE_LIMIT } },
-          402,
-        );
-      }
-    } else if (!isAdmin) {
-      // Paid fair use: DAILY_LIMIT per surface per UTC day, counted from
-      // discuss_question events (user_id set explicitly — service-role
-      // inserts don't get auth.uid()). meta.library marks the surface.
-      const dayStart = new Date();
-      dayStart.setUTCHours(0, 0, 0, 0);
-      const { data: todays } = await supa
-        .from("knowledge_events")
-        .select("meta")
-        .eq("event_type", "discuss_question")
-        .eq("user_id", user.id)
-        .gte("created_at", dayStart.toISOString());
-      dailyQuestions = (todays ?? [])
-        .filter((e: { meta: Json }) => libraryMode ? e.meta?.library === true : e.meta?.library !== true)
-        .length;
-      if (dailyQuestions >= DAILY_LIMIT) {
-        return json(
-          { error: "Daily limit reached — resets at midnight UTC", code: "DAILY_LIMIT", usage: { tier: "paid", daily_questions: dailyQuestions, daily_limit: DAILY_LIMIT } },
-          429,
-        );
-      }
+    // The plan and both research counts come from the account status, the
+    // one place (2026-12-15). Two pools, as before: the library thread and
+    // the papers. A paid day now ends at the member's own midnight, not UTC.
+    let status;
+    try {
+      status = await loadAccountStatus(supa, user.id);
+    } catch (e) {
+      console.error(JSON.stringify({ tag: "account_read_failed", fn: "discuss-paper", user: user.id, error: (e as Error).message }));
+      return json({ error: "We couldn't load your account. Please try again.", code: "ACCOUNT_UNAVAILABLE" }, 503);
+    }
+    const entitled = status.plan.research_access;
+    const pool = libraryMode ? status.research_library : status.research_papers;
+    if (usedUp(pool)) {
+      return pool.tier === "free"
+        ? json({ error: "Free limit reached", code: "FREE_LIMIT", usage: usageOf(pool) }, 402)
+        : json({ error: "Daily limit reached. It starts again at your midnight.", code: "DAILY_LIMIT", usage: usageOf(pool) }, 429);
     }
 
     // ── The paper(s) and the library index ──────────────────────────────
@@ -367,9 +331,7 @@ Deno.serve(async (req) => {
     const enc = new TextEncoder();
     const dec = new TextDecoder();
     let fullAnswer = "";
-    const usagePayload = entitled
-      ? { tier: "paid", daily_questions: dailyQuestions + 1, daily_limit: DAILY_LIMIT, unlimited: isAdmin }
-      : { tier: "free", total_questions: totalQuestions + 1, free_limit: FREE_LIMIT };
+    const usagePayload = usageOf(pool, 1);
 
     const threadSlug = libraryMode ? LIBRARY_SLUG : slug;
     const persist = async () => {

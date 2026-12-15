@@ -59,7 +59,7 @@ Deno.test("a dry run skips every save the chat makes", () => {
   assert(chat.includes("{ readOnly: dryRun }"));
   assert(read("./build-writer-payload.ts").includes("if (!options.readOnly) {\n      const persisted = await persistAthleteModel("));
   // The member is neither stopped by their message limit nor charged for it.
-  assert(chat.includes("if (dailyCount >= DAILY_LIMIT && !dryRun) {"));
+  assert(chat.includes("if (usedUp(status.coach) && !dryRun) {"));
 });
 
 Deno.test("a dry run sends back what would have been saved: the days read, each block before and after, and the request it would keep", () => {

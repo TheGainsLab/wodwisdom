@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { planOf, usePlanList } from '../../hooks/useAccountStatus';
 import { useNavigate } from 'react-router-dom';
 import { track } from '../../lib/appEvents';
 import { Zap, TrendingUp, Timer, BarChart3, Dumbbell, Clock } from 'lucide-react';
@@ -12,13 +13,11 @@ const ENGINE_UPGRADE_OPTIONS = [
   {
     key: 'engine',
     name: 'Year of the Engine',
-    price: '$29.99/mo',
     includes: ['AI Coach', 'Nutrition', 'Year of the Engine'],
   },
   {
     key: 'all_access',
     name: 'All Access',
-    price: '$49.99/mo',
     includes: ['AI Coach', 'Nutrition', 'Year of the Engine', 'AI Programming'],
     featured: true,
   },
@@ -38,6 +37,8 @@ const FEATURES = [
 ];
 
 export default function EnginePaywall({ hasFeature }: Props) {
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
   // Stage D: which locked doors get knocked on.
   useEffect(() => { track('paywall_hit', { feature: 'engine' }); }, []);
   const navigate = useNavigate();
@@ -112,7 +113,7 @@ export default function EnginePaywall({ hasFeature }: Props) {
                 }}
               >
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Zap size={16} /> {opt.name} — {opt.price}
+                  <Zap size={16} /> {opt.name}{planOf(plans, opt.key as 'engine' | 'all_access') ? ` — ${planOf(plans, opt.key as 'engine' | 'all_access')!.monthly}/mo` : ''}
                 </span>
                 <span style={{ fontSize: 11, fontWeight: 400, opacity: 0.85 }}>
                   {describeOption(opt, idx, upgradeOptions)}
