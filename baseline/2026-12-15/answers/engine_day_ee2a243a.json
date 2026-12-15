@@ -1,0 +1,19 @@
+{
+ "screen": "engine_day",
+ "member": "ee2a243a",
+ "question": "What pace should I hold today?",
+ "sent": {
+  "engine_day": 4,
+  "engine_modality": "c2_row_erg",
+  "engine_units": "cal"
+ },
+ "asked_at": "2026-12-15T19:23:54.953005+00:00",
+ "prompt_captured_at": "2026-12-15T19:17:13.747599Z",
+ "seconds": 7,
+ "saved": "nothing",
+ "reply": "You haven't recorded a time trial on the C2 rower yet — your Day 1 time trial sets a personal baseline, and every session target from there is derived from it.\n\nOne 10-minute max effort on Day 1 gives you calibrated targets for today's 4×4 Max Aerobic Power session and every session after it. It can be redone anytime too.\n\nIf you'd rather train today first, aim for a hard but sustainable effort — something you can repeat across all four 4-minute intervals without fading badly in the last two.\n\nWant more on pacing the MAP structure?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

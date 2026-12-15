@@ -1,0 +1,471 @@
+[
+ {
+  "name": "propose_profile_update",
+  "description": "Propose a durable update to the athlete's profile (a 1-rep max, a skill rating, a conditioning benchmark, bodyweight, training days per week, minutes per session, equipment they have or don't have), or show them their goal box or injury note to edit themselves. Renders as an Apply / Not now card \u2014 nothing changes unless the athlete taps Apply. What their profile holds now is in THEIR PROFILE, whole: read every current value there (the goal, the injury note, the equipment checklist, their numbers) before you propose a change to it.",
+  "input_schema": {
+   "type": "object",
+   "properties": {
+    "rationale": {
+     "type": "string",
+     "description": "One sentence, athlete-facing: why this update, in plain words."
+    },
+    "lifts": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "back_squat": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "front_squat": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "overhead_squat": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "deadlift": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "snatch": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "power_snatch": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "clean": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "clean_and_jerk": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "jerk": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "power_clean": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "push_jerk": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "press": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "push_press": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "bench_press": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      }
+     },
+     "description": "1-rep maxes the athlete stated, in their units. Only the lifts they named."
+    },
+    "skills": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "muscle_ups": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "bar_muscle_ups": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "strict_ring_muscle_ups": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "toes_to_bar": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "strict_pull_ups": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "kipping_pull_ups": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "butterfly_pull_ups": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "chest_to_bar_pull_ups": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "rope_climbs": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "legless_rope_climbs": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "wall_facing_hspu": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "hspu": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "strict_hspu": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "deficit_hspu": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "ring_dips": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "l_sit": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "handstand_walk": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "double_unders": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "pistols": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      },
+      "ghd_sit_ups": {
+       "type": "string",
+       "enum": [
+        "none",
+        "beginner",
+        "intermediate",
+        "advanced"
+       ]
+      }
+     },
+     "description": "Skill ratings the athlete stated. Only the skills they named."
+    },
+    "conditioning": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "1_mile_run": {
+       "type": [
+        "string",
+        "number"
+       ]
+      },
+      "5k_run": {
+       "type": [
+        "string",
+        "number"
+       ]
+      },
+      "1k_row": {
+       "type": [
+        "string",
+        "number"
+       ]
+      },
+      "2k_row": {
+       "type": [
+        "string",
+        "number"
+       ]
+      },
+      "5k_row": {
+       "type": [
+        "string",
+        "number"
+       ]
+      },
+      "1min_bike_cals": {
+       "type": [
+        "string",
+        "number"
+       ]
+      },
+      "10min_bike_cals": {
+       "type": [
+        "string",
+        "number"
+       ]
+      }
+     },
+     "description": "Conditioning benchmarks the athlete stated, written the way their profile shows the others (a time as m:ss, calories as a number). Only the ones they named."
+    },
+    "bodyweight": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "description": "Their bodyweight, in their units, only if they stated a new one."
+    },
+    "days_per_week": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 6,
+     "description": "New AI Programming training days per week (2 to 6), only if it changed. Not for the Engine."
+    },
+    "edit_goal": {
+     "type": "boolean",
+     "description": "true = show the athlete their goal box, holding what they have saved, to edit themselves. You write no goal text."
+    },
+    "edit_injuries": {
+     "type": "boolean",
+     "description": "true = show the athlete their injury note, holding what they have saved, to edit themselves. You write no injury text."
+    },
+    "session_length_minutes": {
+     "type": "integer",
+     "enum": [
+      30,
+      45,
+      60,
+      75,
+      90,
+      105,
+      120
+     ],
+     "description": "New target minutes per AI Programming session, only if it changed. Not for the Engine."
+    },
+    "equipment_have": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "rower",
+       "assault_bike",
+       "ski_erg",
+       "treadmill",
+       "jump_rope",
+       "barbell",
+       "dumbbells",
+       "kettlebells",
+       "bench",
+       "pull_up_bar",
+       "rings",
+       "rope",
+       "ghd",
+       "parallettes",
+       "pegboard",
+       "box",
+       "wall_ball",
+       "sled",
+       "blocks",
+       "bands"
+      ]
+     },
+     "description": "Checklist keys to mark as HAVE. Keys: rower = Rower; assault_bike = Air Bike (Echo / Assault / other); ski_erg = Ski Erg; treadmill = Treadmill; jump_rope = Jump Rope; barbell = Barbell & Plates; dumbbells = Dumbbells; kettlebells = Kettlebells; bench = Bench; pull_up_bar = Pull-Up Bar; rings = Rings; rope = Climbing Rope; ghd = GHD; parallettes = Parallettes; pegboard = Pegboard; box = Plyo Box; wall_ball = Wall Ball; sled = Sled/Prowler; blocks = Lifting Blocks; bands = Resistance Bands."
+    },
+    "equipment_dont_have": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "rower",
+       "assault_bike",
+       "ski_erg",
+       "treadmill",
+       "jump_rope",
+       "barbell",
+       "dumbbells",
+       "kettlebells",
+       "bench",
+       "pull_up_bar",
+       "rings",
+       "rope",
+       "ghd",
+       "parallettes",
+       "pegboard",
+       "box",
+       "wall_ball",
+       "sled",
+       "blocks",
+       "bands"
+      ]
+     },
+     "description": "Checklist keys to mark as DON'T HAVE. Keys: rower = Rower; assault_bike = Air Bike (Echo / Assault / other); ski_erg = Ski Erg; treadmill = Treadmill; jump_rope = Jump Rope; barbell = Barbell & Plates; dumbbells = Dumbbells; kettlebells = Kettlebells; bench = Bench; pull_up_bar = Pull-Up Bar; rings = Rings; rope = Climbing Rope; ghd = GHD; parallettes = Parallettes; pegboard = Pegboard; box = Plyo Box; wall_ball = Wall Ball; sled = Sled/Prowler; blocks = Lifting Blocks; bands = Resistance Bands."
+    }
+   },
+   "required": [
+    "rationale"
+   ]
+  }
+ },
+ {
+  "name": "propose_coach_note",
+  "description": "Draft a 'Tell your coach' note from what the athlete just said \u2014 a week-scale ask about their training (more or less of something, go easier/harder, a travel week, equipment for a week). Renders as a card with Save / Not now; nothing is saved unless they tap Save. AI Programming reads it the next time it writes a week; the Engine reads it only when this athlete's AI Sequencing is on. NOT for durable facts (injuries, days per week, a goal shift) \u2014 those are propose_profile_update.",
+  "input_schema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "maxLength": 200,
+     "description": "The note, in the athlete's own words, one line. e.g. \"more chest-to-bar pull-ups\""
+    },
+    "horizon": {
+     "type": "string",
+     "enum": [
+      "next_week",
+      "until_removed"
+     ],
+     "description": "next_week unless they said it is ongoing."
+    },
+    "rationale": {
+     "type": "string",
+     "maxLength": 200,
+     "description": "One athlete-facing sentence: what this note will do."
+    }
+   },
+   "required": [
+    "text",
+    "horizon",
+    "rationale"
+   ]
+  }
+ },
+ {
+  "name": "record_track_recommendation",
+  "description": "Record the Engine track you are recommending to this athlete, so that you give the same recommendation next time. Call it BEFORE you write your answer, when you recommend a track for the first time or change the one on record. Do not call it to repeat the track already on record. The athlete sees nothing from this call. Tracks: main_5day = Year of the Engine; main_3day = Year of the Engine (3-Day); main_4day = Year of the Engine (4-Day); main_5day_varied = Engine Mini Cycle; main_3day_varied = Engine Mini Cycle (3-Day); vo2max_3day = VO3 (3-Day); vo2max_4day = VO2 Max (4-Day); hyrox_3day = Hyrox Race Prep (3-Day); hyrox_5day = Hyrox Race Prep (5-Day).",
+  "input_schema": {
+   "type": "object",
+   "properties": {
+    "track": {
+     "type": "string",
+     "enum": [
+      "main_5day",
+      "main_3day",
+      "main_4day",
+      "main_5day_varied",
+      "main_3day_varied",
+      "vo2max_3day",
+      "vo2max_4day",
+      "hyrox_3day",
+      "hyrox_5day"
+     ],
+     "description": "The id of the track you recommend."
+    },
+    "reason": {
+     "type": "string",
+     "description": "Why this track for this athlete, in one or two sentences, from what they told you and what the track contains."
+    }
+   },
+   "required": [
+    "track",
+    "reason"
+   ]
+  }
+ }
+]

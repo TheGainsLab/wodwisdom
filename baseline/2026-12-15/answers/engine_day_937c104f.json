@@ -1,0 +1,17 @@
+{
+ "screen": "engine_day",
+ "member": "937c104f",
+ "question": "What pace should I hold today?",
+ "sent": {
+  "engine_day": 1
+ },
+ "asked_at": "2026-12-15T19:23:41.480210+00:00",
+ "prompt_captured_at": "2026-12-15T19:17:17.930885Z",
+ "seconds": 6,
+ "saved": "nothing",
+ "reply": "You haven't recorded a time trial yet, so there's no personal target on any machine today — and that's exactly what Day 1 is: a 10-minute max effort that sets your pacing baseline for every session that follows.\n\nGo all-out for the full 10 minutes on whatever machine you choose. That result drives every target from Day 2 onward. Want any tips on pacing the effort itself?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

@@ -1,0 +1,19 @@
+{
+ "screen": "engine_day",
+ "member": "977d7043",
+ "question": "What pace should I hold today?",
+ "sent": {
+  "engine_day": 10,
+  "engine_modality": "c2_row_erg",
+  "engine_units": "cal"
+ },
+ "asked_at": "2026-12-15T19:23:47.643939+00:00",
+ "prompt_captured_at": "2026-12-15T19:17:09.358137Z",
+ "seconds": 7,
+ "saved": "nothing",
+ "reply": "You haven't recorded a time trial on the C2 rower in calories yet — well, you have one from Oct 6 (12.5 cal/min), so targets do exist on that machine.\n\nFor today's Polarized session, the base segments are at **70%** and the bursts are all-out max efforts (~7 seconds). Your exact targets are computed on the day's screen — check those numbers there. The base should feel genuinely easy; the bursts are 100% sprint. Don't let the bursts bleed into the base pace.\n\nWant more on how to execute the bursts?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

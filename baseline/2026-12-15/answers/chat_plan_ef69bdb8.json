@@ -1,0 +1,15 @@
+{
+ "screen": "chat_plan",
+ "member": "ef69bdb8",
+ "question": "What does my plan include and how many questions do I have left?",
+ "sent": {},
+ "asked_at": "2026-12-15T19:23:06.090495+00:00",
+ "prompt_captured_at": "2026-12-15T19:16:53.396029Z",
+ "seconds": 9,
+ "saved": "nothing",
+ "reply": "Your Month 1 plan runs 4 weeks at 5 days/week (20 sessions). Each week follows the same structure:\n\n- **Day 1** – Back squat / lower body\n- **Day 2** – Snatch / overhead\n- **Day 3** – Deadlift / pulling\n- **Day 4** – Clean & jerk / Olympic complex\n- **Day 5** – Strict press / handstand work\n\nSkills rotate through deficit HSPU, handstand walk, legless rope climbs, and strict ring muscle-ups. Weeks 1–3 build intensity; Week 4 is a deload. I don't have visibility into your daily message count — the app tracks that on your end.",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}
