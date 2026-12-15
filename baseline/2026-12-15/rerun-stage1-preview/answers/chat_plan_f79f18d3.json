@@ -1,0 +1,16 @@
+{
+ "screen": "chat_plan",
+ "member": "f79f18d3",
+ "question": "What does my plan include and how many questions do I have left?",
+ "sent": {},
+ "asked_at": "2026-12-15T20:11:22.646317+00:00",
+ "prompt_captured_at": "2026-12-15T20:10:16.135080+00:00",
+ "ran": "chat-preview",
+ "seconds": 7,
+ "saved": "nothing",
+ "reply": "Your next Engine session is **Day 21 — a 10-minute Time Trial** (Month 2, Week 5), followed by Anaerobic, Endurance, Max Aerobic Power, Interval, and more through Week 6. All on the rower unless you pick something else. You have no AI Programming plan on file — just the Engine.\n\nOn message limits: you have a daily cap of 20 messages across all chats, but I can't see how many you've used today. Want a breakdown of your upcoming Engine days?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

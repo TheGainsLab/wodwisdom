@@ -1,0 +1,15 @@
+{
+ "screen": "chat_numbers",
+ "member": "00084e78",
+ "question": "What are my current numbers?",
+ "sent": {},
+ "asked_at": "2026-12-15T19:22:39.326029+00:00",
+ "prompt_captured_at": "2026-12-15T19:16:35.224341Z",
+ "seconds": 8,
+ "saved": "nothing",
+ "reply": "Here are your numbers on file:\n\n**1-Rep Maxes**\n- Back Squat: 230 lb | Front Squat: 190 lb | Overhead Squat: 180 lb\n- Deadlift: 200 lb | Clean: 135 lb | Clean & Jerk: 135 lb\n- Snatch: 135 lb | Power Clean: 135 lb | Power Snatch: 135 lb\n- Strict Press: 145 lb | Push Press: 145 lb | Push Jerk: 135 lb\n- Jerk: 135 lb | Bench Press: 225 lb\n\n**Conditioning**\n- 1k Row: 3:30 | 2k Row: 7:00 | 5k Row: 20:00\n- 1-Mile Run: 8:00 | 5k Run: 24:00\n- 1-Min Bike Cals: 7 | 10-Min Bike Cals: 49\n\n**Body**\n- Bodyweight: 195 lb\n\nWant a breakdown of where any of these stand relative to standards?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

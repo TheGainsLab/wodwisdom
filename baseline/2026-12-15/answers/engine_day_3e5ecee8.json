@@ -1,0 +1,19 @@
+{
+ "screen": "engine_day",
+ "member": "3e5ecee8",
+ "question": "What pace should I hold today?",
+ "sent": {
+  "engine_day": 104,
+  "engine_modality": "echo_bike",
+  "engine_units": "cal"
+ },
+ "asked_at": "2026-12-15T19:23:26.851778+00:00",
+ "prompt_captured_at": "2026-12-15T19:17:01.275356Z",
+ "seconds": 7,
+ "saved": "nothing",
+ "reply": "Your current time-trial baseline is **16.1 cal/min** on the Echo Bike. For today's Interval session — 10 x (2:00 work @ 80–110%, 1:00 rest) — your target is derived from that baseline scaled to the session's intensity. Check the exact number on the day's screen, but expect it to land roughly around **15–17 cal/min** per interval, with the range giving you room to push as you feel stronger through the set.\n\nWant more detail on how to pace the early vs. late rounds?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

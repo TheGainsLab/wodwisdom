@@ -1,0 +1,16 @@
+{
+ "screen": "chat_plan",
+ "member": "ef69bdb8",
+ "question": "What does my plan include and how many questions do I have left?",
+ "sent": {},
+ "asked_at": "2026-12-15T20:11:13.107411+00:00",
+ "prompt_captured_at": "2026-12-15T20:10:13.377453+00:00",
+ "ran": "chat-preview",
+ "seconds": 9,
+ "saved": "nothing",
+ "reply": "Your Month 1 plan runs 4 weeks, 5 days each. The structure repeats across weeks with increasing intensity then a deload in Week 4:\n\n- **Day 1** — Back Squat (or Front Squat/OHS in later weeks), posterior chain accessory, medium-long metcon\n- **Day 2** — Snatch focus, handstand walk skill, overhead accessory, short-medium metcon\n- **Day 3** — Deadlift, legless rope climb skill, upper pulling accessory, long chipper\n- **Day 4** — Clean & Jerk, strict ring muscle-up skill, Olympic support accessory, medium metcon\n- **Day 5** — Strict Press, handstand walk/HSPU skill, pressing accessory, short gymnastics metcon\n\nYour daily message cap is 20 — I don't have visibility into how many you've used today.",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

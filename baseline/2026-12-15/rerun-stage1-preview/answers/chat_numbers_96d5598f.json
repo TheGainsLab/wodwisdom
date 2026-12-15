@@ -1,0 +1,16 @@
+{
+ "screen": "chat_numbers",
+ "member": "96d5598f",
+ "question": "What are my current numbers?",
+ "sent": {},
+ "asked_at": "2026-12-15T20:10:55.082396+00:00",
+ "prompt_captured_at": "2026-12-15T20:09:49.488930+00:00",
+ "ran": "chat-preview",
+ "seconds": 5,
+ "saved": "nothing",
+ "reply": "Here's what's on file for you:\n\n**Lifts:** none saved\n**Skills:** none saved\n**Conditioning benchmarks:** none saved\n**Bodyweight:** not set\n\nYour Engine does have performance data though — your Airdyne bike time trial is **13.6 cal/min** (set Oct 17), and you've logged solid sessions across Endurance, Intervals, MAP, Threshold, and Anaerobic. Want me to save any numbers to your profile?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

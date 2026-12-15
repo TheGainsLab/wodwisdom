@@ -1,0 +1,16 @@
+{
+ "screen": "chat_numbers",
+ "member": "9a3eaf8a",
+ "question": "What are my current numbers?",
+ "sent": {},
+ "asked_at": "2026-12-15T20:11:00.772227+00:00",
+ "prompt_captured_at": "2026-12-15T20:09:52.485707+00:00",
+ "ran": "chat-preview",
+ "seconds": 5,
+ "saved": "nothing",
+ "reply": "Your profile has no numbers saved yet — no 1-rep maxes, skill ratings, conditioning benchmarks, or bodyweight on file. Want to share some? I can save them to your profile so your programming and coaching are built around your actual fitness.",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

@@ -1,0 +1,15 @@
+{
+ "screen": "chat_numbers",
+ "member": "96d5598f",
+ "question": "What are my current numbers?",
+ "sent": {},
+ "asked_at": "2026-12-15T19:22:47.690575+00:00",
+ "prompt_captured_at": "2026-12-15T19:16:27.849225Z",
+ "seconds": 6,
+ "saved": "nothing",
+ "reply": "Here's what's on file for you:\n\n**Lifts:** none saved\n**Skills:** none saved\n**Conditioning benchmarks:** none saved\n**Bodyweight:** not set\n\nYour Engine time trial is set — **13.6 cal/min on the Airdyne** (from Oct 17). That's the number driving all your pace targets right now. Want to add any lifts, skills, or benchmarks to your profile?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

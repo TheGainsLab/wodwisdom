@@ -49,6 +49,10 @@ export interface BenchmarkResult {
    *  intentionally returns no percentile there (no real cohort = no percentile;
    *  the earlier normalCDF-on-2-points trick was a model, not a measurement). */
   cohortAnchors?: CohortAnchor[];
+  /** Set when the server did not score the workout and said why. 'gender':
+   *  the member has no gender on file, and a score is never worked out
+   *  against an assumed one (founder, 2026-12-15). */
+  notScored?: 'gender';
 }
 
 export interface ScoringResult {

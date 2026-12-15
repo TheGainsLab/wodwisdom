@@ -37,6 +37,9 @@ interface Block {
   // failed (client then falls through to the legacy local-math path).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   expectedBenchmark?: any | null;
+  // The planner's one line on the whole session, stored with each block of a
+  // program day (program_blocks_v2.block_intent.day_intent).
+  dayIntent?: string | null;
 }
 
 interface EntryValues {
@@ -458,7 +461,7 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
         // structured, so parsed_tasks is filled straight from them.
         const { data: v3Blocks } = await supabase
           .from('program_blocks_v2')
-          .select('id, block_type, block_label, block_scheme, time_cap_seconds, cardio_modality, block_notes, sort_order, expected_benchmark')
+          .select('id, block_type, block_label, block_scheme, time_cap_seconds, cardio_modality, block_notes, sort_order, expected_benchmark, block_intent')
           .eq('program_workout_id', localSourceId!)
           .order('sort_order');
         if (!v3Blocks || v3Blocks.length === 0) {
@@ -542,6 +545,7 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
             parsed_tasks,
             scheme: b.block_scheme ?? null,
             expectedBenchmark: b.expected_benchmark ?? null,
+            dayIntent: (b.block_intent as { day_intent?: string | null } | null)?.day_intent ?? null,
             timeCapSeconds: b.time_cap_seconds ?? null,
             cardioModality: b.cardio_modality ?? null,
           };
@@ -1426,6 +1430,10 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
     useWorkoutReview(resolvedSourceId, coachWorkoutText);
   const [coachOpenBlocks, setCoachOpenBlocks] = useState<Set<number>>(new Set());
   const [intentOpen, setIntentOpen] = useState(false);
+  // A program day's intent is the line the planner stored with it (founder,
+  // 2026-12-15): shown as stored, no AI asked, nothing to wait for. A workout
+  // with no stored line (one the member typed or pasted) keeps the review's.
+  const storedIntent = blocks.map((b) => b.dayIntent?.trim()).find((t) => !!t) ?? null;
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const toggleCoachBlock = (bi: number) => {
     setCoachOpenBlocks(prev => { const n = new Set(prev); if (n.has(bi)) n.delete(bi); else n.add(bi); return n; });
@@ -1584,12 +1592,14 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
 
                 {resolvedSourceId && (
                   <div className="wr-sources-section" style={{ marginBottom: 16 }}>
-                    <button className="wr-sources-toggle" onClick={() => { const n = !intentOpen; setIntentOpen(n); if (n) ensureCoach(); }} aria-expanded={intentOpen}>
+                    <button className="wr-sources-toggle" onClick={() => { const n = !intentOpen; setIntentOpen(n); if (n && !storedIntent) ensureCoach(); }} aria-expanded={intentOpen}>
                       <span className="wr-sources-label">Today's training intent</span>
                       <span className={`workout-review-block-chevron${intentOpen ? ' workout-review-block-chevron--open' : ''}`}>{CHEVRON_DOWN}</span>
                     </button>
                     {intentOpen && (
-                      coachReview?.intent
+                      storedIntent
+                        ? <div className="wr-intent-body"><div className="workout-review-content">{storedIntent}</div></div>
+                        : coachReview?.intent
                         ? <div className="wr-intent-body"><div className="workout-review-content" dangerouslySetInnerHTML={{ __html: formatReviewMarkdown(coachReview.intent) }} /></div>
                         : coachLoading ? <div style={{ fontSize: 13, color: 'var(--text-dim)', padding: '8px 2px' }}>Loading coaching…</div>
                         : coachError ? <div style={{ fontSize: 13, color: 'var(--accent)', padding: '8px 2px' }}>{coachError}</div>
@@ -1921,6 +1931,11 @@ export default function StartWorkoutPage({ session, sourceStateProp, onExit, onD
                                 })}
                               </div>
 
+                              {blockBenchmarks[bi]?.notScored === 'gender' && (
+                                <div role="status" style={{ marginTop: 12, padding: '8px 12px', background: 'var(--surface2)', borderRadius: 8, fontSize: 13, color: 'var(--text-dim)' }}>
+                                  Not scored. Add your gender in your profile to see how this workout compares.
+                                </div>
+                              )}
                               {blockBenchmarks[bi] && blockBenchmarks[bi].medianScore !== '--' && (
                                 <div style={{ display: 'flex', gap: 24, marginTop: 12, padding: '8px 12px', background: 'var(--surface2)', borderRadius: 8, fontSize: 13 }}>
                                   <div>

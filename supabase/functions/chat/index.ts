@@ -34,7 +34,7 @@ import {
 import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES } from "../_shared/engine-chat-context.ts";
 import { ENGINE_WORKS_RULES, engineDayKindsText, engineStateLine, engineTracksText, HOW_THE_ENGINE_WORKS, loadEngineTracks } from "../_shared/engine-tracks.ts";
 import { buildRecordTrackRecommendationTool, loadTrackRecommendation, saveTrackRecommendation, TRACK_RECOMMENDATION_RULES, TRACK_RECOMMENDATION_TOOL, trackRecommendationLine } from "../_shared/engine-track-advice.ts";
-import { ANSWER_LENGTH_CLASSIFIER_FIELD, type AnswerLength, answerLengthDirective, answerLengthOf, answerMaxTokens, DEFAULT_ANSWER_LENGTH, lengthEchoFilter, stripLengthEcho } from "../_shared/answer-length.ts";
+import { ANSWER_LENGTH_CLASSIFIER_FIELD, type AnswerLength, answerLengthDirective, answerLengthOf, answerMaxTokens, DEFAULT_ANSWER_LENGTH, lengthEchoFilter, sentenceHold, stripLengthEcho, trimToLastSentence } from "../_shared/answer-length.ts";
 import { ACTIVITY_RULES_COACH } from "../_shared/athlete-activities.ts";
 import { isArchived } from "../_shared/program-archive.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
@@ -957,15 +957,18 @@ Deno.serve(async (req) => {
           ) +
           // Tier addendum — tells the coach who they're talking to and which
           // products are allowed to be mentioned per the guidance-moment rules.
+          // It names the plan and the products that may be mentioned, and nothing
+          // else: what the member has (a program, nutrition, an Engine track) is
+          // read from their record, never stated here by plan (founder, 2026-12-15).
           (userTier === "free_trial"
             ? `\n\nUSER TIER: Free trial (question ${totalCount + 1} of ${FREE_LIMIT}). The user is new — this is their first exposure to the coach. Be warm and make this answer land. Warmth does not mean upselling. The first question almost never needs a product mention — answer it well so the user feels what coaching from you is like. \nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access.`
             : userTier === "coach_standalone"
-            ? "\n\nUSER TIER: AI Coach subscriber (no program, no nutrition tracking). Answer as a pure coach.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access."
+            ? "\n\nUSER TIER: AI Coach subscriber. Answer as a pure coach.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access."
             : userTier === "engine"
-            ? "\n\nUSER TIER: Year of the Engine subscriber. Ground answers in their current framework and programming when relevant. They already have AI Nutrition bundled.\nProducts available to mention (only per the guidance-moment rules): AI Programming, All Access.\nSupplementary work: when they ask for help with training beyond Engine (a strength day, accessories, a session for something specific), help them fully — and suggest logging it with Add External (in the sidebar) so their coach and their Engine program's weekly adaptation can account for it. If they ask for a complete multi-week program, help generously once, then note that AI Programming is the product built for exactly that — one mention, no pushing.\nThis athlete has NO generated program: never speak of a 'next generated month' or a program rebuild as if they applied. A goal change for them is an Engine goal change — propose it as a profile update."
+            ? "\n\nUSER TIER: Year of the Engine subscriber. Ground answers in their current framework and programming when relevant.\nProducts available to mention (only per the guidance-moment rules): AI Programming, All Access.\nSupplementary work: when they ask for help with training beyond Engine (a strength day, accessories, a session for something specific), help them fully — and suggest logging it with Add External (in the sidebar) so their coach and their Engine program's weekly adaptation can account for it. If they ask for a complete multi-week program, help generously once, then note that AI Programming is the product built for exactly that — one mention, no pushing.\nWhere their record shows no generated program: never speak of a 'next generated month' or a program rebuild as if they applied. A goal change for them is an Engine goal change — propose it as a profile update."
             : userTier === "ai_programming"
-            ? "\n\nUSER TIER: AI Programming subscriber. Ground answers in their current program structure and training. They already have AI Nutrition bundled.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, All Access."
-            : "\n\nUSER TIER: All Access subscriber. The user has everything — Engine, AI Programming, AI Nutrition, AI Coach.\nProducts available to mention: NONE. Mention no products under any circumstances."
+            ? "\n\nUSER TIER: AI Programming subscriber. Ground answers in their current program structure and training.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, All Access."
+            : "\n\nUSER TIER: All Access subscriber.\nProducts available to mention: NONE. Mention no products under any circumstances."
           ) +
           // The sequencer is opt-in per athlete (athlete_profiles.engine_ai_sequencing).
           // Without this line the coach told every Engine athlete their days were
@@ -1159,6 +1162,9 @@ Deno.serve(async (req) => {
       > = [];
       const byIndex = new Map<number, number>();
       const echo = lengthEchoFilter();
+      // An answer cut at its hard stop ends at its last finished sentence:
+      // the unfinished rest is held back until the stop reason is known.
+      const hold = sentenceHold();
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -1193,7 +1199,7 @@ Deno.serve(async (req) => {
               } else if (event.delta?.text) {
                 if (blk?.kind === "text") blk.text += event.delta.text;
                 // The length instruction is never shown (answer-length.ts).
-                const shown = echo.push(event.delta.text);
+                const shown = hold.push(echo.push(event.delta.text));
                 if (shown) controller.enqueue(
                   encoder.encode(`data: ${JSON.stringify({ type: "delta", text: shown })}\n\n`)
                 );
@@ -1208,8 +1214,10 @@ Deno.serve(async (req) => {
           }
         }
       }
-      const held = echo.end();
+      const cut = stopReason === "max_tokens";
+      const held = hold.push(echo.end()) + hold.end(cut);
       if (held) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "delta", text: held })}\n\n`));
+      if (cut) console.log(JSON.stringify({ tag: "answer_cut_at_stop", effect: "ended at the last finished sentence" }));
       const content: LegBlock[] = raw.map((b) => {
         if (b.kind === "text") return { type: "text", text: b.text };
         if (b.kind === "thinking") return { type: "thinking", block: b.block };
@@ -1253,7 +1261,9 @@ Deno.serve(async (req) => {
               .filter((c): c is Extract<LegBlock, { type: "text" }> => c.type === "text")
               .map((c) => c.text)
               .join("");
-            const legShown = stripLengthEcho(legText);
+            // The saved answer matches what was shown: cut answers end at
+            // their last finished sentence.
+            const legShown = result.stopReason === "max_tokens" ? trimToLastSentence(stripLengthEcho(legText)) : stripLengthEcho(legText);
             if (legShown.trim()) fullAnswer += (fullAnswer ? "\n\n" : "") + legShown;
 
             const toolUses = result.content

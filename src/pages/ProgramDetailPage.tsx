@@ -10,7 +10,7 @@ import Nav from '../components/Nav';
 import CoachNotesBox from '../components/CoachNotesBox';
 import { loadCoachNotes, type CoachNote } from '../lib/coachNotes';
 import WorkoutBlocksDisplay, { BlockContent } from '../components/WorkoutBlocksDisplay';
-import { BlockCoachingBody, coachingForBlockType, formatReviewMarkdown, CHEVRON_DOWN, type ReviewBlock } from '../components/reviewCoaching';
+import { BlockCoachingBody, coachingForBlockType, CHEVRON_DOWN, type ReviewBlock } from '../components/reviewCoaching';
 import { useWorkoutReview } from '../lib/useWorkoutReview';
 import { coachNotesWeeks, weekArrivalText } from '../lib/weekSchedule';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
@@ -118,6 +118,9 @@ export interface ProgramBlockV2 {
   block_notes: string | null;
   /** A composed metcon's purpose and pacing, written for the athlete. */
   stimulus_note?: string | null;
+  /** What the planner stored for this block. Its day_intent is the planner's
+   *  one line on the whole session, the same on every block of the day. */
+  block_intent?: { day_intent?: string | null } | null;
   sort_order: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   expected_benchmark: any | null;
@@ -673,7 +676,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
         workoutIds,
         (batch) => supabase
           .from('program_blocks_v2')
-          .select('id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, sort_order, expected_benchmark')
+          .select('id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, sort_order, expected_benchmark, block_intent')
           .in('program_workout_id', batch)
           .order('sort_order'),
       ) : Promise.resolve([]),
@@ -1748,6 +1751,10 @@ export function V3DayView({ blocks, sourceId, workoutText, logging, readOnly, on
   // One review per day, lazily generated when any "Coach ▾" / intent / sources opens.
   const { review, loading, error, generate } = useWorkoutReview(sourceId ?? null, workoutText ?? '');
   const [intentOpen, setIntentOpen] = useState(false);
+  // "Today's training intent" is the line the planner stored with the day
+  // (founder, 2026-12-15). It is shown as stored: no AI is asked and there is
+  // nothing to wait for. A day with no stored line shows no intent row.
+  const storedIntent = blocks.map((b) => b.block_intent?.day_intent?.trim()).find((t) => !!t) ?? null;
   const canCoach = !readOnly && !!sourceId && !!(workoutText && workoutText.trim());
 
   if (!blocks.length) {
@@ -1760,18 +1767,14 @@ export function V3DayView({ blocks, sourceId, workoutText, logging, readOnly, on
   return (
     <div className="workout-blocks">
       {/* Session intent (day-level "why"), collapsed, near the top. */}
-      {canCoach && (
+      {storedIntent && (
         <div className="wr-sources-section">
-          <button className="wr-sources-toggle" onClick={() => { const n = !intentOpen; setIntentOpen(n); if (n) generate(); }} aria-expanded={intentOpen}>
+          <button className="wr-sources-toggle" onClick={() => setIntentOpen(!intentOpen)} aria-expanded={intentOpen}>
             <span className="wr-sources-label">Today's training intent</span>
             <span className={`workout-review-block-chevron${intentOpen ? ' workout-review-block-chevron--open' : ''}`}>{CHEVRON_DOWN}</span>
           </button>
           {intentOpen && (
-            review?.intent
-              ? <div className="wr-intent-body"><div className="workout-review-content" dangerouslySetInnerHTML={{ __html: formatReviewMarkdown(review.intent) }} /></div>
-              : loading ? <div style={{ fontSize: 13, color: 'var(--text-dim)', padding: '8px 2px' }}>Loading coaching…</div>
-              : error ? <div style={{ fontSize: 13, color: 'var(--accent)', padding: '8px 2px' }}>{error}</div>
-              : null
+            <div className="wr-intent-body"><div className="workout-review-content">{storedIntent}</div></div>
           )}
         </div>
       )}

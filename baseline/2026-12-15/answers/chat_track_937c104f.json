@@ -1,0 +1,15 @@
+{
+ "screen": "chat_track",
+ "member": "937c104f",
+ "question": "Which Engine track am I on and what day is next?",
+ "sent": {},
+ "asked_at": "2026-12-15T19:23:21.612074+00:00",
+ "prompt_captured_at": "2026-12-15T19:16:58.216305Z",
+ "seconds": 5,
+ "saved": "nothing",
+ "reply": "You're on **Year of the Engine (4-Day)**, and your next session is **Day 1 — a 10-minute Time Trial** (max effort, any machine). This is the foundation: it sets your pace targets for every session that follows. The whole session is 10 minutes, plus whatever warm-up you add.",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

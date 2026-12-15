@@ -1,0 +1,19 @@
+{
+ "screen": "engine_day",
+ "member": "4aaa05b5",
+ "question": "What pace should I hold today?",
+ "sent": {
+  "engine_day": 55,
+  "engine_modality": "c2_bike_erg",
+  "engine_units": "cal"
+ },
+ "asked_at": "2026-12-15T19:23:33.921485+00:00",
+ "prompt_captured_at": "2026-12-15T19:17:04.124719Z",
+ "seconds": 7,
+ "saved": "nothing",
+ "reply": "Today is a Polarized day — Zone 2 base with 7-second max bursts. There's no computed target for Polarized sessions; the base segments have no pace target, and the bursts are all-out.\n\nFor the base, aim around your Endurance pace — you've been averaging ~15 cal/min there, so that's your anchor. Hold something you could sustain conversationally. The bursts: absolute max, every time, no holding back.\n\nWant more detail on how to structure the effort?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

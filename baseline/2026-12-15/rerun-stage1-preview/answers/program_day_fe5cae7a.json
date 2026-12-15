@@ -1,0 +1,18 @@
+{
+ "screen": "program_day",
+ "member": "fe5cae7a",
+ "question": "What weight should I use for today's strength?",
+ "sent": {
+  "workout_id": "3bc74d83-c1aa-4a2a-a83f-a27eeede1b85"
+ },
+ "asked_at": "2026-12-15T20:11:45.458852+00:00",
+ "prompt_captured_at": "2026-12-15T20:10:35.834037+00:00",
+ "ran": "chat-preview",
+ "seconds": 6,
+ "saved": "nothing",
+ "reply": "55 lbs — that's 70% of your 80 lb push press max, rounded down to the nearest loadable plate. The day's focus is bar speed and feel, not grinding, so RPE should stay around a 6.",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

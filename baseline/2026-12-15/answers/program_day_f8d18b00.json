@@ -1,0 +1,17 @@
+{
+ "screen": "program_day",
+ "member": "f8d18b00",
+ "question": "What weight should I use for today's strength?",
+ "sent": {
+  "workout_id": "c0a58d6c-7e38-44a7-bde6-14b0c91ab143"
+ },
+ "asked_at": "2026-12-15T19:24:11.753413+00:00",
+ "prompt_captured_at": "2026-12-15T19:17:38.257430Z",
+ "seconds": 5,
+ "saved": "nothing",
+ "reply": "40 kg — that's what's programmed: Strict Press 3×5 at 60% of your 70 kg max. Easy day by design; it's the deload week.",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}

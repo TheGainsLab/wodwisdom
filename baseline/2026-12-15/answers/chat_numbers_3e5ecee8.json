@@ -1,0 +1,15 @@
+{
+ "screen": "chat_numbers",
+ "member": "3e5ecee8",
+ "question": "What are my current numbers?",
+ "sent": {},
+ "asked_at": "2026-12-15T19:22:30.748528+00:00",
+ "prompt_captured_at": "2026-12-15T19:16:13.943015Z",
+ "seconds": 8,
+ "saved": "nothing",
+ "reply": "Here's what's saved in your profile:\n\n**Body**\n- Age: 42 | Bodyweight: 230 lbs | Height: 70 in\n\n**Engine (Echo Bike, cal)**\n- Time trial pace: 16.1 cal/min (Dec 3)\n- Best time trial: 19.1 cal/min\n- Interval: last-5 avg 106% of target | best 17.2 cal/min\n- Endurance: last-5 avg 101% | best 12.2 cal/min\n- Max Aerobic Power: last-5 avg 102% | best 16.0 cal/min\n- Threshold: last-5 avg 102% | best 14.5 cal/min\n- Anaerobic best: 35 cal/min\n\n**Lifts & Benchmarks:** none saved. Want to add some?",
+ "receipt": [],
+ "changes": [],
+ "cards": [],
+ "errors": []
+}
