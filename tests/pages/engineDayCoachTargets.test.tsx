@@ -1,14 +1,16 @@
 /**
- * The Engine day page: what the AI Coach is sent must be what is on the
- * screen.
+ * The Engine day page: the rows on the screen are the server's rows, and the
+ * AI Coach is given the same rows by the server.
  *
- * Opens a real Engine day for an Engine member with a time trial, expands
- * "Workout Details", reads every row off the screen, then taps each of the
- * three ways into the coach and compares what was handed over, line by line.
+ * Founder, 2026-12-16: every figure about a member is worked out once, on the
+ * server. The day page asks engine-day-targets for the day and draws the rows
+ * it returns; it works no target out itself. The three ways into the coach
+ * hand over only the machine and unit picked, and the chat works the day's
+ * targets out from them with the same function.
  *
  * 2026-11-26: the coach was sent one averaged pace and told it was the number
  * on the athlete's screen. A member reported the coach's pacing disagreeing
- * with Workout Details.
+ * with Workout Details. Until 2026-12-16 the page sent its own rows instead.
  */
 import { describe, it, expect } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
@@ -19,6 +21,8 @@ import { EntitlementsProvider } from '../../src/hooks/useEntitlements';
 import { fakeSupabase } from './fakeSupabase';
 import { holder } from './holder';
 import { USER } from './ids';
+import { engineDayAnswer } from './engineDayAnswer';
+import { rowLines } from '../../supabase/functions/_shared/engine-day-rows.ts';
 
 const today = new Date().toISOString().slice(0, 10);
 
@@ -46,8 +50,15 @@ function Review() {
   return <div>coach screen</div>;
 }
 
-async function openDay(blocks: Record<string, unknown>) {
-  holder.fake = fakeSupabase({ userId: USER, tables: tables(blocks) });
+/** What the server would answer for this day: its own code, run on the same rows. */
+function answerFor(blocks: Record<string, unknown>) {
+  const t = tables(blocks);
+  return engineDayAnswer(t.engine_workouts[0], t.engine_time_trials);
+}
+
+async function openDay(blocks: Record<string, unknown>, opts: { answer?: unknown; waitForTarget?: boolean } = {}) {
+  const answer = 'answer' in opts ? opts.answer : answerFor(blocks);
+  holder.fake = fakeSupabase({ userId: USER, tables: tables(blocks), functions: answer ? { 'engine-day-targets': answer } : {} });
   handedOver = null;
   const view = render(
     <MemoryRouter initialEntries={['/engine/training/1']}>
@@ -65,8 +76,8 @@ async function openDay(blocks: Record<string, unknown>) {
   fireEvent.click(await waitFor(() => view.getByText(/See workout/), { timeout: 8000 }));
   fireEvent.click(await waitFor(() => view.getByText('Workout Details')));
   await waitFor(() => expect(view.container.querySelectorAll('.engine-breakdown-row').length).toBeGreaterThan(0));
-  // The baseline loads a moment after the machine is chosen: wait for a computed target.
-  await waitFor(() => expect(view.container.querySelector('.engine-breakdown-goal .goal-inline')).toBeTruthy(), { timeout: 4000 });
+  // The server's answer arrives a moment after the day opens: wait for a target.
+  if (opts.waitForTarget !== false) await waitFor(() => expect(view.container.querySelector('.engine-breakdown-goal .goal-inline')).toBeTruthy(), { timeout: 4000 });
   return view;
 }
 
@@ -108,7 +119,7 @@ const SESSIONS: Array<[string, Record<string, unknown>]> = [
   }],
 ];
 
-describe('Engine day: the coach is sent what the screen shows', () => {
+describe('Engine day: the screen shows the server\'s rows, and the coach is handed only the machine', () => {
   for (const [name, blocks] of SESSIONS) {
     it(name, async () => {
       const view = await openDay(blocks);
@@ -119,10 +130,19 @@ describe('Engine day: the coach is sent what the screen shows', () => {
       const targets = new Set(shown.filter((l) => l.includes(': ')).map((l) => l.split(': ')[1]));
       expect(targets.size, 'this session should show more than one distinct target').toBeGreaterThan(1);
 
+      // The screen, row for row, is the text the server gives the Coach for this machine.
+      const answer = answerFor(blocks);
+      const bike = answer.machines.find((m) => m.modality === 'echo_bike' && m.units === 'cal')!;
+      expect(shown).toEqual(rowLines(bike.rows, answer.day.block_rest_seconds));
+
       for (const button of ['AI Coach', 'Pace this', 'Warm-up']) {
         fireEvent.click(view.getByText(button));
         await waitFor(() => expect(view.getByText('coach screen')).toBeTruthy());
-        expect(handedOver?.screenTargets, `"${button}" did not hand the screen's rows to the coach`).toEqual(shown);
+        expect(handedOver?.modality, `"${button}" did not hand over the machine`).toBe('echo_bike');
+        expect(handedOver?.units).toBe('cal');
+        // No target and no rows travel with the question: the server works them out.
+        expect(handedOver && 'screenTargets' in handedOver, `"${button}" still hands over the page's rows`).toBe(false);
+        expect(handedOver && 'targetPace' in handedOver, `"${button}" still hands over a pace`).toBe(false);
         // back to the day for the next button
         view.unmount();
         if (button !== 'Warm-up') Object.assign(view, await openDay(blocks));
@@ -130,4 +150,14 @@ describe('Engine day: the coach is sent what the screen shows', () => {
       expect(view.queryByText('Something went wrong')).toBeNull();
     });
   }
+
+  it('with no answer from the server the page shows no target of its own, and says the details could not be loaded', async () => {
+    const view = await openDay(SESSIONS[0][1], { answer: null, waitForTarget: false });
+    await waitFor(() => expect(view.container.textContent).toContain('The workout details could not be loaded.'), { timeout: 4000 });
+    // The member has a time trial on this machine; the old page would have shown its own sums here.
+    expect(view.container.querySelector('.engine-breakdown-goal .goal-inline')).toBeNull();
+    expect(view.container.textContent).not.toMatch(/~\d+ cal/);
+    expect(view.getByText('Try again')).toBeTruthy();
+    expect(view.queryByText('Something went wrong')).toBeNull();
+  });
 });

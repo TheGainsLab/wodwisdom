@@ -15,7 +15,8 @@ import { logGenerationAudit } from "../_shared/generation-audit-log.ts";
 import { COACH_SECTIONS, loadMemberText, memberTextFromRecord, sectionsText } from "../_shared/member-record-text.ts";
 import { COMPETITION_RULES } from "../_shared/competition-text.ts";
 import { AIR_BIKE_NAME_RULE } from "../_shared/conditioning-definitions.ts";
-import { cleanScreenTargets, screenTargetsKey } from "../_shared/engine-screen-targets.ts";
+import { screenTargetsKey } from "../_shared/engine-screen-targets.ts";
+import { machineTargets, openEngineDay } from "../_shared/engine-day-load.ts";
 import {
   type BlockEditContext,
   blockEditContextOf,
@@ -127,7 +128,8 @@ const PRODUCT_KNOWLEDGE =
   "- Support: BILLING IS SELF-SERVICE FIRST (2026-11-24): Settings has 'Manage Billing' (opens the billing portal for their payment details and invoices; say only that, do not promise what else it offers) and, for anyone not already on All Access, 'Upgrade Plan'. Send billing questions THERE; a human is only for what the portal cannot do (a charge that looks wrong, a refund). For anything else that needs a human (a duplicate or whole logged session to remove, wrong Engine data, bugs — NOT a program log the athlete can edit themselves), point to the 'Message a human coach' button — it sits under the message box in EVERY chat, this one included. A real person reads every message and replies by email, usually within 24 hours. An athlete can send TWO such messages a day (their day ends at their own midnight), so tell them to put everything in one message. coach@thegainslab.com is the fallback only if they can't use the button. Answer what you can yourself FIRST; deflect to support only when the fix genuinely needs us.\n" +
   "- YOUR abilities: you can see the athlete context provided to you and coach. For an AI Programming athlete, when you see WHAT A CHANGE CAN REACH, you can CHANGE the training on those days (the written days they have not trained yet) from the Chat tab or from a program day with change_blocks; the change is saved at once and the athlete gets an Undo under your message. Proposals and edits have no limit of their own, but every message the athlete sends counts toward their DAILY MESSAGE CAP of " + DAILY_LIMIT + " across all chats — never call anything 'unlimited'; if they have a lot to change, suggest putting several requests in one message. In ANY chat you can PROPOSE a profile update (propose_profile_update: days per week, session length, a goal addition, injuries/constraints, equipment they have or don't have) when the athlete states a durable change — it renders as an Apply / Not now card and nothing changes unless they tap Apply. Beyond change_blocks and the proposal cards you CANNOT edit programs, logs, settings, or accounts — never claim you made a change or promise to make one. A block change exists only when change_blocks answered that it was saved in this message.\n" +
   "- Engine navigation: the Engine dashboard shows a 'Start Day N' button for the athlete's current day and, below it, a Months section with one card per month ('View days'). Tapping a month card opens that month's day list, where every day shows its type, minutes, and structure (rounds, work/rest) — the place to see what's coming. Every day in an unlocked month is tappable, past or future (browsing ahead is fine — a banner shows when viewing a non-current day). Opening a day shows its structure at the top, then the equipment picker; 'See workout' shows the full plan with pace targets WITHOUT starting anything — only 'Start Workout' on that next screen begins the session. There is no day grid on the dashboard itself. Day numbers are program positions (Day 1..N).\n" +
-  "- Engine pacing: target = the time-trial pace in force on that machine and unit × the day's intensity (the middle of the range shown for the work, so 85–105% means 95%) × the average of their last five actual pace ÷ target pace for that session type on that machine. So beating targets on a session type raises the next target for it, and falling short eases it. On a day the AI sequencer wrote, that average is not applied. Max-effort work has no target: it is all-out. A machine and unit with no time trial has no target of its own. A new time trial changes every target on that machine from the next session; the exact number is always the one on the day's screen. Scheduled monthly time trials recalibrate. To RE-DO a time trial anytime: open any completed time-trial day from the dashboard and train it again — the new result automatically becomes the current baseline.\n" +
+  // Founder, 2026-12-16: how a target comes about, in words. No formula: the Coach never works one out.
+  "- Engine pacing: the app works each target out from three things: the time-trial pace in force on that machine and unit, the day's intended intensity, and how their last five sessions of that type on that machine went against their targets. So beating targets on a session type raises the next target for it, and falling short eases it. On a day the AI sequencer wrote, recent sessions do not adjust it. Max-effort work has no target: it is all-out. A machine and unit with no time trial has no target of its own. A new time trial changes every target on that machine from the next session; the exact number is always the one on the day's screen. Scheduled monthly time trials recalibrate. To RE-DO a time trial anytime: open any completed time-trial day from the dashboard and train it again — the new result automatically becomes the current baseline.\n" +
   "- Engine equipment & modalities: every Engine day starts with an equipment pick (HOW THE ENGINE WORKS, above, says who chooses). Available: rowing ergs, bikes (Echo/Assault/AirDyne/C2, including Outdoor Ride), C2 ski erg, treadmills, and RUNNING — Outdoor Run, Road Run, Track Run, Trail Run, and Assault Runner. Time-trial baselines and pace targets are PER MODALITY: to train a modality with calibrated targets, pick it on the day screen and complete a time trial on that equipment — from then on the athlete's targets are calibrated to it. An athlete who prefers running can do their Engine days running (outside included) with real targets; never tell them their numbers only work on one machine or steer them back to a machine for calibration reasons. Any machine the athlete has is a good machine to start on — never call a machine's numbers useless, unreliable or uncalibrated. Never raise the stakes of the time trial ('drives every target for months', 'a soft result hurts you'): it is a starting estimate, targets adjust from the first sessions, and it can be redone any day. ONE machine is enough to start — never tell a new athlete to baseline several machines before they begin training. Asked which machine to use: the one they will use most this month, in a sentence.\n" +
   "- Engine start-over: tap the GEAR icon at the top right of the Engine dashboard (it has no label). That opens the program screen — titled 'Switch Program', or 'Days per week' for an athlete with AI Sequencing ON. On that screen, 'Restart current program from Day 1' archives program progress and pacing calibration for a true fresh start; training history and PRs are kept; unlocked months are unaffected. Months unlock one at a time with each monthly payment.\n" +
   "- AI Programming is WEEKLY (from 2026-11): a month's plan (the skeleton) is set when the athlete builds, week 1 is written in full, and weeks 2-4 show as an OUTLINE — every block by rule, the lift, the metcon focus — each written one at a time, from how the week before actually went (loads lifted, days skipped) and from the athlete's notes. The next week is written within the hour once EITHER every day of the current week has something logged (one logged set or a metcon result is enough; a day does not need to be finished) OR 7 days per week have passed since the month was built (week 2 at day 7, week 3 at day 14, week 4 at day 21) — the whole month always arrives inside the month, whatever the athlete does; training only brings a week forward. There is no button to write the next week early. A note that changes what the month's plan owns (which lifts, how much lifting, the metcon focus) RE-PLANS the remaining weeks; notes about what goes inside a day (loads, a movement, equipment for a week) shape the next fill. Written weeks don't change — to adjust a written day, open it and ask the coach. A program generated before this (all four weeks written at once) finishes as written and the athlete's next month is weekly. When the NEXT MONTH is built depends on how the athlete PAYS — NOT on finishing the current month. MONTHLY: when the subscription renews, one month per payment. QUARTERLY: one payment covers three months, released one at a time — the first at payment, then one every 30 days from the start of the paid quarter; a quarterly athlete does NOT wait for renewal. Use the 'NEXT MONTH for this athlete' line when it is present; if it is absent, give both rules and do not guess which applies. Finishing a month early does not bring the next one forward, and falling behind does not delay it: a new month can arrive while the athlete is still in the previous one, and they simply carry on in order. Never say the next month comes 'on completion' or 'within 24 hours'. Only if a month is more than a day overdue BY THE RULE THAT APPLIES TO THEM, send them to the 'Message a human coach' button. Profile changes to days per week, goal or session length RE-PLAN the remaining (unwritten) weeks when the next week is written — written weeks don't change; equipment and injury changes apply to every week written from then on (you can propose either as a profile update). The Tell-your-coach note never changes the number of days — that is the profile's (the coach can propose it as a profile update). Session length = target minutes per session, one number, 30 to 120 — when the athlete says how long they can train, propose it as a profile update (session_length_minutes), never as goal text. When the athlete asks how long a session takes, answer from the plan: add each block's 'planned N min' (on its Plan line) and the metcon's own length. Those minutes are the plan's allocation, not a measurement, so say 'planned'. A day with no planned minutes was planned without a session length: say the plan set no times for that day. To change a specific day's training, the athlete opens that day and asks the coach in chat — the coach proposes a revised block (Apply / Keep), edits have no limit of their own (messages are capped at " + DAILY_LIMIT + " a day), and an applied edit becomes part of the program. There is NO 'AI Edit' button — that button was retired; the chat replaced it.\n" +
@@ -309,7 +311,7 @@ Deno.serve(async (req) => {
     // (Decision 10(b)), so its tier follows Engine access — not `ai_chat`. This applies
     // ONLY to day-scoped requests; a request without engine_program_day (the standalone
     // coach) is tiered exactly as before.
-    const { question, source_filter, workout_id, engine_program_day, engine_sequence_position, engine_modality, engine_units, engine_screen_targets, engine_target_pace } = body;
+    const { question, source_filter, workout_id, engine_program_day, engine_sequence_position, engine_modality, engine_units } = body;
     // SEQUENCE IDENTITY: the day scope is a program-sequence position.
     // engine_sequence_position is the current contract; engine_program_day is
     // the legacy field from pre-refactor cached bundles, which sent CATALOG
@@ -324,15 +326,6 @@ Deno.serve(async (req) => {
         ? engine_program_day
         : null;
     const isEngineDayRequest = engineSeqParam != null || engineLegacyCatalogDay != null;
-    // The app-computed target pace for the scoped engine day (what the athlete
-    // sees on screen). Client-supplied; bounds-checked and only ever used as
-    // coaching context text. See buildEngineDayOnScreen.
-    const engineTargetPace =
-      typeof engine_target_pace === "number" && isFinite(engine_target_pace) &&
-      engine_target_pace > 0 && engine_target_pace < 10000
-        ? engine_target_pace
-        : null;
-    const engineScreenTargets = cleanScreenTargets(engine_screen_targets);
     // The Coach comes with any Engine or Programming plan, on every screen
     // (founder, 2026-12-15): the Engine day needs no rule of its own.
     const isFreeTier = !status.plan.coach_access;
@@ -414,6 +407,26 @@ Deno.serve(async (req) => {
       engineSeq = (legacyRows?.[0]?.program_sequence_order as number | undefined) ?? null;
     }
 
+    // The day's targets on the machine picked, worked out HERE (founder,
+    // 2026-12-16): the same rows the day page draws, from the same function.
+    // The page used to send its own rows and its own average with the
+    // question; neither is read any more. Only the machine and unit picked
+    // come from the browser.
+    const pickedModality = typeof engine_modality === "string" && engine_modality ? engine_modality : null;
+    const pickedUnits = typeof engine_units === "string" && engine_units ? engine_units : null;
+    let engineDayLines: string[] = [];
+    let engineTargetsUnread = false;
+    if (engineCoachingMode && engineSeq != null && pickedModality) {
+      try {
+        const day = await openEngineDay(supa, user.id, { position: engineSeq });
+        if ("error" in day) engineTargetsUnread = true;
+        else engineDayLines = (await machineTargets(supa, day, pickedModality, pickedUnits)).lines;
+      } catch (err) {
+        console.error("[chat] Engine day targets failed:", err);
+        engineTargetsUnread = true;
+      }
+    }
+
     // Quick-action chip caching: a canned chip question sent with empty history
     // is a pure function of (user, day, equipment, question). Serve a cache hit
     // instantly (skip all RAG/LLM work) and don't charge a quota slot for it.
@@ -433,13 +446,12 @@ Deno.serve(async (req) => {
     const isBrowsingOtherDay =
       engineCoachingMode && engineAthleteCurrentDay != null && engineSeq != null &&
       engineAthleteCurrentDay !== engineSeq;
-    const chipKey = (engineCoachingMode && engineSeq != null && !isBrowsingOtherDay && firstOnScreen)
+    // A day whose targets could not be read is never answered from, or saved to, the cache.
+    const chipKey = (engineCoachingMode && engineSeq != null && !isBrowsingOtherDay && firstOnScreen && !engineTargetsUnread)
       ? (ENGINE_CHIP_KEYS[(question || "").trim().toLowerCase()] ?? null)
       : null;
     const cacheKey = chipKey
-      ? (engineScreenTargets.length > 0
-        ? `${chipKey}@s${screenTargetsKey(engineScreenTargets)}`
-        : engineTargetPace != null ? `${chipKey}@${engineTargetPace.toFixed(1)}` : chipKey)
+      ? (engineDayLines.length > 0 ? `${chipKey}@s${screenTargetsKey(engineDayLines)}` : chipKey)
       : null;
     const cacheModality = typeof engine_modality === "string" ? engine_modality : "";
     const cacheUnits = typeof engine_units === "string" ? engine_units : "";
@@ -679,11 +691,11 @@ Deno.serve(async (req) => {
           record.sections.engine_detail!.data,
           athleteProfile.engine_program_version,
           engineSeq,
-          typeof engine_modality === "string" ? engine_modality : null,
-          typeof engine_units === "string" ? engine_units : null,
-          engineTargetPace,
+          pickedModality,
+          pickedUnits,
           engineAthleteCurrentDay,
-          engineScreenTargets,
+          engineDayLines,
+          engineTargetsUnread,
         );
       } catch (err) {
         console.error("[chat] Engine coaching context failed:", err);

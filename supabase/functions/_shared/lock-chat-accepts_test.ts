@@ -28,8 +28,6 @@ const ALLOWED = [
 /** STILL TO FIX. Each goes when the server supplies it instead. */
 const TO_REMOVE = [
   "history", // the conversation, from the browser's memory: the server will read its own saved messages
-  "engine_target_pace", // a target the browser worked out: the server will work it out
-  "engine_screen_targets", // the per-part targets as the page shows them: same
   "engine_program_day", // the old name for the open Engine day, kept for app copies not yet reloaded
 ];
 

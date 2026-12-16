@@ -114,7 +114,7 @@ const record = () => loadMemberRecord(db(TABLES), "u", { blockColumns: BLOCK_COL
 // 2026-12-14: the day's length, and whether a time trial exists for the machine picked.
 Deno.test("4a. the day on screen gives its length, and says outright when the machine picked has no time trial", async () => {
   const r = await record();
-  const at = (modality: string, units: string) => buildEngineDayOnScreen(db({ ...TABLES, engine_workouts: [WRITTEN], engine_day_types: [TABLES.engine_day_types[1]] }), r.sections.engine_detail!.data, "main_3day", 19, modality, units, null, 19, []);
+  const at = (modality: string, units: string) => buildEngineDayOnScreen(db({ ...TABLES, engine_workouts: [WRITTEN], engine_day_types: [TABLES.engine_day_types[1]] }), r.sections.engine_detail!.data, "main_3day", 19, modality, units, 19, []);
   // 4 x 1:00 work with 3 rests of 2:15 is 10:45: summed from the session, never stored.
   const has = await at("echo_bike", "meters");
   assert(has.includes("This session runs 10 minutes 45 seconds in total (work plus rest). A warm-up is not part of it and is extra."), has);
@@ -132,7 +132,7 @@ Deno.test("4a. the day on screen gives its length, and says outright when the ma
 Deno.test("4. on an Engine day the chat adds only what is on the member's screen", async () => {
   const r = await record();
   // The catalog answers the day the sequencer wrote first; the day text must be that one.
-  const text = await buildEngineDayOnScreen(db({ ...TABLES, engine_workouts: [WRITTEN], engine_day_types: [TABLES.engine_day_types[1]] }), r.sections.engine_detail!.data, "main_3day", 19, "echo_bike", "meters", null, 19, ["4 x 1:00 @ 700 meters/min"]);
+  const text = await buildEngineDayOnScreen(db({ ...TABLES, engine_workouts: [WRITTEN], engine_day_types: [TABLES.engine_day_types[1]] }), r.sections.engine_detail!.data, "main_3day", 19, "echo_bike", "meters", 19, ["4 x 1:00 @ 700 meters/min"]);
   for (const kept of ["Day 19", "Hybrid Anaerobic", "ZZ-REASON", "ZZ-INTENT", "4 x (1:00 Work @ 110–115%, 2:15 Rest)", "echo bike", "4 x 1:00 @ 700 meters/min"]) assert(text.includes(kept), `"${kept}" is missing:\n${text}`);
   // Nothing of the member's Engine that is not on the screen.
   for (const gone of ["635.3", "641.7", "1.06", "Months unlocked", "Year of the Engine", "block_1_params", "rounds", ...OLD_BLOCKS]) assert(!text.includes(gone), `"${gone}" is in the day text:\n${text}`);
@@ -140,8 +140,10 @@ Deno.test("4. on an Engine day the chat adds only what is on the member's screen
 
 Deno.test("5. how a target is worked out is written once, in the product facts", async () => {
   const chat = read("../chat/index.ts");
-  assertEquals(chat.split("- Engine pacing: target = ").length - 1, 1);
-  assert(chat.includes("× the average of their last five actual pace ÷ target pace"));
+  // In words, and once. No formula the Coach could work a target out from (2026-12-16).
+  assertEquals(chat.split("- Engine pacing: ").length - 1, 1);
+  assert(chat.includes("the app works each target out from three things"));
+  assert(!chat.includes("- Engine pacing: target = ") && !chat.includes("× the average of their last five"));
   const section = engineSectionText((await record()).sections.profile.data, (await record()).sections.engine_detail!.data);
   assert(!/Target = |How a target/.test(section), section);
   for (const f of ["./engine-chat-context.ts", "./engine-section.ts", "./engine-screen-targets.ts"]) assert(!/\bTarget = |\btarget = /.test(read(f)), `${f} has a second formula`);
@@ -149,7 +151,7 @@ Deno.test("5. how a target is worked out is written once, in the product facts",
 
 Deno.test("6. a member's Engine facts are each in the coach's text once", async () => {
   const r = await record();
-  const file = memberTextFromRecord(r, { reader: "coach", engineOpenDay: 19, engineDay: await buildEngineDayOnScreen(db({ ...TABLES, engine_workouts: [WRITTEN] }), r.sections.engine_detail!.data, "main_3day", 19, "echo_bike", "meters", null, 19, []) });
+  const file = memberTextFromRecord(r, { reader: "coach", engineOpenDay: 19, engineDay: await buildEngineDayOnScreen(db({ ...TABLES, engine_workouts: [WRITTEN] }), r.sections.engine_detail!.data, "main_3day", 19, "echo_bike", "meters", 19, []) });
   const text = sectionsText(file, COACH_SECTIONS);
   const times = (t: string) => text.split(t).length - 1;
   // The time trial in force, the last-five average, the next day, the months unlocked, the day's reason.

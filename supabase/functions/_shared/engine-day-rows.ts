@@ -1,0 +1,331 @@
+/**
+ * engine-day-rows — the "Workout Details" rows of an Engine day: every part of
+ * the session with its length and its target, as finished text.
+ *
+ * ONE place builds them (founder, 2026-12-16: every figure about a member is
+ * worked out once, on the server). The day page draws these rows as they
+ * arrive and the Coach is given the same rows as text, so the screen and the
+ * Coach cannot differ. Until this file the day page worked the targets out
+ * itself (trial x fraction x adjustment, then x minutes) and sent its own rows
+ * to the Coach with the question.
+ *
+ * The layout is the day page's, moved here unchanged: which parts a block
+ * shows, their labels, the rest rows, and how a target is written (total,
+ * per-minute rate, the erg split, the Echo Bike RPM). Compared against the
+ * page's own sums on 2026-12-16: 17,844 rows over every stored workout and
+ * 1,671 rows over real sessions matched, apart from two page faults this
+ * removes (flux-stage targets in watts were multiplied by the minutes; Rocket
+ * Races B rows ignored the pace held in A).
+ *
+ * Pure. No reads.
+ */
+
+import type { CatalogEngineDay } from "./engine-block-resolve.ts";
+import type { DayTargets, SegmentTarget } from "./engine-targets.ts";
+
+interface RowParams {
+  rounds?: number | number[] | string;
+  paceRange?: number[] | string;
+  workDuration?: number | number[] | string;
+  restDuration?: number | number[] | string;
+  workProgression?: string;
+  burstTiming?: string;
+  burstDuration?: number;
+  baseDuration?: number | number[];
+  fluxDuration?: number | number[];
+  fluxPaceRange?: number[] | string;
+  workDurationOptions?: number[];
+  restDurationOptions?: number[];
+  workDurationIncrement?: number;
+  restDurationIncrement?: number;
+  paceProgression?: string;
+  fluxIncrement?: number;
+  fluxStartIntensity?: number;
+}
+
+export interface DayRow {
+  key: string;
+  kind: "work" | "rest";
+  /** Colouring only. */
+  variant?: "flux" | "burst";
+  /** As shown in the label column: WORK, FLUX, BASE, BURST, R1…, REST. */
+  label: string;
+  durationSeconds: number;
+  /** The target for this part: total output, or the rate for watts. Null when the row shows `text`. */
+  goal: number | null;
+  /** What the row shows when there is no target: "Max Effort", a percentage of the time trial, or "—". Null on rest rows. */
+  text: string | null;
+  /** The target written out on one line, e.g. "~76 cal (19 cal/min)". Null when there is no target. */
+  goal_text: string | null;
+  /** The same target in two lines for narrow screens: the number to hold, then the detail. */
+  goal_main: string | null;
+  goal_sub: string | null;
+  /** Rows of one round share a group (the page wraps them together). */
+  group?: number;
+}
+
+export interface DayRowBlock {
+  blockIdx: number;
+  /** The pace badge beside "Block N" ("MAX", "85%", "80–90%"), or "". */
+  pace: string;
+  rows: DayRow[];
+}
+
+// ── The page's helpers, unchanged ───────────────────────────────────────────
+
+function resolveNum(v: number | number[] | string | undefined, fallback = 0): number {
+  if (v === undefined || v === null) return fallback;
+  if (typeof v === "number") return v;
+  if (Array.isArray(v) && typeof v[0] === "number") return v[0];
+  return fallback;
+}
+
+function resolveRest(rest: number | number[] | string | undefined, workDur: number): number {
+  if (rest === undefined || rest === null) return 0;
+  if (typeof rest === "number") return rest;
+  if (Array.isArray(rest)) return rest[0];
+  if (rest === "equal_to_work") return workDur;
+  if (rest === "five_times_work") return workDur * 5;
+  if (rest === "half_work") return Math.round(workDur / 2);
+  if (rest === "half_to_two_thirds_work") return Math.round(workDur * 0.58);
+  if (rest === "double_work") return workDur * 2;
+  if (rest === "one_third_work") return Math.round(workDur / 3);
+  if (rest === "two_to_three_times_work") return Math.round(workDur * 2.5);
+  if (rest === "one_to_one_point_five_times_work") return Math.round(workDur * 1.25);
+  if (rest === "one_point_five_to_three_times_work") return Math.round(workDur * 2.25);
+  return 0;
+}
+
+function parseBurstTiming(timing: string): number {
+  const match = timing.match(/every_(\d+)_minutes/);
+  return match ? parseInt(match[1]) * 60 : 300;
+}
+
+function formatPace(pace: number[] | string | undefined): string {
+  if (!pace) return "";
+  if (pace === "max_effort") return "MAX";
+  if (Array.isArray(pace)) {
+    const [min, max] = pace;
+    if (min === max) return `${Math.round(min * 100)}%`;
+    return `${Math.round(min * 100)}–${Math.round(max * 100)}%`;
+  }
+  return String(pace);
+}
+
+export function formatDuration(seconds: number): string {
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}min`;
+  if (seconds >= 60) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return `${seconds}s`;
+}
+
+/** Watts is a rate: the logged figure already is the pace, so a target in watts is never multiplied by the minutes. */
+export function isRateUnit(unit: string | null | undefined): boolean {
+  return unit === "watts";
+}
+
+/** Machines whose monitor shows a /500m split. */
+const SPLIT_500 = new Set(["c2_row_erg", "rogue_row_erg", "c2_ski_erg"]);
+
+/** The split the machine's own monitor shows: rower and ski erg /500m, the C2 BikeErg /1000m. Metres only. */
+function ergSplit(metersPerMin: number, modality: string | null | undefined): string | null {
+  if (!Number.isFinite(metersPerMin) || metersPerMin <= 0) return null;
+  const splitMeters = modality && SPLIT_500.has(modality) ? 500 : modality === "c2_bike_erg" ? 1000 : null;
+  if (!splitMeters) return null;
+  const sec = (splitMeters / metersPerMin) * 60;
+  let m = Math.floor(sec / 60);
+  let s = Math.round(sec % 60);
+  if (s === 60) { m += 1; s = 0; }
+  return `${m}:${String(s).padStart(2, "0")}/${splitMeters}m`;
+}
+
+/** Rogue's published Echo Bike conversion: [cadence RPM, watts, cal/min]. Echo Bike only; nothing outside 40-90 RPM. */
+const ECHO_BIKE_TABLE: Array<[number, number, number]> = [
+  [40, 92, 4.6], [41, 97, 4.9], [42, 102, 5.1], [43, 107, 5.3], [44, 113, 5.6],
+  [45, 119, 6.0], [46, 125, 6.2], [47, 131, 6.5], [48, 138, 6.9], [49, 145, 7.2],
+  [50, 152, 7.6], [51, 160, 8.0], [52, 167, 8.3], [53, 176, 8.8], [54, 184, 9.2],
+  [55, 193, 9.6], [56, 202, 10.1], [57, 212, 10.6], [58, 222, 11.1], [59, 232, 11.6],
+  [60, 243, 12.1], [61, 254, 12.7], [62, 266, 13.3], [63, 278, 13.9], [64, 290, 14.5],
+  [65, 303, 15.1], [66, 316, 15.8], [67, 330, 16.5], [68, 344, 17.2], [69, 358, 17.9],
+  [70, 373, 18.6], [71, 389, 19.4], [72, 404, 20.2], [73, 421, 21.0], [74, 438, 21.9],
+  [75, 455, 22.7], [76, 473, 23.6], [77, 491, 24.5], [78, 510, 25.5], [79, 529, 26.4],
+  [80, 549, 27.4], [81, 569, 28.4], [82, 590, 29.5], [83, 612, 30.6], [84, 634, 31.7],
+  [85, 656, 32.8], [86, 680, 34.0], [87, 703, 35.1], [88, 728, 36.4], [89, 753, 37.6],
+  [90, 778, 38.9],
+];
+
+function echoRpm(value: number, kind: "watts" | "cal_min", modality: string | null | undefined): string | null {
+  if (modality !== "echo_bike" || !Number.isFinite(value)) return null;
+  const col = kind === "watts" ? 1 : 2;
+  const t = ECHO_BIKE_TABLE;
+  if (value < t[0][col] || value > t[t.length - 1][col]) return null;
+  for (let i = 1; i < t.length; i++) {
+    if (value <= t[i][col]) {
+      const frac = (value - t[i - 1][col]) / ((t[i][col] - t[i - 1][col]) || 1);
+      return `≈${Math.round(t[i - 1][0] + frac * (t[i][0] - t[i - 1][0]))} RPM`;
+    }
+  }
+  return null;
+}
+
+/** A target as the row shows it: on one line, and as a number-over-detail pair for narrow screens. */
+export function goalDisplay(goal: number, durationSeconds: number, unit: string, modality: string | null | undefined): { text: string; main: string; sub: string | null } {
+  if (isRateUnit(unit)) {
+    const rpm = echoRpm(goal, "watts", modality);
+    return { text: `~${Math.round(goal)} ${unit}${rpm ? ` (${rpm})` : ""}`, main: `~${Math.round(goal)} ${unit}`, sub: rpm };
+  }
+  const minutes = durationSeconds / 60;
+  const perMin = minutes > 0 ? Math.round(goal / minutes) : null;
+  const goalStr = Math.round(goal);
+  const shortUnit = unit === "meters" ? "m" : unit;
+  if (!perMin) return { text: `~${goalStr} ${unit}`, main: `~${goalStr} ${shortUnit}`, sub: null };
+  const split = unit === "meters" ? ergSplit(perMin, modality) : null;
+  const rpm = unit === "cal" ? echoRpm(goal / minutes, "cal_min", modality) : null;
+  // Split-first when one exists: the split is the number the athlete holds on the monitor.
+  if (split) {
+    return { text: `${split} · ~${goalStr} ${unit} (${perMin} ${unit}/min)`, main: split, sub: `~${goalStr} ${shortUnit} · ${perMin} ${shortUnit}/min` };
+  }
+  const extra = split ?? rpm;
+  return {
+    text: `~${goalStr} ${unit} (${perMin} ${unit}/min${extra ? ` · ${extra}` : ""})`,
+    main: `~${goalStr} ${shortUnit}`,
+    sub: `${perMin} ${shortUnit}/min${rpm ? ` · ${rpm}` : ""}`,
+  };
+}
+
+// ── The rows ────────────────────────────────────────────────────────────────
+
+/** The machine the rows are for, and the target pace of each work part. */
+export interface RowMachine {
+  modality: string;
+  units: string;
+  /** `${block}|${label}|${n}`: the n-th part with that label in the block (Work, Base, Flux), units per minute. */
+  paceOf: Map<string, number>;
+}
+
+/** The pace of every targeted work part of a day, keyed the way the rows ask for it. */
+export function paceMap(targets: DayTargets, mode: "curve" | "legacy"): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const b of targets.blocks) {
+    const counts = new Map<string, number>();
+    for (const s of b.segments) {
+      const n = counts.get(s.label) ?? 0;
+      counts.set(s.label, n + 1);
+      const t: SegmentTarget = s[mode];
+      if (t.target_pace != null) map.set(`${b.block_index}|${s.label}|${n}`, t.target_pace);
+    }
+  }
+  return map;
+}
+
+/**
+ * The rows of a day. With no machine they carry the layout only (lengths,
+ * labels, the percentage or "Max Effort" text); with one, each targeted part
+ * carries its target.
+ */
+export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayRowBlock[] {
+  const raw = [day.block_1_params, day.block_2_params, day.block_3_params, day.block_4_params];
+  const blocks: Array<{ index: number; bp: RowParams }> = [];
+  for (let i = 0; i < (day.block_count ?? 1); i++) if (raw[i]) blocks.push({ index: i, bp: raw[i] as RowParams });
+
+  return blocks.map(({ index: blockIdx, bp }) => {
+    const rounds = resolveNum(bp.rounds, 1);
+    const workDur = resolveNum(bp.workDuration, 0) || (bp.workDurationOptions?.[0] ?? 0);
+    const restDur = resolveRest(bp.restDuration, workDur) || (bp.restDurationOptions?.[0] ?? 0);
+    const pace = formatPace(bp.paceRange);
+    const rows: DayRow[] = [];
+
+    const work = (key: string, label: string, seconds: number, paceLabel: string | null, ordinal: number, text: string, extra: Partial<DayRow> = {}): DayRow => {
+      const p = machine && paceLabel ? machine.paceOf.get(`${blockIdx}|${paceLabel}|${ordinal}`) : undefined;
+      const goal = p == null ? null : isRateUnit(machine!.units) ? Math.round(p * 10) / 10 : Math.round(p * (seconds / 60) * 10) / 10;
+      const shown = goal == null ? null : goalDisplay(goal, seconds, machine!.units, machine!.modality);
+      return { key, kind: "work", label, durationSeconds: seconds, goal, text, goal_text: shown?.text ?? null, goal_main: shown?.main ?? null, goal_sub: shown?.sub ?? null, ...extra };
+    };
+    const rest = (key: string, seconds: number, group?: number): DayRow =>
+      ({ key, kind: "rest", label: "REST", durationSeconds: seconds, goal: null, text: null, goal_text: null, goal_main: null, goal_sub: null, ...(group != null ? { group } : {}) });
+
+    if (bp.workProgression === "alternating_paces" && bp.baseDuration && bp.fluxDuration) {
+      // Flux: alternating WORK and FLUX parts.
+      const baseDur = resolveNum(bp.baseDuration, 300);
+      const fluxDur = resolveNum(bp.fluxDuration, 60);
+      let remaining = workDur;
+      let i = 0;
+      while (remaining > 0) {
+        const bSeg = Math.min(baseDur, remaining);
+        rows.push(work(`b-${i}`, "WORK", bSeg, "Base", i, pace || "—"));
+        remaining -= bSeg;
+        if (remaining <= 0) break;
+        const fSeg = Math.min(fluxDur, remaining);
+        rows.push(work(`f-${i}`, "FLUX", fSeg, "Flux", i, formatPace(bp.fluxPaceRange ?? bp.paceRange) || "—", { variant: "flux" }));
+        remaining -= fSeg;
+        i++;
+      }
+      if (restDur > 0) rows.push(rest("rest", restDur));
+    } else if (bp.workProgression === "continuous_with_bursts" && bp.burstTiming && bp.burstDuration) {
+      // Polarized: BASE parts with max-effort BURSTs.
+      const burstInterval = parseBurstTiming(bp.burstTiming);
+      let remaining = workDur;
+      let i = 0;
+      while (remaining > 0) {
+        const baseSeg = Math.min(burstInterval, remaining);
+        rows.push(work(`base-${i}`, "BASE", baseSeg, "Base", i, pace || "—"));
+        remaining -= baseSeg;
+        if (remaining <= 0) break;
+        const bSeg = Math.min(bp.burstDuration, remaining);
+        rows.push(work(`burst-${i}`, "BURST", bSeg, null, i, "Max Effort", { variant: "burst" }));
+        remaining -= bSeg;
+        i++;
+      }
+      if (restDur > 0) rows.push(rest("rest", restDur));
+    } else if (bp.workProgression === "progressive_flux_intensity" && bp.baseDuration && bp.fluxDuration) {
+      // Flux Stages: each FLUX part steps up.
+      const baseDur = resolveNum(bp.baseDuration, 300);
+      const fluxDur = resolveNum(bp.fluxDuration, 60);
+      const start = bp.fluxStartIntensity ?? 0.75;
+      const step = bp.fluxIncrement ?? 0.05;
+      let remaining = workDur;
+      let i = 0;
+      while (remaining > 0) {
+        const bSeg = Math.min(baseDur, remaining);
+        rows.push(work(`b-${i}`, "WORK", bSeg, "Base", i, pace || "—"));
+        remaining -= bSeg;
+        if (remaining <= 0) break;
+        const fSeg = Math.min(fluxDur, remaining);
+        rows.push(work(`f-${i}`, "FLUX", fSeg, "Flux", i, `${Math.round((start + i * step) * 100)}%`, { variant: "flux" }));
+        remaining -= fSeg;
+        i++;
+      }
+    } else if (bp.workProgression === "continuous" && bp.paceProgression !== "increasing") {
+      // Continuous: one unbroken work part.
+      const isMax = bp.paceRange === "max_effort";
+      rows.push(work("work", "WORK", workDur * rounds, isMax ? null : "Work", 0, isMax ? "Max Effort" : (pace || "—")));
+    } else {
+      // Intervals: one row per round, rest between rounds.
+      const workInc = bp.workDurationIncrement ?? 0;
+      const restInc = bp.restDurationIncrement ?? 0;
+      const isMax = bp.paceRange === "max_effort";
+      for (let r = 0; r < rounds; r++) {
+        const roundWork = Math.max(0, workDur + r * workInc);
+        const roundRest = Math.max(0, restDur + r * restInc);
+        // A max-effort round is labelled "Max Effort" in the targets and never has a pace.
+        rows.push(work(`r-${r}`, `R${r + 1}`, roundWork, isMax ? null : "Work", r, isMax ? "Max Effort" : (pace || "—"), { group: r }));
+        if (roundRest > 0 && r < rounds - 1) rows.push(rest(`rest-${r}`, roundRest, r));
+      }
+    }
+    return { blockIdx, pace, rows };
+  });
+}
+
+/** The same rows as text for the Coach, one line per part, in screen order. Rest rows show the work-to-rest shape. */
+export function rowLines(blocks: DayRowBlock[], blockRestSeconds: number | null | undefined): string[] {
+  const lines: string[] = [];
+  const many = blocks.length > 1;
+  blocks.forEach((block, i) => {
+    for (const row of block.rows) {
+      const where = many ? `Block ${block.blockIdx + 1} ` : "";
+      if (row.kind === "rest") lines.push(`${where}REST ${formatDuration(row.durationSeconds)}`);
+      else lines.push(`${where}${row.label} ${formatDuration(row.durationSeconds)}: ${row.goal_text ?? row.text ?? "—"}`);
+    }
+    if (blockRestSeconds && i < blocks.length - 1) lines.push(`BLOCK REST ${formatDuration(blockRestSeconds)}`);
+  });
+  return lines;
+}
