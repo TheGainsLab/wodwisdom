@@ -5,7 +5,7 @@ import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
 import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullConversation, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
-import { accountStatus, coachAccountLines, COACH_DAILY_LIMIT, HISTORY_MESSAGES, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
+import { accountStatus, coachAccountLines, COACH_DAILY_LIMIT, HISTORY_MESSAGES, HISTORY_WINDOW_MINUTES, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
@@ -370,13 +370,14 @@ Deno.serve(async (req) => {
     }
 
     // THE CONVERSATION SO FAR, from the stored messages (2026-12-15): their
-    // latest exchanges with the Coach on every screen. What the browser sends
+    // latest exchanges with the Coach on every screen, from the last two hours
+    // (a fresh chat starts clean; a follow-up carries over). What the browser sends
     // as "history" is not read: only whether it sent any earlier turn, which
     // says if this is the first tap on the screen (the saved quick answers).
     const firstOnScreen = !(Array.isArray(body.history) && body.history.length > 1);
     let history: { role: string; content: string }[];
     try {
-      history = await pullConversation(supa, user.id, HISTORY_MESSAGES);
+      history = await pullConversation(supa, user.id, HISTORY_MESSAGES, new Date(Date.now() - HISTORY_WINDOW_MINUTES * 60_000).toISOString());
     } catch (e) {
       console.error(JSON.stringify({ tag: "history_read_failed", fn: "chat", user: user.id, effect: "message not answered", error: (e as Error).message }));
       return new Response(

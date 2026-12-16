@@ -979,14 +979,17 @@ export async function pullAllowanceRows(
 
 /** THE CONVERSATION SO FAR, from the stored messages: the member's latest
  *  exchanges with the Coach on every screen, oldest first, as the turns the
- *  AI is given. `messages` is the cap (a question and its answer are two).
+ *  AI is given. `messages` is the cap (a question and its answer are two);
+ *  `sinceIso` is how far back the conversation goes: older exchanges are a
+ *  finished conversation and are left out.
  *  What a browser says the conversation was is never used. */
 export interface StoredTurn { role: "user" | "assistant"; content: string }
-export async function pullConversation(supa: SupabaseClient, userId: string, messages: number): Promise<StoredTurn[]> {
+export async function pullConversation(supa: SupabaseClient, userId: string, messages: number, sinceIso: string): Promise<StoredTurn[]> {
   const exchanges = Math.max(0, Math.floor(messages / 2));
   if (exchanges === 0) return [];
   const rows = (must(
     await supa.from("chat_messages").select("question, answer, created_at").eq("user_id", userId)
+      .gte("created_at", sinceIso)
       .order("created_at", { ascending: false }).limit(exchanges),
     "chat_messages",
   ) ?? []) as Array<{ question: string | null; answer: string | null }>;

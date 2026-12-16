@@ -33,6 +33,12 @@ export const HUMAN_COACH_DAILY_LIMIT = 2;
 /** How many earlier messages of the conversation the Coach is given (five
  *  exchanges: a question and its answer are two messages). */
 export const HISTORY_MESSAGES = 10;
+/** How far back the conversation goes. Members ask in bursts and then leave
+ *  (65% of questions follow the one before within 2 hours; measured
+ *  2026-12-15), so an exchange older than this is a finished conversation and
+ *  is not given to the Coach: without the window, a chat from weeks earlier
+ *  steered the answer to a fresh question. */
+export const HISTORY_WINDOW_MINUTES = 120;
 /** The research library's own thread in knowledge_conversations. */
 export const RESEARCH_LIBRARY_SLUG = "_library";
 
@@ -285,8 +291,12 @@ export function coachAccountLines(s: AccountStatus): string {
   const c = s.coach;
   const plan = `PLAN ON FILE: ${s.plan.name}.`;
   if (c.tier === "unlimited") return `${plan}\nQUESTIONS: no limit applies to this account.`;
+  // ONE number, already counting the question being answered: given two
+  // ("used before" and "left after"), the Coach subtracted a second time
+  // (preview run, 2026-12-15).
+  const leftAfter = Math.max(0, (c.limit ?? 0) - c.used - 1);
   if (c.tier === "free") {
-    return `${plan}\nQUESTIONS: free account, ${c.limit} questions in total, not per day. Used before this one: ${c.used}. This is question ${c.used + 1} of ${c.limit}. Left after this one: ${Math.max(0, (c.limit ?? 0) - c.used - 1)}.`;
+    return `${plan}\nQUESTIONS: free account, ${c.limit} questions in total, not per day. This is question ${c.used + 1} of ${c.limit}. After this answer they have ${leftAfter} left. That number already counts this question: give it as it is.`;
   }
-  return `${plan}\nQUESTIONS: ${c.limit} a day across every chat, counted from their own midnight (${s.day.timezone}${s.day.timezone_on_file ? "" : ", no time zone on file"}). Used today before this one: ${c.used}. Left after this one: ${Math.max(0, (c.limit ?? 0) - c.used - 1)}. When asked how many they have left, give these numbers.`;
+  return `${plan}\nQUESTIONS: ${c.limit} a day across every chat, counted from their own midnight (${s.day.timezone}${s.day.timezone_on_file ? "" : ", no time zone on file"}). After this answer they have ${leftAfter} left today. That number already counts this question: when asked how many they have left, give it as it is.`;
 }

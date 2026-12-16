@@ -6,7 +6,7 @@
 // that place instead of deciding for themselves.
 import { assert, assertEquals } from "jsr:@std/assert";
 import {
-  accountStatus, type AccountStatusRows, coachAccountLines, COACH_DAILY_LIMIT, COACH_FREE_LIMIT, HISTORY_MESSAGES,
+  accountStatus, type AccountStatusRows, coachAccountLines, COACH_DAILY_LIMIT, COACH_FREE_LIMIT, HISTORY_MESSAGES, HISTORY_WINDOW_MINUTES,
   memberDay, PLAN_LIST, planNameOf, usagePayload, usedUp,
 } from "./account-status.ts";
 import { pullAllowanceRows, pullConversation } from "./member-record.ts";
@@ -123,9 +123,11 @@ Deno.test("every day ends at the member's own midnight", () => {
 Deno.test("the Coach is given the plan by name and the questions used and left", () => {
   const paid = coachAccountLines(accountStatus(rows(["engine"], { questionsToday: 6 }), NOW));
   assert(paid.includes("PLAN ON FILE: Year of the Engine."), paid);
-  assert(paid.includes("Used today before this one: 6.") && paid.includes("Left after this one: 13."), paid);
+  assert(paid.includes("After this answer they have 13 left today."), paid);
+  // One number only: given "used" and "left" together the Coach subtracted twice.
+  assert(!/Used (today )?before/.test(paid), paid);
   const free = coachAccountLines(accountStatus(rows([], { questionsTotal: 1 }), NOW));
-  assert(free.includes("This is question 2 of 3.") && free.includes("Left after this one: 1."), free);
+  assert(free.includes("This is question 2 of 3.") && free.includes("After this answer they have 1 left."), free);
   // The chat no longer tells the Coach the member is new on every free question.
   const chat = src("../chat/index.ts");
   assert(!chat.includes("first exposure to the coach"));
@@ -172,7 +174,7 @@ Deno.test("the conversation the Coach is given is the stored one: latest exchang
     { question: "first?", answer: "First." },
   ];
   const { supa, asked } = fake({ chat_messages: { data: stored, error: null } });
-  const turns = await pullConversation(supa, "u1", HISTORY_MESSAGES);
+  const turns = await pullConversation(supa, "u1", HISTORY_MESSAGES, "2026-12-15T19:00:00.000Z");
   assertEquals(turns, [
     { role: "user", content: "first?" }, { role: "assistant", content: "First." },
     { role: "user", content: "third?" }, { role: "assistant", content: "Third." },
@@ -182,9 +184,12 @@ Deno.test("the conversation the Coach is given is the stored one: latest exchang
   assert(calls.some(([m, a]) => m === "limit" && a[0] === 5));
   assert(calls.some(([m, a]) => m === "eq" && a[0] === "user_id" && a[1] === "u1"));
   assert(!calls.some(([m, a]) => m === "eq" && a[0] === "context_type"));
+  // Only the last two hours: an older exchange is a finished conversation.
+  assertEquals(HISTORY_WINDOW_MINUTES, 120);
+  assert(calls.some(([m, a]) => m === "gte" && a[0] === "created_at" && a[1] === "2026-12-15T19:00:00.000Z"));
   // A read that fails is an error, not an empty conversation.
   let threw = false;
-  try { await pullConversation(fake({ chat_messages: { data: null, error: { message: "down" } } }).supa, "u1", 10); } catch { threw = true; }
+  try { await pullConversation(fake({ chat_messages: { data: null, error: { message: "down" } } }).supa, "u1", 10, "2026-12-15T19:00:00.000Z"); } catch { threw = true; }
   assert(threw);
 });
 
@@ -220,7 +225,7 @@ Deno.test("no function decides a plan or a limit for itself", () => {
   assert(!chat.includes("engineDayCoachAccess"));
   assert(!review.includes('has("programming")'));
   // The conversation is read from the stored messages; the browser's copy is not.
-  assert(chat.includes("await pullConversation(supa, user.id, HISTORY_MESSAGES)"));
+  assert(chat.includes("await pullConversation(supa, user.id, HISTORY_MESSAGES, new Date(Date.now() - HISTORY_WINDOW_MINUTES * 60_000).toISOString())"));
   assert(!/history = \[\]/.test(chat));
   // The briefing for a member's own day is not a question; a standalone review is.
   assert(review.includes("if (!isBriefing && usedUp(status.coach))"));
