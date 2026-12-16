@@ -13,6 +13,7 @@ import { EntitlementsProvider } from '../../src/hooks/useEntitlements';
 import { fakeSupabase, type FakeData } from './fakeSupabase';
 
 import { holder } from './holder';
+import { programPosition } from './programPosition';
 
 export { USER } from './ids';
 import { USER } from './ids';
@@ -24,7 +25,9 @@ export const access = (...features: string[]) => features.map((feature, i) => ({
 export interface Opened extends RenderResult { errors: string[]; fake: ReturnType<typeof fakeSupabase> }
 
 export async function openPage(opts: { data: FakeData; path: string; route: string; element: (session: never) => ReactElement }): Promise<Opened> {
-  const fake = fakeSupabase(opts.data);
+  // The server's program position, worked out from the test's own rows unless the test gives its own.
+  const data = { ...opts.data, functions: { 'program-position': programPosition(opts.data.tables, opts.data.userId), ...opts.data.functions } };
+  const fake = fakeSupabase(data);
   holder.fake = fake;
   const errors: string[] = [];
   const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => {
