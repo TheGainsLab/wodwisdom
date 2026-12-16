@@ -15,7 +15,7 @@ import { useWorkoutReview } from '../lib/useWorkoutReview';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
 import { noteReadBy } from '../../supabase/functions/_shared/note-readers.ts';
 import { loggedHead, loggedLines, benchmarkLine, loggedOneLine } from '../lib/loggedBlockSummary';
-import BlockLog, { type DayLogController, type SavedBlockSnapshot, loggedMovementNames, blockFullyLogged, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
+import BlockLog, { type DayLogController, type SavedBlockSnapshot, loggedMovementNames, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
 import { formatMovementName } from '../lib/movementName';
 
@@ -1750,7 +1750,8 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
   const savedSnap = logging?.savedSnapshot?.(block.sort_order) ?? null;
   const loggedNames = loggedMovementNames(savedSnap);
   const loggedLine = savedSnap ? loggedOneLine(savedSnap, logging?.userUnits ?? 'lbs') : '';
-  const fullyLogged = !!logging && logging.isSaved(block.sort_order) && blockFullyLogged(block, savedSnap);
+  // Logged or not is the server's answer (day-log-answer.ts): saved with work in it.
+  const fullyLogged = !!logging && logging.isSaved(block.sort_order) && logging.isLogged(block.sort_order);
   // View only: a logged block stays open so its results can be read.
   const isLogged = fullyLogged && !editing && !readOnly;
   // The card owns the log panel's open state and renders its "Log" / "Edit

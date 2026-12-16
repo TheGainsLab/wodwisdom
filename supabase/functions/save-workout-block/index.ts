@@ -2,6 +2,20 @@
  * Save a single workout block for an in-progress workout.
  * Creates the parent workout_logs row (status=in_progress) if it doesn't exist yet.
  * Upserts the block + its entries so the user can save repeatedly.
+ *
+ * Stage 4b-1 (2026-12-16): for a block of a written program day, the figures
+ * saved with it are worked out HERE, from the written block and what the
+ * member entered, not taken from the page:
+ *   - a metcon's percentile, tier and benchmarks (metcon-score.ts);
+ *   - a capped result's score, the written time cap;
+ *   - a metcon's time domain (time-domain.ts, for every save);
+ *   - a typed work time in seconds (typed-time.ts: a bare number is minutes);
+ *   - a set's weight unit when none is sent: the member's own;
+ *   - a row block's Rx flag and effort, from its sets (day-log-answer.ts).
+ * The answer carries where the day now stands (`blocks`, `day`: DayLogState),
+ * so the page shows it and works nothing out.
+ * The older logging page still sends its own figures for a block that has no
+ * written block at the same place; that page is stage 4b-2.
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -13,7 +27,10 @@ import { computeMetconPower, type MetconBlockInput } from "../_shared/metcon-wor
 import { computeCardioPower } from "../_shared/cardio-power.ts";
 import { UNCOUNTED_BLOCK_TYPES_FILTER } from "../_shared/day-block-count.ts";
 import { insertLogEntries } from "../_shared/log-counts-toward.ts";
-import { loadMemberProfile } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullDayLogBlocks, pullWrittenDayBlocks, type WrittenDayBlockRow } from "../_shared/member-record.ts";
+import { scoreLoggedMetcon } from "../_shared/metcon-score.ts";
+import { clockText, typedTimeSeconds } from "../_shared/typed-time.ts";
+import { type DayLogState, dayLogState, rowBlockRxAndEffort } from "../_shared/day-log-answer.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -32,6 +49,8 @@ const BLOCK_TYPES = [
   "other",
 ] as const;
 const WEIGHT_UNITS = ["lbs", "kg"] as const;
+/** The blocks whose rows are the logger: Rx and effort are given per movement. */
+const ROW_BLOCK_TYPES = ["strength", "skills", "accessory"];
 const QUALITY_GRADES = ["A", "B", "C", "D"] as const;
 const DISTANCE_UNITS = ["ft", "m"] as const;
 const WORKOUT_TYPES = [
@@ -67,6 +86,9 @@ interface Entry {
   prescribed_reps?: number | null;
   prescribed_hold_seconds?: number | null;
   prescribed_rpe?: number | null;
+  /** What the member tapped for this set's movement: done as written, or
+   *  changed. Not stored; the block's Rx flag is worked out from it. */
+  claim?: "rx" | "mod" | null;
 }
 
 interface SaveBlockBody {
@@ -100,7 +122,10 @@ interface SaveBlockBody {
     // Cardio blocks only — machine-displayed average watts + work time.
     cardio_avg_watts?: number | null;
     cardio_work_seconds?: number | null;
+    /** The work time as the member typed it ("12:30", or "12" for minutes). */
+    cardio_work_time?: string | null;
     cardio_modality?: string | null;
+    time_domain?: string | null;
   };
 }
 
@@ -182,6 +207,10 @@ Deno.serve(async (req) => {
       );
     }
 
+    // The written blocks of the day, read before anything is written: a read
+    // that fails stops the save with nothing changed.
+    const writtenDay: WrittenDayBlockRow[] = body.source_id ? await pullWrittenDayBlocks(supa, body.source_id) : [];
+
     if (!logId) {
       // Create a new in-progress log
       const workoutText = body.workout_text?.trim() || "";
@@ -255,13 +284,50 @@ Deno.serve(async (req) => {
       console.error(JSON.stringify({ tag: "profile_read_failed", fn: "save-workout-block", user: user.id, log_id: logId, effect: "saved without power numbers", error: profileRead.error ?? null }));
     }
     const apr = profileRead.data as { bodyweight?: number; units?: string; gender?: string } | null;
+    const memberUnits: "lbs" | "kg" = apr?.units === "kg" ? "kg" : "lbs";
+
+    // The written block this save belongs to: the one at the same place in
+    // the day, of the same kind.
+    const written = writtenDay.find((w) => w.sort_order === block.sort_order && w.block_type === blockType) ?? null;
+
+    // A typed work time is read here; the older page still sends seconds.
+    const cardioWorkSeconds = typeof block.cardio_work_time === "string"
+      ? typedTimeSeconds(block.cardio_work_time)
+      : block.cardio_work_seconds;
 
     // Cardio power is pure arithmetic (machine watts × time) — computed inline,
     // not via the async metcon pass. Null for non-cardio blocks.
     const cardioPower =
       blockType === "cardio"
-        ? computeCardioPower(block.cardio_avg_watts, block.cardio_work_seconds, apr?.bodyweight ?? null, apr?.units ?? null)
+        ? computeCardioPower(block.cardio_avg_watts, cardioWorkSeconds, apr?.bodyweight ?? null, apr?.units ?? null)
         : null;
+
+    // A capped result's score is the written time cap.
+    const savedScore = isCapped && written?.time_cap_seconds != null && written.time_cap_seconds > 0
+      ? clockText(written.time_cap_seconds)
+      : block.score?.trim() || null;
+
+    // A metcon of a written day is scored here, against its written block.
+    // With no written block at this place (the older logging page), what the
+    // page sent is kept.
+    const sentPercentile = !isCapped && block.percentile != null && block.percentile >= 1 && block.percentile <= 99 ? block.percentile : null;
+    const scored = written && blockType === "metcon"
+      ? scoreLoggedMetcon({ result: savedScore, capped: isCapped, format: written.scheme_format?.format ?? null, benchmark: written.expected_benchmark })
+      : {
+        percentile: sentPercentile,
+        performance_tier: isCapped ? null : block.performance_tier?.trim() || null,
+        median_benchmark: block.median_benchmark?.trim() || null,
+        excellent_benchmark: block.excellent_benchmark?.trim() || null,
+      };
+
+    // A row block's Rx flag and effort come from its sets when the page says
+    // what was tapped for each; otherwise as sent.
+    const sentEntries = (block.entries ?? []).filter((e) => e.movement?.trim());
+    const fromSets = ROW_BLOCK_TYPES.includes(blockType) && sentEntries.some((e) => e.claim != null)
+      ? rowBlockRxAndEffort(sentEntries)
+      : null;
+    const savedRx = fromSets ? fromSets.rx : (block.rx ?? false);
+    const savedRpe = fromSets ? fromSets.rpe : (block.rpe != null && block.rpe >= 1 && block.rpe <= 10 ? block.rpe : null);
 
     const { data: insertedBlock, error: blockErr } = await supa
       .from("workout_log_blocks")
@@ -272,9 +338,9 @@ Deno.serve(async (req) => {
         block_text: blockText,
         // A capped for-time score is the cap itself — the client sends it so a
         // capped workout is distinguishable from an unlogged one.
-        score: block.score?.trim() || null,
-        rx: block.rx ?? false,
-        rpe: block.rpe != null && block.rpe >= 1 && block.rpe <= 10 ? block.rpe : null,
+        score: savedScore,
+        rx: savedRx,
+        rpe: savedRpe,
         notes: block.notes?.trim().slice(0, 1000) || null,
         sort_order: block.sort_order,
         // Preserve a re-saved block's original date; omit for new blocks so the
@@ -282,17 +348,13 @@ Deno.serve(async (req) => {
         ...(priorPerformedDate ? { performed_date: priorPerformedDate } : {}),
         capped: isCapped,
         capped_reps: cappedReps,
-        percentile:
-          !isCapped && block.percentile != null && block.percentile >= 1 && block.percentile <= 99
-            ? block.percentile
-            : null,
-        performance_tier: isCapped ? null : block.performance_tier?.trim() || null,
-        median_benchmark: block.median_benchmark?.trim() || null,
-        excellent_benchmark: block.excellent_benchmark?.trim() || null,
-        time_domain:
-          block.time_domain && ["short", "medium", "long"].includes(block.time_domain)
-            ? block.time_domain
-            : blockType === "metcon" && blockText ? inferTimeDomain(blockText) : null,
+        percentile: scored.percentile,
+        performance_tier: scored.performance_tier,
+        median_benchmark: scored.median_benchmark,
+        excellent_benchmark: scored.excellent_benchmark,
+        // One rule for every save, read from the block's text (owner,
+        // 2026-12-16). A domain sent by a page is not used.
+        time_domain: blockType === "metcon" && blockText ? inferTimeDomain(blockText) : null,
         block_scheme: block.block_scheme?.trim() || null,
         time_cap_seconds:
           typeof block.time_cap_seconds === "number" && block.time_cap_seconds > 0
@@ -371,11 +433,10 @@ Deno.serve(async (req) => {
         sets: entry.sets ?? null,
         reps: entry.reps ?? null,
         weight: entry.weight ?? null,
-        weight_unit: WEIGHT_UNITS.includes(
-          (entry.weight_unit ?? "lbs") as (typeof WEIGHT_UNITS)[number]
-        )
-          ? (entry.weight_unit ?? "lbs")
-          : "lbs",
+        // No unit sent: the member's own, not pounds (owner, 2026-12-16).
+        weight_unit: WEIGHT_UNITS.includes(entry.weight_unit as (typeof WEIGHT_UNITS)[number])
+          ? entry.weight_unit as "lbs" | "kg"
+          : memberUnits,
         rpe:
           entry.rpe != null && entry.rpe >= 1 && entry.rpe <= 10
             ? entry.rpe
@@ -481,7 +542,7 @@ Deno.serve(async (req) => {
         const metconInput: MetconBlockInput = {
           block_scheme: block.block_scheme ?? null,
           block_text: block.text ?? null,
-          score: block.score ?? null,
+          score: savedScore,
           capped: block.capped ?? null,
           capped_reps: block.capped_reps ?? null,
           time_cap_seconds: block.time_cap_seconds ?? null,
@@ -528,11 +589,25 @@ Deno.serve(async (req) => {
       EdgeRuntime.waitUntil(task);
     }
 
+    // Where the day now stands, for the page to show. The block is saved by
+    // now: a read that fails here must not report the save as failed, so the
+    // answer goes without it and the page reads it again (day-log).
+    let state: DayLogState | null = null;
+    if (writtenDay.length > 0) {
+      try {
+        state = dayLogState({ written: writtenDay, rows: await pullDayLogBlocks(supa, logId as string), units: memberUnits });
+      } catch (e) {
+        console.error(JSON.stringify({ tag: "day_state_read_failed", fn: "save-workout-block", user: user.id, log_id: logId, error: e instanceof Error ? e.message : String(e) }));
+      }
+    }
+
     return new Response(
       JSON.stringify({
         log_id: logId,
         block_id: insertedBlock?.id ?? null,
         auto_completed: autoCompleted,
+        blocks: state?.blocks ?? null,
+        day: state?.day ?? null,
       }),
       { status: 200, headers: { ...cors, "Content-Type": "application/json" } }
     );
