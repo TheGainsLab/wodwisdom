@@ -9,9 +9,9 @@ import {
   V3DayView, v3BlocksToProse,
   type ProgramBlockV2, type ProgramMovementV2,
 } from './ProgramDetailPage';
-import type { DayLogController, SaveBlockPayload, SavedBlockSnapshot, SavedEntrySnapshot } from '../components/blockLog';
+import type { DayLogController, SaveBlockPayload, SavedBlockSnapshot } from '../components/blockLog';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
-import { dayProgress } from '../lib/dayProgress';
+import type { DayLogAnswer, DayLogState } from '../../supabase/functions/_shared/day-log-answer.ts';
 import type { PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
 
 // DayPage — the single surface for an AI-programming training day. Renders the
@@ -111,65 +111,76 @@ export default function DayPage(_props: { session: Session }) {
     return () => { active = false; };
   }, [workoutId]);
 
-  // Resume the day's log (in progress OR completed) + the user's unit
-  // preference. Completed too: once the last block auto-completes the log,
-  // reopening the day used to find nothing and start a SECOND log — the
-  // athlete saved the same session twice (2026-11-15). Saving into a
-  // completed log is the edit path save-workout-block already supports.
-  useEffect(() => {
+  // Where the day stands, from the server: which blocks are logged, which are
+  // left, whether it is complete (day-log-answer.ts). The page works none of
+  // it out.
+  const [day, setDay] = useState<DayLogAnswer | null>(null);
+  // The metcons whose capped progress can be typed as rounds + reps.
+  const [roundsAndReps, setRoundsAndReps] = useState<number[]>([]);
+  // Logging opens only once the day's log has been read: a save made before
+  // then would not know the log already there, or the member's unit.
+  const [logRead, setLogRead] = useState<'reading' | 'read' | 'failed'>('reading');
+  const showState = useCallback((state: DayLogState) => {
+    setSnapshots(state.blocks);
+    setSavedSorts(new Set(Object.keys(state.blocks).map(Number)));
+    setDay(state.day);
+  }, []);
+  /** The day's log as the server holds it: its id, the member's unit, each
+   *  saved block and where the day stands. null when it could not be read. */
+  const readDayLog = useCallback(async (): Promise<(DayLogState & { log_id: string | null; units: 'lbs' | 'kg'; rounds_and_reps?: number[] }) | null> => {
+    try {
+      const { data, error } = await supabase.functions.invoke('day-log', { body: { day_id: workoutId } });
+      if (error || !data || data.error || !data.day) return null;
+      return data as DayLogState & { log_id: string | null; units: 'lbs' | 'kg'; rounds_and_reps?: number[] };
+    } catch {
+      return null;
+    }
+  }, [workoutId]);
+
+  // Resume the day's log (in progress OR completed). Completed too: once the
+  // last block auto-completes the log, reopening the day used to find
+  // nothing and start a SECOND log — the athlete saved the same session
+  // twice (2026-11-15). Saving into a completed log is the edit path
+  // save-workout-block already supports.
+  // The day the page is on now: an answer for a day since left is dropped.
+  const openDay = useRef<string | undefined>(workoutId);
+  openDay.current = workoutId;
+  const openDayLog = useCallback(() => {
     if (!workoutId) return;
-    let active = true;
     // A different day: the last day's log must not carry over. "Open it" on
     // the Day complete card moves between days without leaving this page.
     setLogId(null);
     setSavedSorts(new Set());
     setSnapshots({});
+    setDay(null);
     setNextUp(null);
-    (async () => {
-      const [{ data: ipLog }, { data: prof }] = await Promise.all([
-        supabase.from('workout_logs').select('id').eq('source_id', workoutId).in('status', ['in_progress', 'completed']).order('created_at', { ascending: false }).limit(1).maybeSingle(),
-        supabase.from('athlete_profiles').select('units').eq('user_id', _props.session.user.id).maybeSingle(),
-      ]);
-      if (!active) return;
-      if (prof?.units === 'kg') setUserUnits('kg');
-      if (ipLog?.id) {
-        setLogId(ipLog.id);
-        // Full snapshots so the log panel can REHYDRATE saved claims after a
-        // reload — re-save replaces the whole block record, so reopening
-        // without the earlier assertions would silently erase them.
-        const [{ data: savedBlocks }, { data: savedEntries }] = await Promise.all([
-          supabase.from('workout_log_blocks').select('id, sort_order, rx, rpe, notes, score, capped, percentile, median_benchmark, excellent_benchmark').eq('log_id', ipLog.id),
-          supabase.from('workout_log_entries')
-            .select('block_id, movement, set_number, reps, hold_seconds, distance, distance_unit, weight, rpe, calories, faults_observed, completed, skip_reason')
-            .eq('log_id', ipLog.id),
-        ]);
-        if (active && savedBlocks) {
-          const rows = savedBlocks as { id: string; sort_order: number; rx: boolean | null; rpe: number | null; notes: string | null; score: string | null; capped: boolean | null; percentile?: number | null; median_benchmark?: string | null; excellent_benchmark?: string | null }[];
-          const entryRows = ((savedEntries as (SavedEntrySnapshot & { block_id: string | null })[] | null) ?? []);
-          const byBlockId = new Map<string, SavedEntrySnapshot[]>();
-          for (const e of entryRows) {
-            if (!e.block_id) continue;
-            const list = byBlockId.get(e.block_id) ?? [];
-            list.push(e);
-            byBlockId.set(e.block_id, list);
-          }
-          setSavedSorts(new Set(rows.map(b => b.sort_order)));
-          setSnapshots(Object.fromEntries(rows.map(b => [
-            b.sort_order,
-            {
-              rx: b.rx === true, rpe: b.rpe ?? null, notes: b.notes ?? null,
-              score: b.score ?? null, capped: b.capped === true,
-              entries: byBlockId.get(b.id) ?? [],
-              percentile: b.percentile ?? null, median_benchmark: b.median_benchmark ?? null, excellent_benchmark: b.excellent_benchmark ?? null,
-            } satisfies SavedBlockSnapshot,
-          ])));
-        }
-      }
-    })();
-    return () => { active = false; };
-  }, [workoutId]);
+    setLogRead('reading');
+    readDayLog().then((state) => {
+      if (openDay.current !== workoutId) return;
+      if (!state) { setLogRead('failed'); return; }
+      setUserUnits(state.units);
+      setRoundsAndReps(state.rounds_and_reps ?? []);
+      setLogId(state.log_id);
+      // Full snapshots so the log panel can REHYDRATE saved claims after a
+      // reload — re-save replaces the whole block record, so reopening
+      // without the earlier assertions would silently erase them.
+      showState(state);
+      setLogRead('read');
+    });
+  }, [workoutId, readDayLog, showState]);
+  useEffect(() => { openDayLog(); }, [openDayLog]);
 
-  const saveBlock = useCallback(async (block: SaveBlockPayload) => {
+  // The coach changed the day: its blocks are read again above, and where
+  // the day stands is read again here (a block may have been added or taken
+  // away).
+  useEffect(() => {
+    if (reloadKey === 0) return;
+    let active = true;
+    readDayLog().then((state) => { if (active && state) { showState(state); setRoundsAndReps(state.rounds_and_reps ?? []); } });
+    return () => { active = false; };
+  }, [reloadKey, readDayLog, showState]);
+
+  const saveBlock = useCallback(async (block: SaveBlockPayload): Promise<true | null> => {
     setSavingSort(block.sort_order);
     try {
       const { data, error } = await supabase.functions.invoke('save-workout-block', {
@@ -177,30 +188,13 @@ export default function DayPage(_props: { session: Session }) {
       });
       if (error || data?.error) return null;
       if (data?.log_id && !logId) setLogId(data.log_id);
-      setSavedSorts(prev => new Set(prev).add(block.sort_order));
-      // Snapshot from the payload itself — what was just written is what a
-      // reopened panel must rehydrate from.
-      setSnapshots(prev => ({
-        ...prev,
-        [block.sort_order]: {
-          rx: block.rx,
-          rpe: block.rpe ?? null,
-          notes: block.notes ?? null,
-          score: block.score ?? null,
-          capped: block.capped,
-          // The server drops the percentile of a capped result; so does this.
-          percentile: block.capped ? null : block.percentile ?? null,
-          median_benchmark: block.median_benchmark ?? null,
-          excellent_benchmark: block.excellent_benchmark ?? null,
-          entries: block.entries.map(e => ({
-            movement: e.movement, set_number: e.set_number, reps: e.reps,
-            hold_seconds: e.hold_seconds, distance: e.distance, distance_unit: e.distance_unit, weight: e.weight,
-            rpe: e.rpe, calories: e.calories, faults_observed: e.faults_observed,
-            completed: e.completed, skip_reason: e.skip_reason,
-          })),
-        },
-      }));
-      return { auto_completed: data?.auto_completed };
+      // What is saved and where the day stands come back with the save. If
+      // they did not (the block is saved, the read after it failed), they are
+      // read again; until that answers the block is at least shown as saved.
+      const state = data?.blocks && data?.day ? (data as DayLogState) : await readDayLog();
+      if (state) showState(state);
+      else setSavedSorts(prev => new Set(prev).add(block.sort_order));
+      return true;
     } catch {
       // A thrown request (no connection at all) is a failed save like any
       // other: the panel shows "Couldn't save" and keeps what was typed.
@@ -208,32 +202,31 @@ export default function DayPage(_props: { session: Session }) {
     } finally {
       setSavingSort(null);
     }
-  }, [logId, workoutId, workoutDate, workoutText]);
+  }, [logId, workoutId, workoutDate, workoutText, readDayLog, showState]);
 
   const logController = useMemo<DayLogController>(() => ({
     workoutDate, userUnits,
     isSaved: (s) => savedSorts.has(s),
+    isLogged: (s) => !!day?.logged.some((b) => b.sort_order === s),
+    roundsAndReps: (s) => roundsAndReps.includes(s),
     saving: savingSort,
     saveBlock,
     reopen: (s) => setSavedSorts(prev => { const n = new Set(prev); n.delete(s); return n; }),
     savedSnapshot: (s) => snapshots[s] ?? null,
-  }), [workoutDate, userUnits, savedSorts, snapshots, savingSort, saveBlock]);
+  }), [workoutDate, userUnits, savedSorts, snapshots, day, roundsAndReps, savingSort, saveBlock]);
 
   // ── Where the day stands (2026-12-11) ──
   // Finishing a day used to end without a word: "Done" went back to the week
   // list. The card under the blocks says what was logged and what is next,
-  // or which blocks are still to log.
-  const progress = useMemo(
-    () => dayProgress(blocks, (s) => savedSorts.has(s), (s) => snapshots[s] ?? null, userUnits),
-    [blocks, savedSorts, snapshots, userUnits],
-  );
+  // or which blocks are still to log. All of it is the server's answer.
+  const dayComplete = !!day?.complete;
   useEffect(() => {
-    if (!progress.complete || meta?.archived) return;
+    if (!dayComplete || meta?.archived) return;
     let active = true;
     supabase.functions.invoke('program-position', { body: { day_id: workoutId } })
       .then(({ data }) => { if (active) setNextUp((data as { position?: PositionAnswer | null } | null)?.position ?? null); }, () => {});
     return () => { active = false; };
-  }, [progress.complete, meta?.archived, workoutId, _props.session.user.id]);
+  }, [dayComplete, meta?.archived, workoutId, _props.session.user.id]);
 
   // ── Edit handlers (operate on this page's flat blocks state) ──
   const updateMovementField = async (movementId: string, patch: Partial<ProgramMovementV2>) => {
@@ -334,7 +327,7 @@ export default function DayPage(_props: { session: Session }) {
                   blocks={blocks}
                   sourceId={workoutId}
                   workoutText={workoutText}
-                  logging={logController}
+                  logging={logRead === 'read' ? logController : undefined}
                   readOnly={archived}
                   onUpdateMovement={archived ? undefined : updateMovementField}
                   onUpdateBlock={archived ? undefined : updateBlockField}
@@ -370,14 +363,25 @@ export default function DayPage(_props: { session: Session }) {
                   }
                 />
 
-                {!archived && progress.logged.length > 0 && (
-                  <div className="settings-card day-progress-card" role="status" style={{ marginTop: 14, textAlign: 'left', ...(progress.complete ? { borderColor: '#34d399' } : null) }}>
-                    {progress.complete ? (
+                {logRead === 'failed' && (
+                  <div className="settings-card" role="alert" style={{ marginTop: 14, textAlign: 'left' }}>
+                    <div style={{ fontSize: 13.5, lineHeight: 1.55 }}>
+                      We couldn&apos;t load what you&apos;ve logged for this day, so logging is off for now.
+                    </div>
+                    <button type="button" className="auth-btn" style={{ marginTop: 10, padding: '9px 16px', fontSize: 13 }} onClick={openDayLog}>
+                      Try again
+                    </button>
+                  </div>
+                )}
+
+                {!archived && day && day.logged.length > 0 && (
+                  <div className="settings-card day-progress-card" role="status" style={{ marginTop: 14, textAlign: 'left', ...(day.complete ? { borderColor: '#34d399' } : null) }}>
+                    {day.complete ? (
                       <>
                         <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>
                           Day complete{here ? ` · ${here.week_day}` : ''}
                         </div>
-                        {progress.logged.map((b, i) => (
+                        {day.logged.map((b, i) => (
                           <div key={i} style={{ display: 'flex', gap: 10, fontSize: 13.5, lineHeight: 1.6 }}>
                             <span style={{ flex: 'none', width: 84, color: 'var(--text-dim)' }}>{b.label}</span>
                             <span style={{ flex: 1 }}>{b.line || 'Logged'}</span>
@@ -407,8 +411,8 @@ export default function DayPage(_props: { session: Session }) {
                       </>
                     ) : (
                       <div style={{ fontSize: 13.5, lineHeight: 1.55 }}>
-                        <strong>{progress.logged.length} of {progress.total} blocks logged.</strong>{' '}
-                        Still to log: {progress.left.join(', ')}.
+                        <strong>{day.count_line}</strong>{' '}
+                        {day.left_line}
                       </div>
                     )}
                   </div>

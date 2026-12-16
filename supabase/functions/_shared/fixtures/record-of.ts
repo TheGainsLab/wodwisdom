@@ -26,6 +26,8 @@ export function recordOf(t: {
           block_type: b.block_type ?? null,
           score: b.score ?? null,
           sets_logged: (t.workout_log_entries ?? []).filter((e) => e.block_id === b.id && e.completed !== false).length,
+          rx: b.rx ?? null,
+          rpe: b.rpe ?? null,
         })),
         blocks: logBlocks,
         entries: t.workout_log_entries ?? [],

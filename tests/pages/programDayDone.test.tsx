@@ -30,8 +30,9 @@ describe('program page: a day is done when work was logged', () => {
       if (b.id === 'lb-d1-1') return { ...b, workout_log_entries: [{ count: 3 }] };
       // Day 3, in progress: a metcon with a result.
       if (b.id === 'lb-ip') return { ...b, block_type: 'metcon', score: '7:45', workout_log_entries: [{ count: 0 }] };
-      // Day 2, finished with nothing logged: no sets, no result.
-      return { ...b, workout_log_entries: [{ count: 0 }] };
+      // Day 2, finished with nothing logged: no sets, and its metcons have
+      // no result, no Rx tap and no effort.
+      return { ...b, rx: false, rpe: null, workout_log_entries: [{ count: 0 }] };
     });
     const page = await open(tables);
     expectNoCrash(page);

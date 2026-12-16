@@ -28,12 +28,18 @@
 //  - Per-exercise RPE lands on that movement's entry rows (entries.rpe);
 //    the block row's rpe stores the max — the limiter is the block's story.
 //  - The saved card shows a red ✓ on each logged movement's plan row (parent
-//    renders those); the header button reads "Log" while movements remain,
-//    "Edit log" once all are logged. The card owns the open state.
+//    renders those); the header button reads "Log" until the block is logged,
+//    "Edit log" after. The card owns the open state.
+//  - THE PAGE COLLECTS, THE SERVER WORKS OUT (stage 4b-1, 2026-12-16). This
+//    component sends what the member entered and tapped. The save
+//    (save-workout-block) works out a metcon's percentile, a capped result's
+//    score and total reps, the time domain, a typed work time in seconds, and a row block's
+//    Rx flag and effort; it answers with the saved blocks and where the day
+//    stands, which is what the page then shows.
 import { useMemo, useState } from 'react';
 import type { ProgramBlockV2, ProgramMovementV2 } from '../pages/ProgramDetailPage';
 import type { ReviewBlock } from '../components/reviewCoaching';
-import { scoreMetcon, deriveTimeDomain, type BenchmarkResult } from '../lib/metconScoring';
+import type { SavedBlockSnapshot, SavedEntrySnapshot } from '../../supabase/functions/_shared/logged-block-summary.ts';
 import { formatMovementName } from '../lib/movementName';
 import { prescriptionText } from '../lib/formatMovement';
 import { metconLogKind, METCON_LOG_FIELDS, metconResultProblem, tidyMetconResult } from '../lib/metconLogKind';
@@ -44,7 +50,8 @@ export interface LogEntry {
   sets: number | null;
   reps: number | null;
   weight: number | null;
-  weight_unit: string;
+  /** Left out when the set has no unit of its own: the save uses the member's. */
+  weight_unit?: string;
   rpe: number | null;
   set_number: number | null;
   reps_completed: number | null;
@@ -59,63 +66,41 @@ export interface LogEntry {
   skip_reason: string | null;
   prescribed_weight: number | null;
   prescribed_reps: number | null;
+  /** What was tapped for this set's movement. The server works the block's
+   *  Rx flag out from it. */
+  claim?: 'rx' | 'mod';
 }
 export interface SaveBlockPayload {
   label: string;
   type: string;
   text: string;
+  /** A metcon's result as typed; null for every other block. */
   score: string | null;
-  rx: boolean;
+  /** A metcon's or cardio block's own Rx tap. A row block sends none: the
+   *  server works it out from each set's claim. */
+  rx?: boolean;
   notes: string | null;
   sort_order: number;
   entries: LogEntry[];
   capped: boolean;
-  capped_reps: number | null;
-  /** Block-level effort — max across the logged movements' RPEs. */
+  /** How far a capped member got, as typed ("4+7" or a total). The save
+   *  works the total reps out. */
+  capped_progress?: string | null;
+  /** A metcon's or cardio block's own effort. A row block sends none. */
   rpe?: number | null;
   cardio_avg_watts?: number | null;
-  cardio_work_seconds?: number | null;
+  /** The work time as typed; the server reads it. */
+  cardio_work_time?: string | null;
   cardio_modality?: string | null;
   block_scheme?: string | null;
   time_cap_seconds?: number | null;
-  percentile?: number | null;
-  performance_tier?: string | null;
-  median_benchmark?: string | null;
-  excellent_benchmark?: string | null;
-  time_domain?: string | null;
 }
 
-// ── Saved-state snapshot: what the controller knows about a saved block ──
+// ── Saved-state snapshot: what the server says is saved for a block ──
 // Enough to (a) rehydrate the panel's claims on reopen and (b) let the parent
-// card draw ✓ on logged plan rows. Built from the save payload client-side,
-// and from a DB read on page load.
-export interface SavedEntrySnapshot {
-  movement: string;
-  set_number: number | null;
-  reps: number | null;
-  hold_seconds: number | null;
-  distance: number | null;
-  /** 'ft' or 'm', as saved with the entry. */
-  distance_unit?: string | null;
-  weight: number | null;
-  rpe: number | null;
-  calories: number | null;
-  faults_observed: string[] | null;
-  completed: boolean | null;
-  skip_reason: string | null;
-}
-export interface SavedBlockSnapshot {
-  rx: boolean;
-  rpe: number | null;
-  notes: string | null;
-  score: string | null;
-  capped: boolean;
-  entries: SavedEntrySnapshot[];
-  /** A metcon's place against its benchmarks, as worked out at save time. */
-  percentile?: number | null;
-  median_benchmark?: string | null;
-  excellent_benchmark?: string | null;
-}
+// card draw ✓ on logged plan rows. It comes from the server: the day's read
+// (day-log) and the answer to every save.
+export type { SavedBlockSnapshot, SavedEntrySnapshot };
 
 /** Movement names carrying at least one saved entry — the parent card's ✓s. */
 export function loggedMovementNames(snap: SavedBlockSnapshot | null | undefined): Set<string> {
@@ -123,19 +108,18 @@ export function loggedMovementNames(snap: SavedBlockSnapshot | null | undefined)
   for (const e of snap?.entries ?? []) names.add(e.movement);
   return names;
 }
-/** Every movement in the block has entries → the log is complete. */
-export function blockFullyLogged(block: ProgramBlockV2, snap: SavedBlockSnapshot | null | undefined): boolean {
-  if (!snap) return false;
-  const names = loggedMovementNames(snap);
-  return block.movements.length > 0 && block.movements.every((m) => names.has(m.movement));
-}
 
 export interface DayLogController {
   workoutDate: string;
   userUnits: 'lbs' | 'kg';
   isSaved: (sortOrder: number) => boolean;
+  /** The server's answer: this block was saved with work in it. */
+  isLogged: (sortOrder: number) => boolean;
+  /** The server's answer: a capped result here can be typed as rounds + reps. */
+  roundsAndReps: (sortOrder: number) => boolean;
   saving: number | null;
-  saveBlock: (block: SaveBlockPayload) => Promise<{ auto_completed?: boolean } | null>;
+  /** Resolves true when the block was saved, null when it was not. */
+  saveBlock: (block: SaveBlockPayload) => Promise<true | null>;
   reopen: (sortOrder: number) => void;
   /** Saved-state snapshot for rehydration + the parent's row checkmarks. */
   savedSnapshot?: (sortOrder: number) => SavedBlockSnapshot | null;
@@ -144,14 +128,6 @@ export interface DayLogController {
 // ── helpers ──
 const numOrNull = (s: string): number | null => { const n = parseFloat(s.trim()); return Number.isFinite(n) ? n : null; };
 const intOrNull = (s: string): number | null => { const n = parseInt(s.trim(), 10); return Number.isFinite(n) ? n : null; };
-const parseClock = (s: string): number | null => {
-  const t = s.trim();
-  if (!t) return null;
-  if (t.includes(':')) { const [m, sec] = t.split(':'); const mm = parseInt(m, 10), ss = parseInt(sec, 10); if (!Number.isFinite(mm) || !Number.isFinite(ss)) return null; return mm * 60 + ss; }
-  const n = parseInt(t, 10); return Number.isFinite(n) ? n : null;
-};
-export const formatClock = (seconds: number): string =>
-  `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 /**
  * Shape-aware per-set plan for one movement. A row is a set; the value column
@@ -219,46 +195,11 @@ export function plannedSets(m: ProgramMovementV2, schemeRounds?: number | null):
 }
 const blockText = (b: ProgramBlockV2) => b.block_scheme || b.block_label || '';
 const emptyEntry = (movement: string, extra: Partial<LogEntry>): LogEntry => ({
-  movement, sets: null, reps: null, weight: null, weight_unit: 'lbs', rpe: null, set_number: null,
+  movement, sets: null, reps: null, weight: null, rpe: null, set_number: null,
   reps_completed: null, hold_seconds: null, distance: null, distance_unit: null, calories: null, quality: null,
   variation: null, faults_observed: null, completed: true, skip_reason: null,
   prescribed_weight: null, prescribed_reps: null, ...extra,
 });
-function reshapeBenchmark(eb: unknown): BenchmarkResult | null {
-  const b = eb as { median_score?: string; excellent_score?: string | null; cohort_anchors?: BenchmarkResult['cohortAnchors'] } | null | undefined;
-  if (!b || !b.median_score) return null;
-  return { medianScore: b.median_score, excellentScore: b.excellent_score ?? '--', cohortAnchors: b.cohort_anchors ?? [] };
-}
-/**
- * Reps in one round of this metcon, when the shape supports rounds (every
- * movement carries a uniform rep_scheme). Used to convert a capped athlete's
- * "4+7" into total reps. Null when rounds aren't well-defined (chippers,
- * mixed schemes) — those athletes enter a plain total instead.
- */
-export function metconRoundSize(block: ProgramBlockV2): number | null {
-  let size = 0;
-  for (const m of block.movements) {
-    const scheme = Array.isArray(m.rep_scheme) ? m.rep_scheme : null;
-    if (!scheme || scheme.length === 0) continue; // cal/distance movements don't count reps
-    if (!scheme.every((n) => n === scheme[0])) return null; // non-uniform → no round size
-    size += scheme[0];
-  }
-  return size > 0 ? size : null;
-}
-
-/** Parse capped progress: "4+7" (rounds+reps, needs round size) or a plain
- *  total. Returns total reps completed, or null when unparseable. */
-export function parseCapProgress(input: string, roundSize: number | null): number | null {
-  const t = input.trim();
-  if (!t) return null;
-  const plus = t.match(/^(\d+)\s*\+\s*(\d+)$/);
-  if (plus) {
-    if (roundSize == null) return null;
-    return parseInt(plus[1], 10) * roundSize + parseInt(plus[2], 10);
-  }
-  return intOrNull(t);
-}
-
 // Match the coach review's common_faults to a movement by fuzzy name (same as
 // the old logger). Coaching is lazy — empty until the review loads.
 const normalizeName = (name: string): string => name.toLowerCase().replace(/[-\s'']/g, '').replace(/[^a-z0-9]/g, '');
@@ -559,7 +500,7 @@ function RowLogger({ block, controller, coaching, label, type, showWeight, onSav
           if (st.claim === 'mod' && r.skipped) {
             entries.push(emptyEntry(m.movement, {
               sets: 1, set_number: i + 1, completed: false, skip_reason: 'skipped',
-              weight_unit: m.weight_unit || controller.userUnits, rpe: st.rpe, ...prescribed,
+              weight_unit: m.weight_unit || controller.userUnits, rpe: st.rpe, claim: st.claim ?? undefined, ...prescribed,
             }));
             continue;
           }
@@ -576,20 +517,20 @@ function RowLogger({ block, controller, coaching, label, type, showWeight, onSav
             weight: showWeight ? numOrNull(weightStr) : null,
             weight_unit: m.weight_unit || controller.userUnits,
             rpe: st.rpe,
+            claim: st.claim ?? undefined,
             faults_observed: movementFaults.length ? movementFaults : null,
             ...prescribed,
           }));
         }
       }
     }
-    const rpes = claimedTasks.map((t) => states[taskKey(t)].rpe).filter((v): v is number => v != null);
     setSaveFailed(false);
+    // The block's Rx flag and effort are worked out by the save, from each
+    // set's claim and effort.
     controller.saveBlock({
       label: block.block_label || label, type, text: blockText(block), score: null,
-      rx: claimedTasks.length > 0 && claimedTasks.every((t) => states[taskKey(t)].claim === 'rx'),
       notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped: false, capped_reps: null,
-      rpe: rpes.length ? Math.max(...rpes) : null,
+      sort_order: block.sort_order, entries, capped: false,
     }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
   };
 
@@ -653,7 +594,10 @@ function MetconLog({ block, controller, coaching, onSaved }: {
   const [score, setScore] = useState(snap?.score ?? '');
   // "Hit the cap" exists only for a race against the clock: an older log of
   // an interval piece saved as capped must not reopen with its result hidden.
-  const [capped, setCapped] = useState((snap?.capped ?? false) && METCON_LOG_FIELDS[metconLogKind(block.scheme_format?.format)].cap);
+  // And only when the block has a time cap written: with no cap there is
+  // nothing to hit, and no score the save could give a capped result.
+  const canCap = METCON_LOG_FIELDS[metconLogKind(block.scheme_format?.format)].cap && block.time_cap_seconds != null;
+  const [capped, setCapped] = useState((snap?.capped ?? false) && canCap);
   const [cappedReps, setCappedReps] = useState('');
   const [notes, setNotes] = useState(snap?.notes ?? '');
   const [rpe, setRpe] = useState<number | null>(snap?.rpe ?? null);
@@ -695,9 +639,10 @@ function MetconLog({ block, controller, coaching, onSaved }: {
   const logFields = METCON_LOG_FIELDS[logKind];
   // A result that cannot be read is refused with the reason, not saved as typed.
   const [scoreProblem, setScoreProblem] = useState<string | null>(null);
-  const isForTime = logFields.cap;
-  const roundSize = metconRoundSize(block);
-  const capTotal = capped ? parseCapProgress(cappedReps, roundSize) : null;
+  const isForTime = canCap;
+  // Whether rounds and reps can be typed here is the server's answer: the
+  // written piece has a round of one size.
+  const roundsAndReps = controller.roundsAndReps(block.sort_order);
   const anythingAsserted = claim != null || score.trim() !== '' || capped || rpe != null ||
     Object.values(checked).some((c) => c.length > 0) || notes.trim() !== '';
   const save = () => {
@@ -722,24 +667,15 @@ function MetconLog({ block, controller, coaching, onSaved }: {
         prescribed_weight: m.weight ?? null, prescribed_reps: isCal ? null : (m.reps ?? null),
       });
     });
-    const benchmark = reshapeBenchmark(block.expected_benchmark);
-    // Scored against the benchmark only when the format has a comparable
-    // result (a time or rounds + reps); otherwise the result is kept as written.
-    const wType = logFields.scoreType;
-    const text = [block.block_scheme, block.block_label].filter(Boolean).join('\n');
-    const scoring = !capped && result && benchmark && wType ? scoreMetcon(result, wType, benchmark) : null;
-    const cappedScore = block.time_cap_seconds != null ? formatClock(block.time_cap_seconds) : null;
     setSaveFailed(false);
+    // The result goes as typed. The save scores it against the written block,
+    // and gives a capped result the written cap as its score.
     controller.saveBlock({
       label: block.block_label || 'Metcon', type: 'metcon', text: blockText(block),
-      score: capped ? cappedScore : (result || null), rx: claim === 'rx', notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped, capped_reps: capped ? capTotal : null,
+      score: capped ? null : (result || null), rx: claim === 'rx', notes: notes.trim() || null,
+      sort_order: block.sort_order, entries, capped, capped_progress: capped ? (cappedReps.trim() || null) : null,
       rpe,
       block_scheme: block.block_scheme, time_cap_seconds: block.time_cap_seconds,
-      percentile: scoring?.percentile ?? null, performance_tier: scoring?.performanceTier ?? null,
-      median_benchmark: benchmark && benchmark.medianScore !== '--' ? benchmark.medianScore : null,
-      excellent_benchmark: benchmark && benchmark.excellentScore !== '--' ? benchmark.excellentScore : null,
-      time_domain: deriveTimeDomain(wType ?? block.scheme_format?.format ?? '', text, benchmark?.medianScore ?? null),
     }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
   };
   return (
@@ -756,13 +692,10 @@ function MetconLog({ block, controller, coaching, onSaved }: {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <input
                 style={{ ...inputStyle, width: 140 }}
-                placeholder={roundSize != null ? 'e.g. 4+7 or total reps' : 'total reps done'}
+                placeholder={roundsAndReps ? 'e.g. 4+7 or total reps' : 'total reps done'}
                 value={cappedReps}
                 onChange={e => setCappedReps(e.target.value)}
               />
-              {capTotal != null && cappedReps.includes('+') && (
-                <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>= {capTotal} reps</span>
-              )}
             </span>
           )}
         </div>
@@ -831,8 +764,8 @@ function CardioLog({ block, controller, onSaved }: { block: ProgramBlockV2; cont
     setSaveFailed(false);
     controller.saveBlock({
       label: block.block_label || 'Cardio', type: 'cardio', text: blockText(block), score: null, rx: false, notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped: false, capped_reps: null, rpe,
-      cardio_avg_watts: numOrNull(watts), cardio_work_seconds: parseClock(time), cardio_modality: null,
+      sort_order: block.sort_order, entries, capped: false, rpe,
+      cardio_avg_watts: numOrNull(watts), cardio_work_time: time.trim() || null, cardio_modality: null,
     }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
   };
   const canSave = watts.trim() !== '' || time.trim() !== '' || rpe != null || notes.trim() !== '';
@@ -840,7 +773,7 @@ function CardioLog({ block, controller, onSaved }: { block: ProgramBlockV2; cont
     <div className="block-log" style={{ marginTop: 10 }}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
         <div><div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Avg watts</div><input style={inputStyle} inputMode="decimal" placeholder="watts" value={watts} onChange={e => setWatts(e.target.value)} /></div>
-        <div><div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Work time</div><input style={inputStyle} placeholder="mm:ss" value={time} onChange={e => setTime(e.target.value)} /></div>
+        <div><div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Work time</div><input style={inputStyle} placeholder="mm:ss or minutes" value={time} onChange={e => setTime(e.target.value)} /></div>
       </div>
       <div style={{ marginTop: 8 }}>
         <RpeStepper value={rpe} onChange={setRpe} />

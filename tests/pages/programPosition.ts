@@ -32,6 +32,8 @@ export function programPosition(tables: Record<string, Row[]>, userId: string, n
       block_type: (b.block_type as string | null) ?? null,
       score: (b.score as string | null) ?? null,
       sets_logged: (b.workout_log_entries as Array<{ count: number }> | undefined)?.[0]?.count ?? 0,
+      rx: (b.rx as boolean | null | undefined) ?? null,
+      rpe: (b.rpe as number | null | undefined) ?? null,
     }));
     const at = now();
     const job = program.archived_at ? undefined : t('program_jobs')

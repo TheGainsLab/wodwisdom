@@ -80,7 +80,7 @@ Deno.test("every section of the record is read and says it was loaded", async ()
     assertEquals(record.sections[name].status, "empty", name);
   }
   assertEquals(record.sections.program.data.days.length, 2);
-  assertEquals(record.sections.trained.data.savedBlocks, [{ log_id: "l1", block_type: "strength", score: null, sets_logged: 1 }]);
+  assertEquals(record.sections.trained.data.savedBlocks, [{ log_id: "l1", block_type: "strength", score: null, sets_logged: 1, rx: null, rpe: 7 }]);
 });
 
 Deno.test("a member with nothing saved has empty sections, not failed ones", async () => {
