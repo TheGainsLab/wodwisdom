@@ -172,6 +172,7 @@ interface WorkoutLogBlock {
   notes: string | null;
   score: string | null;
   rx: boolean;
+  rpe?: number | null;
   sort_order: number;
   percentile: number | null;
   performance_tier: string | null;
@@ -1038,7 +1039,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         const [{ data: blocks }, { data: entries }] = await Promise.all([
           supabase
             .from('workout_log_blocks')
-            .select('id, log_id, block_type, block_label, block_text, notes, score, rx, sort_order, percentile, performance_tier, median_benchmark, excellent_benchmark, capped, capped_reps, joules, avg_power_watts, avg_w_per_kg, body_mass_kg, work_seconds, cardio_modality, time_domain, performed_date')
+            .select('id, log_id, block_type, block_label, block_text, notes, score, rx, rpe, sort_order, percentile, performance_tier, median_benchmark, excellent_benchmark, capped, capped_reps, joules, avg_power_watts, avg_w_per_kg, body_mass_kg, work_seconds, cardio_modality, time_domain, performed_date')
             .in('log_id', logIds),
           supabase
             .from('workout_log_entries')
@@ -1209,7 +1210,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       for (const b of blocks) {
         const d = b.performed_date || log.workout_date;
         place(d, log.id, b);
-        if (countsAsTraining && blockHasWork({ block_type: b.block_type, score: b.score, sets_logged: setsByBlock.get(b.id) ?? 0 })) {
+        if (countsAsTraining && blockHasWork({ block_type: b.block_type, score: b.score, sets_logged: setsByBlock.get(b.id) ?? 0, rx: b.rx, rpe: b.rpe })) {
           trained.add(d);
           trainedLogs.add(log.id);
           workedBlocks.add(b.id);

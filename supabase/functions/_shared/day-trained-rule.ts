@@ -4,10 +4,12 @@
  * calendar and the Analytics counts read it too (founder, 2026-12-12:
  * analytics shows the days on which training occurred).
  *
- * A saved block is training when something was done in it: a metcon has a
- * result, any other block has a logged set. A metcon block's movement lines
- * are saved with the block whether or not the piece was done, so for a metcon
- * only its result counts.
+ * A saved block is training when something was done in it: any block but a
+ * metcon has a logged set. A metcon block's movement lines are saved with the
+ * block whether or not the piece was done, so they do not count; a metcon
+ * counts when the member gave a result, tapped Rx, or gave an effort number
+ * (owner, 2026-12-16: an interval piece or an EMOM has no result to type, and
+ * the tap is the member saying they did it). A note alone does not count.
  */
 
 /** The log statuses that can make a day trained. */
@@ -20,12 +22,16 @@ export interface SavedBlock {
   block_type: string | null;
   score: string | null;
   sets_logged: number;
+  /** A metcon's Rx tap and effort number, when the reader has them. */
+  rx?: boolean | null;
+  rpe?: number | null;
 }
 
-/** Pure: was anything done in this saved block? A metcon: it has a result.
- *  Any other block: it has a logged set. */
-export function blockHasWork(b: Pick<SavedBlock, "block_type" | "score" | "sets_logged">): boolean {
-  return b.block_type === "metcon" ? (b.score ?? "").trim() !== "" : b.sets_logged > 0;
+/** Pure: was anything done in this saved block? A metcon: it has a result,
+ *  an Rx tap or an effort number. Any other block: it has a logged set. */
+export function blockHasWork(b: Pick<SavedBlock, "block_type" | "score" | "sets_logged" | "rx" | "rpe">): boolean {
+  if (b.block_type !== "metcon") return b.sets_logged > 0;
+  return (b.score ?? "").trim() !== "" || b.rx === true || b.rpe != null;
 }
 
 export interface DayLog {

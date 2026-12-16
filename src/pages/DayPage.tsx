@@ -118,7 +118,6 @@ export default function DayPage(_props: { session: Session }) {
   // Logging opens only once the day's log has been read: a save made before
   // then would not know the log already there, or the member's unit.
   const [logRead, setLogRead] = useState<'reading' | 'read' | 'failed'>('reading');
-  const [logReadTry, setLogReadTry] = useState(0);
   const showState = useCallback((state: DayLogState) => {
     setSnapshots(state.blocks);
     setSavedSorts(new Set(Object.keys(state.blocks).map(Number)));
@@ -141,9 +140,11 @@ export default function DayPage(_props: { session: Session }) {
   // nothing and start a SECOND log — the athlete saved the same session
   // twice (2026-11-15). Saving into a completed log is the edit path
   // save-workout-block already supports.
-  useEffect(() => {
+  // The day the page is on now: an answer for a day since left is dropped.
+  const openDay = useRef<string | undefined>(workoutId);
+  openDay.current = workoutId;
+  const openDayLog = useCallback(() => {
     if (!workoutId) return;
-    let active = true;
     // A different day: the last day's log must not carry over. "Open it" on
     // the Day complete card moves between days without leaving this page.
     setLogId(null);
@@ -153,7 +154,7 @@ export default function DayPage(_props: { session: Session }) {
     setNextUp(null);
     setLogRead('reading');
     readDayLog().then((state) => {
-      if (!active) return;
+      if (openDay.current !== workoutId) return;
       if (!state) { setLogRead('failed'); return; }
       setUserUnits(state.units);
       setLogId(state.log_id);
@@ -163,8 +164,8 @@ export default function DayPage(_props: { session: Session }) {
       showState(state);
       setLogRead('read');
     });
-    return () => { active = false; };
-  }, [workoutId, readDayLog, showState, logReadTry]);
+  }, [workoutId, readDayLog, showState]);
+  useEffect(() => { openDayLog(); }, [openDayLog]);
 
   // The coach changed the day: its blocks are read again above, and where
   // the day stands is read again here (a block may have been added or taken
@@ -363,7 +364,7 @@ export default function DayPage(_props: { session: Session }) {
                     <div style={{ fontSize: 13.5, lineHeight: 1.55 }}>
                       We couldn&apos;t load what you&apos;ve logged for this day, so logging is off for now.
                     </div>
-                    <button type="button" className="auth-btn" style={{ marginTop: 10, padding: '9px 16px', fontSize: 13 }} onClick={() => setLogReadTry((n) => n + 1)}>
+                    <button type="button" className="auth-btn" style={{ marginTop: 10, padding: '9px 16px', fontSize: 13 }} onClick={openDayLog}>
                       Try again
                     </button>
                   </div>

@@ -232,12 +232,12 @@ export async function pullSavedBlockCounts(supa: SupabaseClient, logIds: string[
   for (const res of await Promise.all(reads.map((ids) =>
     supa
       .from("workout_log_blocks")
-      .select("log_id, block_type, score, workout_log_entries(count)")
+      .select("log_id, block_type, score, rx, rpe, workout_log_entries(count)")
       .or("completed.is.null,completed.eq.true", { referencedTable: "workout_log_entries" })
       .in("log_id", ids)
   ))) {
-    for (const b of (must(res, "workout_log_blocks") ?? []) as Array<{ log_id: string; block_type: string | null; score: string | null; workout_log_entries?: Array<{ count: number }> | null }>) {
-      savedBlocks.push({ log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: b.workout_log_entries?.[0]?.count ?? 0 });
+    for (const b of (must(res, "workout_log_blocks") ?? []) as Array<{ log_id: string; block_type: string | null; score: string | null; rx: boolean | null; rpe: number | null; workout_log_entries?: Array<{ count: number }> | null }>) {
+      savedBlocks.push({ log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: b.workout_log_entries?.[0]?.count ?? 0, rx: b.rx ?? null, rpe: b.rpe ?? null });
     }
   }
   return savedBlocks;

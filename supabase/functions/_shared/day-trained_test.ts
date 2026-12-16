@@ -30,6 +30,11 @@ Deno.test("a day whose blocks were saved with nothing done is not trained", () =
   const skipped = [sets("l1", 0, "skills"), sets("l1", 0), sets("l1", 0, "accessory"), metcon("l1", null, 3)];
   assertEquals(trainedDayLogs([log("l1", "d1", "completed")], skipped).size, 0);
   assertEquals(blockHasWork(metcon("l1", "  ")), false); // a blank result is no result
+  // Owner, 2026-12-16: an Rx tap or an effort number counts too (an interval
+  // piece has no result to type).
+  assertEquals(blockHasWork({ ...metcon("l1", null), rx: true }), true);
+  assertEquals(blockHasWork({ ...metcon("l1", null), rpe: 7 }), true);
+  assertEquals(blockHasWork({ ...metcon("l1", null), rx: false, rpe: null }), false);
   // One logged set anywhere in the day, or the metcon's result, makes it trained.
   assertEquals(trainedDayLogs([log("l1", "d1", "completed")], [...skipped, sets("l1", 1, "accessory")]).size, 1);
   assertEquals(trainedDayLogs([log("l1", "d1", "completed")], [sets("l1", 0), metcon("l1", "4+2")]).size, 1);

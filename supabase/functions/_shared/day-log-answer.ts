@@ -2,10 +2,10 @@
  * day-log-answer.ts — where a program day stands, finished (stage 4b-1). Pure.
  *
  * THE RULE (owner, 2026-12-16):
- *   - A block is LOGGED when it was saved with work in it: a set done, or a
- *     metcon result (day-trained-rule.ts, the same reading that makes a day
- *     trained everywhere else). A block saved empty is the same as one never
- *     touched.
+ *   - A block is LOGGED when it was saved with work in it: a set done, or for
+ *     a metcon a result, an Rx tap or an effort number (day-trained-rule.ts,
+ *     the same reading that makes a day trained everywhere else). A block
+ *     saved empty, or with a note alone, is the same as one never touched.
  *   - A day is TRAINED when at least one block is logged.
  *   - A day is COMPLETE when every block that counts toward it is logged.
  *   - Nothing is saved as "skipped": a member does not skip a block, it just
@@ -60,6 +60,8 @@ export function savedBlockLogged(b: SavedDayBlock): boolean {
     block_type: b.block_type,
     score: b.score,
     sets_logged: b.entries.filter((e) => e.completed !== false).length,
+    rx: b.rx,
+    rpe: b.rpe,
   });
 }
 

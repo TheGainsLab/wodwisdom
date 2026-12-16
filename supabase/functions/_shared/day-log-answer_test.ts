@@ -59,6 +59,17 @@ Deno.test("a block saved with nothing done in it is the same as one never touche
   assertEquals([allSkipped.logged.length, allSkipped.trained, allSkipped.complete], [0, false, false]);
 });
 
+Deno.test("a metcon is logged with a result, an Rx tap or an effort number; a note alone is not", () => {
+  const one = (o: Partial<SavedDayBlock>) => answer([saved(4, "metcon", { entries: [set("Row", { reps: null, weight: null })], ...o })]).logged.length;
+  assertEquals(one({ score: "7:42" }), 1);
+  // An interval piece or an EMOM has no result to type: the tap says it was done.
+  assertEquals(one({ rx: true }), 1);
+  assertEquals(one({ rpe: 8 }), 1);
+  // Its movement lines are saved whether or not it was done, so they do not count; nor does a note.
+  assertEquals(one({}), 0);
+  assertEquals(one({ notes: "left it for tomorrow" }), 0);
+});
+
 Deno.test("a movement renamed after it was logged does not un-log its block: blocks go by place, not by name", () => {
   const a = dayLogAnswer({
     written: [{ sort_order: 2, block_type: "strength" }],
