@@ -4,6 +4,7 @@
  * Engine day gives this to the fake, so the rows on the test's screen are the
  * rows the real function would send for that workout and those time trials.
  */
+import { analyticsAnswer } from '../../supabase/functions/_shared/engine-analytics-answer.ts';
 import { dayRows, paceMap } from '../../supabase/functions/_shared/engine-day-rows.ts';
 import { readSessionInput, scoreSession } from '../../supabase/functions/_shared/engine-session.ts';
 import { dayTargets } from '../../supabase/functions/_shared/engine-targets.ts';
@@ -70,4 +71,19 @@ export function engineSessionSave(tables: Record<string, Row[]>, rollingRatio: n
     };
   };
   return { answer, saved };
+}
+
+/**
+ * The engine-analytics function for a page test: the server's own working
+ * (the pure part) over the test's tables, and its rule for who may see it.
+ */
+export function engineAnalytics(tables: Record<string, Row[]>) {
+  const newest = (rows: Row[]) => rows.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const sessions = newest((tables.engine_workout_sessions ?? []).filter((s) => s.completed === true));
+  const trials = newest(tables.engine_time_trials ?? []);
+  const entitled = (tables.user_entitlements ?? []).some((e) => e.feature === 'engine') || (tables.profiles ?? []).some((p) => p.role === 'admin');
+  const access = entitled ? 'full' : sessions.length > 0 ? 'look_back' : 'none';
+  if (access === 'none') return { access };
+  // Through JSON, as it travels from the server.
+  return JSON.parse(JSON.stringify({ access, analytics: analyticsAnswer(sessions as never, trials as never) }));
 }
