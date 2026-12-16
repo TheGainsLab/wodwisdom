@@ -135,7 +135,7 @@ Deno.test("4. on an Engine day the chat adds only what is on the member's screen
   const text = await buildEngineDayOnScreen(db({ ...TABLES, engine_workouts: [WRITTEN], engine_day_types: [TABLES.engine_day_types[1]] }), r.sections.engine_detail!.data, "main_3day", 19, "echo_bike", "meters", 19, ["4 x 1:00 @ 700 meters/min"]);
   for (const kept of ["Day 19", "Hybrid Anaerobic", "ZZ-REASON", "ZZ-INTENT", "4 x (1:00 Work @ 110–115%, 2:15 Rest)", "echo bike", "4 x 1:00 @ 700 meters/min"]) assert(text.includes(kept), `"${kept}" is missing:\n${text}`);
   // Nothing of the member's Engine that is not on the screen.
-  for (const gone of ["635.3", "641.7", "1.06", "Months unlocked", "Year of the Engine", "block_1_params", "rounds", ...OLD_BLOCKS]) assert(!text.includes(gone), `"${gone}" is in the day text:\n${text}`);
+  for (const gone of ["635.3", "641.7", "1.03", "Months unlocked", "Year of the Engine", "block_1_params", "rounds", ...OLD_BLOCKS]) assert(!text.includes(gone), `"${gone}" is in the day text:\n${text}`);
 });
 
 Deno.test("5. how a target is worked out is written once, in the product facts", async () => {
@@ -155,7 +155,7 @@ Deno.test("6. a member's Engine facts are each in the coach's text once", async 
   const text = sectionsText(file, COACH_SECTIONS);
   const times = (t: string) => text.split(t).length - 1;
   // The time trial in force, the last-five average, the next day, the months unlocked, the day's reason.
-  for (const once of ["635.3", "1.06", "Their next session is Day 19", "Months unlocked", "ZZ-REASON\""]) assertEquals(times(once), 1, `"${once}" is written ${times(once)} times`);
+  for (const once of ["635.3", "last-five average 1.03", "Their next session is Day 19", "Months unlocked", "ZZ-REASON\""]) assertEquals(times(once), 1, `"${once}" is written ${times(once)} times`);
   // The session is in what they logged, and its pace nowhere else but as the best and the average of its type.
   assertEquals(times("@641.7 meters/min"), 1);
   for (const gone of OLD_BLOCKS) assert(!text.includes(gone), `"${gone}" is in the coach's text`);

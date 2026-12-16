@@ -80,7 +80,9 @@ describe('Engine: a time trial on a new machine is the time-trial day done again
     expect(view.queryByText('Something went wrong')).toBeNull();
     // Nothing is left of the trial that was run in place of a day.
     const src = (await import('node:fs')).readFileSync('src/pages/EngineTrainingDayPage.tsx', 'utf8');
-    expect(src.includes('sequence_position: dayNumber,')).toBe(true);
+    expect(src.includes('position: dayNumber,')).toBe(true);
+    const fn = (await import('node:fs')).readFileSync('supabase/functions/engine-session-save/index.ts', 'utf8');
+    expect(fn.includes('sequence_position: position,')).toBe(true);
     expect(/calibrationTrial/.test(src)).toBe(false);
   });
 

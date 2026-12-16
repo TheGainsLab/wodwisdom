@@ -65,7 +65,7 @@ const GONE = [
 
 Deno.test("1. the chat is given no Engine assessment and no curve", async () => {
   const text = await coach();
-  assert(text.includes("interval on echo bike: 4 sessions; last-five average 1.02"), "the fixture must produce the section, or this check proves nothing");
+  assert(text.includes("interval on echo bike: 4 sessions; last-five average 1.03"), "the fixture must produce the section, or this check proves nothing");
   for (const g of GONE) assert(!g.test(text), `the chat is still given ${g}`);
 });
 

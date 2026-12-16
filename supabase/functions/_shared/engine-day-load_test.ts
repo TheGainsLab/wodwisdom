@@ -41,7 +41,8 @@ const TABLES = {
     { id: "t1", user_id: "u", modality: "assault_bike", units: "cal", calculated_rpm: 20, is_current: true, date: "2026-12-01" },
     { id: "t2", user_id: "u", modality: "c2_row_erg", units: "meters", calculated_rpm: 250, is_current: true, date: "2026-11-20" },
   ],
-  engine_user_performance_metrics: [{ user_id: "u", day_type: "interval", modality: "assault_bike", rolling_avg_ratio: 1.1 }],
+  // One scored Interval session on the bike, 10% over its target: the rolling average there is 1.1.
+  engine_workout_sessions: [{ user_id: "u", completed: true, day_type: "interval", modality: "assault_bike", units: "cal", target_pace: 18, actual_pace: 19.8, created_at: "2026-12-05T10:00:00Z", workout_data: null }],
 };
 
 Deno.test("the day the member is on is opened from their own position, with their time trials", async () => {
@@ -59,7 +60,8 @@ Deno.test("a machine's answer carries the rows the page draws and the same rows 
   assertEquals(bike.rows[0].rows.map((r) => r.goal), [39.6, null, 39.6]);
   assertEquals(bike.lines, ["R1 2min: ~40 cal (20 cal/min)", "REST 1min", "R2 2min: ~40 cal (20 cal/min)"]);
   assertEquals([bike.mode, bike.trial?.pace], ["legacy", 20]);
-  // Another machine: its own trial, no adjustment on file, its own wording.
+  assertEquals(bike.averageTarget, 20 * 0.9 * 1.1);
+  // Another machine: its own trial, no scored session there, its own wording.
   const row = await machineTargets(db(TABLES), day, "c2_row_erg", "meters");
   assertEquals(row.lines[0], "R1 2min: 2:13/500m · ~450 meters (225 meters/min)");
 });

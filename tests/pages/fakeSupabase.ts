@@ -84,7 +84,8 @@ export function fakeSupabase(d: FakeData) {
     client: {
       from: (table: string) => builder(d.tables[table] ?? [], writes, table, () => failUpserts.has(table)),
       rpc: (name: string) => Promise.resolve({ data: d.rpc?.[name] ?? null, error: null }),
-      functions: { invoke: (name: string) => Promise.resolve({ data: d.functions?.[name] ?? null, error: null }) },
+      // An answer may be fixed, or a function of what the page sent (a stand-in for the server function).
+      functions: { invoke: (name: string, opts?: { body?: unknown }) => { const a = d.functions?.[name]; return Promise.resolve({ data: (typeof a === 'function' ? (a as (body: unknown) => unknown)(opts?.body) : a) ?? null, error: null }); } },
       auth: {
         getSession: () => Promise.resolve({ data: { session }, error: null }),
         getUser: () => Promise.resolve({ data: { user: session.user }, error: null }),

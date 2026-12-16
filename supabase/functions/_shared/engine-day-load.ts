@@ -14,8 +14,9 @@ import { CATALOG_PROGRAM } from "./engine-continuum-io.ts";
 import { dayRows, type DayRowBlock, paceMap, rowLines } from "./engine-day-rows.ts";
 import { resetCutoff } from "./engine-reset.ts";
 import { restartAtFor } from "./engine-restart.ts";
+import { rollingCutoff, rollingRatio, type RollingSession } from "./engine-rolling.ts";
 import { applyRocketB, dayTargets, type DayTargets, deliveredPaceFloor, previousFromSnapshot, type SegmentTarget } from "./engine-targets.ts";
-import { pullProfileRow } from "./member-record.ts";
+import { pullEngineSessions, pullProfileRow } from "./member-record.ts";
 
 const SNAPSHOT_VERSION = 1;
 
@@ -86,6 +87,8 @@ export interface OpenEngineDay {
   trials: TrialRow[];
   /** Rocket Races B only: the preceding A and the pace held in it. */
   rocketA: { position: number; pace: number } | null;
+  /** Every completed session of the member, newest first (the member record's one read of them). */
+  sessions: RollingSession[];
 }
 
 /**
@@ -112,7 +115,9 @@ export async function openEngineDay(supa: SupabaseClient, userId: string, body: 
     ? await findPrecedingRocketA(supa, userId, version, position, restartAtFor(profile?.engine_restarts, version))
     : null;
 
-  return { userId, profile, version, flag, workout, position, trials: (trials ?? []) as TrialRow[], rocketA };
+  const sessions = await pullEngineSessions(supa, userId) as RollingSession[];
+
+  return { userId, profile, version, flag, workout, position, trials: (trials ?? []) as TrialRow[], rocketA, sessions };
 }
 
 export interface MachineTargets {
@@ -136,6 +141,8 @@ export interface MachineTargets {
     computed_at: string;
     blocks: Array<Array<SegmentTarget & { block_index: number; label: string; round_index: number; duration_seconds: number }>>;
   };
+  /** The day's one target on this machine: the mean of the shown targets over the timed work that has one, weighted by time. Null on a day with none (time trial, max effort, no time trial on the machine). It is what a session is scored against. */
+  averageTarget: number | null;
   /** The "Workout Details" rows for this machine, finished: what the page draws. */
   rows: DayRowBlock[];
   /** The same rows as text: what the Coach is given. */
@@ -152,14 +159,15 @@ export async function machineTargets(supa: SupabaseClient, day: OpenEngineDay, m
   // two "recent sessions" reads below never reach back past it (someone who
   // returns within the month must not inherit their old delivered pace).
   const sinceReset = resetCutoff(profile?.engine_reset_at as string | null | undefined) ?? "1970-01-01T00:00:00Z";
-  const [{ data: curveRows }, { data: metric }, { data: prevSess }, { data: recent }] = await Promise.all([
+  const [{ data: curveRows }, { data: prevSess }, { data: recent }] = await Promise.all([
     supa.from("engine_pd_curves").select("r, seconds, k_effort").eq("modality", modality).eq("units", units ?? ""),
-    supa.from("engine_user_performance_metrics").select("rolling_avg_ratio").eq("user_id", userId).eq("day_type", workout.day_type).eq("modality", modality).maybeSingle(),
     supa.from("engine_workout_sessions").select("targets, date").eq("user_id", userId).eq("modality", modality).eq("units", units ?? "")
       .not("targets", "is", null).gt("created_at", sinceReset).gte("date", new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)).order("date", { ascending: false }).limit(1).maybeSingle(),
     // the delivered-pace floor: what the athlete has recently delivered on this day type and machine
     supa.from("engine_workout_sessions").select("actual_pace").eq("user_id", userId).eq("completed", true).eq("day_type", workout.day_type).eq("modality", modality).eq("units", units ?? "").gt("created_at", sinceReset).gte("date", since28),
   ]);
+  // The rolling average is worked out from the member's scored sessions of this type on this machine (engine-rolling), not read from a stored copy.
+  const rolling = rollingRatio(day.sessions, workout.day_type, modality, rollingCutoff(profile));
   const deliveredFloor = deliveredPaceFloor(((recent ?? []) as Array<{ actual_pace: number | null }>).map((r) => (r.actual_pace != null ? Number(r.actual_pace) : null)));
   const machineCurve: PdCurvePoint[] | null = curveRows && curveRows.length >= 2 ? (curveRows as Array<{ r: number; seconds: number }>).map((p) => ({ r: Number(p.r), seconds: Number(p.seconds) })) : null;
   const kEffort = curveRows?.[0] ? Number((curveRows[0] as { k_effort: number }).k_effort) : null;
@@ -176,7 +184,7 @@ export async function machineTargets(supa: SupabaseClient, day: OpenEngineDay, m
     machineCurve,
     kEffort,
     athleteCurve,
-    rollingRatio: metric?.rolling_avg_ratio != null ? Number(metric.rolling_avg_ratio) : null,
+    rollingRatio: rolling,
     isGenerated: String(workout.program_type).startsWith("gen:"),
     deliveredFloor,
   }, previousFromSnapshot((prevSess?.targets as Parameters<typeof previousFromSnapshot>[0]) ?? null));
@@ -193,9 +201,13 @@ export async function machineTargets(supa: SupabaseClient, day: OpenEngineDay, m
     blocks: targets.blocks.map((b) => b.segments.map((s) => ({ ...s[mode], block_index: b.block_index, label: s.label, round_index: s.round_index, duration_seconds: s.duration_seconds }))),
   };
   const rows = dayRows(workout, { modality, units: units ?? "", paceOf: paceMap(targets, mode) });
+  let weight = 0, sum = 0;
+  for (const block of snapshot.blocks) for (const seg of block) {
+    if (seg.target_pace != null && seg.target_pace > 0) { weight += seg.duration_seconds; sum += seg.duration_seconds * seg.target_pace; }
+  }
   return {
     modality, units, mode, trial: shownTrial,
     machineCurve: machineCurve != null, kEffort, deliveredFloor, recentSessions: (recent ?? []).length, athleteCurve: athleteCurve != null,
-    targets, snapshot, rows, lines: rowLines(rows, workout.set_rest_seconds),
+    targets, snapshot, averageTarget: weight > 0 ? sum / weight : null, rows, lines: rowLines(rows, workout.set_rest_seconds),
   };
 }

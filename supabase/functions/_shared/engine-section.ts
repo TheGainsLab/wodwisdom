@@ -16,6 +16,7 @@
  * Facts and arithmetic only (counts, averages, the best). Nothing here says
  * what a number means: the reader judges.
  */
+import { NO_ROLLING_TYPES, rollingCutoff, rollingRatio, type RollingSession } from "./engine-rolling.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
 import { resetCutoff } from "./engine-reset.ts";
@@ -158,10 +159,11 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
   for (const [key, rows] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
     const [type, modality] = key.split("|");
     const bits: string[] = [count(rows.length, "session")];
-    const pacing = (engine.pacing as Row[]).find((m) => m.day_type === type && m.modality === modality);
     const hasTarget = rows.some((s) => num(s.target_pace) != null);
-    const average = num(pacing?.rolling_avg_ratio);
+    // The same working the day's targets use (engine-rolling): never a stored copy.
+    const average = rollingRatio(rows as RollingSession[], type, modality, rollingCutoff(p));
     if (!hasTarget) bits.push("no target");
+    else if (NO_ROLLING_TYPES.has(type)) bits.push("target set from the time trial alone");
     else if (average != null) bits.push(`last-five average ${average.toFixed(2)}`);
     for (const units of [...new Set(rows.map((s) => str(s.units)).filter((u): u is string => !!u))]) {
       const of = rows.filter((s) => s.units === units);

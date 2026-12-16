@@ -10,22 +10,15 @@ import {
   timeTrialPositionInMonth,
   loadModalityPreference,
   saveModalityPreference,
-  saveWorkoutSession,
-  saveTimeTrial,
-  updatePerformanceMetrics,
-  advanceCurrentDay,
   loadDayOverride,
   loadUserProgress,
   getWorkoutSessionByDay,
   getSessionsByDayType,
-  getPerformanceMetrics,
   findPrecedingRocketRacesA,
-  isPersonalBestSession,
   getProgramMapping,
   type EngineWorkout,
   type EngineWorkoutSession,
   type EngineTimeTrial,
-  type EnginePerformanceMetrics,
   calculateWorkDurationMinutes,
   calculateWorkDurationSeconds,
 } from '../lib/engineService';
@@ -40,7 +33,7 @@ import { workRowAt, type BreakdownBlock, type BreakdownRow } from '../lib/engine
 import { describeWorkout } from '../lib/engineStructure';
 import { noTimeTrialAnswer, noTrialCase } from '../../supabase/functions/_shared/engine-no-time-trial.ts';
 import { heartRateProblem } from '../lib/engineHeartRate';
-import { outputProblem, offTargetNote, offBaselineNote, baselineNote } from '../lib/engineOutputCheck';
+import { outputProblem } from '../lib/engineOutputCheck';
 import { readEngineTimer, saveEngineTimer, clearEngineTimer } from '../lib/engineTimerStore';
 
 // ── Types & Constants ────────────────────────────────────────────────
@@ -172,6 +165,19 @@ const SCORE_UNITS = [
   { value: 'miles', label: 'Miles' },
 ];
 
+/** What engine-session-save answers. */
+interface SaveAnswer {
+  error?: string;
+  saved?: boolean;
+  problem?: string;
+  field?: 'output' | 'average_heart_rate' | 'peak_heart_rate' | 'perceived_exertion';
+  question?: string;
+  session?: EngineWorkoutSession;
+  is_pr?: boolean;
+  target_output?: number | null;
+  percent_of_target?: number | null;
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────
 
 /**
@@ -201,23 +207,6 @@ function baselineSummary(bl: EngineTimeTrial, modalityValue: string | null | und
 
 function isRateUnit(unit: string): boolean {
   return unit === 'watts';
-}
-
-/**
- * Effective rolling-ratio multiplier applied to the target pace.
- *
- * AI-generated days (program_type 'gen:<userId>') OWN their intensity — the AI's
- * chosen paceRange already encodes where the athlete is, so the rolling_avg_ratio
- * is NOT applied as a second multiplier (that would double-adapt). On those days
- * rolling_avg_ratio stays a read-only sensor the sequencer reads, not an actuator.
- * Catalog days keep the existing adaptive multiplier unchanged.
- */
-function effectiveRollingMult(
-  workout: { program_type?: string | null } | null | undefined,
-  metrics: { rolling_avg_ratio?: number | null } | null | undefined,
-): number {
-  if (String(workout?.program_type ?? '').startsWith('gen:')) return 1;
-  return metrics?.rolling_avg_ratio ?? 1;
 }
 
 function formatTime(seconds: number): string {
@@ -501,16 +490,11 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const [expandedCategory, setExpandedCategory] = useState('');
   const [selectedUnit, setSelectedUnit] = useState('');
   const [baseline, setBaseline] = useState<EngineTimeTrial | null>(null);
-  const [performanceMetrics, setPerformanceMetrics] = useState<EnginePerformanceMetrics | null>(null);
   const [previousSession, setPreviousSession] = useState<boolean>(false);
   const [dayTypeHistory, setDayTypeHistory] = useState<EngineWorkoutSession[]>([]);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [breakdownExpanded, setBreakdownExpanded] = useState(false);
   const [currentDay, setCurrentDay] = useState(1);
-  const [programVersion, setProgramVersion] = useState('main_5day');
-  // Catalog day behind this position (content reference; null until the
-  // mapping resolves).
-  const [catalogDay, setCatalogDay] = useState<number | null>(null);
   // Program length in positions, for clamping advancement.
   const [programLength, setProgramLength] = useState<number | null>(null);
   // The next position's day type, for the finish screen's "Next: Day 4 · Time Trial".
@@ -583,13 +567,19 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // member answers by tapping save again. Both clear when the number changes.
   const [outputError, setOutputError] = useState<string | null>(null);
   const [outputQuestion, setOutputQuestion] = useState<string | null>(null);
-  useEffect(() => { setOutputError(null); setOutputQuestion(null); }, [logOutput]);
-  const [logRPE, setLogRPE] = useState(5);
+  // A save the server could not make: said on the form, so the member can try again.
+  const [saveError, setSaveError] = useState<string | null>(null);
+  useEffect(() => { setOutputError(null); setOutputQuestion(null); setSaveError(null); }, [logOutput]);
+  // Effort is saved only when the member taps a number: an untouched scale saves nothing.
+  const [logRPE, setLogRPE] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
   // Completed-session summary (vs-target + PR) + share card.
   const [completedSession, setCompletedSession] = useState<EngineWorkoutSession | null>(null);
   const [completedIsPR, setCompletedIsPR] = useState(false);
+  // The day's target as an output, from the server's answer to the save.
+  const [completedTargetOutput, setCompletedTargetOutput] = useState<number | null>(null);
+  const [completedPercent, setCompletedPercent] = useState<number | null>(null);
   const [showShare, setShowShare] = useState(false);
 
   // ── Timer engine (wall-clock derived) ──
@@ -650,13 +640,11 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         setCurrentDay(progress?.engine_current_day ?? 1);
         setMonthsUnlocked(progress?.engine_months_unlocked ?? 1);
         const version = progress.engine_program_version;
-        setProgramVersion(version);
         setPreviousSession(!!prevSession);
 
         const mapping = await getProgramMapping(version);
         const mapRow = mapping.find((m) => m.program_sequence_order === dayNumber);
         const catDay = mapRow?.engine_workout_day_number ?? null;
-        setCatalogDay(catDay);
         setDayMonth(mapRow?.month ?? null);
         setProgramLength(mapping.length > 0 ? mapping.length : null);
         // What comes next, named on the finish screen. Never holds the day up.
@@ -754,14 +742,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
       } catch {
         setBaseline(null);
       }
-      if (workout?.day_type) {
-        try {
-          const metrics = await getPerformanceMetrics(workout.day_type, modality);
-          setPerformanceMetrics(metrics);
-        } catch {
-          setPerformanceMetrics(null);
-        }
-      }
     })();
   }, [modality, selectedUnit, workout?.day_type]);
 
@@ -799,7 +779,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // An answer for another day (the member moved on before the new one arrived) is not this day's.
   const dayAnswer = dayTargets?.workout_id === workout?.id ? dayTargets : null;
   const machineAnswer = machineIn(dayAnswer, modality, selectedUnit);
-  const curveMode = machineAnswer?.mode === 'curve' && !!machineAnswer.snapshot;
 
   /** The Workout Details rows, as the server sent them: for the machine
    *  picked, or the day's lengths and labels while none is. */
@@ -1074,83 +1053,27 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // the coach can never disagree with the app (the July '26 21-22-vs-18
   // pacing contradiction). Pre-workout callers pass generateSegments(workout)
   // since the live segment state doesn't exist until the workout starts.
-  const computeTargetPace = (segs: Segment[]): number | null => {
-    if (!workout) return null;
-    const baselineRpm = baseline?.calculated_rpm ?? 0;
-    let targetPace: number | null = null;
-    if (curveMode && machineAnswer?.snapshot) {
-      // Curve mode: the duration-weighted mean of the snapshot's targeted segments.
-      let w = 0, sum = 0;
-      for (const block of machineAnswer.snapshot.blocks) for (const seg of block) {
-        if (seg.target_pace != null) { w += seg.duration_seconds; sum += seg.duration_seconds * seg.target_pace; }
-      }
-      targetPace = w > 0 ? sum / w : null;
-    } else if (baselineRpm > 0) {
-      const workSegs = segs.filter(s => s.type === 'work');
-      if (workSegs.length > 0) {
-        let totalTargetPace = 0;
-        let totalTargetDuration = 0;
-
-        for (const seg of workSegs) {
-          // Find the block params for this segment's block
-          const raw = [workout.block_1_params, workout.block_2_params, workout.block_3_params, workout.block_4_params][seg.blockIndex];
-          const bp = raw as unknown as BlockParams | null;
-          if (!bp) continue;
-
-          const paceRange = seg.label === 'Flux'
-            ? (bp.fluxPaceRange ?? bp.paceRange)
-            : bp.paceRange;
-
-          const isMaxEffort = paceRange === 'max_effort' || seg.label === 'BURST' || seg.label === 'Max Effort';
-
-          if (!isMaxEffort && Array.isArray(paceRange) && paceRange.length >= 2) {
-            let intensityMult = (paceRange[0] + paceRange[1]) / 2;
-            // Apply rolling average ratio adjustment (matches mobile app).
-            // AI-generated days own intensity, so the multiplier is 1 for them.
-            intensityMult *= effectiveRollingMult(workout, performanceMetrics);
-            const segTarget = baselineRpm * intensityMult;
-            totalTargetPace += segTarget * seg.duration;
-            totalTargetDuration += seg.duration;
-          }
-        }
-
-        if (totalTargetDuration > 0) {
-          targetPace = totalTargetPace / totalTargetDuration;
-        }
-      } else if (workout.base_intensity_percent) {
-        // Fallback for workouts with no segments
-        targetPace = baselineRpm * (workout.base_intensity_percent / 100);
-      }
-    }
-
-    // Rocket Races B: override target pace with the preceding A's actual pace
-    if (workout.day_type === 'rocket_races_b' && rocketASession?.actual_pace) {
-      targetPace = rocketASession.actual_pace;
-    }
-    return targetPace;
-  };
-
   /** The unit as the results form names it ("Meters"). */
   const outputUnitLabel = () => SCORE_UNITS.find(u => u.value === selectedUnit)?.label ?? selectedUnit;
 
-  /** The typed output as a rate per work minute (watts are already a rate). */
-  const outputRate = () => {
-    const output = parseFloat(logOutput) || 0;
-    if (isRateUnit(selectedUnit)) return output;
-    return output / ((workout ? calculateWorkDurationMinutes(workout) : 0) || Math.max(totalElapsed / 60, 1));
-  };
-
-  /** That rate as the form shows it: "255.0 meters/min · 1:58/500m". */
-  const outputPaceText = () => {
-    const rate = outputRate();
-    if (isRateUnit(selectedUnit)) {
-      const rpm = echoRpm(rate, 'watts', modality);
-      return `${Math.round(rate)} ${selectedUnit}${rpm ? ` · ${rpm}` : ''}`;
-    }
-    const extra = selectedUnit === 'meters' ? ergSplit(rate, modality)
-      : selectedUnit === 'cal' ? echoRpm(rate, 'cal_min', modality) : null;
-    return `${rate.toFixed(1)} ${selectedUnit}/min${extra ? ` · ${extra}` : ''}`;
-  };
+  // The form's pace line. The server works the pace out (engine-session-save,
+  // check: true); the page shows its words. Asked once typing pauses.
+  const [paceLine, setPaceLine] = useState<{ output: string; text: string } | null>(null);
+  useEffect(() => {
+    const output = parseFloat(logOutput);
+    if (stage !== 'logging' || !workout || !modality || !selectedUnit || !(output > 0)) return;
+    let stale = false;
+    const typed = logOutput;
+    const timer = setTimeout(async () => {
+      const { data, error } = await supabase.functions.invoke('engine-session-save', {
+        body: { check: true, position: dayNumber, workout_id: workout.id, modality, units: selectedUnit, total_output: output, elapsed_seconds: totalElapsed },
+      });
+      if (!stale && !error && typeof data?.pace_text === 'string') setPaceLine({ output: typed, text: data.pace_text });
+    }, 500);
+    return () => { stale = true; clearTimeout(timer); };
+    // totalElapsed is read once the clock has stopped (stage 'logging'); it is not a trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logOutput, stage, workout?.id, modality, selectedUnit, dayNumber]);
 
   const handleSave = async () => {
     if (!workout) return;
@@ -1159,123 +1082,60 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     const noOutput = outputProblem(logOutput, outputUnitLabel());
     setOutputError(noOutput);
     if (hr.avg || hr.peak || noOutput) return;
-    // Asked once per number: the second tap on the same number saves it.
-    if (!outputQuestion) {
-      const target = computeTargetPace(segments);
-      const question = workout.day_type === 'time_trial'
-        ? baselineNote(logOutput, outputUnitLabel(), formatTime(calculateWorkDurationSeconds(workout) || totalElapsed), outputPaceText())
-        : target != null && target > 0 ? offTargetNote(outputRate(), target)
-        : offBaselineNote(outputRate(), baseline?.calculated_rpm ?? null);
-      if (question) { setOutputQuestion(question); return; }
-    }
+    setSaveError(null);
     setSaving(true);
     try {
-      const output = parseFloat(logOutput) || 0;
-      const durationMin = calculateWorkDurationMinutes(workout) || Math.round(totalElapsed / 60);
-      // Rate units (watts): the logged score IS the pace — don't divide by time.
-      const rpm = isRateUnit(selectedUnit)
-        ? output
-        : (durationMin > 0 ? output / durationMin : 0);
-
-      const targetPace = computeTargetPace(segments);
-
-      const perfRatio = targetPace && targetPace > 0 && rpm > 0 ? rpm / targetPace : null;
-
-      // Build rich workout_data (matches mobile app)
-      const workSegs = segments.filter(s => s.type === 'work');
-      const restSegs = segments.filter(s => s.type === 'rest' || s.type === 'block-rest');
-      const totalWorkSeconds = workSegs.reduce((sum, s) => sum + s.duration, 0);
-      const totalRestSeconds = restSegs.reduce((sum, s) => sum + s.duration, 0);
-      const avgWorkRestRatio = totalRestSeconds > 0 ? totalWorkSeconds / totalRestSeconds : null;
-
-      // Optional per-interval scores: one slot per work segment, null = not
-      // entered. Only persisted when at least one round was scored, so
-      // total-only sessions keep their exact historical workout_data shape.
+      // Optional per-interval scores: one slot per work segment, null = not entered.
       const parsedIntervalScores = intervalScores.map(v => (v.trim() === '' ? null : parseFloat(v)));
-      const hasIntervalScores = parsedIntervalScores.some(v => v != null && Number.isFinite(v));
 
-      // Save session. Sequence identity: sequence_position is THE position
-      // trained; program_day/program_day_number keep the catalog content
-      // reference (historical continuity + phase/analytics reads).
-      const saved = await saveWorkoutSession({
-        date: localDateString(),
-        program_day: catalogDay ?? dayNumber,
-        program_day_number: catalogDay ?? dayNumber,
-        sequence_position: dayNumber,
-        // Continuum Phase 2: the target snapshot frozen when the session started.
-        targets: curveMode && machineAnswer?.snapshot ? (machineAnswer.snapshot as unknown as Record<string, unknown>) : null,
-        day_type: workout.day_type,
-        modality,
-        units: selectedUnit,
-        target_pace: targetPace,
-        actual_pace: rpm,
-        total_output: output,
-        performance_ratio: perfRatio,
-        calculated_rpm: rpm,
-        average_heart_rate: parseInt(logAvgHR) || null,
-        peak_heart_rate: parseInt(logPeakHR) || null,
-        perceived_exertion: logRPE,
-        workout_data: {
-          intervals_completed: workSegs.length,
-          total_intervals: workSegs.length,
-          total_work_time: totalWorkSeconds,
-          total_rest_time: totalRestSeconds,
-          avg_work_rest_ratio: avgWorkRestRatio,
-          ...(hasIntervalScores ? { interval_scores: parsedIntervalScores } : {}),
-        },
-        completed: true,
-        program_version: programVersion,
-      });
-      setCompletedSession(saved);
-      // PR = best output ever for this day-type/modality/units (time trials excluded).
-      if (workout.day_type !== 'time_trial') {
-        setCompletedIsPR(await isPersonalBestSession(saved).catch(() => false));
-      }
-
-      // Save time trial baseline if this is a time trial
-      if (workout.day_type === 'time_trial' && output > 0) {
-        await saveTimeTrial({
+      // The server scores and saves the session (engine-session-save): the
+      // pace, the target it is held against, the score, the time trial on a
+      // time-trial day and the move to the next day. The page sends what was
+      // typed. A number that looks like a slip comes back as a question; the
+      // second tap on the same number sends it again as confirmed.
+      const { data, error } = await supabase.functions.invoke('engine-session-save', {
+        body: {
+          position: dayNumber,
+          workout_id: workout.id,
           modality,
-          total_output: output,
-          calculated_rpm: rpm,
           units: selectedUnit,
-        });
+          total_output: parseFloat(logOutput),
+          average_heart_rate: logAvgHR.trim() === '' ? null : Number(logAvgHR),
+          peak_heart_rate: logPeakHR.trim() === '' ? null : Number(logPeakHR),
+          perceived_exertion: logRPE,
+          interval_scores: parsedIntervalScores,
+          date: localDateString(),
+          elapsed_seconds: totalElapsed,
+          confirmed: !!outputQuestion,
+        },
+      });
+      const answer = data as SaveAnswer | null;
+      if (error || !answer || answer.error) {
+        setSaveError(answer?.error ?? 'Your session could not be saved. Check your connection and try again.');
+        return;
       }
-
-      // Update performance metrics.
-      // Max-effort days (anaerobic) have no target, so until 2026-11-11 they
-      // wrote no metrics at all and the sequencer never saw the glycolytic
-      // root. They now record output relative to the modality's time-trial
-      // baseline pace (the athlete's all-out output vs their aerobic
-      // baseline), through the same rolling path — so they get a rolling
-      // average, a trend, a count and a best pace like every other type.
-      // Time trials stay excluded: they recalibrate rather than train.
-      if (perfRatio != null && rpm > 0) {
-        await updatePerformanceMetrics(workout.day_type, modality, perfRatio, rpm).catch(() => {});
-      } else if (rpm > 0 && workout.day_type !== 'time_trial' && hasMatchingBaseline && baseline) {
-        const basePace = isRateUnit(selectedUnit) ? (baseline.total_output ?? 0) : (baseline.calculated_rpm ?? 0);
-        if (basePace > 0) {
-          await updatePerformanceMetrics(workout.day_type, modality, rpm / basePace, rpm).catch(() => {});
-        }
+      if (!answer.saved) {
+        if (answer.question) setOutputQuestion(answer.question);
+        else if (answer.field === 'average_heart_rate') setHrProblem({ avg: answer.problem ?? null, peak: null });
+        else if (answer.field === 'peak_heart_rate') setHrProblem({ avg: null, peak: answer.problem ?? null });
+        else setOutputError(answer.problem ?? 'Your session could not be saved.');
+        return;
       }
+      setCompletedSession(answer.session ?? null);
+      setCompletedIsPR(answer.is_pr === true);
+      setCompletedTargetOutput(answer.target_output ?? null);
+      setCompletedPercent(answer.percent_of_target ?? null);
 
       // Continuum Phase 2: fold this session into the athlete's curve now, so
       // tomorrow's target reflects it (the daily tick is the safety net).
       supabase.functions.invoke('engine-continuum-backfill', { body: {} }).catch(() => {});
 
-      // Advance the pointer if the athlete trained at or past it. Sequence
-      // identity: advancement is position + 1, clamped to the program length.
-      if (dayNumber >= currentDay) {
-        const next = programLength != null ? Math.min(dayNumber + 1, programLength) : dayNumber + 1;
-        await advanceCurrentDay(next).catch(() => {});
-      }
-
       setStage('complete');
     } catch {
-      // still mark complete so user isn't stuck
-      setStage('complete');
+      setSaveError('Your session could not be saved. Check your connection and try again.');
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   // ── Derived ──
@@ -2277,10 +2137,14 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                 work time), not the elapsed clock, so it matches the saved pace. */}
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text-dim)' }}>
               <span>Work time: {formatTime((workout ? calculateWorkDurationSeconds(workout) : 0) || totalElapsed)}</span>
-              {logOutput && (
-                <span>Pace: {outputPaceText()}</span>
+              {paceLine && paceLine.output === logOutput && (
+                <span>Pace: {paceLine.text}</span>
               )}
             </div>
+
+            {saveError && (
+              <div role="alert" style={{ fontSize: 13, lineHeight: 1.45, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--danger, #e74c3c)', color: 'var(--text)' }}>{saveError}</div>
+            )}
 
             {outputQuestion && (
               <div role="alert" style={{ fontSize: 13, lineHeight: 1.45, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--danger, #e74c3c)', color: 'var(--text)' }}>{outputQuestion}</div>
@@ -2353,7 +2217,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               const target = completedSession.target_pace;
               const dtLabel = titleCase(workout?.day_type ?? 'Engine');
               const pr = completedIsPR ? <div style={{ fontSize: 14, fontWeight: 600, color: '#4ade80', marginTop: 4 }}>{dtLabel} PR</div> : null;
-              if (ratio == null || target == null || !(target > 0)) {
+              if (ratio == null || target == null || !(target > 0) || completedTargetOutput == null || completedPercent == null) {
                 return (
                   <>
                     <div style={{ fontSize: 13, color: 'var(--text-dim)', marginTop: 4 }}>
@@ -2364,12 +2228,10 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                 );
               }
               const color = ratio >= 1.05 ? '#4ade80' : ratio >= 0.95 ? 'var(--text)' : '#facc15';
-              const minutes = (workout ? calculateWorkDurationMinutes(workout) : 0) || Math.max(totalElapsed / 60, 1);
-              const targetOutput = Math.round(isRateUnit(selectedUnit) ? target : target * minutes);
               return (
                 <>
                   <div style={{ fontSize: 14, fontWeight: 600, color, marginTop: 4 }}>
-                    {`${Number(parseFloat(logOutput) || 0).toLocaleString()} of ${targetOutput.toLocaleString()} ${selectedUnit} · ${Math.round(ratio * 100)}% of target`}
+                    {`${Number(parseFloat(logOutput) || 0).toLocaleString()} of ${completedTargetOutput.toLocaleString()} ${selectedUnit} · ${completedPercent}% of target`}
                   </div>
                   {pr}
                 </>
