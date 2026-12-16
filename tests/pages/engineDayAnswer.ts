@@ -5,6 +5,8 @@
  * rows the real function would send for that workout and those time trials.
  */
 import { analyticsAnswer } from '../../supabase/functions/_shared/engine-analytics-answer.ts';
+import { dashboardAnswer, dashboardSlots } from '../../supabase/functions/_shared/engine-dashboard-answer.ts';
+import { restartAtFor } from '../../supabase/functions/_shared/engine-restart.ts';
 import { dayRows, paceMap } from '../../supabase/functions/_shared/engine-day-rows.ts';
 import { readSessionInput, scoreSession } from '../../supabase/functions/_shared/engine-session.ts';
 import { dayTargets } from '../../supabase/functions/_shared/engine-targets.ts';
@@ -86,4 +88,32 @@ export function engineAnalytics(tables: Record<string, Row[]>) {
   if (access === 'none') return { access };
   // Through JSON, as it travels from the server.
   return JSON.parse(JSON.stringify({ access, analytics: analyticsAnswer(sessions as never, trials as never) }));
+}
+
+/**
+ * The engine-dashboard function for a page test: the server's own working
+ * (the pure part) over the test's tables.
+ */
+export function engineDashboard(tables: Record<string, Row[]>) {
+  const profile = (tables.athlete_profiles ?? [])[0] ?? null;
+  const version = (profile?.engine_program_version as string | null) ?? null;
+  const base = { program_version: version, goal: (profile?.engine_goal as string | null) ?? null, ai_sequencing: profile?.engine_ai_sequencing === true };
+  if (!version) return base;
+  const mapping = (tables.engine_program_mapping ?? []).filter((m) => m.engine_program_id === version)
+    .sort((a, b) => Number(a.program_sequence_order) - Number(b.program_sequence_order));
+  const overrides = (tables.engine_user_day_overrides ?? []).filter((o) => o.program_version === version && o.archived_at == null);
+  const days = tables.engine_workouts ?? [];
+  const sessions = (tables.engine_workout_sessions ?? []).filter((s) => s.completed === true);
+  // Through JSON, as it travels from the server.
+  return JSON.parse(JSON.stringify({
+    ...base,
+    dashboard: dashboardAnswer({
+      version,
+      currentDay: (profile?.engine_current_day as number | null) ?? null,
+      monthsUnlocked: (profile?.engine_months_unlocked as number | null) ?? null,
+      restartAt: restartAtFor(profile?.engine_restarts, version),
+      slots: dashboardSlots(mapping as never, days.filter((d) => d.program_type === 'main_5day'), overrides, days),
+      sessions: sessions as never,
+    }),
+  }));
 }
