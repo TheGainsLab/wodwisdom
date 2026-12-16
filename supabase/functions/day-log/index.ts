@@ -8,7 +8,10 @@
  *   units    the member's unit, "lbs" or "kg";
  *   blocks   each saved block with its sets, keyed by its place in the day;
  *   day      DayLogAnswer (day-log-answer.ts): blocks logged, blocks left,
- *            trained, complete.
+ *            trained, complete;
+ *   rounds_and_reps  the places of the metcons whose capped progress can be
+ *            typed as rounds and reps (capped-progress.ts): the written piece
+ *            has a round of one size.
  * }
  * A day that is not in one of the member's programs answers 404.
  *
@@ -23,7 +26,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { dayLogState } from "../_shared/day-log-answer.ts";
-import { loadMemberProfile, pullDayLogBlocks, pullDayLogId, pullProgramDay, pullWrittenDayBlocks } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullDayLogBlocks, pullDayLogId, pullProgramDay, pullRepSchemes, pullWrittenDayBlocks } from "../_shared/member-record.ts";
+import { roundSizeOf } from "../_shared/capped-progress.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -57,7 +61,11 @@ Deno.serve(async (req) => {
     const units = (profile.data as { units?: string } | null)?.units === "kg" ? "kg" : "lbs";
     const rows = logId ? await pullDayLogBlocks(supa, logId) : [];
 
-    return json({ log_id: logId, units, ...dayLogState({ written, rows, units }) });
+    const metcons = written.filter((w) => w.block_type === "metcon");
+    const schemes = await pullRepSchemes(supa, metcons.map((w) => w.id));
+    const roundsAndReps = metcons.filter((w) => roundSizeOf(schemes.filter((m) => m.block_id === w.id)) != null).map((w) => w.sort_order);
+
+    return json({ log_id: logId, units, rounds_and_reps: roundsAndReps, ...dayLogState({ written, rows, units }) });
   } catch (e) {
     console.error("day-log error:", e);
     return json({ error: (e as Error).message }, 500);

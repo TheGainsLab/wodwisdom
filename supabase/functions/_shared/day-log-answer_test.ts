@@ -8,6 +8,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { dayLogAnswer, dayLogState, rowBlockRxAndEffort, type SavedDayBlock } from "./day-log-answer.ts";
 import { performanceTier, scoreKindOf, scoreLoggedMetcon } from "./metcon-score.ts";
 import { clockText, typedTimeSeconds } from "./typed-time.ts";
+import { cappedRepsOf, roundSizeOf } from "./capped-progress.ts";
 import { repoFile } from "./lock-files.ts";
 import { getPerformanceTier, scoreMetcon } from "../../../src/lib/metconScoring.ts";
 
@@ -162,11 +163,27 @@ Deno.test("a typed time: minutes:seconds as written, and a bare number is minute
   assertEquals([clockText(480), clockText(754), clockText(59)], ["8:00", "12:34", "0:59"]);
 });
 
+Deno.test("a capped member's progress: a total as typed; rounds and reps only when the piece has a round of one size", () => {
+  // 10 + 15 reps a round; the calorie row counts no reps.
+  const rounds = roundSizeOf([{ rep_scheme: [10, 10, 10] }, { rep_scheme: [15, 15, 15] }, { rep_scheme: null }]);
+  assertEquals(rounds, 25);
+  assertEquals(cappedRepsOf("4+7", rounds), 107);
+  assertEquals(cappedRepsOf(" 4 + 7 ", rounds), 107);
+  assertEquals(cappedRepsOf("43", rounds), 43);
+  assertEquals(cappedRepsOf("43 reps", rounds), 43);
+  // A ladder (21-15-9) or a chipper has no round of one size: rounds and reps are not read as some other number.
+  assertEquals(roundSizeOf([{ rep_scheme: [21, 15, 9] }]), null);
+  assertEquals(roundSizeOf([{ rep_scheme: null }, {}]), null);
+  assertEquals(cappedRepsOf("4+7", null), null);
+  assertEquals(cappedRepsOf("43", null), 43);
+  for (const t of ["", "  ", "lots", "4+", "+7", "4.5", null, undefined]) assertEquals(cappedRepsOf(t, rounds), null);
+});
+
 Deno.test("the day page and its logger work none of this out", () => {
   const logger = repoFile("src/components/blockLog.tsx") ?? "";
   const page = repoFile("src/pages/DayPage.tsx") ?? "";
   assert(logger && page, "the two files are read");
-  for (const gone of ["scoreMetcon", "deriveTimeDomain", "getPerformanceTier", "parseClock", "blockFullyLogged", "Math.max(...rpes)", "percentile:", "time_domain", "cardio_work_seconds"]) {
+  for (const gone of ["scoreMetcon", "deriveTimeDomain", "getPerformanceTier", "parseClock", "blockFullyLogged", "Math.max(...rpes)", "percentile:", "time_domain", "cardio_work_seconds", "capped_reps", "metconRoundSize", "parseCapProgress"]) {
     assert(!logger.includes(gone), `blockLog.tsx still has ${gone}`);
   }
   for (const gone of ["dayProgress", "from('workout_logs')", "from('workout_log_blocks')", "from('workout_log_entries')", "from('athlete_profiles')"]) {
@@ -175,6 +192,6 @@ Deno.test("the day page and its logger work none of this out", () => {
   assert(page.includes("'day-log'") && page.includes("'save-workout-block'"), "the page reads the day's log and saves through the server");
   assertEquals(repoFile("src/lib/dayProgress.ts"), null, "the browser's own day-progress working is gone");
   const save = repoFile("supabase/functions/save-workout-block/index.ts") ?? "";
-  assert(save.includes("scoreLoggedMetcon") && save.includes("typedTimeSeconds") && save.includes("rowBlockRxAndEffort") && save.includes("dayLogState"), "the save works them out");
+  assert(save.includes("scoreLoggedMetcon") && save.includes("typedTimeSeconds") && save.includes("rowBlockRxAndEffort") && save.includes("cappedRepsOf") && save.includes("dayLogState"), "the save works them out");
   assert(!/block\.time_domain\s*&&/.test(save), "a time domain sent by a page is not used");
 });

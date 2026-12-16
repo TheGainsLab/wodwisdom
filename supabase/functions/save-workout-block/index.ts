@@ -7,7 +7,8 @@
  * saved with it are worked out HERE, from the written block and what the
  * member entered, not taken from the page:
  *   - a metcon's percentile, tier and benchmarks (metcon-score.ts);
- *   - a capped result's score, the written time cap;
+ *   - a capped result's score, the written time cap, and how far the member
+ *     got as total reps, from what they typed (capped-progress.ts);
  *   - a metcon's time domain (time-domain.ts, for every save);
  *   - a typed work time in seconds (typed-time.ts: a bare number is minutes);
  *   - a set's weight unit when none is sent: the member's own;
@@ -27,7 +28,8 @@ import { computeMetconPower, type MetconBlockInput } from "../_shared/metcon-wor
 import { computeCardioPower } from "../_shared/cardio-power.ts";
 import { UNCOUNTED_BLOCK_TYPES_FILTER } from "../_shared/day-block-count.ts";
 import { insertLogEntries } from "../_shared/log-counts-toward.ts";
-import { loadMemberProfile, pullDayLogBlocks, pullWrittenDayBlocks, type WrittenDayBlockRow } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullDayLogBlocks, pullRepSchemes, pullWrittenDayBlocks, type WrittenDayBlockRow } from "../_shared/member-record.ts";
+import { cappedRepsOf, roundSizeOf } from "../_shared/capped-progress.ts";
 import { scoreLoggedMetcon } from "../_shared/metcon-score.ts";
 import { clockText, typedTimeSeconds } from "../_shared/typed-time.ts";
 import { type DayLogState, dayLogState, rowBlockRxAndEffort } from "../_shared/day-log-answer.ts";
@@ -111,6 +113,8 @@ interface SaveBlockBody {
     entries?: Entry[];
     capped?: boolean | null;
     capped_reps?: number | null;
+    /** How far a capped member got, as typed: "4+7" or a total. */
+    capped_progress?: string | null;
     /** Block-level effort (1-10) — the one RPE signal per block. */
     rpe?: number | null;
     percentile?: number | null;
@@ -210,6 +214,11 @@ Deno.serve(async (req) => {
     // The written blocks of the day, read before anything is written: a read
     // that fails stops the save with nothing changed.
     const writtenDay: WrittenDayBlockRow[] = body.source_id ? await pullWrittenDayBlocks(supa, body.source_id) : [];
+    // A capped result typed as rounds and reps needs the written piece's
+    // round size: read here too, before anything is written.
+    const cappedTyped = block.capped === true && typeof block.capped_progress === "string" ? block.capped_progress : null;
+    const cappedBlock = cappedTyped != null ? writtenDay.find((w) => w.sort_order === block.sort_order && w.block_type === "metcon") ?? null : null;
+    const cappedRoundSize = cappedBlock ? roundSizeOf(await pullRepSchemes(supa, [cappedBlock.id])) : null;
 
     if (!logId) {
       // Create a new in-progress log
@@ -271,10 +280,14 @@ Deno.serve(async (req) => {
     const blockText = block.text?.trim() || "";
 
     const isCapped = block.capped === true;
-    const cappedReps =
-      isCapped && typeof block.capped_reps === "number" && Number.isFinite(block.capped_reps)
-        ? Math.max(0, Math.floor(block.capped_reps))
-        : null;
+    // What the member typed is read here. The older page still sends a total.
+    const cappedReps = !isCapped
+      ? null
+      : cappedTyped != null
+      ? cappedRepsOf(cappedTyped, cappedRoundSize)
+      : typeof block.capped_reps === "number" && Number.isFinite(block.capped_reps)
+      ? Math.max(0, Math.floor(block.capped_reps))
+      : null;
 
     // Athlete profile — body mass for cardio power, reused by the metcon pass.
     // From the member record. A read that fails must not stop the block being
@@ -544,7 +557,7 @@ Deno.serve(async (req) => {
           block_text: block.text ?? null,
           score: savedScore,
           capped: block.capped ?? null,
-          capped_reps: block.capped_reps ?? null,
+          capped_reps: cappedReps,
           time_cap_seconds: block.time_cap_seconds ?? null,
           movements: (block.entries ?? [])
             .filter((e) => e.movement?.trim())

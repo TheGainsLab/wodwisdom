@@ -1188,6 +1188,15 @@ export async function pullWrittenDayBlocks(supa: SupabaseClient, workoutId: stri
   ) ?? []) as WrittenDayBlockRow[];
 }
 
+/** The rep scheme of every movement of these written blocks. */
+export async function pullRepSchemes(supa: SupabaseClient, blockIds: string[]): Promise<Array<{ block_id: string; rep_scheme: unknown }>> {
+  if (blockIds.length === 0) return [];
+  return (must(
+    await supa.from("program_movements_v2").select("block_id, rep_scheme").in("block_id", blockIds),
+    "program_movements_v2",
+  ) ?? []) as Array<{ block_id: string; rep_scheme: unknown }>;
+}
+
 /** One saved block of a log with its sets, as the day page shows it again. */
 export interface DayLogBlockRow {
   id: string;

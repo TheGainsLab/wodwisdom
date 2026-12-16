@@ -5,6 +5,7 @@
  * real function would send for those rows.
  */
 import { dayLogState, type DayLogBlockInput } from '../../supabase/functions/_shared/day-log-answer.ts';
+import { roundSizeOf } from '../../supabase/functions/_shared/capped-progress.ts';
 
 type Row = Record<string, unknown>;
 
@@ -21,7 +22,9 @@ export function dayLogOf(tables: Record<string, Row[]>, userId: string, dayId: s
       entries: t('workout_log_entries').filter((e) => e.block_id === b.id) as never,
     }))
     : [];
-  return JSON.parse(JSON.stringify({ log_id: (log?.id as string | undefined) ?? null, units, ...dayLogState({ written, rows, units }) }));
+  const rounds_and_reps = t('program_blocks_v2').filter((b) => b.program_workout_id === dayId && b.block_type === 'metcon')
+    .filter((b) => roundSizeOf(t('program_movements_v2').filter((m) => m.block_id === b.id) as never) != null).map((b) => b.sort_order as number);
+  return JSON.parse(JSON.stringify({ log_id: (log?.id as string | undefined) ?? null, units, rounds_and_reps, ...dayLogState({ written, rows, units }) }));
 }
 
 export function dayLog(tables: Record<string, Row[]>, userId: string) {

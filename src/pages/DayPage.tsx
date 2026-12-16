@@ -115,6 +115,8 @@ export default function DayPage(_props: { session: Session }) {
   // left, whether it is complete (day-log-answer.ts). The page works none of
   // it out.
   const [day, setDay] = useState<DayLogAnswer | null>(null);
+  // The metcons whose capped progress can be typed as rounds + reps.
+  const [roundsAndReps, setRoundsAndReps] = useState<number[]>([]);
   // Logging opens only once the day's log has been read: a save made before
   // then would not know the log already there, or the member's unit.
   const [logRead, setLogRead] = useState<'reading' | 'read' | 'failed'>('reading');
@@ -125,11 +127,11 @@ export default function DayPage(_props: { session: Session }) {
   }, []);
   /** The day's log as the server holds it: its id, the member's unit, each
    *  saved block and where the day stands. null when it could not be read. */
-  const readDayLog = useCallback(async (): Promise<(DayLogState & { log_id: string | null; units: 'lbs' | 'kg' }) | null> => {
+  const readDayLog = useCallback(async (): Promise<(DayLogState & { log_id: string | null; units: 'lbs' | 'kg'; rounds_and_reps?: number[] }) | null> => {
     try {
       const { data, error } = await supabase.functions.invoke('day-log', { body: { day_id: workoutId } });
       if (error || !data || data.error || !data.day) return null;
-      return data as DayLogState & { log_id: string | null; units: 'lbs' | 'kg' };
+      return data as DayLogState & { log_id: string | null; units: 'lbs' | 'kg'; rounds_and_reps?: number[] };
     } catch {
       return null;
     }
@@ -157,6 +159,7 @@ export default function DayPage(_props: { session: Session }) {
       if (openDay.current !== workoutId) return;
       if (!state) { setLogRead('failed'); return; }
       setUserUnits(state.units);
+      setRoundsAndReps(state.rounds_and_reps ?? []);
       setLogId(state.log_id);
       // Full snapshots so the log panel can REHYDRATE saved claims after a
       // reload — re-save replaces the whole block record, so reopening
@@ -173,7 +176,7 @@ export default function DayPage(_props: { session: Session }) {
   useEffect(() => {
     if (reloadKey === 0) return;
     let active = true;
-    readDayLog().then((state) => { if (active && state) showState(state); });
+    readDayLog().then((state) => { if (active && state) { showState(state); setRoundsAndReps(state.rounds_and_reps ?? []); } });
     return () => { active = false; };
   }, [reloadKey, readDayLog, showState]);
 
@@ -205,11 +208,12 @@ export default function DayPage(_props: { session: Session }) {
     workoutDate, userUnits,
     isSaved: (s) => savedSorts.has(s),
     isLogged: (s) => !!day?.logged.some((b) => b.sort_order === s),
+    roundsAndReps: (s) => roundsAndReps.includes(s),
     saving: savingSort,
     saveBlock,
     reopen: (s) => setSavedSorts(prev => { const n = new Set(prev); n.delete(s); return n; }),
     savedSnapshot: (s) => snapshots[s] ?? null,
-  }), [workoutDate, userUnits, savedSorts, snapshots, day, savingSort, saveBlock]);
+  }), [workoutDate, userUnits, savedSorts, snapshots, day, roundsAndReps, savingSort, saveBlock]);
 
   // ── Where the day stands (2026-12-11) ──
   // Finishing a day used to end without a word: "Done" went back to the week

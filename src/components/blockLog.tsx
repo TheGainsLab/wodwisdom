@@ -33,7 +33,7 @@
 //  - THE PAGE COLLECTS, THE SERVER WORKS OUT (stage 4b-1, 2026-12-16). This
 //    component sends what the member entered and tapped. The save
 //    (save-workout-block) works out a metcon's percentile, a capped result's
-//    score, the time domain, a typed work time in seconds, and a row block's
+//    score and total reps, the time domain, a typed work time in seconds, and a row block's
 //    Rx flag and effort; it answers with the saved blocks and where the day
 //    stands, which is what the page then shows.
 import { useMemo, useState } from 'react';
@@ -83,7 +83,9 @@ export interface SaveBlockPayload {
   sort_order: number;
   entries: LogEntry[];
   capped: boolean;
-  capped_reps: number | null;
+  /** How far a capped member got, as typed ("4+7" or a total). The save
+   *  works the total reps out. */
+  capped_progress?: string | null;
   /** A metcon's or cardio block's own effort. A row block sends none. */
   rpe?: number | null;
   cardio_avg_watts?: number | null;
@@ -113,6 +115,8 @@ export interface DayLogController {
   isSaved: (sortOrder: number) => boolean;
   /** The server's answer: this block was saved with work in it. */
   isLogged: (sortOrder: number) => boolean;
+  /** The server's answer: a capped result here can be typed as rounds + reps. */
+  roundsAndReps: (sortOrder: number) => boolean;
   saving: number | null;
   /** Resolves true when the block was saved, null when it was not. */
   saveBlock: (block: SaveBlockPayload) => Promise<true | null>;
@@ -196,36 +200,6 @@ const emptyEntry = (movement: string, extra: Partial<LogEntry>): LogEntry => ({
   variation: null, faults_observed: null, completed: true, skip_reason: null,
   prescribed_weight: null, prescribed_reps: null, ...extra,
 });
-/**
- * Reps in one round of this metcon, when the shape supports rounds (every
- * movement carries a uniform rep_scheme). Used to convert a capped athlete's
- * "4+7" into total reps. Null when rounds aren't well-defined (chippers,
- * mixed schemes) — those athletes enter a plain total instead.
- */
-export function metconRoundSize(block: ProgramBlockV2): number | null {
-  let size = 0;
-  for (const m of block.movements) {
-    const scheme = Array.isArray(m.rep_scheme) ? m.rep_scheme : null;
-    if (!scheme || scheme.length === 0) continue; // cal/distance movements don't count reps
-    if (!scheme.every((n) => n === scheme[0])) return null; // non-uniform → no round size
-    size += scheme[0];
-  }
-  return size > 0 ? size : null;
-}
-
-/** Parse capped progress: "4+7" (rounds+reps, needs round size) or a plain
- *  total. Returns total reps completed, or null when unparseable. */
-export function parseCapProgress(input: string, roundSize: number | null): number | null {
-  const t = input.trim();
-  if (!t) return null;
-  const plus = t.match(/^(\d+)\s*\+\s*(\d+)$/);
-  if (plus) {
-    if (roundSize == null) return null;
-    return parseInt(plus[1], 10) * roundSize + parseInt(plus[2], 10);
-  }
-  return intOrNull(t);
-}
-
 // Match the coach review's common_faults to a movement by fuzzy name (same as
 // the old logger). Coaching is lazy — empty until the review loads.
 const normalizeName = (name: string): string => name.toLowerCase().replace(/[-\s'']/g, '').replace(/[^a-z0-9]/g, '');
@@ -556,7 +530,7 @@ function RowLogger({ block, controller, coaching, label, type, showWeight, onSav
     controller.saveBlock({
       label: block.block_label || label, type, text: blockText(block), score: null,
       notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped: false, capped_reps: null,
+      sort_order: block.sort_order, entries, capped: false,
     }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
   };
 
@@ -666,8 +640,9 @@ function MetconLog({ block, controller, coaching, onSaved }: {
   // A result that cannot be read is refused with the reason, not saved as typed.
   const [scoreProblem, setScoreProblem] = useState<string | null>(null);
   const isForTime = canCap;
-  const roundSize = metconRoundSize(block);
-  const capTotal = capped ? parseCapProgress(cappedReps, roundSize) : null;
+  // Whether rounds and reps can be typed here is the server's answer: the
+  // written piece has a round of one size.
+  const roundsAndReps = controller.roundsAndReps(block.sort_order);
   const anythingAsserted = claim != null || score.trim() !== '' || capped || rpe != null ||
     Object.values(checked).some((c) => c.length > 0) || notes.trim() !== '';
   const save = () => {
@@ -698,7 +673,7 @@ function MetconLog({ block, controller, coaching, onSaved }: {
     controller.saveBlock({
       label: block.block_label || 'Metcon', type: 'metcon', text: blockText(block),
       score: capped ? null : (result || null), rx: claim === 'rx', notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped, capped_reps: capped ? capTotal : null,
+      sort_order: block.sort_order, entries, capped, capped_progress: capped ? (cappedReps.trim() || null) : null,
       rpe,
       block_scheme: block.block_scheme, time_cap_seconds: block.time_cap_seconds,
     }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
@@ -717,13 +692,10 @@ function MetconLog({ block, controller, coaching, onSaved }: {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <input
                 style={{ ...inputStyle, width: 140 }}
-                placeholder={roundSize != null ? 'e.g. 4+7 or total reps' : 'total reps done'}
+                placeholder={roundsAndReps ? 'e.g. 4+7 or total reps' : 'total reps done'}
                 value={cappedReps}
                 onChange={e => setCappedReps(e.target.value)}
               />
-              {capTotal != null && cappedReps.includes('+') && (
-                <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>= {capTotal} reps</span>
-              )}
             </span>
           )}
         </div>
@@ -792,7 +764,7 @@ function CardioLog({ block, controller, onSaved }: { block: ProgramBlockV2; cont
     setSaveFailed(false);
     controller.saveBlock({
       label: block.block_label || 'Cardio', type: 'cardio', text: blockText(block), score: null, rx: false, notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped: false, capped_reps: null, rpe,
+      sort_order: block.sort_order, entries, capped: false, rpe,
       cardio_avg_watts: numOrNull(watts), cardio_work_time: time.trim() || null, cardio_modality: null,
     }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
   };
