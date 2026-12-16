@@ -1053,6 +1053,18 @@ export interface AccountRows {
    *  no program day behind it). They count as questions. */
   standaloneReviewsTotal: number;
 }
+/** The member's saved time zone, for working out their own date. `ok` false
+ *  when the read failed: the caller must not fall back to another zone. A
+ *  zone never synced reads as the column's default, "UTC". */
+export async function pullMemberTimezone(
+  supa: SupabaseClient,
+  userId: string,
+): Promise<{ ok: true; timezone: string | null } | { ok: false; error: string }> {
+  const { data, error } = await supa.from("profiles").select("timezone").eq("id", userId).maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, timezone: (data as { timezone?: string | null } | null)?.timezone ?? null };
+}
+
 export async function pullAccount(supa: SupabaseClient, userId: string): Promise<AccountRows> {
   const [person, entitlements, paidPeriods, today, total, reviews] = await Promise.all([
     supa.from("profiles").select("full_name, email, role, timezone, stripe_customer_id, email_opt_out").eq("id", userId).maybeSingle(),

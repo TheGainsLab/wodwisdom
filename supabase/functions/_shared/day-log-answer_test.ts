@@ -9,6 +9,7 @@ import { dayLogAnswer, dayLogState, rowBlockRxAndEffort, type SavedDayBlock } fr
 import { performanceTier, scoreKindOf, scoreLoggedMetcon } from "./metcon-score.ts";
 import { clockText, typedTimeSeconds } from "./typed-time.ts";
 import { cappedRepsOf, roundSizeOf } from "./capped-progress.ts";
+import { memberDay } from "./account-status.ts";
 import { repoFile } from "./lock-files.ts";
 import { getPerformanceTier, scoreMetcon } from "../../../src/lib/metconScoring.ts";
 
@@ -194,4 +195,21 @@ Deno.test("the day page and its logger work none of this out", () => {
   const save = repoFile("supabase/functions/save-workout-block/index.ts") ?? "";
   assert(save.includes("scoreLoggedMetcon") && save.includes("typedTimeSeconds") && save.includes("rowBlockRxAndEffort") && save.includes("cappedRepsOf") && save.includes("dayLogState"), "the save works them out");
   assert(!/block\.time_domain\s*&&/.test(save), "a time domain sent by a page is not used");
+});
+
+Deno.test("the date trained is the member's own, worked out by the save", () => {
+  const page = repoFile("src/pages/DayPage.tsx") ?? "";
+  const save = repoFile("supabase/functions/save-workout-block/index.ts") ?? "";
+  assert(page && save, "the two files are read");
+  assert(!page.includes("localDateString") && !page.includes("workout_date"), "the day page sends no date");
+  assert(save.includes("memberDay(zoneRead.timezone).date"), "the save works the date out from the saved time zone");
+  assert(!save.includes("body.workout_date"), "a date sent by a page is not used");
+  assert(save.includes("performed_date: priorPerformedDate ?? dateStr"), "a new block takes the member's date, not the database's");
+  // Nine in the evening in Los Angeles is already the next day in UTC.
+  const evening = new Date("2026-12-17T05:00:00Z");
+  assertEquals(memberDay("America/Los_Angeles", evening).date, "2026-12-16");
+  assertEquals(memberDay("UTC", evening).date, "2026-12-17");
+  assertEquals(memberDay("Australia/Sydney", evening).date, "2026-12-17");
+  // No zone on file reads as UTC.
+  assertEquals(memberDay(null, evening).date, "2026-12-17");
 });
