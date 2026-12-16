@@ -15,6 +15,7 @@ import EngineDashboardPage from '../../src/pages/EngineDashboardPage';
 import ErrorBoundary from '../../src/components/ErrorBoundary';
 import { EntitlementsProvider } from '../../src/hooks/useEntitlements';
 import { fakeSupabase } from './fakeSupabase';
+import { engineDashboard } from './engineDayAnswer';
 import { holder } from './holder';
 import { USER } from './ids';
 
@@ -88,11 +89,13 @@ describe('Engine: a time trial on a new machine is the time-trial day done again
 
   it('the dashboard ticks a day only when a session was logged at its position', async () => {
     const session = (over: Record<string, unknown>) => ({ user_id: USER, program_version: 'main_5day', completed: true, date: today, created_at: now, day_type: 'interval', modality: 'echo_bike', units: 'cal', ...over });
-    holder.fake = fakeSupabase({ userId: USER, tables: tables([
+    const rows = tables([
       session({ id: 's1', sequence_position: 1, program_day_number: 1, day_type: 'time_trial' }),
       // An old in-place trial: no position, saved with day 2's number.
       session({ id: 's2', sequence_position: null, program_day_number: 2, day_type: 'time_trial' }),
-    ]) });
+    ]);
+    // The dashboard draws the server's answer: the ticks are worked out there.
+    holder.fake = fakeSupabase({ userId: USER, tables: rows, functions: { 'engine-dashboard': engineDashboard(rows) } });
     const view = render(
       <MemoryRouter initialEntries={['/engine']}>
         <EntitlementsProvider userId={USER}>

@@ -44,7 +44,9 @@ function builder(rows: Row[], writes: { table: string; op: string; payload: unkn
     like() { return q; }, ilike() { return q; }, or() { return q; }, filter() { return q; }, match() { return q; },
     contains() { return q; }, overlaps() { return q; }, textSearch() { return q; },
     order(c: string, o?: { ascending?: boolean }) {
-      if (plain(c)) out = out.slice().sort((a, b) => (String(a[c] ?? '') < String(b[c] ?? '') ? -1 : String(a[c] ?? '') > String(b[c] ?? '') ? 1 : 0) * (o?.ascending === false ? -1 : 1));
+      // Numbers are ordered as numbers, as the database orders them (10 after 2).
+      const cmp = (x: unknown, y: unknown) => (typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '') < String(y ?? '') ? -1 : String(x ?? '') > String(y ?? '') ? 1 : 0);
+      if (plain(c)) out = out.slice().sort((a, b) => cmp(a[c], b[c]) * (o?.ascending === false ? -1 : 1));
       return q;
     },
     limit(n: number) { limitN = n; return q; },

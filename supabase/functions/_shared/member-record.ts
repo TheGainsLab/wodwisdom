@@ -807,21 +807,40 @@ export async function pullEngineTimeTrials(supa: SupabaseClient, userId: string)
     .order("date", { ascending: false }).order("created_at", { ascending: false }).limit(500);
   return (must(res, "engine_time_trials") ?? []) as Rows;
 }
+const DAYS_PER_READ = 100;
+/** Every day the sequencer wrote for the member, in force or retired, by position. */
+export async function pullEngineDayOverrides(supa: SupabaseClient, userId: string): Promise<Rows> {
+  const res = await supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, reason, created_at, archived_at")
+    .eq("user_id", userId).order("sequence_position");
+  return (must(res, "engine_user_day_overrides") ?? []) as Rows;
+}
+/** What each of those days prescribes. */
+export async function pullSequencedDays(supa: SupabaseClient, overrides: Rows): Promise<Rows> {
+  const dayIds = [...new Set(overrides.map((o) => o.engine_workout_id).filter((id): id is string => typeof id === "string" && id !== ""))];
+  const groups: string[][] = [];
+  for (let i = 0; i < dayIds.length; i += DAYS_PER_READ) groups.push(dayIds.slice(i, i + DAYS_PER_READ));
+  const dayReads = await Promise.all(groups.map((ids) => supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).in("id", ids)));
+  return dayReads.flatMap((r) => (must(r, "engine_workouts") ?? []) as unknown as Rows);
+}
+/** The catalog days with these day numbers. The catalog is stored under the
+ *  5-day program for every program: the others map onto its day numbers. */
+export async function pullEngineCatalogDays(supa: SupabaseClient, dayNumbers: number[]): Promise<Rows> {
+  const wanted = [...new Set(dayNumbers)];
+  const groups: number[][] = [];
+  for (let i = 0; i < wanted.length; i += DAYS_PER_READ) groups.push(wanted.slice(i, i + DAYS_PER_READ));
+  const reads = await Promise.all(groups.map((nums) => supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).eq("program_type", "main_5day").in("day_number", nums)));
+  return reads.flatMap((r) => (must(r, "engine_workouts") ?? []) as unknown as Rows);
+}
 export async function pullEngineDetail(supa: SupabaseClient, userId: string, profile: ProfileRow | null): Promise<EngineDetailRows> {
   const [sessions, timeTrials, pacing, preferences, overridesRes] = await Promise.all([
     pullEngineSessions(supa, userId),
     pullEngineTimeTrials(supa, userId),
     rowsOf(supa, "engine_user_performance_metrics", userId, { order: "day_type", limit: 500 }),
     rowsOf(supa, "engine_user_modality_preferences", userId, { order: "user_id", limit: 50 }),
-    supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, reason, created_at, archived_at")
-      .eq("user_id", userId).order("sequence_position"),
+    pullEngineDayOverrides(supa, userId),
   ]);
-  const overrides = (must(overridesRes, "engine_user_day_overrides") ?? []) as Rows;
-  const dayIds = [...new Set(overrides.map((o) => o.engine_workout_id).filter((id): id is string => typeof id === "string" && id !== ""))];
-  const DAYS_PER_READ = 100;
-  const groups: string[][] = [];
-  for (let i = 0; i < dayIds.length; i += DAYS_PER_READ) groups.push(dayIds.slice(i, i + DAYS_PER_READ));
-  const dayReads = await Promise.all(groups.map((ids) => supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).in("id", ids)));
+  const overrides = overridesRes;
+  const sequencedDays = await pullSequencedDays(supa, overrides);
   const { track, startPos } = engineSettingsOf(profile);
   const sessionPrograms = [...new Set(sessions.map((s) => s.program_version).filter((v): v is string => typeof v === "string" && v !== ""))];
   const program = await pullEngineProgram(supa, track, startPos, sessionPrograms);
@@ -830,7 +849,7 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string, pro
     timeTrials, pacing, preferences,
     dayOverrides: overrides.filter((o) => o.archived_at == null),
     dayOverridesRetired: overrides.filter((o) => o.archived_at != null),
-    sequencedDays: dayReads.flatMap((r) => (must(r, "engine_workouts") ?? []) as unknown as Rows),
+    sequencedDays,
     program,
   };
 }

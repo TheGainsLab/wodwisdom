@@ -15,6 +15,7 @@ import ProgramsFeaturePage from '../../src/pages/features/ProgramsFeaturePage';
 import ErrorBoundary from '../../src/components/ErrorBoundary';
 import { EntitlementsProvider } from '../../src/hooks/useEntitlements';
 import { fakeSupabase } from './fakeSupabase';
+import { engineDashboard } from './engineDayAnswer';
 import { holder } from './holder';
 import { openPage, expectNoCrash, USER } from './harness';
 import { programTables, P } from './fixtures';
@@ -141,7 +142,7 @@ describe('Engine: small fixes', () => {
     engine_programs: [{ id: 'main_5day', name: 'Year of the Engine', days_per_week: 5 }],
   };
   const show = (path: string, route: string, el: (s: never) => React.ReactElement, rpc?: Record<string, unknown>) => {
-    holder.fake = fakeSupabase({ userId: USER, tables: engineTables, rpc });
+    holder.fake = fakeSupabase({ userId: USER, tables: engineTables, rpc, functions: { 'engine-dashboard': engineDashboard(engineTables) } });
     let at = path;
     const Where = () => { at = window.location.pathname; return null; };
     void Where;
@@ -165,9 +166,30 @@ describe('Engine: small fixes', () => {
     await waitFor(() => expect(view.getByText('Days trained')).toBeTruthy(), { timeout: 8000 });
     expect(view.getByText('Current Day')).toBeTruthy();
     expect(view.getByText('Month 1')).toBeTruthy();
+    // The server's figures: on day 2, one session logged, one of three days ticked.
+    expect([...view.container.querySelectorAll('.engine-stat-value')].map((x) => x.textContent)).toEqual(['2', '1']);
+    expect(view.container.textContent).toContain('33% · week 1 of 1');
     expect(view.queryByText('Overall Progress')).toBeNull();
     expect(view.container.textContent).not.toMatch(/\d+% · \d+ days/);
     expect(view.queryByText('Something went wrong')).toBeNull();
+  });
+
+  it('the dashboard shows only a warning when it cannot be loaded: no Day 1, no 0 days trained', async () => {
+    holder.fake = fakeSupabase({ userId: USER, tables: engineTables });
+    const view = render(
+      <MemoryRouter initialEntries={['/engine']}>
+        <EntitlementsProvider userId={USER}>
+          <ErrorBoundary>
+            <Routes><Route path="/engine" element={<EngineDashboardPage session={holder.fake.session as never} />} /></Routes>
+          </ErrorBoundary>
+        </EntitlementsProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(view.getByText("We couldn't load your Engine progress.")).toBeTruthy(), { timeout: 8000 });
+    expect(view.getByText('Try again')).toBeTruthy();
+    expect(view.queryByText('Days trained')).toBeNull();
+    expect(view.queryByText('Current Day')).toBeNull();
+    expect(view.queryByText(/Start Day/)).toBeNull();
   });
 
   // P2-10: rows with tied ranks shared a key ("two children with the same key").

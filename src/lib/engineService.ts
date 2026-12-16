@@ -477,27 +477,6 @@ export async function getProgramRestartAt(programId: string): Promise<string | n
   return map[programId] ?? null;
 }
 
-export async function loadCompletedSessions(
-  programId?: string
-): Promise<EngineWorkoutSession[]> {
-  let query = supabase
-    .from('engine_workout_sessions')
-    .select('*')
-    .eq('completed', true)
-    .order('date', { ascending: false });
-
-  if (programId) {
-    query = query.eq('program_version', programId);
-    const restartAt = await getProgramRestartAt(programId);
-    if (restartAt) query = query.gt('created_at', restartAt);
-  }
-
-  const { data, error } = await query;
-
-  if (error) throw error;
-  return data ?? [];
-}
-
 /** Concise, human modality label for share cards / summaries. */
 const MODALITY_LABELS: Record<string, string> = {
   c2_row_erg: 'Row', rogue_row_erg: 'Row',
