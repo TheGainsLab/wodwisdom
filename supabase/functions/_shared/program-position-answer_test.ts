@@ -3,6 +3,7 @@ import { assert, assertEquals, assertMatch } from "https://deno.land/std@0.224.0
 import { repoFile } from "./lock-files.ts";
 import {
   daySummary,
+  daysLeftBehind,
   nextDayOf,
   notesWeeks,
   positionAnswer,
@@ -23,16 +24,38 @@ const at = (n: number) => new Date(Date.parse(BUILT) + n * 86400000);
 
 // ── The next day ─────────────────────────────────────────────────────────────
 
-Deno.test("the next day is the first written day, in program order, with nothing logged", () => {
-  assertEquals(nextDayOf(DAYS, new Set())?.id, "w1d1");
-  assertEquals(nextDayOf(DAYS, new Set(["w1d1"]))?.id, "w1d2");
-  assertEquals(nextDayOf(DAYS, new Set(["w1d1", "w1d2"]))?.id, "w2d1");
+// A 5-day program, weeks 1 to 3 written, week 4 not.
+const FIVE = [...[1, 2, 3].flatMap((w) => [1, 2, 3, 4, 5].map((d) => day(`w${w}d${d}`, w, d))), day("w4d1", 4, 1, "outline")];
+const after = (...ids: string[]) => nextDayOf(FIVE, new Set(ids))?.id ?? null;
+const week = (w: number) => [1, 2, 3, 4, 5].map((d) => `w${w}d${d}`);
+
+Deno.test("the next day: the first day not trained in the week they are in, then the week after (founder, 2026-12-16)", () => {
+  assertEquals(after(), "w1d1");
+  assertEquals(after("w1d1", "w1d2", "w1d3"), "w1d4");
+  // Day 5 done early: back inside the week, days 3 and 4 are still open.
+  assertEquals(after("w1d1", "w1d2", "w1d5"), "w1d3");
+  assertEquals(after(...week(1)), "w2d1");
+  // They moved on: week 1 days 4 and 5 are left behind, not offered.
+  assertEquals(after("w1d1", "w1d2", "w1d3", "w2d1"), "w2d2");
+  assertEquals(daysLeftBehind(FIVE, new Set(["w1d1", "w1d2", "w1d3", "w2d1"])), 2);
+  // Jumped past week 2 altogether.
+  assertEquals(after(...week(1), "w3d1"), "w3d2");
+  assertEquals(daysLeftBehind(FIVE, new Set([...week(1), "w3d1"])), 5);
+  // Going back to an old day does not move next.
+  assertEquals(after("w1d1", "w1d2", "w1d3", "w1d4", "w2d1"), "w2d2");
+  // Away for weeks with nothing later trained: they resume where they left off.
+  assertEquals(after(...week(1)), "w2d1");
+  assertEquals(daysLeftBehind(FIVE, new Set(week(1))), 0);
 });
 
-Deno.test("a skipped day is still next, a week not written yet never is, and month two follows month one", () => {
-  assertEquals(nextDayOf(DAYS, new Set(["w1d2", "w2d1"]))?.id, "w1d1");
+Deno.test("the next day: the end of what is written, an unwritten week never, and month two after month one", () => {
+  assertEquals(after(...week(1), ...week(2), ...week(3)), null);
+  // The last written week done with days behind: nothing is next; the days behind are counted.
+  assertEquals(after("w1d1", ...week(3)), null);
+  assertEquals(daysLeftBehind(FIVE, new Set(["w1d1", ...week(3)])), 9);
   assertEquals(nextDayOf(DAYS, new Set(["w1d1", "w1d2", "w2d1"])), null);
   assertEquals(nextDayOf([day("m2", 1, 1, "written", 2), day("m1", 4, 4, "written", 1)], new Set())?.id, "m1");
+  assertEquals(nextDayOf([day("m2", 1, 1, "written", 2), day("m1", 4, 4, "written", 1)], new Set(["m1"]))?.id, "m2");
 });
 
 Deno.test("a day is trained when work is logged on it, finished or not", () => {
@@ -162,7 +185,7 @@ const input = (over: Partial<PositionInput> = {}): PositionInput => ({
     { week_num: 5, program_id: "p1", expires_at: "2026-12-01T00:00:00Z" }, // expired
     { week_num: null, program_id: null, expires_at: null },
   ],
-  nextBlocks: (id) => (id === "m1w4d2" ? [{ block_type: "strength", block_scheme: null, movements: ["Snatch"] }, { block_type: "metcon", block_scheme: "AMRAP 12", movements: [] }] : []),
+  nextBlocks: (id) => (id === "m2w1d2" ? [{ block_type: "strength", block_scheme: null, movements: ["Snatch"] }, { block_type: "metcon", block_scheme: "AMRAP 12", movements: [] }] : []),
   now: new Date("2026-12-16T12:00:00Z"),
   ...over,
 });
@@ -171,8 +194,10 @@ Deno.test("the answer: days trained, the next day, week numbers, counts, badges,
   const a = positionAnswer(input());
   assertEquals([a.program_id, a.opens_day_page, a.archived], ["p1", true, false]);
   assertEquals([a.days_trained, a.days_trained_by_month], [8, { "1": 7, "2": 1 }]);
-  // The first written day not trained, named with the running week.
-  assertEquals(a.next, { day_id: "m1w4d2", month: 1, running_week: 4, name: "Month 1 · Week 4 · Day 2", summary: "Snatch · AMRAP 12" });
+  // They are in month 2's first week: its first day not trained is next, named
+  // with the running week. Month 1's untrained day is left behind, not next.
+  assertEquals(a.next, { day_id: "m2w1d2", month: 2, running_week: 5, name: "Month 2 · Week 5 · Day 2", summary: "Snatch · AMRAP 12" });
+  assertEquals(a.days_left_behind, 1);
   assertEquals(a.months, [{ month: 1, logged_line: "7/8 logged" }, { month: 2, logged_line: "1/8 logged" }]);
   assertEquals(a.weeks.map((w) => [w.running_week, w.status_line, w.notes_line, w.notes_open]), [
     [1, "2/2 logged", null, false], [2, "2/2 logged", null, false], [3, "2/2 logged", null, false],
@@ -188,7 +213,7 @@ Deno.test("the answer: days trained, the next day, week numbers, counts, badges,
   // A day: trained wins over in progress; the badge is the newest log's, counted blocks only.
   assertEquals(a.days.m1w1d1, { month: 1, running_week: 1, trained: true, next: false, in_progress: null, short_name: "Mo 1 Wk 1 Day 1", name: "Month 1 · Week 1 · Day 1", week_day: "Week 1 · Day 1" });
   assertEquals(a.days.m1w4d2.in_progress, { log_id: "l-new", badge: "1/2 blocks" });
-  assertEquals([a.days.m1w4d2.trained, a.days.m1w4d2.next], [false, true]);
+  assertEquals([a.days.m1w4d2.trained, a.days.m1w4d2.next, a.days.m2w1d2.next], [false, false, true]);
   assertEquals([a.days.m2w1d1.trained, a.days.m2w1d1.in_progress], [true, null]);
   assertEquals([a.days.m2w1d2.trained, a.days.m2w1d2.in_progress], [false, null]);
   assertEquals([a.days.m2w1d1.short_name, a.days.m2w1d1.name, a.days.m2w1d1.week_day], ["Mo 2 Wk 5 Day 1", "Month 2 · Week 5 · Day 1", "Week 5 · Day 1"]);

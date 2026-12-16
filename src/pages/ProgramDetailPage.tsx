@@ -327,10 +327,9 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   // the same way one level up (multi-month programs open as Month 1 | 2 | …).
   const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(new Set());
   const [expandedMonths, setExpandedMonths] = useState<Set<number>>(new Set());
-  // The next day: the first written day with no training logged (the rule
-  // Home uses too, from the server's program position), so a day marked finished with nothing
-  // logged is still next (founder, 2026-12-13). Its week opens by itself,
-  // once per program, and the day is marked "Next".
+  // The next day, by the server's rule (program-position): the first day not
+  // trained in the week the member is in, then the week after. Its week opens
+  // by itself, once per program, and the day is marked "Next".
   const nextDay = loading ? null : position?.next ?? null;
   const openedFor = useRef<string | null>(null);
   const openWeekOf = (d: { month: number; running_week: number }) => {

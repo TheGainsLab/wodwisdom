@@ -38,7 +38,7 @@ export default function HomePage({ session }: { session: Session }) {
   const [step3Done, setStep3Done] = useState(false);
   const [hasEvaluation, setHasEvaluation] = useState(false);
   const [hasProgram, setHasProgram] = useState(false);
-  // Their next program day: the first written day with no training logged.
+  // Their next program day, from the server (program-position).
   const [nextUp, setNextUp] = useState<PositionAnswer | null>(null);
   const [hasEngineProgram, setHasEngineProgram] = useState(false);
   const [hasCompetitionLink, setHasCompetitionLink] = useState(false);
@@ -133,6 +133,10 @@ export default function HomePage({ session }: { session: Session }) {
           cta: 'Open the workout', to: nextUp.opens_day_page ? `/day/${nextUp.next.day_id}` : `/programs/${nextUp.program_id}`,
           also: { label: 'See the whole program', to: `/programs/${nextUp.program_id}` },
         };
+      }
+      if (nextUp && nextUp.days_left_behind > 0) {
+        // Nothing is next, but earlier days were left untrained: do not say every day is logged.
+        return { kicker: 'AI Programming', title: "You're up to date", body: 'You have trained to the end of what is written. Your next week is written from what you logged and what you tell your coach.', cta: 'Open my program', to: `/programs/${nextUp.program_id}` };
       }
       if (nextUp) {
         return { kicker: 'AI Programming', title: "You're up to date", body: 'Every written day has training logged. Your next week is written from what you logged and what you tell your coach.', cta: 'Open my program', to: `/programs/${nextUp.program_id}` };

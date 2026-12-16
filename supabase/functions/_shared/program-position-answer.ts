@@ -13,7 +13,12 @@
  *    progress or finished with a block in which work was done. On an older
  *    (non-v3) program a finished log with no saved blocks counts too: it is a
  *    prose log, with no sets to read.
- *  - the next day is the first written day, in program order, not trained.
+ *  - the next day (founder, 2026-12-16): the first day not trained in the
+ *    week the member is in, and once that week is done, the first day not
+ *    trained after it. The week they are in is the one holding the furthest
+ *    day they have trained. A day left behind in an earlier week stays on
+ *    the page as not done; it is not offered as next. With nothing trained,
+ *    next is the first written day.
  *  - a week's running number is (month − 1) × 4 + its week in the month. It
  *    is the one number every page shows for a week (founder, 2026-12-16).
  *  - an unwritten week is written when every day of the week before is
@@ -75,7 +80,9 @@ export interface PositionAnswer {
   first_month_unfinished: boolean;
   /** "them" when more than one week of the first month is written, else "it". */
   written_weeks_word: "them" | "it";
-  /** The next day, or null when every written day has training logged. */
+  /** Written days not trained in weeks before the one the member is in. */
+  days_left_behind: number;
+  /** The next day, or null when nothing written is left to train from the week they are in. */
   next: { day_id: string; month: number; running_week: number; name: string; summary: string | null } | null;
   /** When the next unwritten week arrives; null when every week is written. */
   next_arrival: Arrival | null;
@@ -139,11 +146,27 @@ export function trainedDays(logs: PositionLog[], savedBlocks: SavedBlock[], opts
   return out;
 }
 
-/** The first written day not trained, or null when every written day is. */
+/**
+ * The next day: the first day not trained in the week the member is in (the
+ * week holding the furthest day trained), then the first day not trained
+ * after that week. Null when nothing written is left from there on. A day
+ * left behind in an earlier week is never next.
+ */
 export function nextDayOf<T extends PositionDay>(days: readonly T[], trained: ReadonlySet<string>): T | null {
-  const open = days.filter((d) => !isOutline(d) && !trained.has(d.id));
-  if (open.length === 0) return null;
-  return open.reduce((a, b) => (order(b) < order(a) ? b : a));
+  const written = days.filter((d) => !isOutline(d)).sort((a, b) => order(a) - order(b));
+  let furthest: T | null = null;
+  for (const d of written) if (trained.has(d.id)) furthest = d;
+  const weekOf = (d: PositionDay) => monthOf(d) * 100 + d.week_num;
+  const from = furthest ? weekOf(furthest) : 0;
+  return written.find((d) => !trained.has(d.id) && weekOf(d) >= from) ?? null;
+}
+
+/** Written days not trained that sit before the week the member is in. */
+export function daysLeftBehind(days: readonly PositionDay[], trained: ReadonlySet<string>): number {
+  const written = days.filter((d) => !isOutline(d));
+  const weekOf = (d: PositionDay) => monthOf(d) * 100 + d.week_num;
+  const from = Math.max(0, ...written.filter((d) => trained.has(d.id)).map(weekOf));
+  return written.filter((d) => !trained.has(d.id) && weekOf(d) < from).length;
 }
 
 /** The latest moment a week is written by: the clock gate plus the hourly
@@ -327,6 +350,7 @@ export function positionAnswer(input: PositionInput): PositionAnswer {
     written_weeks_line: writtenWeeksLine(days),
     first_month_unfinished: days.some((d) => monthOf(d) === 1 && isOutline(d)),
     written_weeks_word: days.some((d) => monthOf(d) === 1 && !isOutline(d) && d.week_num > 1) ? "them" : "it",
+    days_left_behind: daysLeftBehind(days, trained),
     next: next
       ? {
         day_id: next.id,
