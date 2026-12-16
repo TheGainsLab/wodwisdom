@@ -921,23 +921,85 @@ export interface AccountRows {
   questionsToday: number;
   /** Questions asked, ever. */
   questionsTotal: number;
+  /** Standalone workout reviews started, ever (a workout typed or pasted:
+   *  no program day behind it). They count as questions. */
+  standaloneReviewsTotal: number;
 }
 export async function pullAccount(supa: SupabaseClient, userId: string): Promise<AccountRows> {
-  const [person, entitlements, paidPeriods, today, total] = await Promise.all([
+  const [person, entitlements, paidPeriods, today, total, reviews] = await Promise.all([
     supa.from("profiles").select("full_name, email, role, timezone, stripe_customer_id, email_opt_out").eq("id", userId).maybeSingle(),
     rowsOf(supa, "user_entitlements", userId, { order: "feature", limit: 200 }),
     rowsOf(supa, "paid_periods", userId, { order: "period_start", limit: 120 }),
     supa.rpc("get_daily_usage", { check_user_id: userId }),
     supa.from("chat_messages").select("id", { count: "exact", head: true }).eq("user_id", userId),
+    supa.from("workout_reviews").select("id", { count: "exact", head: true }).eq("user_id", userId).is("source_id", null),
   ]);
   if (total.error) throw new Error(`chat_messages count: ${total.error.message ?? "read failed"}`);
+  if (reviews.error) throw new Error(`workout_reviews count: ${reviews.error.message ?? "read failed"}`);
   return {
     person: must(person, "profiles") as Record<string, unknown> | null,
     entitlements,
     paidPeriods,
     questionsToday: Number(must(today, "get_daily_usage") ?? 0) || 0,
     questionsTotal: (total as { count?: number | null }).count ?? 0,
+    standaloneReviewsTotal: (reviews as { count?: number | null }).count ?? 0,
   };
+}
+
+/** The counts behind the research and human-coach allowances. `dayStartIso`
+ *  is the instant the member's own day began (account-status.ts memberDay).
+ *  A failed read throws: a limit is never decided from a count that was not read. */
+export interface AllowanceRows {
+  researchLibraryTotal: number;
+  researchPapersTotal: number;
+  researchLibraryToday: number;
+  researchPapersToday: number;
+  humanCoachToday: number;
+}
+export async function pullAllowanceRows(
+  supa: SupabaseClient, userId: string, dayStartIso: string, librarySlug: string,
+): Promise<AllowanceRows> {
+  const [threads, events, coach] = await Promise.all([
+    supa.from("knowledge_conversations").select("slug, question_count").eq("user_id", userId).limit(5000),
+    supa.from("knowledge_events").select("meta").eq("event_type", "discuss_question").eq("user_id", userId).gte("created_at", dayStartIso).limit(1000),
+    supa.from("coach_messages").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("status", "sent").gte("created_at", dayStartIso),
+  ]);
+  if (coach.error) throw new Error(`coach_messages count: ${coach.error.message ?? "read failed"}`);
+  const rows = (must(threads, "knowledge_conversations") ?? []) as Array<{ slug: string; question_count: number | null }>;
+  const today = (must(events, "knowledge_events") ?? []) as Array<{ meta: { library?: boolean } | null }>;
+  const sum = (list: typeof rows) => list.reduce((acc, r) => acc + (Number(r.question_count) || 0), 0);
+  return {
+    researchLibraryTotal: sum(rows.filter((r) => r.slug === librarySlug)),
+    researchPapersTotal: sum(rows.filter((r) => r.slug !== librarySlug)),
+    researchLibraryToday: today.filter((e) => e.meta?.library === true).length,
+    researchPapersToday: today.filter((e) => e.meta?.library !== true).length,
+    humanCoachToday: (coach as { count?: number | null }).count ?? 0,
+  };
+}
+
+/** THE CONVERSATION SO FAR, from the stored messages: the member's latest
+ *  exchanges with the Coach on every screen, oldest first, as the turns the
+ *  AI is given. `messages` is the cap (a question and its answer are two);
+ *  `sinceIso` is how far back the conversation goes: older exchanges are a
+ *  finished conversation and are left out.
+ *  What a browser says the conversation was is never used. */
+export interface StoredTurn { role: "user" | "assistant"; content: string }
+export async function pullConversation(supa: SupabaseClient, userId: string, messages: number, sinceIso: string): Promise<StoredTurn[]> {
+  const exchanges = Math.max(0, Math.floor(messages / 2));
+  if (exchanges === 0) return [];
+  const rows = (must(
+    await supa.from("chat_messages").select("question, answer, created_at").eq("user_id", userId)
+      .gte("created_at", sinceIso)
+      .order("created_at", { ascending: false }).limit(exchanges),
+    "chat_messages",
+  ) ?? []) as Array<{ question: string | null; answer: string | null }>;
+  const turns: StoredTurn[] = [];
+  for (const r of [...rows].reverse()) {
+    const q = (r.question ?? "").trim(), a = (r.answer ?? "").trim();
+    if (q === "" || a === "") continue; // an exchange with no answer is not a turn
+    turns.push({ role: "user", content: q }, { role: "assistant", content: a });
+  }
+  return turns;
 }
 
 /** Pure: the features the member has in force at `now`: an entitlement with
@@ -1124,7 +1186,7 @@ export async function loadMemberRecord(
   const rows = (load: () => Promise<Rows>) => section<Rows>([], (v) => v.length === 0, load);
   const askedLoads: { [K in AskedSection]: () => Promise<unknown> } = {
     account: () => section<AccountRows>(
-      { person: null, entitlements: [], paidPeriods: [], questionsToday: 0, questionsTotal: 0 },
+      { person: null, entitlements: [], paidPeriods: [], questionsToday: 0, questionsTotal: 0, standaloneReviewsTotal: 0 },
       (v) => v.person == null && v.entitlements.length === 0 && v.paidPeriods.length === 0,
       () => pullAccount(supa, userId)),
     engine_detail: () => section<EngineDetailRows>({ ...NO_ENGINE_DETAIL }, engineDetailIsEmpty, () => pullEngineDetail(supa, userId, profile.data)),

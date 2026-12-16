@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { planOf, usePlanList } from '../../hooks/useAccountStatus';
 import { Link } from 'react-router-dom';
 import GainsLogo from '../../components/GainsLogo';
 import PublicMenu from '../../components/PublicMenu';
@@ -20,6 +21,8 @@ const bubble: React.CSSProperties = {
 };
 
 export default function ResearchFeaturePage() {
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
   useEffect(() => {
     document.body.classList.add('feature-body');
     return () => document.body.classList.remove('feature-body');
@@ -143,7 +146,7 @@ export default function ResearchFeaturePage() {
         <h2>Reading is free</h2>
         <p className="feature-footer-details">
           Browse every paper with no account. Create a free account and the AI answers your first
-          questions free. AI Research is $9.99/month for unlimited daily use — and it&apos;s included
+          questions free. AI Research{planOf(plans, 'ai_research') ? ` is ${planOf(plans, 'ai_research')!.monthly}/month` : ' is the plan'} for unlimited daily use — and it&apos;s included
           with All Access. Coaches: this one&apos;s built for you.
         </p>
         <div className="feature-footer-actions" style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>

@@ -4,6 +4,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { track } from '../lib/appEvents';
 import Nav from '../components/Nav';
+import { useAccountStatus } from '../hooks/useAccountStatus';
 import { cacheGet, cacheSet, profileKey, entitlementsKey } from '../lib/offlineCache';
 
 interface Profile {
@@ -19,6 +20,7 @@ export default function SettingsPage({ session }: { session: Session }) {
   const [hasSubscription, setHasSubscription] = useState(false);
   const [userFeatures, setUserFeatures] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const { status: account } = useAccountStatus();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -154,18 +156,12 @@ export default function SettingsPage({ session }: { session: Session }) {
                 {/* Subscription Section */}
                 {(() => {
                   const featureLabels: Record<string, string> = { ai_chat: 'AI Coach', nutrition: 'Nutrition', programming: 'AI Programming', engine: 'Engine', research_chat: 'AI Research' };
-                  const hasAllAccess = userFeatures.includes('ai_chat') && userFeatures.includes('programming') && userFeatures.includes('engine') && userFeatures.includes('nutrition');
-
-                  // Determine plan name from features
-                  let planName = 'Free';
-                  if (profile.role === 'admin') planName = 'All Access (Admin)';
-                  else if (hasAllAccess) planName = 'All Access';
-                  else if (userFeatures.includes('programming')) planName = 'AI Programming';
-                  else if (userFeatures.includes('engine')) planName = 'Year of the Engine';
-                  else if (userFeatures.includes('research_chat')) planName = 'AI Research';
-                  else if (userFeatures.includes('ai_chat') && userFeatures.includes('nutrition')) planName = 'AI Coach + AI Nutrition';
-                  else if (userFeatures.includes('nutrition')) planName = 'AI Nutrition';
-                  else if (userFeatures.includes('ai_chat')) planName = 'AI Coach';
+                  // The plan's name is the server's (account status): one rule,
+                  // the same name the Coach is given. Nothing is shown until it answers.
+                  const planName = account?.plan?.name ?? '';
+                  // Top plan or not: the server's too. Unknown until it answers, and the
+                  // Upgrade button waits for it.
+                  const hasAllAccess = account?.plan == null || account.plan.tier === 'all_access';
 
                   return (
                     <div className="settings-card" style={hasSubscription || profile.role === 'admin' ? { borderColor: 'var(--accent)', background: 'var(--accent-glow)' } : {}}>

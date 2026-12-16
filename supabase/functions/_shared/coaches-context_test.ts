@@ -461,7 +461,7 @@ Deno.test("the briefing's dry run stops before any limit, any save and any AI ca
   assert(wr.includes('const dryRun = !!SUPABASE_SERVICE_KEY && token === SUPABASE_SERVICE_KEY && typeof body?.dry_run_user_id === "string" && body.dry_run_user_id !== "";'));
   const stop = wr.indexOf("if (dryRun) {\n      return new Response(JSON.stringify({\n        dry_run: true,");
   assert(stop > 0, "the dry run does not return on its own");
-  for (const later of ['const isAdmin = (account.person as { role?: string | null } | null)?.role === "admin";', '.insert(insertPayload)', "EdgeRuntime.waitUntil("]) {
+  for (const later of ["if (!isBriefing && usedUp(status.coach)) {", '.insert(insertPayload)', "EdgeRuntime.waitUntil("]) {
     assert(wr.indexOf(later) > stop, `the dry run returns after: ${later}`);
   }
   assert(wr.includes("if (dryRun) {\n      // A dry run never answers from a saved review."));

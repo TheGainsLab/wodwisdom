@@ -4,6 +4,7 @@ import type { Session } from '@supabase/supabase-js';
 import { markWelcomeSeen } from '../lib/welcome';
 import GainsLogo from '../components/GainsLogo';
 import { PLANS } from '../lib/pricingPlans';
+import { planOf, usePlansAndLimits } from '../hooks/useAccountStatus';
 import { useEntitlements } from '../hooks/useEntitlements';
 
 /**
@@ -45,6 +46,8 @@ export default function WelcomePage({ session }: { session: Session }) {
   const navigate = useNavigate();
   const { hasEntitlement } = useEntitlements(session.user.id);
   const [busy, setBusy] = useState<string | null>(null);
+  // Prices and the number of free questions are the server's.
+  const { plans, limits } = usePlansAndLimits();
   const uid = session.user.id;
 
   const go = async (key: string, to: string) => {
@@ -59,7 +62,7 @@ export default function WelcomePage({ session }: { session: Session }) {
 
   const free: Array<{ key: string; name: string; blurb: string; to: string }> = [
     { key: 'evaluation', name: 'Free AI evaluation', blurb: 'Lifts, skills, times. A candid read of your fitness, yours to keep.', to: '/profile' },
-    { key: 'coach', name: 'AI Coach', blurb: coachIncluded ? 'Training, nutrition, recovery. Included in your plan.' : 'Training, nutrition, recovery. Three questions free.', to: '/chat' },
+    { key: 'coach', name: 'AI Coach', blurb: coachIncluded ? 'Training, nutrition, recovery. Included in your plan.' : (limits ? `Training, nutrition, recovery. ${limits.coach_free} questions free.` : 'Training, nutrition, recovery.'), to: '/chat' },
     { key: 'library', name: 'Research Library', blurb: researchIncluded ? 'The science of training, in plain language. Ask it anything — included in your plan.' : 'The science of training, in plain language. Open to read.', to: '/knowledge' },
   ];
 
@@ -103,7 +106,7 @@ export default function WelcomePage({ session }: { session: Session }) {
                 <div style={{ fontSize: 12.5, color: 'var(--text-dim)', lineHeight: 1.45, marginTop: 2 }}>{p.blurb}</div>
               </div>
               <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', textAlign: 'right' }}>
-                {p.monthly}
+                {planOf(plans, p.plan)?.monthly ?? ''}
                 <small style={{ display: 'block', fontWeight: 400, fontSize: 11, color: 'var(--text-muted)' }}>/month</small>
               </div>
             </button>

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { planOf, usePlanList } from '../hooks/useAccountStatus';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import GainsLogo from '../components/GainsLogo';
 import PublicMenu from '../components/PublicMenu';
@@ -46,6 +47,8 @@ const FAQ_ITEMS: { q: string; a: React.ReactNode }[] = [
 ];
 
 export default function LandingPage() {
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
   const navigate = useNavigate();
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState<PricingPlan | null>(null);
@@ -162,7 +165,7 @@ export default function LandingPage() {
           </div>
           <div className="lp-band">
             <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text)' }}>Want both? Get All Access.</div>
-            <span style={{ color: 'var(--text-dim)', fontSize: 15 }}>AI Programming + AI Year of the Engine for $49.99/month.</span>
+            <span style={{ color: 'var(--text-dim)', fontSize: 15 }}>AI Programming + AI Year of the Engine{planOf(plans, 'all_access') ? ` for ${planOf(plans, 'all_access')!.monthly}/month` : ''}.</span>
             <a className="lp-link" href="#pricing" style={{ marginTop: 4 }}>Get All Access &rarr;</a>
           </div>
         </div>

@@ -7,7 +7,7 @@ import '../features.css';
 import '../qa.css';
 import { logKnowledgeEvent } from '../lib/knowledgeEvents';
 import { supabase } from '../lib/supabase';
-import { RESEARCH_FREE_QUESTIONS } from '../lib/pricingPlans';
+import { usePlansAndLimits } from '../hooks/useAccountStatus';
 
 /**
  * "Schumann et al. (2022)" — card-level provenance. A card needs "real
@@ -41,6 +41,8 @@ const DEFAULT_VISIBLE_PAPERS = 20;
 export default function KnowledgeListPage({ signedIn = false }: { signedIn?: boolean }) {
   const navigate = useNavigate();
   const [index, setIndex] = useState<KnowledgeIndexRow[] | null>(null);
+  // The number of free research questions is the server's.
+  const freeQuestions = usePlansAndLimits().limits?.research_free ?? null;
   const [myThreads, setMyThreads] = useState<MyThread[]>([]);
   const [expandedThread, setExpandedThread] = useState<string | null>(null);
   const [myResearchOpen, setMyResearchOpen] = useState(false);
@@ -254,7 +256,7 @@ export default function KnowledgeListPage({ signedIn = false }: { signedIn?: boo
             style={{ display: 'block', fontSize: 14.5, color: 'var(--text-dim)', lineHeight: 1.5, textDecoration: 'none' }}
           >
             <span style={{ color: 'var(--accent)', fontWeight: 700 }}>Create a free account</span>
-            {' '}to try the AI Research Assistant. {RESEARCH_FREE_QUESTIONS} questions free &rarr;
+            {' '}to try the AI Research Assistant.{freeQuestions != null ? ` ${freeQuestions} questions free` : ''} &rarr;
           </Link>
         )}
 
@@ -368,7 +370,7 @@ export default function KnowledgeListPage({ signedIn = false }: { signedIn?: boo
         {!signedIn && (
           <div className="qa-cta-card">
             <p className="qa-cta-text">
-              Ask the AI Research Assistant about any paper and get the answer in plain coaching terms. {RESEARCH_FREE_QUESTIONS} questions free with an account.
+              Ask the AI Research Assistant about any paper and get the answer in plain coaching terms.{freeQuestions != null ? ` ${freeQuestions} questions free with an account.` : ''}
             </p>
             <button className="feature-cta qa-cta-btn" onClick={() => navigate('/auth?signup=1&next=/knowledge')}>
               Create Free Account

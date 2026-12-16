@@ -4,6 +4,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase, FunctionsHttpError } from '../lib/supabase';
 import Nav from '../components/Nav';
 import CoachChat from '../components/CoachChat';
+import { meterOfAllowance, useAccountStatus, usedUp } from '../hooks/useAccountStatus';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -178,10 +179,10 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [navOpen, setNavOpen] = useState(false);
-  const [tier, setTier] = useState<'free' | 'paid'>('free');
-  const [totalUsage, setTotalUsage] = useState(0);
-  const freeLimit = 3;
-  const [tierLoaded, setTierLoaded] = useState(false);
+  // THE ACCOUNT STATUS (2026-12-15): free or paid, how many questions are
+  // used and left are the server's. This page counts nothing and holds no
+  // limit. After a review it asks the server again.
+  const { status: account, loaded: tierLoaded, refresh: refreshAccount } = useAccountStatus();
 
   const fromProgramState = location.state as {
     workout_text?: string;
@@ -192,35 +193,12 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
   } | null;
   const hasAutoAnalyzed = useRef(false);
 
-  useEffect(() => {
-    (async () => {
-      const [{ data: profile }, { data: entitlements }] = await Promise.all([
-        supabase.from('profiles').select('role').eq('id', session.user.id).single(),
-        // AI Programming and All Access are the plans that bundle Coach
-        // access. Both grant the `programming` feature. Year of the Engine
-        // (engine), Coach-only (ai_chat), and Nutrition do not.
-        supabase.from('user_entitlements').select('id')
-          .eq('user_id', session.user.id)
-          .eq('feature', 'programming')
-          .or('expires_at.is.null,expires_at.gt.' + new Date().toISOString())
-          .limit(1),
-      ]);
-
-      const isPaid = profile?.role === 'admin' || (entitlements && entitlements.length > 0);
-      setTier(isPaid ? 'paid' : 'free');
-
-      if (!isPaid) {
-        const [{ count: chatCount }, { count: reviewCount }] = await Promise.all([
-          supabase.from('chat_messages').select('id', { count: 'exact', head: true }).eq('user_id', session.user.id),
-          supabase.from('workout_reviews').select('id', { count: 'exact', head: true }).eq('user_id', session.user.id),
-        ]);
-        setTotalUsage((chatCount || 0) + (reviewCount || 0));
-      }
-      setTierLoaded(true);
-    })();
-  }, [session.user.id]);
-
-  const isPaywalled = tier === 'free' && totalUsage >= freeLimit;
+  // The briefing for a day of the member's own program is part of the
+  // program: never counted, never refused. Only a workout typed or pasted
+  // here is a question. (The server checks the day is theirs.)
+  const isBriefing = !!fromProgramState?.source_id;
+  const meter = isBriefing ? null : meterOfAllowance(account?.coach);
+  const isPaywalled = meter?.tier === 'free' && usedUp(meter);
 
   const analyzeWorkout = async (textOverride?: string) => {
     const trimmed = (textOverride ?? workoutText).trim();
@@ -245,9 +223,7 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
       } catch {
         // localStorage / sessionStorage may throw under quota or private mode
       }
-      if (!cached && (!tierLoaded || tier === 'free')) {
-        setTotalUsage(prev => prev + 1);
-      }
+      if (!cached) void refreshAccount();
     };
 
     try {
@@ -262,7 +238,7 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
         if (kickoffErr instanceof FunctionsHttpError && kickoffErr.context) {
           try {
             const body = await kickoffErr.context.json();
-            if (body?.code === 'FREE_LIMIT') setTotalUsage(3);
+            if (body?.code === 'FREE_LIMIT' || body?.code === 'DAILY_LIMIT') void refreshAccount();
             const msg = body?.message || body?.error;
             if (typeof msg === 'string' && msg.trim()) throw new Error(msg);
           } catch (e) {
@@ -322,14 +298,14 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
     const text = fromProgramState?.workout_text?.trim();
     if (!text || !tierLoaded || hasAutoAnalyzed.current) return;
     if (review) { hasAutoAnalyzed.current = true; return; }
-    if (tier === 'free' && totalUsage >= freeLimit) return;
+    if (isPaywalled) return;
     hasAutoAnalyzed.current = true;
     setWorkoutText(text);
     analyzeWorkout(text);
-  }, [fromProgramState?.workout_text, tierLoaded, tier, totalUsage]);
+  }, [fromProgramState?.workout_text, tierLoaded, isPaywalled]);
 
-  const usagePill = tier === 'free'
-    ? <div className="usage-pill">{totalUsage}/{freeLimit} free</div>
+  const usagePill = meter?.tier === 'free' && meter.limit != null
+    ? <div className="usage-pill">{meter.used}/{meter.limit} free</div>
     : null;
 
   const hasBlocks = review?.blocks && review.blocks.length > 0;
@@ -369,7 +345,7 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
                     <div className="paywall-icon">
                       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
                     </div>
-                    <h3>You've used your 3 free questions</h3>
+                    <h3>You've used your {meter?.limit ?? ''} free questions</h3>
                     <p>Upgrade to get unlimited access to workout reviews and the full coaching knowledge base.</p>
                     <button className="paywall-btn" onClick={() => navigate('/checkout')}>Upgrade Now</button>
                   </div>

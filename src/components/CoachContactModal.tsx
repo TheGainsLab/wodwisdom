@@ -61,6 +61,8 @@ export default function CoachContactModal({ userEmail, onClose }: {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [limitHit, setLimitHit] = useState(false);
+  // The limit's number is the server's, sent with the refusal.
+  const [dailyLimit, setDailyLimit] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -97,6 +99,7 @@ export default function CoachContactModal({ userEmail, onClose }: {
       });
       const body = await resp.json().catch(() => ({}));
       if (resp.status === 429 && body?.code === 'LIMIT') {
+        setDailyLimit(typeof body?.limit === 'number' ? body.limit : null);
         setLimitHit(true);
         return;
       }
@@ -148,7 +151,7 @@ export default function CoachContactModal({ userEmail, onClose }: {
           <>
             <h3 style={{ margin: '0 0 10px', fontSize: 17 }}>Your message is with the coach</h3>
             <p style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--text-dim)', margin: 0 }}>
-              You've reached today's limit of 2 messages — your earlier
+              You've reached today's limit{dailyLimit != null ? ` of ${dailyLimit} messages` : ''} — your earlier
               message is with the coach, and the reply comes by email.
             </p>
             <button className="engine-btn engine-btn-primary" onClick={onClose} style={{ marginTop: 16, width: '100%' }}>

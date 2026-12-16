@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { planOf, usePlanList } from '../../hooks/useAccountStatus';
 import { Link, useNavigate } from 'react-router-dom';
 import GainsLogo from '../../components/GainsLogo';
 import PublicMenu from '../../components/PublicMenu';
@@ -36,6 +37,8 @@ function ChatExample({ question, children, scienceMode }: { question: string; ch
 }
 
 export default function AICoachingFeaturePage() {
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -151,7 +154,7 @@ export default function AICoachingFeaturePage() {
       </section>
 
       <section className="feature-footer-cta">
-        <h2>AI Coach — $7.99/mo</h2>
+        <h2>AI Coach{planOf(plans, 'coach') ? ` — ${planOf(plans, 'coach')!.monthly}/mo` : ''}</h2>
         <p className="feature-footer-details">
           Unlimited coaching questions. Full source library. Bookmarks & summaries.
         </p>

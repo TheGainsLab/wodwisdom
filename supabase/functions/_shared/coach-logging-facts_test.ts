@@ -50,7 +50,9 @@ Deno.test("nothing is called unlimited: the daily cap is stated from the real nu
   const chat = await read("../chat/index.ts");
   assertNotMatch(chat, /proposals are unlimited|edits are unlimited/);
   assertMatch(chat, /DAILY MESSAGE CAP of " \+ DAILY_LIMIT \+ " across all chats/);
-  assertMatch(chat, /const DAILY_LIMIT = \d+;/);
+  // The number is the account status's: one place.
+  assertMatch(chat, /const DAILY_LIMIT = COACH_DAILY_LIMIT;/);
+  assertMatch(await read("./account-status.ts"), /export const COACH_DAILY_LIMIT = \d+;/);
 });
 
 Deno.test("the Switch Program screen is described as the app shows it", async () => {
@@ -64,8 +66,10 @@ Deno.test("the Switch Program screen is described as the app shows it", async ()
 
 Deno.test("the human-coach message limit the coach states is the server's", async () => {
   const chat = await read("../chat/index.ts");
-  assertMatch(chat, /TWO such messages per 24 hours/);
-  assertMatch(await read("../contact-coach/index.ts"), /2 DELIVERED sends per rolling 24h/);
+  // Two a day, the day ending at the member's own midnight (2026-12-15).
+  assertMatch(chat, /TWO such messages a day \(their day ends at their own midnight\)/);
+  assertMatch(await read("./account-status.ts"), /export const HUMAN_COACH_DAILY_LIMIT = 2;/);
+  assertMatch(await read("../contact-coach/index.ts"), /usedUp\(account\.human_coach\)/);
 });
 
 // ── The plan rule and the coach's identity (founder, 2026-11-24) ────────────
