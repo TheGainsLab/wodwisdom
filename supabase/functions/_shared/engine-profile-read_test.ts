@@ -68,7 +68,7 @@ Deno.test("the Engine readers name no profile columns of their own", () => {
   const files: Array<[string, string]> = [
     // The conditioning text and the sequencer are handed the member's facts from the record.
     ["./conditioning-state.ts", "member: EngineMember"], ["./run-resequence.ts", "loadMemberRecord("],
-    ["./engine-continuum-io.ts", "pullProfileRow("], ["./profile-effect.ts", "pullProfileRow("], ["../engine-day-targets/index.ts", "pullProfileRow("],
+    ["./engine-continuum-io.ts", "pullProfileRow("], ["./profile-effect.ts", "pullProfileRow("], ["./engine-day-load.ts", "pullProfileRow("],
   ];
   for (const [f, how] of files) {
     const src = Deno.readTextFileSync(new URL(f, import.meta.url));

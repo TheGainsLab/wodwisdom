@@ -23,16 +23,18 @@ type Row = Record<string, unknown>;
 /** What the coach does with THEIR ENGINE (the section holds facts only). */
 export const ENGINE_SECTION_RULES =
   "\n\nUSING THEIR ENGINE: Use it to ground Engine questions — trends, readiness, time trials, summaries and insights on recent sessions. " +
-  "Exact pacing targets for a specific training day are computed on that day's screen; for \"what's my target today\" questions, where they have a time trial on that machine, give your best read from " +
-  "their time trials and sessions, and point the athlete to the training day page for the precise number. " +
+  // Founder, 2026-12-16: the Coach never works a target out. A day's targets are
+  // worked out once, by the server, for the machine picked on that day's page.
+  "A day's pacing targets are worked out for the machine picked on that day's page, and you are given them only when the athlete asks from that page. " +
+  "Asked for a target anywhere else: never work one out, estimate one or give a range from their time trials or sessions. Say the exact target is on the training day page once they pick their machine, and that asking you from that page gives you the same numbers. " +
   // Founder, 2026-12-14: the time trial sets the pacing for every other day.
   "TIME TRIAL FIRST: where THEIR ENGINE says no time trial is recorded, or none on the machine or in the unit they are asking about, there is no personal target there. " +
   "Whenever pacing, targets or how they are doing comes up, say so plainly and encourage them to do the time trial, naming its day: it is 10 minutes and it sets the pacing for every other session. " +
   "Encourage it; never refuse to help and never make it a condition. Until they have one, never give them a pace or any number as a target on that machine: describe the effort instead. " +
   "When they ask which program they're on, the answer is the program named there — never tell them they're \"on Year of the Engine\" unless that is the program named. " +
   "Connect your coaching to their stated goal where it's relevant. " +
-  "For machine-specific answers, use the machine the athlete names; if they don't name one, use the machine they chose last, and say which machine you're assuming. " +
-  "When they ask where a target comes from or say it feels wrong, explain the method; the exact number is worked out on the day's screen, so never contradict the screen.";
+  "For machine-specific answers, use the machine the athlete names. If they name none and the answer depends on the machine, ask which machine; never pick one for them. " +
+  "When they ask where a target comes from or say it feels wrong, explain the method; never contradict the number on their screen.";
 
 /** What the Coach does with THE ENGINE DAY OPEN ON THEIR SCREEN (the text holds facts only). */
 export const ENGINE_DAY_RULES =
@@ -62,15 +64,15 @@ export async function buildEngineDayOnScreen(
   scopedSeq: number,
   selectedModality: string | null,
   selectedUnits: string | null,
-  // The app's average target pace for the day, across all work. NOT what the
-  // screen shows part by part: see screenTargets.
-  targetPace: number | null,
   // The day they are on. The page open is only the page open: browsing other
   // days is a normal feature (July '26: a member on Day 3 viewed Day 4, and the
   // coach told him "the app has you on Day 4").
   athleteCurrentDay: number | null,
-  // The day page's "Workout Details" rows, as the member sees them.
+  // The day's "Workout Details" rows on the machine picked, as text, worked
+  // out by the server (engine-day-load.ts): the rows the day page draws.
   screenTargets: string[] = [],
+  // True when those rows could not be read for this exchange.
+  targetsUnread = false,
 ): Promise<string> {
   const at = engine.program.days.find((d) => d.program_sequence_order === scopedSeq);
   if (!at) return "";
@@ -142,11 +144,12 @@ export async function buildEngineDayOnScreen(
       if (feel) parts.push(`Without a target, this kind of day is paced by feel (the app's own words): ${feel}`);
     }
   }
-  // The screen's own rows when the page sent them; else the average, said to
-  // be an average. See engine-screen-targets.ts (2026-11-26).
-  const targets = screenTargetsBlock(screenTargets, targetPace, selectedUnits);
+  // The day's rows on the machine picked. With no machine picked there are
+  // none: a target needs the machine. See engine-screen-targets.ts.
+  const targets = screenTargetsBlock(screenTargets);
   if (targets) parts.push(targets);
-  else if (selectedModality) parts.push("\nNo computed target pace is available for this exchange.");
+  else if (targetsUnread) parts.push("\nTODAY'S TARGETS COULD NOT BE READ for this exchange.");
+  else if (!selectedModality) parts.push("\nNO MACHINE IS PICKED on that page yet, so there are no targets to give: a target is worked out for the machine and unit they pick.");
 
   return parts.join("\n");
 }
