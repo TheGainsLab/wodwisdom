@@ -2,8 +2,9 @@
  * engine-analytics — ONE calculation of the Engine analytics (founder ruling
  * 2026-11-11: "the sequencer should see everything analytics sees, and it
  * should be one calculation"). Pure functions over session + time-trial rows,
- * no I/O, no imports. Consumed by src/pages/EngineAnalyticsPage.tsx (what the
- * athlete sees). No AI is given these: an AI reads the member's Engine in
+ * no I/O, no imports. Run on the server only, by engine-analytics-answer.ts
+ * for the engine-analytics function, whose answer the Analytics page draws
+ * (stage 3c, 2026-12-16). No AI is given these: an AI reads the member's Engine in
  * THEIR ENGINE of the member's text (engine-section.ts), 2026-12-09.
  *
  * Deliberately NOT here (founder rulings): per-interval scores, and any

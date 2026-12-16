@@ -696,17 +696,6 @@ export async function loadTimeTrialBaselines(
   return data ?? [];
 }
 
-/** Load ALL time trials (including non-current) for charting history. */
-export async function loadAllTimeTrials(): Promise<EngineTimeTrial[]> {
-  const { data, error } = await supabase
-    .from('engine_time_trials')
-    .select('*')
-    .order('date', { ascending: false });
-
-  if (error) throw error;
-  return data ?? [];
-}
-
 // ─── Modality preferences ────────────────────────────────────────────
 
 /** Load unit preference for a specific modality. */

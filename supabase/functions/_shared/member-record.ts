@@ -799,14 +799,18 @@ export async function pullEngineProgramDays(supa: SupabaseClient, track: string)
     .eq("engine_program_id", track).order("program_sequence_order").limit(2000);
   return (must(res, "engine_program_mapping") ?? []) as EngineProgramDay[];
 }
+/** Every time trial of the member, current or not. Newest first, and on one
+ *  date the one saved last first: which machine is the member's primary one
+ *  is decided by this order. */
+export async function pullEngineTimeTrials(supa: SupabaseClient, userId: string): Promise<Rows> {
+  const res = await supa.from("engine_time_trials").select("*").eq("user_id", userId)
+    .order("date", { ascending: false }).order("created_at", { ascending: false }).limit(500);
+  return (must(res, "engine_time_trials") ?? []) as Rows;
+}
 export async function pullEngineDetail(supa: SupabaseClient, userId: string, profile: ProfileRow | null): Promise<EngineDetailRows> {
   const [sessions, timeTrials, pacing, preferences, overridesRes] = await Promise.all([
     pullEngineSessions(supa, userId),
-    // Newest first, and on one date the one saved last first: which machine is
-    // the member's primary one is decided by this order.
-    supa.from("engine_time_trials").select("*").eq("user_id", userId)
-      .order("date", { ascending: false }).order("created_at", { ascending: false }).limit(500)
-      .then((res) => (must(res, "engine_time_trials") ?? []) as Rows),
+    pullEngineTimeTrials(supa, userId),
     rowsOf(supa, "engine_user_performance_metrics", userId, { order: "day_type", limit: 500 }),
     rowsOf(supa, "engine_user_modality_preferences", userId, { order: "user_id", limit: 50 }),
     supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, reason, created_at, archived_at")

@@ -1,52 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import Nav from '../components/Nav';
-import {
-  loadCompletedSessions,
-  loadTimeTrialBaselines,
-  loadAllTimeTrials,
-  type EngineWorkoutSession,
-  type EngineTimeTrial,
-} from '../lib/engineService';
+import { supabase } from '../lib/supabase';
 import EnginePaywall from '../components/engine/EnginePaywall';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { ChevronLeft, Clock, Activity, ArrowLeft } from 'lucide-react';
-// ONE CALCULATION (founder, 2026-11-11): the formulas live in the shared
-// module the sequencer's diagnosis also uses, so what the athlete sees here
-// is exactly what the AI is given.
-import {
-  availableWorkRestRatios,
-  calculatePace,
-  comparisons as computeComparisons,
-  energySystemPaces,
-  heartRate as computeHeartRate,
-  inUnit,
-  machineUnit,
-  overview as computeOverview,
-  personalRecords,
-  workRest as computeWorkRest,
-} from '../../supabase/functions/_shared/engine-analytics.ts';
+// ONE CALCULATION, ON THE SERVER (stage 3c, 2026-12-16): every figure on this
+// page is worked out by the engine-analytics function. This page picks a
+// machine, a day type or a metric out of that answer and draws it. It reads
+// no table and adds nothing up.
+import type { AnalyticsAnswer, Bar, Tone } from '../../supabase/functions/_shared/engine-analytics-answer.ts';
 
 // ── Helpers ──────────────────────────────────────────────────────────
-
-/**
- * Adaptive-precision formatter for analytics values. Keeps enough decimals
- * to preserve signal for small-magnitude metrics (e.g. miles) while staying
- * readable for large cal/meter values. Always keeps at least 1 decimal so
- * averages retain precision.
- *
- *   v < 1      → 3 decimals   0.142
- *   1 ≤ v < 10 → 2 decimals   1.42
- *   v ≥ 10     → 1 decimal    18.5, 285.0
- */
-function formatCompactNumber(value: number | null | undefined): string {
-  if (value == null || !isFinite(value)) return '—';
-  const abs = Math.abs(value);
-  if (abs < 1) return value.toFixed(3);
-  if (abs < 10) return value.toFixed(2);
-  return value.toFixed(1);
-}
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -85,17 +51,14 @@ function formatDate(iso: string): string {
   return parseDate(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function pctColor(ratio: number): string {
-  if (ratio >= 1.05) return '#4ade80';
-  if (ratio >= 0.95) return 'var(--text)';
-  if (ratio >= 0.85) return '#facc15';
-  return '#f87171';
-}
+const TONE_COLOR: Record<Tone, string> = { above: '#4ade80', on: 'var(--text)', below: '#facc15', well_below: '#f87171' };
 
-function barWidth(value: number, max: number): string {
-  if (max <= 0) return '0%';
-  return `${Math.min((value / max) * 100, 100)}%`;
-}
+/** An answer with nothing in it, drawn until the server's arrives. */
+const NO_ANALYTICS: AnalyticsAnswer = {
+  tiles: { sessions: 0, workouts: 0, time_trials: 0, avg_performance: '—', avg_performance_tone: null, avg_rpe: '—' },
+  by_modality: [], by_day_type: [], modalities: [], trial_modalities: [], heart_rate_modalities: [], work_rest_modalities: [],
+  heart_rate_all: {}, machines: {},
+};
 
 function formatModality(mod: string): string {
   return mod.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
@@ -155,26 +118,24 @@ function PillMultiSelector({ items, selected, onToggle, label }: {
   );
 }
 
-function HorizontalBarChart({ data, labels, maxValue, unit = '' }: {
-  data: number[];
-  labels: string[];
-  maxValue: number;
+/** Bars drawn against the longest one. The figures and their wording are the
+ *  server's; only the bar's length on the screen is set here. */
+function HorizontalBarChart({ rows, unit = '' }: {
+  rows: { label: string; bar: Bar }[];
   unit?: string;
 }) {
+  const longest = Math.max(...rows.map(r => r.bar.value), 1);
   return (
     <div>
-      {data.map((value, i) => {
-        const pct = maxValue > 0 ? (value / maxValue) * 100 : 0;
-        return (
-          <div key={i} className="ea-bar-row">
-            <span className="ea-bar-label" title={labels[i]}>{labels[i]}</span>
-            <div className="ea-bar-track">
-              <div className="ea-bar-fill" style={{ width: `${pct}%` }} />
-            </div>
-            <span className="ea-bar-value">{formatCompactNumber(value)}{unit}</span>
+      {rows.map((r, i) => (
+        <div key={i} className="ea-bar-row">
+          <span className="ea-bar-label" title={r.label}>{r.label}</span>
+          <div className="ea-bar-track">
+            <div className="ea-bar-fill" style={{ width: `${(r.bar.value / longest) * 100}%` }} />
           </div>
-        );
-      })}
+          <span className="ea-bar-value">{r.bar.text}{unit}</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -201,16 +162,15 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<View>('menu');
 
-  // Data
-  const [sessions, setSessions] = useState<EngineWorkoutSession[]>([]);
-  const [baselines, setBaselines] = useState<EngineTimeTrial[]>([]);
-  const [allTrials, setAllTrials] = useState<EngineTimeTrial[]>([]);
-  const { hasFeature, hasEngineAccess } = useEntitlements(session.user.id);
+  // The server's answer: who may see the page, and the page itself.
+  const [access, setAccess] = useState<'full' | 'look_back' | 'none'>('none');
+  const [analytics, setAnalytics] = useState<AnalyticsAnswer>(NO_ANALYTICS);
+  const [loadError, setLoadError] = useState(false);
+  const { hasFeature } = useEntitlements(session.user.id);
   // An athlete whose Engine access has lapsed can still look back at their
   // own sessions here, read-only (founder, 2026-12-13: it makes them more
   // likely to come back). Starting a workout, the dashboard and the training
-  // days stay behind the subscription. hasAccess is computed below, once the
-  // sessions are loaded.
+  // days stay behind the subscription. The server decides which it is.
 
   // View-level state
   const [selModality, setSelModality] = useState('');
@@ -221,20 +181,19 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
 
   useEffect(() => {
     (async () => {
-      const [sessResult, blResult, allTrialResult] = await Promise.allSettled([
-        loadCompletedSessions(),
-        loadTimeTrialBaselines(),
-        loadAllTimeTrials(),
-      ]);
-      if (sessResult.status === 'fulfilled') setSessions(sessResult.value);
-      if (blResult.status === 'fulfilled') setBaselines(blResult.value);
-      if (allTrialResult.status === 'fulfilled') setAllTrials(allTrialResult.value);
+      const { data, error } = await supabase.functions.invoke('engine-analytics', { body: {} });
+      if (error || !data || data.error) {
+        setLoadError(true);
+      } else {
+        setAccess(data.access);
+        if (data.analytics) setAnalytics(data.analytics as AnalyticsAnswer);
+      }
       setLoading(false);
     })();
   }, [session.user.id]);
 
-  const lookBack = !hasEngineAccess && sessions.length > 0;
-  const hasAccess = hasEngineAccess || lookBack;
+  const lookBack = access === 'look_back';
+  const hasAccess = access !== 'none';
 
   // Reset sub-selectors when switching views
   function goTo(v: View) {
@@ -248,70 +207,13 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
     setView(v);
   }
 
-  // ── Derived data ──
-
-  const totalSessions = sessions.length;
-  const regularSessions = useMemo(() => sessions.filter(s => s.day_type !== 'time_trial'), [sessions]);
-
-  const ov = useMemo(() => computeOverview(sessions, allTrials), [sessions, allTrials]);
-  const avgRatio = ov.avg_performance ?? 0;
-  const avgRPE = ov.avg_rpe ?? 0;
-
-  // Unique modalities/day types from sessions
-  const availableModalities = useMemo(() => {
-    const set = new Set<string>();
-    regularSessions.forEach(s => { if (s.modality) set.add(s.modality); });
-    return Array.from(set).sort();
-  }, [regularSessions]);
-
-  const availableDayTypes = useMemo(() => {
-    const set = new Set<string>();
-    regularSessions.forEach(s => {
-      if (s.day_type && (!selModality || s.modality === selModality)) set.add(s.day_type);
-    });
-    return Array.from(set).sort();
-  }, [regularSessions, selModality]);
-
-  // Group sessions by day type & modality
-  const byDayType = useMemo(() => {
-    const map = new Map<string, EngineWorkoutSession[]>();
-    for (const s of regularSessions) {
-      const dt = s.day_type ?? 'unknown';
-      if (!map.has(dt)) map.set(dt, []);
-      map.get(dt)!.push(s);
-    }
-    return map;
-  }, [regularSessions]);
-
-  const byModality = useMemo(() => {
-    const map = new Map<string, EngineWorkoutSession[]>();
-    for (const s of regularSessions) {
-      const mod = s.modality ?? 'unknown';
-      if (!map.has(mod)) map.set(mod, []);
-      map.get(mod)!.push(s);
-    }
-    return map;
-  }, [regularSessions]);
-
-  const dayTypes = Array.from(byDayType.keys()).sort();
-  const modalities = Array.from(byModality.keys()).sort();
-
-  // ── Summary: Energy System Ratios ──
-
-  const energy = useMemo(
-    () => (selModality ? energySystemPaces(regularSessions, allTrials, selModality) : null),
-    [regularSessions, allTrials, selModality],
-  );
-  const summaryRatios = {
-    glycolytic: energy?.glycolytic ?? null,
-    aerobic: energy?.aerobic ?? null,
-    systems: energy?.systems ?? null,
-  };
-  const paceStats = {
-    peak: energy?.peak ?? null,
-    average: energy?.average ?? null,
-    units: energy?.units ?? '',
-  };
+  // ── What is drawn: the chosen machine's part of the answer ──
+  const tiles = analytics.tiles;
+  const machine = selModality ? (analytics.machines[selModality] ?? null) : null;
+  const availableModalities = analytics.modalities;
+  const availableDayTypes = machine?.day_types ?? [];
+  const energy = machine?.energy ?? null;
+  const perfColor = tiles.avg_performance_tone ? TONE_COLOR[tiles.avg_performance_tone] : undefined;
 
   // ── Render: Menu (landing) ──
 
@@ -332,16 +234,16 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
         {/* Quick summary */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 10 }}>
           <div className="engine-stat" style={{ textAlign: 'center' }}>
-            <div className="engine-stat-value">{regularSessions.length}</div>
+            <div className="engine-stat-value">{tiles.workouts}</div>
             <div className="engine-stat-label">Workouts</div>
           </div>
           <div className="engine-stat" style={{ textAlign: 'center' }}>
-            <div className="engine-stat-value">{allTrials.length}</div>
+            <div className="engine-stat-value">{tiles.time_trials}</div>
             <div className="engine-stat-label">Time Trials</div>
           </div>
           <div className="engine-stat" style={{ textAlign: 'center' }}>
-            <div className="engine-stat-value" style={{ color: avgRatio > 0 ? pctColor(avgRatio) : undefined }}>
-              {avgRatio > 0 ? `${(avgRatio * 100).toFixed(0)}%` : '—'}
+            <div className="engine-stat-value" style={{ color: perfColor }}>
+              {tiles.avg_performance}
             </div>
             <div className="engine-stat-label">Avg Perf</div>
           </div>
@@ -371,17 +273,17 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
         {/* Stats grid */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 10 }}>
           <div className="engine-stat" style={{ textAlign: 'center' }}>
-            <div className="engine-stat-value">{totalSessions}</div>
+            <div className="engine-stat-value">{tiles.sessions}</div>
             <div className="engine-stat-label">Sessions</div>
           </div>
           <div className="engine-stat" style={{ textAlign: 'center' }}>
-            <div className="engine-stat-value" style={{ color: avgRatio > 0 ? pctColor(avgRatio) : undefined }}>
-              {avgRatio > 0 ? `${(avgRatio * 100).toFixed(0)}%` : '—'}
+            <div className="engine-stat-value" style={{ color: perfColor }}>
+              {tiles.avg_performance}
             </div>
             <div className="engine-stat-label">Avg Performance</div>
           </div>
           <div className="engine-stat" style={{ textAlign: 'center' }}>
-            <div className="engine-stat-value">{avgRPE > 0 ? avgRPE.toFixed(1) : '—'}</div>
+            <div className="engine-stat-value">{tiles.avg_rpe}</div>
             <div className="engine-stat-label">Avg RPE</div>
           </div>
         </div>
@@ -390,12 +292,11 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
 
         {/* Sessions by modality */}
         <h3 className="engine-header">Sessions by Equipment</h3>
-        {modalities.length === 0 ? (
+        {analytics.by_modality.length === 0 ? (
           <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No sessions recorded yet.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {modalities.map(mod => {
-              const count = byModality.get(mod)?.length ?? 0;
+            {analytics.by_modality.map(({ key: mod, count, bar }) => {
               return (
                 <div key={mod} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-dim)', minWidth: 90, textTransform: 'capitalize' }}>
@@ -403,7 +304,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   </span>
                   <div style={{ flex: 1 }}>
                     <div className="engine-progress-bar" style={{ height: 8 }}>
-                      <div className="engine-progress-fill" style={{ width: barWidth(count, regularSessions.length), borderRadius: 4 }} />
+                      <div className="engine-progress-fill" style={{ width: `${bar}%`, borderRadius: 4 }} />
                     </div>
                   </div>
                   <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: 'var(--text-dim)', minWidth: 28, textAlign: 'right' }}>
@@ -419,12 +320,11 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
 
         {/* Sessions by day type */}
         <h3 className="engine-header">Sessions by Day Type</h3>
-        {dayTypes.length === 0 ? (
+        {analytics.by_day_type.length === 0 ? (
           <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No sessions recorded yet.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {dayTypes.map(dt => {
-              const count = byDayType.get(dt)?.length ?? 0;
+            {analytics.by_day_type.map(({ key: dt, count, bar }) => {
               return (
                 <div key={dt} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <span className={'engine-badge ' + dayTypeBadge(dt)} style={{ width: 160, textAlign: 'center', flexShrink: 0 }}>
@@ -432,7 +332,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   </span>
                   <div style={{ flex: 1 }}>
                     <div className="engine-progress-bar" style={{ height: 8 }}>
-                      <div className="engine-progress-fill" style={{ width: barWidth(count, regularSessions.length), borderRadius: 4 }} />
+                      <div className="engine-progress-fill" style={{ width: `${bar}%`, borderRadius: 4 }} />
                     </div>
                   </div>
                   <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: 'var(--text-dim)', minWidth: 28, textAlign: 'right' }}>
@@ -456,9 +356,8 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                 — proportions finally match the numbers (founder revision,
                 2026-10-02). Systems is a different denominator, so it is NOT
                 a bar: it gets the hero box below. */}
-            {selModality && (summaryRatios.glycolytic !== null || summaryRatios.aerobic !== null) && (() => {
-              const maxRatio = Math.max(summaryRatios.glycolytic ?? 0, summaryRatios.aerobic ?? 0, 1);
-              const h = (v: number) => `${Math.max((v / maxRatio) * 100, 3)}%`;
+            {selModality && energy && (energy.glycolytic !== null || energy.aerobic !== null) && (() => {
+              const h = (bar: number) => `${bar}%`;
               return (
                 <div className="engine-card">
                   <div style={{ fontSize: 12, color: 'var(--text-dim)', textAlign: 'center', marginBottom: 4 }}>
@@ -468,26 +367,26 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                     <div className="ea-ratio-col">
                       <div className="ea-ratio-value" style={{ color: 'var(--text-dim)' }}>1.00&times;</div>
                       <div className="ea-ratio-bar-bg">
-                        <div className="ea-ratio-bar-fill" style={{ height: h(1), background: 'var(--surface)', border: '1px dashed var(--text-muted)', boxSizing: 'border-box' }} />
+                        <div className="ea-ratio-bar-fill" style={{ height: h(energy.baseline_bar), background: 'var(--surface)', border: '1px dashed var(--text-muted)', boxSizing: 'border-box' }} />
                       </div>
                       <div className="ea-ratio-label">Time Trial</div>
                       <div className="ea-ratio-sub">your baseline</div>
                     </div>
-                    {summaryRatios.aerobic !== null && (
+                    {energy.aerobic !== null && (
                       <div className="ea-ratio-col">
-                        <div className="ea-ratio-value">{summaryRatios.aerobic.toFixed(2)}&times;</div>
+                        <div className="ea-ratio-value">{energy.aerobic.text}&times;</div>
                         <div className="ea-ratio-bar-bg">
-                          <div className="ea-ratio-bar-fill" style={{ height: h(summaryRatios.aerobic) }} />
+                          <div className="ea-ratio-bar-fill" style={{ height: h(energy.aerobic.bar) }} />
                         </div>
                         <div className="ea-ratio-label">Aerobic</div>
                         <div className="ea-ratio-sub">max aerobic vs TT</div>
                       </div>
                     )}
-                    {summaryRatios.glycolytic !== null && (
+                    {energy.glycolytic !== null && (
                       <div className="ea-ratio-col">
-                        <div className="ea-ratio-value">{summaryRatios.glycolytic.toFixed(2)}&times;</div>
+                        <div className="ea-ratio-value">{energy.glycolytic.text}&times;</div>
                         <div className="ea-ratio-bar-bg">
-                          <div className="ea-ratio-bar-fill" style={{ height: h(summaryRatios.glycolytic) }} />
+                          <div className="ea-ratio-bar-fill" style={{ height: h(energy.glycolytic.bar) }} />
                         </div>
                         <div className="ea-ratio-label">Glycolytic</div>
                         <div className="ea-ratio-sub">anaerobic vs TT</div>
@@ -500,13 +399,13 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
             {/* The headline number — a concept, not a bar: the gap between
                 the two engines. Immune to time-trial re-baselines by
                 construction (both terms share the denominator). */}
-            {selModality && summaryRatios.systems !== null && (
+            {selModality && energy && energy.systems !== null && (
               <div className="engine-card" style={{ textAlign: 'center' }}>
                 <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--text)' }}>
                   Energy Systems Ratio
                 </div>
                 <div className="engine-stat-value" style={{ fontSize: 30, margin: '6px 0' }}>
-                  {summaryRatios.systems.toFixed(2)}&times;
+                  {energy.systems}&times;
                 </div>
                 <p style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--text-dim)', maxWidth: '46ch', margin: '0 auto' }}>
                   Your anaerobic pace against your max aerobic pace — the{' '}
@@ -516,20 +415,20 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                 </p>
               </div>
             )}
-            {selModality && summaryRatios.glycolytic === null && summaryRatios.aerobic === null && summaryRatios.systems === null && (
+            {selModality && (!energy || (energy.glycolytic === null && energy.aerobic === null && energy.systems === null)) && (
               <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center' }}>
                 Need anaerobic, max aerobic power, or time trial data for this modality to calculate ratios.
               </div>
             )}
-            {selModality && paceStats.peak !== null && (
+            {selModality && energy && energy.peak !== null && (
               <div className="engine-card" style={{ display: 'flex', gap: 24, justifyContent: 'center' }}>
                 <div style={{ textAlign: 'center' }}>
-                  <div className="engine-stat-value" style={{ fontSize: 22 }}>{formatCompactNumber(paceStats.peak!)}</div>
-                  <div className="engine-stat-label">Peak Pace ({paceStats.units}/min)</div>
+                  <div className="engine-stat-value" style={{ fontSize: 22 }}>{energy.peak}</div>
+                  <div className="engine-stat-label">Peak Pace ({energy.units}/min)</div>
                 </div>
                 <div style={{ textAlign: 'center' }}>
-                  <div className="engine-stat-value" style={{ fontSize: 22 }}>{formatCompactNumber(paceStats.average!)}</div>
-                  <div className="engine-stat-label">Avg Pace ({paceStats.units}/min)</div>
+                  <div className="engine-stat-value" style={{ fontSize: 22 }}>{energy.average}</div>
+                  <div className="engine-stat-label">Avg Pace ({energy.units}/min)</div>
                 </div>
               </div>
             )}
@@ -544,13 +443,10 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: Filtered History ──
 
   function renderHistory() {
-    // One unit per machine (its main unit), so one chart never mixes units.
-    const filteredSessions = (!selDayType || !selModality) ? [] :
-      inUnit(regularSessions, machineUnit(regularSessions, allTrials, selModality)).filter(s =>
-        s.day_type === selDayType && s.modality === selModality
-      ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const history = (selDayType && machine) ? (machine.history[selDayType] ?? null) : null;
+    const filteredSessions = history?.output ?? [];
 
-    if (regularSessions.length === 0) {
+    if (analytics.tiles.workouts === 0) {
       return (
         <div className="engine-section">
           <ViewHeader title="My History" onBack={() => goTo('menu')} />
@@ -578,10 +474,10 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
           />
         )}
 
-        {selDayType && selModality && filteredSessions.length > 0 && (
+        {history && filteredSessions.length > 0 && (
           <>
             <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center' }}>
-              {filteredSessions.length} session{filteredSessions.length !== 1 ? 's' : ''}
+              {history.count_text}
             </div>
 
             {/* Metric toggle */}
@@ -597,15 +493,10 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
               <h4 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-dim)', marginBottom: 14, textAlign: 'center' }}>
                 {selMetric === 'output' ? 'Output Over Time' : 'Pace Over Time'}
               </h4>
-              {(() => {
-                // Newest first, like the Time Trials chart. (Was sorted by value,
-                // which made an "over time" chart a ranking.)
-                const sorted = [...filteredSessions].sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime());
-                const vals = sorted.map(s => selMetric === 'output' ? (s.total_output ?? 0) : (calculatePace(s) ?? 0));
-                const labels = sorted.map(s => formatDate(s.date));
-                const unit = selMetric === 'output' ? ` ${sorted[0]?.units ?? ''}` : ` ${sorted[0]?.units ?? ''}/min`;
-                return <HorizontalBarChart data={vals} labels={labels} maxValue={Math.max(...vals, 1)} unit={unit} />;
-              })()}
+              <HorizontalBarChart
+                rows={(selMetric === 'output' ? history.output : history.pace).map(r => ({ label: formatDate(r.date), bar: r }))}
+                unit={selMetric === 'output' ? history.output_unit : history.pace_unit}
+              />
             </div>
           </>
         )}
@@ -622,15 +513,10 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: Comparisons ──
 
   function renderComparisons() {
-    const comparisonData = (!selModality || selDayTypes.length === 0) ? [] :
-      computeComparisons(regularSessions, selModality, selDayTypes)
-        .map(c => ({ dayType: c.day_type, count: c.count, avgOutput: c.avg_output, avgPace: c.avg_pace, units: c.units }));
-
-    const sorted = [...comparisonData].sort((a, b) => {
-      const aVal = selMetric === 'output' ? a.avgOutput : a.avgPace;
-      const bVal = selMetric === 'output' ? b.avgOutput : b.avgPace;
-      return bVal - aVal;
-    });
+    const comparisonData = (!machine || selDayTypes.length === 0) ? [] :
+      machine.comparisons.filter(c => selDayTypes.includes(c.day_type));
+    const metricOf = (c: (typeof comparisonData)[number]) => (selMetric === 'output' ? c.avg_output : c.avg_pace);
+    const sorted = [...comparisonData].sort((a, b) => (metricOf(a).value < metricOf(b).value ? 1 : metricOf(a).value > metricOf(b).value ? -1 : 0));
 
     return (
       <div className="engine-section">
@@ -661,9 +547,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                 {selMetric === 'output' ? 'Average Output Comparison' : 'Average Pace Comparison'}
               </h4>
               <HorizontalBarChart
-                data={sorted.map(d => selMetric === 'output' ? d.avgOutput : d.avgPace)}
-                labels={sorted.map(d => `${formatDayType(d.dayType)} (${d.count})`)}
-                maxValue={Math.max(...sorted.map(d => selMetric === 'output' ? d.avgOutput : d.avgPace), 1)}
+                rows={sorted.map(d => ({ label: `${formatDayType(d.day_type)} (${d.count})`, bar: metricOf(d) }))}
                 unit={selMetric === 'output' ? ` ${sorted[0]?.units ?? ''}` : ` ${sorted[0]?.units ?? ''}/min`}
               />
             </div>
@@ -676,17 +560,10 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: Time Trials ──
 
   function renderTimeTrials() {
-    const trialModalities = (() => {
-      const set = new Set<string>();
-      allTrials.forEach(t => { if (t.modality) set.add(t.modality); });
-      return Array.from(set).sort();
-    })();
+    const trialModalities = analytics.trial_modalities;
+    const filteredTrials = machine?.trials.rows ?? [];
 
-    const filteredTrials = !selModality ? [] :
-      inUnit(allTrials, machineUnit(regularSessions, allTrials, selModality)).filter(t => t.modality === selModality && t.total_output > 0)
-        .sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime());
-
-    if (allTrials.length === 0) {
+    if (analytics.tiles.time_trials === 0) {
       return (
         <div className="engine-section">
           <ViewHeader title="Time Trials" onBack={() => goTo('menu')} />
@@ -709,27 +586,25 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
           <>
             <div className="engine-card">
               <h4 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-dim)', marginBottom: 14, textAlign: 'center' }}>
-                Output Over Time ({filteredTrials.length} trial{filteredTrials.length !== 1 ? 's' : ''})
+                {machine?.trials.title}
               </h4>
               <HorizontalBarChart
-                data={filteredTrials.map(t => t.total_output)}
-                labels={filteredTrials.map(t => formatDate(t.date))}
-                maxValue={Math.max(...filteredTrials.map(t => t.total_output), 1)}
-                unit={` ${filteredTrials[0]?.units ?? ''}`}
+                rows={filteredTrials.map(t => ({ label: formatDate(t.date), bar: t }))}
+                unit={machine?.trials.unit ?? ''}
               />
             </div>
 
             {/* Current baseline card */}
-            {baselines.filter(b => b.modality === selModality).map(bl => (
+            {(machine?.trials.baselines ?? []).map(bl => (
               <div key={bl.id} className="engine-card" style={{ textAlign: 'center' }}>
                 <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 6 }}>
                   Time Trial Baseline
                 </div>
-                <div className="engine-stat-value" style={{ fontSize: 28 }}>{bl.total_output}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>{bl.units ?? 'cal'} in 10 min</div>
-                {bl.calculated_rpm != null && (
+                <div className="engine-stat-value" style={{ fontSize: 28 }}>{bl.output}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>{bl.unit_line}</div>
+                {bl.pace != null && (
                   <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 20, fontWeight: 700, color: 'var(--text)' }}>
-                    {formatCompactNumber(bl.calculated_rpm)} {bl.units ?? 'cal'}/min
+                    {bl.pace}
                   </div>
                 )}
               </div>
@@ -743,10 +618,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: Targets vs Actual ──
 
   function renderTargets() {
-    const filteredSessions = (!selDayType || !selModality) ? [] :
-      inUnit(regularSessions, machineUnit(regularSessions, allTrials, selModality)).filter(s =>
-        s.day_type === selDayType && s.modality === selModality && s.target_pace && s.actual_pace
-      ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const filteredSessions = (!selDayType || !machine) ? [] : (machine.targets[selDayType] ?? []);
 
     return (
       <div className="engine-section">
@@ -760,33 +632,30 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
 
         {filteredSessions.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {filteredSessions.map((s, i) => {
-              const target = s.target_pace ?? 0;
-              const actual = s.actual_pace ?? 0;
-              const maxPace = Math.max(target, actual, 1);
+            {filteredSessions.map((s) => {
               return (
-                <div key={s.id ?? i} className="engine-card" style={{ padding: 16 }}>
+                <div key={s.id} className="engine-card" style={{ padding: 16 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
                     <span style={{ fontSize: 13, fontWeight: 600 }}>{formatDate(s.date)}</span>
-                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Day {s.sequence_position ?? s.program_day_number}</span>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Day {s.day}</span>
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
-                    Pace in {s.units ?? 'cal'}/min{target > 0 ? ` · ${Math.round((actual / target) * 100)}% of target` : ''}
+                    {s.line}
                   </div>
                   <div className="ea-dual-bar">
                     <div className="ea-dual-row">
                       <span className="ea-dual-label" style={{ color: '#3b82f6' }}>Target</span>
                       <div className="ea-dual-track">
-                        <div className="ea-dual-fill-target" style={{ width: `${(target / maxPace) * 100}%` }} />
+                        <div className="ea-dual-fill-target" style={{ width: `${s.target_bar}%` }} />
                       </div>
-                      <span className="ea-dual-value">{formatCompactNumber(target)}</span>
+                      <span className="ea-dual-value">{s.target}</span>
                     </div>
                     <div className="ea-dual-row">
                       <span className="ea-dual-label" style={{ color: 'var(--accent)' }}>Actual</span>
                       <div className="ea-dual-track">
-                        <div className="ea-dual-fill-actual" style={{ width: `${(actual / maxPace) * 100}%` }} />
+                        <div className="ea-dual-fill-actual" style={{ width: `${s.actual_bar}%` }} />
                       </div>
-                      <span className="ea-dual-value">{formatCompactNumber(actual)}</span>
+                      <span className="ea-dual-value">{s.actual}</span>
                     </div>
                   </div>
                 </div>
@@ -807,7 +676,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: Personal Records ──
 
   function renderRecords() {
-    const records = selModality ? personalRecords(regularSessions, selModality) : [];
+    const records = machine?.records.rows ?? [];
 
     return (
       <div className="engine-section">
@@ -821,10 +690,8 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
               Best Pace by Day Type
             </h4>
             <HorizontalBarChart
-              data={records.map(r => r.pace)}
-              labels={records.map(r => formatDayType(r.day_type ?? ''))}
-              maxValue={Math.max(...records.map(r => r.pace), 1)}
-              unit={` ${records[0]?.units ?? ''}/min`}
+              rows={records.map(r => ({ label: formatDayType(r.day_type), bar: r }))}
+              unit={machine?.records.unit ?? ''}
             />
             <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
               {records.map(r => (
@@ -849,13 +716,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: HR Analytics ──
 
   function renderHeartRate() {
-    const hrModalities = (() => {
-      const set = new Set<string>();
-      regularSessions.forEach(s => {
-        if (s.modality && (s.average_heart_rate || s.peak_heart_rate)) set.add(s.modality);
-      });
-      return Array.from(set).sort();
-    })();
+    const hrModalities = analytics.heart_rate_modalities;
 
     const hrMetrics = [
       { id: 'sessions', label: 'Sessions', unit: '' },
@@ -866,21 +727,9 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
       { id: 'training_load', label: 'Load', unit: '' },
     ];
 
-    const chartData = computeHeartRate(regularSessions, allTrials, selModality || null)
-      .map(h => {
-        const stats: Record<string, number> = {
-          sessions: h.sessions,
-          avg_hr: h.avg_hr ?? 0,
-          avg_peak_hr: h.avg_peak_hr ?? 0,
-          max_peak_hr: h.max_peak_hr ?? 0,
-          efficiency: h.efficiency ?? 0,
-          training_load: h.training_load ?? 0,
-        };
-        return { dayType: h.day_type, value: stats[selMetric] || 0 };
-      })
-      .filter(i => i.value > 0)
-      .sort((a, b) => b.value - a.value);
+    const chartData = (machine ? machine.heart_rate : analytics.heart_rate_all)[selMetric] ?? [];
     const currentMetric = hrMetrics.find(m => m.id === selMetric);
+
 
     return (
       <div className="engine-section">
@@ -913,9 +762,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   {currentMetric?.label} by Day Type
                 </h4>
                 <HorizontalBarChart
-                  data={chartData.map(d => d.value)}
-                  labels={chartData.map(d => formatDayType(d.dayType))}
-                  maxValue={Math.max(...chartData.map(d => d.value), 1)}
+                  rows={chartData.map(d => ({ label: formatDayType(d.day_type), bar: d }))}
                   unit={currentMetric?.unit ?? ''}
                 />
                 {selMetric === 'efficiency' && (
@@ -943,20 +790,12 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
   // ── Render: Work:Rest Ratio ──
 
   function renderWorkRest() {
-    const wrModalities = (() => {
-      const set = new Set<string>();
-      regularSessions.forEach(s => {
-        const wd = s.workout_data as Record<string, unknown> | null;
-        if (s.modality && wd?.avg_work_rest_ratio) set.add(s.modality);
-      });
-      return Array.from(set).sort();
-    })();
-
-    const availableRatios = selModality ? availableWorkRestRatios(regularSessions, selModality) : [];
-    const chartData = (!selModality || selRatios.length === 0)
+    const wrModalities = analytics.work_rest_modalities;
+    const availableRatios = machine?.work_rest.ratios ?? [];
+    const chartData = (!machine || selRatios.length === 0)
       ? null
-      : computeWorkRest(regularSessions, selModality, selRatios)
-          .map(w => ({ ratio: w.ratio, count: w.count, avgPace: w.avg_pace, units: w.units }));
+      : machine.work_rest.stats.filter(w => selRatios.includes(w.ratio));
+
     return (
       <div className="engine-section">
         <ViewHeader title="Work:Rest Ratio" onBack={() => goTo('menu')} />
@@ -994,9 +833,7 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
                   Average Pace by Ratio
                 </h4>
                 <HorizontalBarChart
-                  data={chartData.map(d => d.avgPace)}
-                  labels={chartData.map(d => `${d.ratio} (${d.count})`)}
-                  maxValue={Math.max(...chartData.map(d => d.avgPace), 1)}
+                  rows={chartData.map(d => ({ label: `${d.ratio} (${d.count})`, bar: d.avg_pace }))}
                   unit={` ${chartData[0]?.units ?? ''}/min`}
                 />
               </div>
@@ -1022,6 +859,14 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
 
         {loading ? (
           <div className="page-loading"><div className="loading-pulse" /></div>
+        ) : loadError ? (
+          <div className="engine-page">
+            <div className="engine-section">
+              <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: 20 }}>
+                Your analytics could not be loaded. Check your connection and open this page again.
+              </div>
+            </div>
+          </div>
         ) : !hasAccess ? (
           <EnginePaywall hasFeature={hasFeature} />
         ) : (
