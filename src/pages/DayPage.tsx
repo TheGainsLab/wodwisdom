@@ -12,7 +12,7 @@ import {
 import type { DayLogController, SaveBlockPayload, SavedBlockSnapshot, SavedEntrySnapshot } from '../components/blockLog';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
 import { dayProgress } from '../lib/dayProgress';
-import { loadNextUp, type NextUp } from '../lib/nextProgramDay';
+import type { PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
 
 // DayPage — the single surface for an AI-programming training day. Renders the
 // real V3DayView (colored cards + per-block Edit / Coach ▾ + Session
@@ -26,7 +26,7 @@ export default function DayPage(_props: { session: Session }) {
   const [navOpen, setNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [blocks, setBlocks] = useState<ProgramBlockV2[]>([]);
-  const [meta, setMeta] = useState<{ week_num: number; day_num: number; month_number?: number | null; program_id: string; program_name: string; archived: boolean } | null>(null);
+  const [meta, setMeta] = useState<{ week_num: number; day_num: number; program_id: string; program_name: string; archived: boolean } | null>(null);
   // Bumped when the AI Coach applies a block edit — re-runs the day fetch.
   const [reloadKey, setReloadKey] = useState(0);
   // The coach bar's target: wraps the chat so a tap can scroll + focus it.
@@ -64,9 +64,6 @@ export default function DayPage(_props: { session: Session }) {
           // Archived program (2026-11-21): this day is view only — no
           // logging, no edits, no coach chat scoped to it.
           archived: !!d.programs?.archived_at,
-          // Month shown only when the program actually spans months — a
-          // single-month program's "Mo 1" would be noise.
-          month_number: (d.programs?.generated_months ?? 1) > 1 ? (d.month_number || 1) : null,
         });
       }
       const blks = ((blockRows as (ProgramBlockV2 & { program_workout_id: string })[] | null) ?? []).map(b => ({ ...b, movements: [] as ProgramMovementV2[] }));
@@ -100,8 +97,19 @@ export default function DayPage(_props: { session: Session }) {
   const [savedSorts, setSavedSorts] = useState<Set<number>>(new Set());
   const [snapshots, setSnapshots] = useState<Record<number, SavedBlockSnapshot>>({});
   const [savingSort, setSavingSort] = useState<number | null>(null);
-  // What comes after this day, for the Day complete card.
-  const [nextUp, setNextUp] = useState<NextUp | null>(null);
+  // Where this day sits in its program and what comes after it, from the
+  // server (program-position): the page's title and the Day complete card.
+  const [position, setPosition] = useState<PositionAnswer | null>(null);
+  // Read again once the day is complete, so "Next up" counts this day.
+  const [nextUp, setNextUp] = useState<PositionAnswer | null>(null);
+  useEffect(() => {
+    if (!workoutId) return;
+    let active = true;
+    setPosition(null);
+    supabase.functions.invoke('program-position', { body: { day_id: workoutId } })
+      .then(({ data }) => { if (active) setPosition((data as { position?: PositionAnswer | null } | null)?.position ?? null); }, () => {});
+    return () => { active = false; };
+  }, [workoutId]);
 
   // Resume the day's log (in progress OR completed) + the user's unit
   // preference. Completed too: once the last block auto-completes the log,
@@ -222,7 +230,8 @@ export default function DayPage(_props: { session: Session }) {
   useEffect(() => {
     if (!progress.complete || meta?.archived) return;
     let active = true;
-    loadNextUp(supabase, _props.session.user.id).then((n) => { if (active) setNextUp(n); }, () => {});
+    supabase.functions.invoke('program-position', { body: { day_id: workoutId } })
+      .then(({ data }) => { if (active) setNextUp((data as { position?: PositionAnswer | null } | null)?.position ?? null); }, () => {});
     return () => { active = false; };
   }, [progress.complete, meta?.archived, workoutId, _props.session.user.id]);
 
@@ -281,8 +290,9 @@ export default function DayPage(_props: { session: Session }) {
 
   const archived = !!meta?.archived;
 
+  const here = workoutId ? position?.days[workoutId] : undefined;
   const title = meta
-    ? `${meta.program_name} · ${meta.month_number ? `Mo ${meta.month_number} ` : ''}Wk ${meta.week_num} Day ${meta.day_num}`
+    ? `${meta.program_name}${here ? ` · ${here.short_name}` : ''}`
     : 'Training Day';
 
   return (
@@ -365,7 +375,7 @@ export default function DayPage(_props: { session: Session }) {
                     {progress.complete ? (
                       <>
                         <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>
-                          Day complete{meta ? ` · Week ${meta.week_num} · Day ${meta.day_num}` : ''}
+                          Day complete{here ? ` · ${here.week_day}` : ''}
                         </div>
                         {progress.logged.map((b, i) => (
                           <div key={i} style={{ display: 'flex', gap: 10, fontSize: 13.5, lineHeight: 1.6 }}>
@@ -373,23 +383,23 @@ export default function DayPage(_props: { session: Session }) {
                             <span style={{ flex: 1 }}>{b.line || 'Logged'}</span>
                           </div>
                         ))}
-                        {nextUp && nextUp.day && nextUp.day.id !== workoutId && (
+                        {nextUp?.next && nextUp.next.day_id !== workoutId && (
                           <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                             <div style={{ fontSize: 13.5 }}>
-                              <strong>Next up: {nextUp.name}</strong>
-                              {nextUp.summary ? <span style={{ color: 'var(--text-dim)' }}> · {nextUp.summary}</span> : null}
+                              <strong>Next up: {nextUp.next.name}</strong>
+                              {nextUp.next.summary ? <span style={{ color: 'var(--text-dim)' }}> · {nextUp.next.summary}</span> : null}
                             </div>
                             <button
                               type="button"
                               className="auth-btn"
                               style={{ marginTop: 10, padding: '9px 16px', fontSize: 13 }}
-                              onClick={() => navigate(nextUp.opensDayPage ? `/day/${nextUp.day!.id}` : `/programs/${nextUp.programId}`)}
+                              onClick={() => navigate(nextUp.opens_day_page ? `/day/${nextUp.next!.day_id}` : `/programs/${nextUp.program_id}`)}
                             >
                               Open it →
                             </button>
                           </div>
                         )}
-                        {nextUp && !nextUp.day && (
+                        {nextUp && !nextUp.next && (
                           <div style={{ marginTop: 10, fontSize: 13, color: 'var(--text-dim)' }}>
                             You&apos;re up to date. Your next week is written as this one is finished.
                           </div>

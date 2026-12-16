@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { TRAINED_LOG_STATUSES } from '../../supabase/functions/_shared/day-trained-rule.ts';
+import type { Arrival, PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { useMovementVocab, matchMovements } from '../lib/movementVocab';
 import { GainsName } from '../components/GainsLogo';
@@ -12,14 +12,11 @@ import { loadCoachNotes, type CoachNote } from '../lib/coachNotes';
 import WorkoutBlocksDisplay, { BlockContent } from '../components/WorkoutBlocksDisplay';
 import { BlockCoachingBody, coachingForBlockType, CHEVRON_DOWN, type ReviewBlock } from '../components/reviewCoaching';
 import { useWorkoutReview } from '../lib/useWorkoutReview';
-import { coachNotesWeeks, weekArrivalText } from '../lib/weekSchedule';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
 import { noteReadBy } from '../../supabase/functions/_shared/note-readers.ts';
-import { UNCOUNTED_BLOCK_TYPES_FILTER } from '../../supabase/functions/_shared/day-block-count.ts';
 import { loggedHead, loggedLines, benchmarkLine, loggedOneLine } from '../lib/loggedBlockSummary';
 import BlockLog, { type DayLogController, type SavedBlockSnapshot, loggedMovementNames, blockFullyLogged, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
-import { nextProgramDay, trainedDayIds, toSavedBlock, SAVED_BLOCK_SELECT, type SavedBlockRow } from '../lib/nextProgramDay';
 import { formatMovementName } from '../lib/movementName';
 
 interface ProgramBlock {
@@ -294,45 +291,27 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   // called straight away for the banner. It was declared further down, so
   // every program with an unwritten week crashed the page with "Cannot
   // access before initialization" from the 2026-11-24 release until this fix.
-  // The week a running week job is writing, so its row can say "Being
-  // written now" instead of looking like it is still waiting (2026-11-24).
-  const [writingWeek, setWritingWeek] = useState<{ month: number; week: number } | null>(null);
-  // When an unwritten week arrives, in the one wording used by the banner,
-  // the week headers and the day rows (src/lib/weekSchedule.ts).
-  const arrivalFor = (month: number, weekInMonth: number): string => {
-    const lowestOutline = Math.min(...allWorkouts
-      .filter((w) => (w.month_number ?? 1) === month && w.status === 'outline')
-      .map((w) => w.week_num));
-    return weekArrivalText({
-      monthStartedAt: monthSkeletons.find((r) => r.month_number === month)?.created_at ?? null,
-      weekInMonth,
-      previousWeekLabel: (month - 1) * 4 + weekInMonth - 1,
-      isNext: weekInMonth === lowestOutline,
-      beingWritten: writingWeek?.month === month && writingWeek.week === weekInMonth,
-    });
+  // Where the member stands in this program, worked out by the server
+  // (program-position): which days are trained, the next day, the week
+  // numbers, "x/N logged", when the next week arrives, the in-progress
+  // badges and which weeks carry a "tell your coach" box. The page draws it.
+  const [position, setPosition] = useState<PositionAnswer | null>(null);
+  const [positionFailed, setPositionFailed] = useState(false);
+  const readPosition = async (): Promise<PositionAnswer | null> => {
+    if (!id) return null;
+    const { data, error } = await supabase.functions.invoke('program-position', { body: { program_id: id } });
+    const answer = (data as { position?: PositionAnswer | null } | null)?.position ?? null;
+    if (error || !answer) { setPositionFailed(true); return null; }
+    setPositionFailed(false);
+    setPosition(answer);
+    return answer;
   };
-  // The next week to be written: the lowest unwritten week of the earliest month that has one.
-  const nextArrival = (() => {
-    const outline = allWorkouts.filter((w) => w.status === 'outline');
-    if (outline.length === 0) return null;
-    const month = Math.min(...outline.map((w) => w.month_number ?? 1));
-    const week = Math.min(...outline.filter((w) => (w.month_number ?? 1) === month).map((w) => w.week_num));
-    return arrivalFor(month, week);
-  })();
-  // Days trained, by the shared day-trained rule (logged work, finished or
-  // not). Drives the Days trained count, the per-day Done badges and the
-  // "x/N logged" week and month headers, so they all agree (founder,
-  // 2026-12-13). A day finished with nothing logged is not done; a day in
-  // progress with work logged is.
-  const [trainedWorkoutIds, setTrainedWorkoutIds] = useState<Set<string>>(new Set());
-  const [inProgressWorkouts, setInProgressWorkouts] = useState<Map<string, { logId: string; savedCount: number; totalBlocks: number }>>(new Map());
-  // The weeks that carry an open "tell your coach" box: the latest written
-  // week, and the earliest written week that still has a day not done (see
-  // coachNotesWeeks). "Done" is the badge's rule: the day was trained.
-  const notesWeeks = coachNotesWeeks(allWorkouts.map((w) => ({
-    month_number: w.month_number, week_num: w.week_num, status: w.status,
-    done: trainedWorkoutIds.has(w.id),
-  })));
+  // The sentence for when a week arrives. The server gives the moment; the
+  // date is written here, in the member's own language and time zone.
+  const arrivalText = (a: Arrival | null | undefined): string =>
+    a ? a.text.replace('{date}', a.by ? new Date(a.by).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '') : '';
+  const weekOf = (month: number, weekInMonth: number) => position?.weeks.find((w) => w.month === month && w.week === weekInMonth);
+  const nextArrival = position?.next_arrival ? arrivalText(position.next_arrival) : null;
   const [workoutBlocks, setWorkoutBlocks] = useState<Map<string, ProgramBlock[]>>(new Map());
   // v3-only: structured blocks + movements per program_workout_id.
   const [v3BlocksByWorkout, setV3BlocksByWorkout] = useState<Map<string, ProgramBlockV2[]>>(new Map());
@@ -348,22 +327,20 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   // the same way one level up (multi-month programs open as Month 1 | 2 | …).
   const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(new Set());
   const [expandedMonths, setExpandedMonths] = useState<Set<number>>(new Set());
-  // The next day: the first written day with no training logged (the rule
-  // Home uses too, lib/nextProgramDay), so a day marked finished with nothing
-  // logged is still next (founder, 2026-12-13). Its week opens by itself,
-  // once per program, and the day is marked "Next".
-  const nextDay = loading ? null : nextProgramDay(allWorkouts, trainedWorkoutIds);
+  // The next day, by the server's rule (program-position): the first day not
+  // trained in the week the member is in, then the week after. Its week opens
+  // by itself, once per program, and the day is marked "Next".
+  const nextDay = loading ? null : position?.next ?? null;
   const openedFor = useRef<string | null>(null);
-  const openWeekOf = (d: { month_number?: number | null; week_num: number }) => {
-    const month = d.month_number ?? 1;
-    setExpandedMonths((prev) => new Set(prev).add(month));
-    setExpandedWeeks((prev) => new Set(prev).add((month - 1) * 4 + d.week_num));
+  const openWeekOf = (d: { month: number; running_week: number }) => {
+    setExpandedMonths((prev) => new Set(prev).add(d.month));
+    setExpandedWeeks((prev) => new Set(prev).add(d.running_week));
   };
   useEffect(() => {
     if (!nextDay || !id || openedFor.current === id) return;
     openedFor.current = id;
     openWeekOf(nextDay);
-  }, [nextDay?.id, id]);
+  }, [nextDay?.day_id, id]);
   // Generation poll handle — one poller at a time, cleared on unmount.
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [generatingNextMonth, setGeneratingNextMonth] = useState(false);
@@ -400,7 +377,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     const nowIso = new Date().toISOString();
     setProgramIntroSeenAt(nowIso);
     // The button says "show me Week 1": open it (or the week they are in).
-    openWeekOf(nextDay ?? { month_number: 1, week_num: 1 });
+    openWeekOf(nextDay ?? { month: 1, running_week: 1 });
     await supabase
       .from('athlete_profiles')
       .upsert({ user_id: session.user.id, program_intro_seen_at: nowIso }, { onConflict: 'user_id' });
@@ -576,21 +553,15 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   // true state and polling resumes. Clears the poller on unmount.
   useEffect(() => {
     if (!program?.id || program.archived_at) return; // nothing builds on an archived program
-    let cancelled = false;
-    (async () => {
-      if (generatingNextMonth) return;
-      const inFlight = await findInFlightJob();
-      if (inFlight && !cancelled) {
-        setGeneratingNextMonth(true);
-        pollJob(inFlight);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
+    // The job in flight comes with the position the page has just read.
+    const inFlight = position?.job_id ?? null;
+    if (inFlight && !generatingNextMonth) {
+      setGeneratingNextMonth(true);
+      pollJob(inFlight);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [program?.id]);
+  }, [program?.id, position?.job_id]);
+  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
   // Deep-link from the calendar's "View in program": ?day=<workoutId> expands
   // that day and scrolls to it, so the user lands ON the day they tapped.
@@ -600,18 +571,13 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     setExpandedDays(prev => new Set(prev).add(dayParam));
     // The day's month AND week must be open for the scroll target to exist.
     const target = allWorkouts.find(w => w.id === dayParam);
-    if (target) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const targetMonth = ((target as any).month_number || 1) as number;
-      const globalWeek = (targetMonth - 1) * 4 + (target.week_num || 1);
-      setExpandedMonths(prev => new Set(prev).add(targetMonth));
-      setExpandedWeeks(prev => new Set(prev).add(globalWeek));
-    }
+    const where = position?.days[dayParam];
+    if (target && where) openWeekOf(where);
     const t = setTimeout(() => {
       document.getElementById(`day-${dayParam}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 250);
     return () => clearTimeout(t);
-  }, [dayParam, allWorkouts]);
+  }, [dayParam, allWorkouts, position]);
 
   const loadProgram = async () => {
     if (!id) return;
@@ -629,6 +595,8 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
       return;
     }
     setProgram(prog);
+    // Asked for alongside the page's own reads; the page waits for it.
+    const positionRead = readPosition().catch(() => { setPositionFailed(true); return null; });
     const { data: wk } = await supabase
       .from('program_workouts')
       .select('id, week_num, day_num, workout_text, sort_order, month_number, day_type, status')
@@ -645,21 +613,18 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     }
 
     if (!wk?.length) {
-      setTrainedWorkoutIds(new Set());
-      setInProgressWorkouts(new Map());
+      await positionRead;
       setLoading(false);
       return;
     }
 
     const isV3 = prog.program_version === 'v3';
     const workoutIds = wk.map((w) => w.id);
-    // The one list of block types that do not count toward a day being done.
-    const SKIP_BLOCK_TYPES = UNCOUNTED_BLOCK_TYPES_FILTER;
 
     // ── Wave A: everything keyed only by workout id. ───────────────────
     // These three have no dependency on one another and were previously
     // awaited in sequence, so each paid the full round-trip of the last.
-    const [sched, v1Blocks, v3Blocks, logs] = await Promise.all([
+    const [sched, v1Blocks, v3Blocks] = await Promise.all([
       // Calendar overlay: which of this program's days the user has scheduled.
       fetchInBatches<{ id: string; program_workout_id: string; scheduled_date: string }>(
         workoutIds,
@@ -680,14 +645,6 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
           .in('program_workout_id', batch)
           .order('sort_order'),
       ) : Promise.resolve([]),
-      fetchInBatches<{ id: string; source_id: string | null; status: string }>(
-        workoutIds,
-        (batch) => supabase
-          .from('workout_logs')
-          .select('id, source_id, status')
-          .eq('user_id', session.user.id)
-          .in('source_id', batch),
-      ),
     ]);
 
     const schedMap = new Map<string, { id: string; scheduled_date: string }>();
@@ -710,13 +667,9 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     // stimulusNotes.ts): metcon blocks only, and never blocks the page.
     const stimulusNotes = await loadStimulusNotes(allBlocks.filter((b) => b.block_type === 'metcon').map((b) => b.id));
     for (const b of allBlocks) (b as { stimulus_note?: string | null }).stimulus_note = stimulusNotes.get(b.id) ?? null;
-    // Only in-progress logs need block tallies; completed ones just need the id.
-    const inProgress = logs.filter((l) => l.status === 'in_progress' && l.source_id);
 
-    // ── Wave B/C: everything keyed by block id (from A) or by log id ───
-    // (from A). B and C depend on A but not on each other, so they overlap.
-    const trainedStatuses = TRAINED_LOG_STATUSES as readonly string[];
-    const [movements, savedRows, totalRows, workedRows] = await Promise.all([
+    // ── Wave B: the movements, keyed by block id (from A). ─────────────
+    const [movements] = await Promise.all([
       fetchInBatches<ProgramMovementV2>(
         blockIds,
         (batch) => supabase
@@ -724,39 +677,6 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
           .select('id, block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, sort_order')
           .in('block_id', batch)
           .order('sort_order'),
-      ),
-      // Saved-block and total-block tallies for the in-progress badges. These
-      // were two `count` queries per in-progress workout, awaited inside the
-      // loop — 2N sequential round-trips. Fetching the id columns for every
-      // in-progress log at once and counting client-side makes it 2, flat.
-      // Row volume is bounded by (in-progress days x blocks per day), which is
-      // small enough that returning rows beats N round-trips comfortably.
-      fetchInBatches<{ log_id: string }>(
-        inProgress.map((l) => l.id),
-        (batch) => supabase
-          .from('workout_log_blocks')
-          .select('log_id')
-          .in('log_id', batch)
-          .not('block_type', 'in', SKIP_BLOCK_TYPES),
-      ),
-      fetchInBatches<{ program_workout_id: string }>(
-        isV3 ? inProgress.map((l) => l.source_id as string) : [],
-        (batch) => supabase
-          .from('program_blocks_v2')
-          .select('program_workout_id')
-          .in('program_workout_id', batch)
-          .not('block_type', 'in', SKIP_BLOCK_TYPES),
-      ),
-      // Each saved block with its count of logged sets (a set marked not done
-      // is left out), for the day-trained rule. Same read as the server's
-      // pullTrainedRows.
-      fetchInBatches<SavedBlockRow>(
-        logs.filter((l) => l.source_id && trainedStatuses.includes(l.status ?? '')).map((l) => l.id),
-        (batch) => supabase
-          .from('workout_log_blocks')
-          .select(SAVED_BLOCK_SELECT)
-          .or('completed.is.null,completed.eq.true', { referencedTable: 'workout_log_entries' })
-          .in('log_id', batch),
       ),
     ]);
 
@@ -780,25 +700,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
       setV3BlocksByWorkout(blocksByWorkout);
     }
 
-    const savedByLog = new Map<string, number>();
-    for (const r of savedRows) savedByLog.set(r.log_id, (savedByLog.get(r.log_id) ?? 0) + 1);
-    const totalBySource = new Map<string, number>();
-    for (const r of totalRows) totalBySource.set(r.program_workout_id, (totalBySource.get(r.program_workout_id) ?? 0) + 1);
-
-    const ipMap = new Map<string, { logId: string; savedCount: number; totalBlocks: number }>();
-    for (const l of inProgress) {
-      const sourceId = l.source_id as string;
-      ipMap.set(sourceId, {
-        logId: l.id,
-        savedCount: savedByLog.get(l.id) ?? 0,
-        totalBlocks: totalBySource.get(sourceId) ?? 0,
-      });
-    }
-    setInProgressWorkouts(ipMap);
-    // The shared rule (lib/nextProgramDay, which Home reads too). A v1 prose
-    // log has no saved blocks and no sets to read, so on an older program a
-    // finished one counts, as on the calendar and in the Overview.
-    setTrainedWorkoutIds(trainedDayIds(logs, workedRows.map(toSavedBlock), { proseCounts: !isV3 }));
+    await positionRead;
 
     setLoading(false);
   };
@@ -814,7 +716,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     ? allWorkouts.filter((w: any) => (w.month_number || 1) === monthFilter)
     : allWorkouts;
   // Days trained (founder, 2026-12-12): logged work counts, finished or not.
-  const completedCount = workouts.filter(w => trainedWorkoutIds.has(w.id)).length;
+  const completedCount = !position ? 0 : monthFilter ? position.days_trained_by_month[String(monthFilter)] ?? 0 : position.days_trained;
   const isGenerated = program?.source === 'generated' || program?.name?.startsWith('Month ');
 
   /** Poll one generation job to completion, keeping the button truthful. */
@@ -827,13 +729,12 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
       if (jobData?.status === 'complete') {
         if (pollRef.current) clearInterval(pollRef.current);
         setGeneratingNextMonth(false);
-        setWritingWeek(null);
         // Reload program to show new workouts
         loadProgram();
       } else if (jobData?.status === 'failed') {
         if (pollRef.current) clearInterval(pollRef.current);
         setGeneratingNextMonth(false);
-        setWritingWeek(null);
+        void readPosition();
         // A member did not start this build (weeks and months are written by
         // the system, which retries on its own), so a pop-up with the raw
         // server error told them nothing they could act on (2026-11-24).
@@ -844,27 +745,10 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     }, 5000);
   };
 
-  /** The server's view of "generating": a fresh pending/processing job.
-   *  The 30-min heartbeat window matches the server-side concurrency guard —
-   *  a crashed job goes quiet and stops holding the button. */
-  const findInFlightJob = async (): Promise<string | null> => {
-    const { data } = await supabase
-      .from('program_jobs')
-      .select('id, fill:resume_state->weeklyFill, month:resume_state->continuation->monthNumber')
-      .eq('user_id', session.user.id)
-      .in('status', ['pending', 'processing'])
-      .gte('updated_at', new Date(Date.now() - 30 * 60 * 1000).toISOString())
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    // A week job names the week it is writing: mark that row "Being written now".
-    const weekNum = Number((data?.fill as { weekNum?: unknown } | null)?.weekNum);
-    const monthNum = Number(data?.month);
-    setWritingWeek(data?.id && Number.isInteger(weekNum) && weekNum > 0
-      ? { month: Number.isInteger(monthNum) && monthNum > 0 ? monthNum : 1, week: weekNum }
-      : null);
-    return data?.id ?? null;
-  };
+  /** The server's view of "generating": a fresh pending/processing job, read
+   *  with the rest of the position (program-position), which also names the
+   *  week a week job is writing so its row says "Being written now". */
+  const findInFlightJob = async (): Promise<string | null> => (await readPosition())?.job_id ?? null;
 
   const handleGenerateNextMonth = async () => {
     if (!program || generatingNextMonth) return;
@@ -965,6 +849,11 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                 <p>Program not found.</p>
                 <button className="auth-btn" onClick={() => navigate('/programs')}>Back to programs</button>
               </div>
+            ) : positionFailed || !position ? (
+              <div className="empty-state">
+                <p>We couldn&apos;t load your program.</p>
+                <button className="auth-btn" onClick={() => loadProgram()}>Try again</button>
+              </div>
             ) : (
               <>
                 {archived && (
@@ -990,21 +879,21 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                     month 3 with every week written. It names the weeks that
                     are written: it said "Week 1 is written" with week 2
                     written too (2026-12-12). */}
-                {program?.weekly_mode && !archived && allWorkouts.some((w) => (w.month_number ?? 1) === 1 && w.status === 'outline') && (
+                {program?.weekly_mode && !archived && position?.first_month_unfinished && (
                   <div style={{ margin: '10px 0 2px', padding: '10px 14px', border: '1px dashed var(--border)', borderRadius: 10, fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5 }}>
-                    <strong style={{ color: 'var(--text)' }}>This is a starting point.</strong> {writtenWeeksLine(allWorkouts)}; the weeks after {allWorkouts.filter((w) => (w.month_number ?? 1) === 1 && w.status !== 'outline').some((w) => w.week_num > 1) ? 'them' : 'it'} are written one at a time from how you train and what you tell your coach. {nextArrival ? <>Your next week: {nextArrival.charAt(0).toLowerCase() + nextArrival.slice(1)} </> : null}Tell your coach what you&rsquo;d change and next week is written from it.
+                    <strong style={{ color: 'var(--text)' }}>This is a starting point.</strong> {position?.written_weeks_line}; the weeks after {position?.written_weeks_word} are written one at a time from how you train and what you tell your coach. {nextArrival ? <>Your next week: {nextArrival.charAt(0).toLowerCase() + nextArrival.slice(1)} </> : null}Tell your coach what you&rsquo;d change and next week is written from it.
                   </div>
                 )}
                 {/* "Tell your coach" notes live under each week's days; this is
                     only the reminder that some exist, with the list behind it. */}
-                {coachNotes.length > 0 && !archived && (
+                {position?.notes_line && !archived && (
                   <div style={{ margin: '10px 0 4px' }}>
                     <button type="button" onClick={() => setNotesOpen((o) => !o)}
                       style={{ background: 'none', border: 'none', padding: 0, fontFamily: 'inherit', fontSize: 13, color: 'var(--text-dim)', cursor: 'pointer' }}>
-                      {coachNotes.length} note{coachNotes.length === 1 ? '' : 's'} for your coach {notesOpen ? '▴' : '›'}
+                      {position.notes_line} {notesOpen ? '▴' : '›'}
                     </button>
                     {notesOpen && (
-                      <CoachNotesBox compact notes={coachNotes} programId={id ?? null} weekNum={null} onChange={setCoachNotes} />
+                      <CoachNotesBox compact notes={coachNotes} programId={id ?? null} weekNum={null} onChange={(next) => { setCoachNotes(next); void readPosition(); }} />
                     )}
                   </div>
                 )}
@@ -1090,7 +979,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                       const monthWorkouts = monthGroups.get(month)!;
                       // Group by week_num written by the generator (handles variable
                       // days_per_week across the new archetype-based generation).
-                      const weeks: { weekNum: number; days: ProgramWorkout[] }[] = [];
+                      const weeks: { weekNum: number; at: PositionAnswer['weeks'][number] | undefined; days: ProgramWorkout[] }[] = [];
                       const weekMap = new Map<number, ProgramWorkout[]>();
                       monthWorkouts.forEach((w) => {
                         const wn = w.week_num || 1;
@@ -1098,14 +987,13 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                         weekMap.get(wn)!.push(w);
                       });
                       Array.from(weekMap.keys()).sort((a, b) => a - b).forEach((wn) => {
-                        weeks.push({ weekNum: (month - 1) * 4 + wn, days: weekMap.get(wn)!.sort((a, b) => a.day_num - b.day_num) });
+                        weeks.push({ weekNum: weekOf(month, wn)?.running_week ?? 0, at: weekOf(month, wn), days: weekMap.get(wn)!.sort((a, b) => a.day_num - b.day_num) });
                       });
 
                       // Months collapse like weeks: a multi-month program opens
                       // as Month 1 | Month 2 | … headers; a single-month
                       // program has no month layer to collapse.
                       const monthOpen = !hasMultipleMonths || expandedMonths.has(month);
-                      const monthDone = monthWorkouts.filter((d) => trainedWorkoutIds.has(d.id)).length;
                       return (
                         <div key={month}>
                           {hasMultipleMonths && (
@@ -1126,13 +1014,12 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                             >
                               <span>Month {month}</span>
                               <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-dim)' }}>
-                                {monthDone}/{monthWorkouts.length} logged {monthOpen ? '▲' : '▼'}
+                                {position?.months.find((m) => m.month === month)?.logged_line} {monthOpen ? '▲' : '▼'}
                               </span>
                             </button>
                           )}
                           {monthOpen && weeks.map((week, wi) => {
                             const weekOpen = expandedWeeks.has(week.weekNum);
-                            const doneCount = week.days.filter((d) => trainedWorkoutIds.has(d.id)).length;
                             return (
                       <div key={wi} className="program-week-group">
                         <button
@@ -1152,17 +1039,15 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                         >
                           <span>Week {week.weekNum}</span>
                           <span style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 600 }}>
-                            {(() => { const c = coachNotes.filter((n) => n.week_num === week.weekNum).length; return c > 0 ? `${c} note${c === 1 ? '' : 's'} · ` : ''; })()}
-                            {week.days.every((d) => d.status === 'outline')
-                              ? `${archived ? 'not written' : 'not written yet'} ${weekOpen ? '▲' : '▼'}`
-                              : `${doneCount}/${week.days.length} logged ${weekOpen ? '▲' : '▼'}`}
+                            {week.at?.notes_line ? `${week.at.notes_line} · ` : ''}
+                            {`${week.at?.status_line ?? ''} ${weekOpen ? '▲' : '▼'}`}
                           </span>
                         </button>
                         {weekOpen && week.days.every((d) => d.status === 'outline') && (() => {
                           const first = skeletonDay(week.days[0]);
                           return (
                             <div style={{ padding: '10px 14px 2px', fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                              {archived ? 'Outline only — this week was never written.' : `Tentative. ${arrivalFor(month, week.days[0].week_num)}`}{first?.weekFocus ? <span style={{ color: 'var(--text-dim)' }}> {first.weekFocus}.</span> : null}
+                              {archived ? 'Outline only — this week was never written.' : `Tentative. ${arrivalText(week.at?.arrival)}`}{first?.weekFocus ? <span style={{ color: 'var(--text-dim)' }}> {first.weekFocus}.</span> : null}
                             </div>
                           );
                         })()}
@@ -1187,7 +1072,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                                       </div>
                                       <div className="program-day-summary-lines">
                                         <div className="program-day-summary-line">
-                                          <span className="program-day-summary-text">{parts.length ? parts.join(' · ') : (sk?.day_intent ?? (archived ? 'Not written.' : arrivalFor(month, w.week_num)))}</span>
+                                          <span className="program-day-summary-text">{parts.length ? parts.join(' · ') : (sk?.day_intent ?? (archived ? 'Not written.' : arrivalText(week.at?.arrival)))}</span>
                                         </div>
                                       </div>
                                     </div>
@@ -1196,12 +1081,12 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                               </div>
                             );
                           }
-                          const rawIp = inProgressWorkouts.get(w.id);
+                          const at = position?.days[w.id];
                           // Done = trained by the day-trained rule: work was
                           // logged, finished or not. An in-progress day with
                           // nothing logged yet keeps its "x/y blocks" badge.
-                          const done = trainedWorkoutIds.has(w.id);
-                          const ip = done ? undefined : rawIp;
+                          const done = at?.trained === true;
+                          const ip = at?.in_progress ?? undefined;
                           const isExpanded = expandedDays.has(w.id);
                           return (
                             <div key={w.id} id={`day-${w.id}`} className={`program-day-row${done ? ' program-day-completed' : ip ? ' program-day-in-progress' : ''}`}>
@@ -1245,8 +1130,8 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                                     {done && <span className="program-completed-badge">Done</span>}
                                     {/* Older (non-v3) programs keep no block total, which read "1/0
                                         blocks": with no total, just "In progress" (founder, 2026-12-13). */}
-                                    {ip && <span className="program-in-progress-badge">{ip.totalBlocks > 0 ? `${ip.savedCount}/${ip.totalBlocks} blocks` : 'In progress'}</span>}
-                                    {nextDay?.id === w.id && <span className="program-next-badge" style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 999, padding: '1px 8px', marginLeft: 6 }}>Next</span>}
+                                    {ip && <span className="program-in-progress-badge">{ip.badge}</span>}
+                                    {at?.next && <span className="program-next-badge" style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 999, padding: '1px 8px', marginLeft: 6 }}>Next</span>}
                                   </div>
                                   {!isExpanded && (
                                     <div className="program-day-summary-lines">
@@ -1410,7 +1295,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                           if (isOutlineWeek) return null;
                           const weekNotes = coachNotes.filter((n) => n.week_num === week.weekNum && (n.program_id == null || n.program_id === id));
                           if (archived && weekNotes.length === 0) return null;
-                          if (archived || !notesWeeks.has(week.weekNum)) {
+                          if (archived || !week.at?.notes_open) {
                             return <CoachNotesBox readOnly notes={weekNotes} programId={id ?? null} weekNum={week.weekNum} onChange={() => {}} />;
                           }
                           return (
@@ -1419,10 +1304,13 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                               programId={id ?? null}
                               weekNum={week.weekNum}
                               readBy={notesReadBy}
-                              onChange={(next) => setCoachNotes((prev) => [
-                                ...next,
-                                ...prev.filter((n) => !(n.week_num === week.weekNum && (n.program_id == null || n.program_id === id))),
-                              ])}
+                              onChange={(next) => {
+                                setCoachNotes((prev) => [
+                                  ...next,
+                                  ...prev.filter((n) => !(n.week_num === week.weekNum && (n.program_id == null || n.program_id === id))),
+                                ]);
+                                void readPosition();
+                              }}
                             />
                           );
                         })()}
@@ -2097,15 +1985,6 @@ function LoggedResultSummary({ snap, units }: { snap: SavedBlockSnapshot; units:
   );
 }
 
-/** Pure: which weeks of the first month are written, as the starting-point
- *  note says it ("Week 1 is written", "Weeks 1 and 2 are written",
- *  "Weeks 1 to 3 are written"). */
-export function writtenWeeksLine(workouts: Array<{ month_number?: number | null; week_num: number; status?: string | null }>): string {
-  const weeks = [...new Set(workouts.filter((w) => (w.month_number ?? 1) === 1 && w.status !== 'outline').map((w) => w.week_num))].sort((a, b) => a - b);
-  if (weeks.length <= 1) return `Week ${weeks[0] ?? 1} is written`;
-  if (weeks.length === 2) return `Weeks ${weeks[0]} and ${weeks[1]} are written`;
-  return `Weeks ${weeks[0]} to ${weeks[weeks.length - 1]} are written`;
-}
 
 /** Render a movement (live row or proposal) as a single readable line. */
 export function movementToLine(m: BlockProposalMovement): string {

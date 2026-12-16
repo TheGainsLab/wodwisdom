@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { MessageSquare, Trophy, Flame, Dumbbell, Apple, BookOpen, Gauge, User, ChevronRight, Lock, Settings, Shield } from 'lucide-react';
-import { loadNextUp, type NextUp } from '../lib/nextProgramDay';
+import type { PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
 import { isSinceArchive } from '../lib/programArchive';
 import { getTierStatus, type AthleteProfileInput } from '../utils/tier-status';
 import { READY_TO_GENERATE } from '../lib/profileFormRules';
@@ -38,8 +38,8 @@ export default function HomePage({ session }: { session: Session }) {
   const [step3Done, setStep3Done] = useState(false);
   const [hasEvaluation, setHasEvaluation] = useState(false);
   const [hasProgram, setHasProgram] = useState(false);
-  // Their next program day: the first written day with no training logged.
-  const [nextUp, setNextUp] = useState<NextUp | null>(null);
+  // Their next program day, from the server (program-position).
+  const [nextUp, setNextUp] = useState<PositionAnswer | null>(null);
   const [hasEngineProgram, setHasEngineProgram] = useState(false);
   const [hasCompetitionLink, setHasCompetitionLink] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -85,8 +85,8 @@ export default function HomePage({ session }: { session: Session }) {
         setHasProgram(!!(progRes.data && progRes.data.length > 0));
         if (progRes.data && progRes.data.length > 0) {
           // Read after the page is up; a failed read leaves the plain card.
-          const next = await loadNextUp(supabase, session.user.id).catch(() => null);
-          if (!cancelled) setNextUp(next);
+          const { data } = await supabase.functions.invoke('program-position', { body: {} }).catch(() => ({ data: null }));
+          if (!cancelled) setNextUp((data as { position?: PositionAnswer | null } | null)?.position ?? null);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -126,16 +126,20 @@ export default function HomePage({ session }: { session: Session }) {
     if (hasProgram) {
       // One tap to the workout (2026-12-11): the card used to open the list
       // of programs, five taps from the day.
-      if (nextUp?.day) {
+      if (nextUp?.next) {
         return {
-          kicker: 'AI Programming', title: `Next up: ${nextUp.name}`,
-          body: nextUp.summary ?? 'Your next training day is written and ready.',
-          cta: 'Open the workout', to: nextUp.opensDayPage ? `/day/${nextUp.day.id}` : `/programs/${nextUp.programId}`,
-          also: { label: 'See the whole program', to: `/programs/${nextUp.programId}` },
+          kicker: 'AI Programming', title: `Next up: ${nextUp.next.name}`,
+          body: nextUp.next.summary ?? 'Your next training day is written and ready.',
+          cta: 'Open the workout', to: nextUp.opens_day_page ? `/day/${nextUp.next.day_id}` : `/programs/${nextUp.program_id}`,
+          also: { label: 'See the whole program', to: `/programs/${nextUp.program_id}` },
         };
       }
+      if (nextUp && nextUp.days_left_behind > 0) {
+        // Nothing is next, but earlier days were left untrained: do not say every day is logged.
+        return { kicker: 'AI Programming', title: "You're up to date", body: 'You have trained to the end of what is written. Your next week is written from what you logged and what you tell your coach.', cta: 'Open my program', to: `/programs/${nextUp.program_id}` };
+      }
       if (nextUp) {
-        return { kicker: 'AI Programming', title: "You're up to date", body: 'Every written day has training logged. Your next week is written from what you logged and what you tell your coach.', cta: 'Open my program', to: `/programs/${nextUp.programId}` };
+        return { kicker: 'AI Programming', title: "You're up to date", body: 'Every written day has training logged. Your next week is written from what you logged and what you tell your coach.', cta: 'Open my program', to: `/programs/${nextUp.program_id}` };
       }
       return { title: "Today's training", body: 'Pick up your program — view your calendar, start a session, and log your results.', cta: 'Open My Programs', to: '/programs' };
     }

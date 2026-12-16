@@ -21,12 +21,14 @@ import { fakeSupabase } from './fakeSupabase';
 import { holder } from './holder';
 import { openPage, expectNoCrash, USER } from './harness';
 import { programTables, P, type ProgramShape } from './fixtures';
+import { programPosition } from './programPosition';
 
 let at = '';
 function Where() { at = useLocation().pathname; return null; }
 
 async function home(shape: ProgramShape) {
-  holder.fake = fakeSupabase({ userId: USER, tables: programTables(shape, ['programming', 'ai_chat', 'nutrition']) });
+  const tables = programTables(shape, ['programming', 'ai_chat', 'nutrition']);
+  holder.fake = fakeSupabase({ userId: USER, tables, functions: { 'program-position': programPosition(tables, USER) } });
   const view = render(
     <MemoryRouter initialEntries={['/']}>
       <EntitlementsProvider userId={USER}>

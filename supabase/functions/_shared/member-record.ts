@@ -215,11 +215,17 @@ export async function pullTrainedRows(supa: SupabaseClient, userId: string, work
     "workout_logs",
   ) ?? []) as DayLog[];
   if (logs.length === 0) return { logs: [], savedBlocks: [], blocks: [], entries: [] };
-  // One row per saved block, with a count of its logged sets (a set marked
-  // not done is left out of the count). A hundred logs a read: a log has a
-  // handful of blocks, and one read returns at most 1,000 rows.
+  const savedBlocks = await pullSavedBlockCounts(supa, logs.map((l) => l.id));
+  const wanted = new Set(detailDayIds);
+  const detail = await pullLogDetail(supa, logs.filter((l) => wanted.has(l.source_id)).map((l) => l.id));
+  return { logs, savedBlocks, ...detail };
+}
+
+/** One row per saved block of these logs, with a count of its logged sets (a
+ *  set marked not done is left out of the count). A hundred logs a read: a
+ *  log has a handful of blocks, and one read returns at most 1,000 rows. */
+export async function pullSavedBlockCounts(supa: SupabaseClient, logIds: string[]): Promise<SavedBlock[]> {
   const LOGS_PER_READ = 100;
-  const logIds = logs.map((l) => l.id);
   const reads: string[][] = [];
   for (let i = 0; i < logIds.length; i += LOGS_PER_READ) reads.push(logIds.slice(i, i + LOGS_PER_READ));
   const savedBlocks: SavedBlock[] = [];
@@ -234,9 +240,108 @@ export async function pullTrainedRows(supa: SupabaseClient, userId: string, work
       savedBlocks.push({ log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: b.workout_log_entries?.[0]?.count ?? 0 });
     }
   }
-  const wanted = new Set(detailDayIds);
-  const detail = await pullLogDetail(supa, logs.filter((l) => wanted.has(l.source_id)).map((l) => l.id));
-  return { logs, savedBlocks, ...detail };
+  return savedBlocks;
+}
+
+// ── Where a member stands in a program (program-position) ────────────────────
+
+export interface PositionProgram { id: string; name: string | null; program_version: string | null; generated_months: number | null; archived_at: string | null }
+/** One program the member owns: the one named, or with no id their newest
+ *  that is committed and not archived (the one Home shows). null with none. */
+export async function pullPositionProgram(supa: SupabaseClient, userId: string, programId: string | null): Promise<PositionProgram | null> {
+  const cols = "id, name, program_version, generated_months, archived_at";
+  if (programId) {
+    return must(await supa.from("programs").select(cols).eq("id", programId).eq("user_id", userId).maybeSingle(), "programs") as PositionProgram | null;
+  }
+  return must(
+    await supa.from("programs").select(cols).eq("user_id", userId).neq("committed", false).is("archived_at", null)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    "programs",
+  ) as PositionProgram | null;
+}
+
+/** The program a day belongs to. null when there is no such day. */
+export async function pullDayProgramId(supa: SupabaseClient, workoutId: string): Promise<string | null> {
+  const row = must(await supa.from("program_workouts").select("program_id").eq("id", workoutId).maybeSingle(), "program_workouts") as { program_id: string } | null;
+  return row?.program_id ?? null;
+}
+
+export interface PositionDayRow { id: string; month_number: number | null; week_num: number; day_num: number; status: string | null }
+/** Every day of a program, written or outline. */
+export async function pullPositionDays(supa: SupabaseClient, programId: string): Promise<PositionDayRow[]> {
+  return (must(
+    await supa.from("program_workouts").select("id, month_number, week_num, day_num, status").eq("program_id", programId).order("sort_order"),
+    "program_workouts",
+  ) ?? []) as PositionDayRow[];
+}
+
+const IDS_PER_READ = 60;
+const idGroups = (ids: string[]) => Array.from({ length: Math.ceil(ids.length / IDS_PER_READ) }, (_, i) => ids.slice(i * IDS_PER_READ, i * IDS_PER_READ + IDS_PER_READ));
+
+export interface PositionLogRow { id: string; source_id: string | null; status: string | null; created_at: string | null }
+/** Every log the member has on these program days, whatever its status. */
+export async function pullPositionLogs(supa: SupabaseClient, userId: string, workoutIds: string[]): Promise<PositionLogRow[]> {
+  const out: PositionLogRow[] = [];
+  for (const res of await Promise.all(idGroups(workoutIds).map((ids) =>
+    supa.from("workout_logs").select("id, source_id, status, created_at").eq("user_id", userId).in("source_id", ids)
+  ))) out.push(...((must(res, "workout_logs") ?? []) as PositionLogRow[]));
+  return out;
+}
+
+/** The kind of every written block of these days. */
+export async function pullWrittenBlockKinds(supa: SupabaseClient, workoutIds: string[]): Promise<Array<{ program_workout_id: string; block_type: string | null }>> {
+  const out: Array<{ program_workout_id: string; block_type: string | null }> = [];
+  for (const res of await Promise.all(idGroups(workoutIds).map((ids) =>
+    supa.from("program_blocks_v2").select("program_workout_id, block_type").in("program_workout_id", ids)
+  ))) out.push(...((must(res, "program_blocks_v2") ?? []) as Array<{ program_workout_id: string; block_type: string | null }>));
+  return out;
+}
+
+/** When each month of a program was built. */
+export async function pullMonthStarts(supa: SupabaseClient, programId: string): Promise<Array<{ month_number: number; created_at: string | null }>> {
+  return (must(
+    await supa.from("program_month_skeletons").select("month_number, created_at").eq("program_id", programId),
+    "program_month_skeletons",
+  ) ?? []) as Array<{ month_number: number; created_at: string | null }>;
+}
+
+/** The member's newest program job still running (pending or processing,
+ *  heard from since `sinceIso`), with the week it is writing if it is a week
+ *  job. null with none. */
+export async function pullJobInFlight(supa: SupabaseClient, userId: string, sinceIso: string): Promise<{ job_id: string; week: number | null; month: number | null } | null> {
+  const row = must(
+    await supa.from("program_jobs")
+      .select("id, fill:resume_state->weeklyFill, month:resume_state->continuation->monthNumber")
+      .eq("user_id", userId).in("status", ["pending", "processing"]).gte("updated_at", sinceIso)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    "program_jobs",
+  ) as { id: string; fill: { weekNum?: unknown } | null; month: unknown } | null;
+  if (!row?.id) return null;
+  const week = Number(row.fill?.weekNum);
+  const month = Number(row.month);
+  return {
+    job_id: row.id,
+    week: Number.isInteger(week) && week > 0 ? week : null,
+    month: Number.isInteger(month) && month > 0 ? month : null,
+  };
+}
+
+/** The written blocks of one day, in order, each with its movements' names in order. */
+export async function pullDayOutline(supa: SupabaseClient, workoutId: string): Promise<Array<{ block_type: string; block_scheme: string | null; movements: string[] }>> {
+  const blocks = (must(
+    await supa.from("program_blocks_v2").select("id, block_type, block_scheme, sort_order").eq("program_workout_id", workoutId).order("sort_order"),
+    "program_blocks_v2",
+  ) ?? []) as Array<{ id: string; block_type: string; block_scheme: string | null }>;
+  if (blocks.length === 0) return [];
+  const movements = (must(
+    await supa.from("program_movements_v2").select("block_id, movement, sort_order").in("block_id", blocks.map((b) => b.id)).order("sort_order"),
+    "program_movements_v2",
+  ) ?? []) as Array<{ block_id: string; movement: string | null }>;
+  return blocks.map((b) => ({
+    block_type: b.block_type,
+    block_scheme: b.block_scheme,
+    movements: movements.filter((m) => m.block_id === b.id).map((m) => m.movement ?? "").filter(Boolean),
+  }));
 }
 
 /** One month's stored plan, as program_month_skeletons holds it. */

@@ -26,10 +26,13 @@ test('active-recovery, warm-up, mobility and cool-down do not count', () => {
   assert.equal(UNCOUNTED_BLOCK_TYPES_FILTER, '("warm-up","mobility","cool-down","active-recovery")');
 });
 
-test('the server and the program page both count with the shared list', () => {
+test('saving a block and the program position both count with the shared list', () => {
   const server = read('../supabase/functions/save-workout-block/index.ts');
   assert.equal((server.match(/UNCOUNTED_BLOCK_TYPES_FILTER\)/g) ?? []).length, 2);
   assert.doesNotMatch(server, /"warm-up","mobility","cool-down"/);
-  const page = read('../src/pages/ProgramDetailPage.tsx');
-  assert.match(page, /SKIP_BLOCK_TYPES = UNCOUNTED_BLOCK_TYPES_FILTER/);
+  // The in-progress "x/y blocks" badge is counted by the server now (stage
+  // 4a, program-position); the program page draws it and counts nothing.
+  const position = read('../supabase/functions/_shared/program-position-answer.ts');
+  assert.equal((position.match(/countsTowardDay\(b\.block_type\)/g) ?? []).length, 2);
+  assert.doesNotMatch(read('../src/pages/ProgramDetailPage.tsx'), /UNCOUNTED_BLOCK_TYPES|workout_log_blocks/);
 });
