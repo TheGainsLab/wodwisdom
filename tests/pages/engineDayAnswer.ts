@@ -5,6 +5,7 @@
  * rows the real function would send for that workout and those time trials.
  */
 import { dayRows, paceMap } from '../../supabase/functions/_shared/engine-day-rows.ts';
+import { readSessionInput, scoreSession } from '../../supabase/functions/_shared/engine-session.ts';
 import { dayTargets } from '../../supabase/functions/_shared/engine-targets.ts';
 
 type Row = Record<string, unknown>;
@@ -28,4 +29,45 @@ export function engineDayAnswer(workout: Row, trials: Row[], rollingRatio: numbe
     day: { rows: dayRows(day, null), block_rest_seconds: (workout.set_rest_seconds as number | null) ?? null },
     machines,
   };
+}
+
+/**
+ * The engine-session-save function for a page test: the server's own scoring
+ * (the pure parts) over the test's tables. What it would have saved is kept in
+ * `saved`, so a test can see that nothing was saved, or what was.
+ */
+export function engineSessionSave(tables: Record<string, Row[]>, rollingRatio: number | null = null) {
+  const saved: Row[] = [];
+  const answer = (sent: unknown) => {
+    const body = (sent ?? {}) as Row;
+    const position = body.position as number, modality = body.modality as string, units = body.units as string;
+    const map = (tables.engine_program_mapping ?? []).find((m) => m.program_sequence_order === position);
+    // deno-lint-ignore no-explicit-any
+    const day = (tables.engine_workouts ?? []).find((w) => w.day_number === (map?.engine_workout_day_number ?? position)) as any;
+    if (!day) return { error: 'no workout for that day' };
+    const trial = (tables.engine_time_trials ?? []).find((t) => t.is_current && t.modality === modality && t.units === units && t.calculated_rpm != null);
+    const trialPace = trial ? Number(trial.calculated_rpm) : null;
+    const targets = dayTargets(day, { trialPace, machineCurve: null, kEffort: null, athleteCurve: null, rollingRatio, isGenerated: String(day.program_type).startsWith('gen:') }, {});
+    let weight = 0, sum = 0;
+    for (const b of targets.blocks) for (const seg of b.segments) {
+      if (seg.legacy.target_pace != null && seg.legacy.target_pace > 0) { weight += seg.duration_seconds; sum += seg.duration_seconds * seg.legacy.target_pace; }
+    }
+    const read = readSessionInput(body, units);
+    if ('problem' in read) return { saved: false, problem: read.problem, field: read.field };
+    const score = scoreSession(day, modality, units, read.input.output, weight > 0 ? sum / weight : null, trialPace, Number(body.elapsed_seconds) || 0);
+    if (body.check === true) return { pace_text: score.pace_text, work_seconds: score.work_seconds };
+    if (score.question && body.confirmed !== true) return { saved: false, question: score.question };
+    const earlier = (tables.engine_workout_sessions ?? []).filter((x) => x.day_type === day.day_type && x.modality === modality && x.units === units).map((x) => Number(x.actual_pace));
+    const session = {
+      id: `saved${saved.length + 1}`, user_id: 'u', date: body.date, sequence_position: position, day_type: day.day_type, modality, units,
+      target_pace: score.target_pace, actual_pace: score.pace, calculated_rpm: score.pace, total_output: read.input.output, performance_ratio: score.performance_ratio,
+      average_heart_rate: read.input.average_heart_rate, peak_heart_rate: read.input.peak_heart_rate, perceived_exertion: read.input.perceived_exertion, completed: true,
+    };
+    saved.push(session);
+    return {
+      saved: true, session, is_pr: day.day_type !== 'time_trial' && (earlier.length === 0 || score.pace > Math.max(...earlier)),
+      target_output: score.target_output, percent_of_target: score.performance_ratio == null ? null : Math.round(score.performance_ratio * 100), work_seconds: score.work_seconds, problems: [],
+    };
+  };
+  return { answer, saved };
 }

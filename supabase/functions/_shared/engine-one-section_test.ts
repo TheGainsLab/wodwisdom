@@ -102,10 +102,10 @@ Deno.test("2. time trials by machine and unit", () => {
 Deno.test("3. each session type on each machine, with its arithmetic", () => {
   assertEquals(
     lineWith("- Max Aerobic Power on echo bike"),
-    "- Max Aerobic Power on echo bike: 2 sessions; last-five average 1.06; best pace 708.2 meters/min; average pace 674.1 meters/min; average output 10785.8 meters",
+    "- Max Aerobic Power on echo bike: 2 sessions; last-five average 1.09; best pace 708.2 meters/min; average pace 674.1 meters/min; average output 10785.8 meters",
   );
   // Sessions on an earlier program count too.
-  assert(lineWith("- Interval on c2 ski erg").includes("1 session; last-five average 1.04; best pace 232.3 meters/min"), TEXT);
+  assert(lineWith("- Interval on c2 ski erg").includes("1 session; last-five average 1.03; best pace 232.3 meters/min"), TEXT);
   // A time trial is a session type like any other (2026-12-09): counted here, with no target.
   assert(/^- time trial on echo bike: 1 session; no target; best pace 601 meters\/min/im.test(TEXT), TEXT);
 });

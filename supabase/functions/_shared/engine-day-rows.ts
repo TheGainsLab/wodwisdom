@@ -192,6 +192,16 @@ export function goalDisplay(goal: number, durationSeconds: number, unit: string,
   };
 }
 
+/** A pace as the results form and the baseline line show it: "255.0 meters/min · 1:58/500m", "301 watts · ≈66 RPM". */
+export function paceDisplay(rate: number, unit: string, modality: string | null | undefined): string {
+  if (isRateUnit(unit)) {
+    const rpm = echoRpm(rate, "watts", modality);
+    return `${Math.round(rate)} ${unit}${rpm ? ` · ${rpm}` : ""}`;
+  }
+  const extra = unit === "meters" ? ergSplit(rate, modality) : unit === "cal" ? echoRpm(rate, "cal_min", modality) : null;
+  return `${rate.toFixed(1)} ${unit}/min${extra ? ` · ${extra}` : ""}`;
+}
+
 // ── The rows ────────────────────────────────────────────────────────────────
 
 /** The machine the rows are for, and the target pace of each work part. */

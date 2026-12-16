@@ -6,6 +6,7 @@
  * numbers, or nothing at all on a day with no target.
  * Run: npm run test:pages
  */
+import { engineSessionSave } from './engineDayAnswer';
 import { describe, it, expect } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -125,7 +126,8 @@ describe('Engine day: the finish screen', () => {
     engine_programs: [{ id: 'main_5day', name: 'Year of the Engine', days_per_week: 5 }],
   });
   const finish = async (day: number, output: string, noBaseline = false) => {
-    holder.fake = fakeSupabase({ userId: USER, tables: tables(noBaseline) });
+    const t = tables(noBaseline);
+    holder.fake = fakeSupabase({ userId: USER, tables: t, functions: { 'engine-session-save': engineSessionSave(t).answer } });
     const view = render(
       <MemoryRouter initialEntries={[`/engine/training/${day}`]}>
         <EntitlementsProvider userId={USER}>

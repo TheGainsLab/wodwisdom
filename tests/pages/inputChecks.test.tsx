@@ -8,6 +8,7 @@
  * Each is now refused, or asked about, on the screen, and nothing is written.
  * Run: npm run test:pages
  */
+import { engineSessionSave } from './engineDayAnswer';
 import { describe, it, expect } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -109,8 +110,11 @@ describe('Engine day: the output a member types', () => {
     engine_user_performance_metrics: [], engine_workout_sessions: [], engine_user_day_overrides: [],
     engine_programs: [{ id: 'main_5day', name: 'Year of the Engine', days_per_week: 5 }],
   };
-  const openLog = async (day: number) => {
-    holder.fake = fakeSupabase({ userId: USER, tables });
+  const openLog = async (day: number, down = false) => {
+    // The server scores and saves: the stand-in is the server's own scoring over these tables.
+    const save = engineSessionSave(tables);
+    const sent: Record<string, unknown>[] = [];
+    holder.fake = fakeSupabase({ userId: USER, tables, functions: { 'engine-session-save': (body: unknown) => { sent.push(body as Record<string, unknown>); return down ? { error: 'The session could not be saved.' } : save.answer(body); } } });
     const view = render(
       <MemoryRouter initialEntries={[`/engine/training/${day}`]}>
         <EntitlementsProvider userId={USER}>
@@ -123,8 +127,9 @@ describe('Engine day: the output a member types', () => {
     fireEvent.click(await waitFor(() => { const b = view.getByText('See workout').closest('button') as HTMLButtonElement; expect(b.disabled).toBe(false); return b; }, { timeout: 8000 }));
     fireEvent.click(await waitFor(() => view.getByText('Log without the timer'), { timeout: 8000 }));
     const output = await waitFor(() => view.getByPlaceholderText('e.g. 150')) as HTMLInputElement;
-    const sessions = () => holder.fake.writes.filter((w) => w.table === 'engine_workout_sessions' || w.table === 'engine_time_trials');
-    return { view, output, sessions };
+    // Nothing is written by the page itself, and nothing has been saved by the server.
+    const sessions = () => [...holder.fake.writes.filter((w) => w.table === 'engine_workout_sessions' || w.table === 'engine_time_trials'), ...save.saved];
+    return { view, output, sessions, sent, save };
   };
 
   it('a training day: empty is refused, and a number far from the target is asked about first', async () => {
@@ -155,6 +160,40 @@ describe('Engine day: the output a member types', () => {
     expect(sessions()).toEqual([]);
     expect(view.queryByText('Something went wrong')).toBeNull();
   });
+  // 2026-12-16: the server scores and saves the session; the page sends what was typed.
+  it('saving sends what was typed and no figure of the page\'s own; effort only when a number was tapped', async () => {
+    const { view, output, sent, save } = await openLog(2);
+    fireEvent.change(output, { target: { value: '1700' } });
+    // The pace line is the server's words, once typing pauses.
+    await waitFor(() => expect(view.getByText(/^Pace: 212\.5 meters\/min · 2:21\/500m$/)).toBeTruthy(), { timeout: 4000 });
+    fireEvent.click(view.getByText('Save Session'));
+    await waitFor(() => expect(view.getByText('Workout Complete')).toBeTruthy(), { timeout: 8000 });
+    const body = sent.filter((b) => b.check !== true).at(-1)!;
+    expect(body.total_output).toBe(1700);
+    expect(body.perceived_exertion).toBeNull(); // the scale was not touched: nothing is saved for it
+    for (const worked of ['target_pace', 'actual_pace', 'performance_ratio', 'calculated_rpm', 'workout_data', 'program_day']) expect(worked in body, worked).toBe(false);
+    expect(save.saved.length).toBe(1);
+    expect(holder.fake.writes.filter((w) => /^engine_|athlete_profiles/.test(w.table) && w.table !== 'engine_user_modality_preferences')).toEqual([]);
+  }, 20000);
+
+  it('a tapped effort is sent as tapped', async () => {
+    const { view, output, sent } = await openLog(2);
+    fireEvent.change(output, { target: { value: '1700' } });
+    fireEvent.click(view.getByRole('button', { name: '7' }));
+    fireEvent.click(view.getByText('Save Session'));
+    await waitFor(() => expect(view.getByText('Workout Complete')).toBeTruthy(), { timeout: 8000 });
+    expect(sent.filter((b) => b.check !== true).at(-1)!.perceived_exertion).toBe(7);
+  }, 20000);
+
+  it('a save that fails is said, and the session is not shown as complete', async () => {
+    const { view, output } = await openLog(2, true);
+    fireEvent.change(output, { target: { value: '1700' } });
+    fireEvent.click(view.getByText('Save Session'));
+    await waitFor(() => expect(view.getByText('The session could not be saved.')).toBeTruthy());
+    expect(view.queryByText('Workout Complete')).toBeNull();
+    expect(view.getByText('Save Session')).toBeTruthy();
+  }, 20000);
+
   // 2026-12-11: one tap on Skip to End, beside Pause, ended the session.
   it('the timer: Skip to End asks first, and the session goes on if they keep going', async () => {
     holder.fake = fakeSupabase({ userId: USER, tables });

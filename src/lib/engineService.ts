@@ -671,23 +671,6 @@ export async function findPrecedingRocketRacesA(
   return { partADay, session };
 }
 
-/** Save a completed workout session. */
-export async function saveWorkoutSession(
-  session: Omit<EngineWorkoutSession, 'id' | 'user_id' | 'created_at'>
-): Promise<EngineWorkoutSession> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const { data, error } = await supabase
-    .from('engine_workout_sessions')
-    .insert({ ...session, user_id: user.id })
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-}
-
 // ─── Time trials ─────────────────────────────────────────────────────
 
 /** Load current time trial baselines, optionally filtered by modality and units. */
@@ -724,41 +707,6 @@ export async function loadAllTimeTrials(): Promise<EngineTimeTrial[]> {
   return data ?? [];
 }
 
-/** Save a new time trial result. Marks previous trials for this machine IN THIS UNIT as not current.
- *  A trial in calories and a trial in watts on the same machine are two baselines: until 2026-11-26
- *  saving one retired the other, leaving the athlete with no target in that unit. */
-export async function saveTimeTrial(
-  trial: Pick<EngineTimeTrial, 'modality' | 'total_output' | 'calculated_rpm' | 'units'>
-): Promise<EngineTimeTrial> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  // Mark previous trials for this machine and unit as not current
-  await supabase
-    .from('engine_time_trials')
-    .update({ is_current: false })
-    .eq('user_id', user.id)
-    .eq('modality', trial.modality)
-    .eq('units', trial.units)
-    .eq('is_current', true);
-
-  const { data, error } = await supabase
-    .from('engine_time_trials')
-    .insert({
-      user_id: user.id,
-      modality: trial.modality,
-      total_output: trial.total_output,
-      calculated_rpm: trial.calculated_rpm,
-      units: trial.units,
-      is_current: true,
-    })
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-}
-
 // ─── Modality preferences ────────────────────────────────────────────
 
 /** Load unit preference for a specific modality. */
@@ -793,55 +741,6 @@ export async function saveModalityPreference(
       },
       { onConflict: 'user_id,modality' }
     );
-
-  if (error) throw error;
-}
-
-// ─── Performance metrics ─────────────────────────────────────────────
-
-/** Get performance metrics for a specific day_type + modality. */
-export async function getPerformanceMetrics(
-  dayType: string,
-  modality: string
-): Promise<EnginePerformanceMetrics | null> {
-  const { data, error } = await supabase
-    .from('engine_user_performance_metrics')
-    .select('day_type, modality, learned_max_pace, rolling_avg_ratio, rolling_count, last_5_ratios')
-    .eq('day_type', dayType)
-    .eq('modality', modality)
-    .maybeSingle();
-
-  if (error) throw error;
-  return data;
-}
-
-/** Get all performance metrics for the current user. */
-export async function getAllPerformanceMetrics(): Promise<EnginePerformanceMetrics[]> {
-  const { data, error } = await supabase
-    .from('engine_user_performance_metrics')
-    .select('day_type, modality, learned_max_pace, rolling_avg_ratio, rolling_count, last_5_ratios');
-
-  if (error) throw error;
-  return data ?? [];
-}
-
-/** Update performance metrics after a workout (calls the RPC function). */
-export async function updatePerformanceMetrics(
-  dayType: string,
-  modality: string,
-  performanceRatio: number,
-  actualPace: number
-): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const { error } = await supabase.rpc('update_engine_performance_metrics', {
-    p_user_id: user.id,
-    p_day_type: dayType,
-    p_modality: modality,
-    p_performance_ratio: performanceRatio,
-    p_actual_pace: actualPace,
-  });
 
   if (error) throw error;
 }
@@ -1051,19 +950,6 @@ export async function switchProgram(newProgramId: string): Promise<void> {
     .delete()
     .eq('user_id', user.id)
     .eq('program_version', newProgramId);
-}
-
-/** Advance the user's current day (called after completing a workout). */
-export async function advanceCurrentDay(newDay: number): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const { error } = await supabase
-    .from('athlete_profiles')
-    .update({ engine_current_day: newDay })
-    .eq('user_id', user.id);
-
-  if (error) throw error;
 }
 
 /**

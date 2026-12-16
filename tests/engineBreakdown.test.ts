@@ -53,9 +53,18 @@ test('the day page draws the server\'s rows and hands the coach only the machine
   assert.ok(!review.includes('engine_screen_targets') && !review.includes('engine_target_pace'));
 });
 
-test('a time trial is saved per machine AND unit', () => {
+test('the day page saves nothing itself: the server scores and saves the session', () => {
+  const page = readFileSync(new URL('../src/pages/EngineTrainingDayPage.tsx', import.meta.url), 'utf8');
+  assert.ok(page.includes("supabase.functions.invoke('engine-session-save'"));
+  for (const gone of ['computeTargetPace', 'saveWorkoutSession', 'saveTimeTrial', 'updatePerformanceMetrics', 'advanceCurrentDay', 'getPerformanceMetrics', 'isPersonalBestSession', 'rolling_avg_ratio', 'performance_ratio:', 'perfRatio', 'useState(5)']) {
+    assert.ok(!page.includes(gone), gone);
+  }
   const svc = readFileSync(new URL('../src/lib/engineService.ts', import.meta.url), 'utf8');
-  const save = svc.slice(svc.indexOf('export async function saveTimeTrial'), svc.indexOf('// ─── Modality preferences'));
-  assert.ok(/\.eq\('modality', trial\.modality\)\s*\.eq\('units', trial\.units\)\s*\.eq\('is_current', true\)/.test(save));
+  for (const gone of ['export async function saveWorkoutSession', 'export async function saveTimeTrial', 'update_engine_performance_metrics', 'export async function advanceCurrentDay', "from('engine_user_performance_metrics')\n    .select"]) {
+    assert.ok(!svc.includes(gone), gone);
+  }
+  // A time trial is retired per machine AND unit: a trial in calories and one in watts are two baselines.
+  const fn = readFileSync(new URL('../supabase/functions/engine-session-save/index.ts', import.meta.url), 'utf8');
+  assert.ok(/\.eq\("modality", modality\)\.eq\("units", units\)\.eq\("is_current", true\)/.test(fn));
 });
 
