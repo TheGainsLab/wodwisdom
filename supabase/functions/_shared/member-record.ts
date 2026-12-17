@@ -337,6 +337,59 @@ export async function pullCalendarRows(supa: SupabaseClient, userId: string): Pr
   };
 }
 
+// ── The Training Log's Overview and add-training list (training-overview) ────
+
+/** Every program of the member, with its name and when it was made. */
+export async function pullProgramList(supa: SupabaseClient, userId: string): Promise<Array<{ id: string; name: string | null; created_at: string; archived_at: string | null }>> {
+  return await everyRow("programs", (from, to) =>
+    supa.from("programs").select("id, name, created_at, archived_at").eq("user_id", userId).order("id").range(from, to));
+}
+
+/** The logged sets of these blocks: a set marked not done is left out. */
+export async function pullLoggedWeights(supa: SupabaseClient, blockIds: string[]): Promise<Array<{ block_id: string; movement: string; weight: number | null; weight_unit: string | null }>> {
+  const reads = await Promise.all(inGroupsOf(blockIds, 50).map((ids) =>
+    everyRow<{ block_id: string; movement: string; weight: number | null; weight_unit: string | null }>("workout_log_entries", (from, to) =>
+      supa.from("workout_log_entries").select("id, block_id, movement, weight, weight_unit")
+        .in("block_id", ids).or("completed.is.null,completed.eq.true").order("id").range(from, to))));
+  return reads.flat().map((e) => ({ block_id: e.block_id, movement: e.movement, weight: e.weight, weight_unit: e.weight_unit }));
+}
+
+export interface PoolRows {
+  days: Array<{ id: string; program_id: string; week_num: number; day_num: number; sort_order: number | null; status: string | null }>;
+  written: Array<{ program_workout_id: string; block_type: string | null; block_label: string | null; block_scheme: string | null; sort_order: number; movements: Array<{ movement: string; sort_order: number }> }>;
+  scheduledDayIds: string[];
+  scheduledEngineIds: string[];
+  engineDayNumbers: Array<number | null>;
+}
+
+/** What the add-training list is worked out from, beside the member's logs:
+ *  the days of these (live) programs and what is written on them, what is
+ *  already on the calendar, and which Engine days have been done. */
+export async function pullPoolRows(supa: SupabaseClient, userId: string, programIds: string[]): Promise<PoolRows> {
+  type Day = PoolRows["days"][number];
+  const [dayReads, schedule, engine] = await Promise.all([
+    Promise.all(inGroupsOf(programIds, 50).map((ids) =>
+      everyRow<Day>("program_workouts", (from, to) =>
+        supa.from("program_workouts").select("id, program_id, week_num, day_num, sort_order, status").in("program_id", ids).order("id").range(from, to)))),
+    everyRow<{ program_workout_id: string | null; engine_workout_id: string | null }>("training_schedule", (from, to) =>
+      supa.from("training_schedule").select("id, program_workout_id, engine_workout_id").eq("user_id", userId).order("id").range(from, to)),
+    everyRow<{ program_day_number: number | null }>("engine_workout_sessions", (from, to) =>
+      supa.from("engine_workout_sessions").select("id, program_day_number").eq("user_id", userId).eq("completed", true).order("id").range(from, to)),
+  ]);
+  const days = dayReads.flat();
+  const writtenReads = await Promise.all(inGroupsOf(days.filter((d) => d.status !== "outline").map((d) => d.id), 50).map((ids) =>
+    everyRow<{ program_workout_id: string; block_type: string | null; block_label: string | null; block_scheme: string | null; sort_order: number; program_movements_v2: Array<{ movement: string; sort_order: number }> | null }>("program_blocks_v2", (from, to) =>
+      supa.from("program_blocks_v2").select("id, program_workout_id, block_type, block_label, block_scheme, sort_order, program_movements_v2(movement, sort_order)")
+        .in("program_workout_id", ids).order("id").range(from, to))));
+  return {
+    days,
+    written: writtenReads.flat().map((b) => ({ program_workout_id: b.program_workout_id, block_type: b.block_type, block_label: b.block_label, block_scheme: b.block_scheme, sort_order: b.sort_order, movements: b.program_movements_v2 ?? [] })),
+    scheduledDayIds: schedule.map((s) => s.program_workout_id).filter((id): id is string => !!id),
+    scheduledEngineIds: schedule.map((s) => s.engine_workout_id).filter((id): id is string => !!id),
+    engineDayNumbers: engine.map((e) => e.program_day_number),
+  };
+}
+
 // ── Where a member stands in a program (program-position) ────────────────────
 
 export interface PositionProgram { id: string; name: string | null; program_version: string | null; generated_months: number | null; archived_at: string | null }

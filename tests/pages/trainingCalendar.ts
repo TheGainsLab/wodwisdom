@@ -26,7 +26,8 @@ export function trainingCalendar(tables: Record<string, Row[]>, userId: string) 
       logs: logs as never,
       blocks: t('workout_log_blocks').filter((b) => logIds.has(b.log_id)).map((b) => ({
         ...b, rx: b.rx ?? null, rpe: b.rpe ?? null, score: b.score ?? null, performed_date: b.performed_date ?? null,
-        sets_logged: t('workout_log_entries').filter((e) => e.block_id === b.id && e.completed !== false).length,
+        // A fixture may give the count the database would (workout_log_entries(count)).
+      sets_logged: (b.workout_log_entries as Array<{ count: number }> | undefined)?.[0]?.count ?? t('workout_log_entries').filter((e) => e.block_id === b.id && e.completed !== false).length,
       })) as never,
       days,
       written: t('program_blocks_v2').filter((w) => stored.has(w.program_workout_id as string)) as never,

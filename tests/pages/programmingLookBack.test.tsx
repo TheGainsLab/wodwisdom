@@ -25,7 +25,6 @@ const open = (features: string[], logs: Row[]) =>
         workout_log_entries: [],
         engine_workout_sessions: [],
       },
-      rpc: { my_training_counts: { days_trained_total: 1, days_trained_30d: 1, program_days_total: 1, program_days_30d: 1, engine_days_total: 0, engine_days_30d: 0, programs: [] } },
     },
     path: '/training-log?view=analytics',
     route: '/training-log',
@@ -37,7 +36,7 @@ const log: Row = { id: 'l1', user_id: USER, workout_date: '2026-11-02', workout_
 describe('Calendar & Analytics after programming lapses', () => {
   it('Engine only now, with logged workouts: the Analytics section stays', async () => {
     const page = await open(['engine'], [log]);
-    await waitFor(() => expect(page.container.textContent).toContain('Total days trained'), { timeout: 8000 });
+    await waitFor(() => expect(page.container.textContent).toContain('Total sessions'), { timeout: 8000 });
     expectNoCrash(page);
     expect(page.getByRole('tab', { name: 'Analytics' })).toBeTruthy();
     expect(page.container.textContent).toContain('Calendar & Analytics');
@@ -48,6 +47,6 @@ describe('Calendar & Analytics after programming lapses', () => {
     await waitFor(() => expect(page.container.querySelector('.wc-legend, .wc-stats, .workout-calendar')).not.toBeNull(), { timeout: 8000 });
     expectNoCrash(page);
     expect(page.queryByRole('tab', { name: 'Analytics' })).toBeNull();
-    expect(page.container.textContent).not.toContain('Total days trained');
+    expect(page.container.textContent).not.toContain('Total sessions');
   });
 });

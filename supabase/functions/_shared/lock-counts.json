@@ -108,15 +108,13 @@
   "src/pages/TrainingLogPage.tsx engine_time_trials read": 1,
   "src/pages/TrainingLogPage.tsx engine_workout_sessions read": 1,
   "src/pages/TrainingLogPage.tsx engine_workout_sessions write": 1,
-  "src/pages/TrainingLogPage.tsx program_blocks_v2 read": 2,
+  "src/pages/TrainingLogPage.tsx program_blocks_v2 read": 1,
   "src/pages/TrainingLogPage.tsx program_movements_v2 read": 1,
-  "src/pages/TrainingLogPage.tsx program_workouts read": 2,
-  "src/pages/TrainingLogPage.tsx programs read": 1,
-  "src/pages/TrainingLogPage.tsx rpc:my_training_counts call": 1,
-  "src/pages/TrainingLogPage.tsx training_schedule read": 4,
+  "src/pages/TrainingLogPage.tsx program_workouts read": 1,
+  "src/pages/TrainingLogPage.tsx training_schedule read": 2,
   "src/pages/TrainingLogPage.tsx workout_log_blocks read": 1,
   "src/pages/TrainingLogPage.tsx workout_log_entries read": 2,
-  "src/pages/TrainingLogPage.tsx workout_logs read": 2
+  "src/pages/TrainingLogPage.tsx workout_logs read": 1
  },
  "server_reads": {
   "supabase/functions/_shared/block-edit.ts program_blocks_v2 read": 2,
@@ -427,7 +425,7 @@
   "src/pages/ProgramsListPage.tsx": 6,
   "src/pages/SettingsPage.tsx": 1,
   "src/pages/StayPage.tsx": 1,
-  "src/pages/TrainingLogPage.tsx": 101,
+  "src/pages/TrainingLogPage.tsx": 89,
   "src/pages/WorkoutReviewPage.tsx": 4,
   "src/pages/features/AICoachingFeaturePage.tsx": 13,
   "src/pages/features/EngineFeaturePage.tsx": 4,
