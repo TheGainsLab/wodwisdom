@@ -84,10 +84,16 @@ Deno.serve(async (req) => {
 
     if (mode === "control") {
       const limit = typeof body.limit === "number" && body.limit > 0 ? Math.min(Math.floor(body.limit), 20) : 10;
-      // Pound members' weighted metcons, in live programs, in id order (ids
-      // are random, so this is a spread across members and months).
-      const controls = every.filter((r) => isControl(r)).sort((a, b) => String(a.block.id).localeCompare(String(b.block.id))).slice(0, limit);
-      const out: Array<{ block_id: string; stored: string | null; again: string | null; same: boolean; reason: string | null }> = [];
+      // Pound members' weighted metcons, in live programs, whose stored
+      // benchmark was made on the newest version of the service's reference
+      // data. The service answers with today's data, so only those can be
+      // expected to come out the same (2026-12-17: the first control compared
+      // against older versions and every score differed).
+      const versionOf = (r: (typeof every)[number]) => (r.block.expected_benchmark as { calc_version?: string } | null)?.calc_version ?? null;
+      const candidates = every.filter((r) => isControl(r) && versionOf(r) != null);
+      const newest = candidates.map((r) => versionOf(r) as string).sort().pop() ?? null;
+      const controls = candidates.filter((r) => versionOf(r) === newest).sort((a, b) => String(a.block.id).localeCompare(String(b.block.id))).slice(0, limit);
+      const out: Array<{ block_id: string; stored: string | null; again: string | null; same: boolean; stored_version: string | null; again_version: string | null; stored_joules: number | null; again_joules: number | null; reason: string | null }> = [];
       let cursor = 0;
       const worker = async () => {
         while (cursor < controls.length) {
@@ -95,11 +101,16 @@ Deno.serve(async (req) => {
           const { bench, reason } = await computeBlockBenchmarkExplained(prescriptionOf(r), normalizeGender(r.gender), { units: unitsOf(r) });
           const stored = r.block.expected_benchmark?.median_score ?? null;
           const again = bench?.median_score ?? null;
-          out.push({ block_id: r.block.id, stored, again, same: stored != null && stored === again, reason: bench ? null : (reason ?? "unknown") });
+          out.push({
+            block_id: r.block.id, stored, again, same: stored != null && stored === again,
+            stored_version: versionOf(r), again_version: bench?.calc_version ?? null,
+            stored_joules: (r.block.expected_benchmark as { joules?: number } | null)?.joules ?? null, again_joules: bench?.joules ?? null,
+            reason: bench ? null : (reason ?? "unknown"),
+          });
         }
       };
       await Promise.all([worker(), worker(), worker()]);
-      return json({ service_calls: out.length, same: out.filter((o) => o.same).length, different: out.filter((o) => !o.same).length, blocks: out });
+      return json({ newest_version: newest, available: candidates.filter((r) => versionOf(r) === newest).length, service_calls: out.length, same: out.filter((o) => o.same).length, different: out.filter((o) => !o.same).length, blocks: out });
     }
     const count = (list: typeof rows) => {
       const c = { affected: list.length, to_preview: 0, previewed: 0, preview_failed: 0, applied: 0 };
