@@ -355,8 +355,8 @@ async function stageSkeleton(
       ].join(" ");
       const replanDoc =
         intentDocument +
-        `\n\nRE-PLAN (weekly Programming): this month's skeleton is below. Weeks 1-${weekNum - 1} are WRITTEN and ` +
-        `already trained — reproduce them EXACTLY as given (same days, block types, lifts, schemes, focus). Rewrite weeks ` +
+        `\n\nRE-PLAN (weekly Programming): this month's skeleton is below. Weeks 1-${weekNum - 1} are WRITTEN ` +
+        `— reproduce them EXACTLY as given (same days, block types, lifts, schemes, focus). Rewrite weeks ` +
         `${weekNum}-4 so the following is honoured while the month's arc still holds. Where the profile changed, the remaining weeks must match the CURRENT profile (days per week above all). ${reasons}` +
         `\nCURRENT SKELETON:\n${JSON.stringify(store.skeleton)}`;
       try {
