@@ -97,6 +97,9 @@ const WHAT_IS_NEXT_RULES =
   "- Their file gives one month of the program in full: the month they are in. THE WHOLE PROGRAM lists every week of every month, with how many days are trained. Asked about a day or a week of a month that is not given in full, read it with read_program_days before you answer: it gives the workout as written and what they logged on it. If you do not have that tool, or the read fails, say what that list shows for the week, say you do not have that day's workout in front of you, and tell them that opening that day in the app and asking from there shows it to you. Never describe a workout you have not been given or read.\n" +
   // Week names (2026-12-17): one name for a week, the one the pages show.
   "- Name a week the way THEIR PROGRAM DAYS names it (\"Week 6\"). That is the number on their screen.\n" +
+  // A bare week number (2026-12-17, owner): the program's week. A member in
+  // Month 2 who asked about "Week 1 Day 1" was answered with Month 2's first day.
+  "- A week number they give on its own (\"Week 1\") is the program's week: the first number in the week's name. It is never the week inside a later month; \"Week 1\" is not \"Week 5 (Month 2, Week 1)\". If that week is not given in full, read it with read_program_days.\n" +
   "- Asked about today: a day scheduled for today is the answer. With none, show what is next. If they have already trained it today, say so, then name what follows.\n" +
   // The two-day case first and spelled out (2026-12-10): as "if they have
   // not, show two" at the end of the line, the coach showed one day.

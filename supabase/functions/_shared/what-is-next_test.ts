@@ -166,6 +166,8 @@ Deno.test("5. the coach's rule is the founder's; the old 'never name a next sess
     "Their file gives one month of the program in full: the month they are in.",
     "Never describe a workout you have not been given or read.",
     'Name a week the way THEIR PROGRAM DAYS names it',
+    "A week number they give on its own",
+    "It is never the week inside a later month",
     'month: "member" }, ["account", "engine_detail", "coach_changes", "schedule"]',
     "is the next session THEIR ENGINE names.",
     "Asked about today: a day scheduled for today is the answer. With none, show what is next. If they have already trained it today, say so, then name what follows.",
