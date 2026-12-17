@@ -148,7 +148,7 @@ export async function runResequence(
   // so "the next N positions" must come from the mapping, not currentDay+i.
   // The member record, read once: every fact about the member below comes
   // from it. Only the Engine's catalogue is read besides.
-  const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail"]);
+  const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS, month: "member" }, ["account", "engine_detail"]);
   const R = record.sections;
   const unread = failedSections(record);
   if (unread.length) throw new Error(`the member record could not be read: ${unread.join(", ")}`);
@@ -433,10 +433,11 @@ export async function runResequence(
   // advisory context for intensity/day-type judgment. "" when there is
   // nothing to report, leaving the prompt unchanged.
   const otherLoad = otherTrainingLoadFromRecord(R.recent_training.data, R.outside_training.data);
-  // All Access (founder, 2026-11-12): the athlete's NEXT UNLOGGED week of AI
-  // Programming, as load to balance this block against as a whole. "" for
+  // All Access (founder, 2026-11-12): the days of AI Programming still to
+  // train in the week the athlete is in, as load to balance this block
+  // against as a whole. The week is the pages' own (2026-12-17). "" for
   // Engine-only athletes.
-  const programmingWeek = upcomingProgrammingWeekFromRecord(R.program.data, R.trained.data);
+  const programmingWeek = upcomingProgrammingWeekFromRecord(record);
   // "Tell your coach" notes (founder, 2026-11-12): what the athlete asked
   // for, in their words. Shapes type choice, dose and intensity within the
   // readiness pool; never the day count. Spent after this block is applied.

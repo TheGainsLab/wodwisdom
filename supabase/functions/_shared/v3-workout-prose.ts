@@ -210,6 +210,17 @@ export function formatBlock(b: BlockRow, movements: MovementRow[]): string {
   return lines.join("\n");
 }
 
+/** Pure: one block as one line: its name, its heading, then its movements,
+ *  in the same words formatBlock writes them. No purpose line and no note. */
+export function blockAsOneLine(b: BlockRow, movements: MovementRow[]): string {
+  const header: string[] = [];
+  if (b.block_label) header.push(b.block_label);
+  if (b.block_scheme) header.push(b.block_scheme);
+  if (b.time_cap_seconds) header.push(capText(b.time_cap_seconds));
+  const body = [...(header.length ? [header.join(" — ")] : []), ...movements.map(formatMovement)].join("; ");
+  return `${BLOCK_DISPLAY[b.block_type] ?? b.block_type}${body ? `: ${body}` : ""}`.replace(/\s+/g, " ");
+}
+
 /** Pure: each day's text from its saved blocks and their movements (both in
  *  sort order). Days with no v3 blocks are absent. */
 export function v3DaysFromRows(blocks: BlockRow[], movements: MovementRow[]): Map<string, string> {
