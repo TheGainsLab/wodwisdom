@@ -245,6 +245,98 @@ export async function pullSavedBlockCounts(supa: SupabaseClient, logIds: string[
   return savedBlocks;
 }
 
+// ── The Training Log's calendar (training-calendar) ──────────────────────────
+
+/** One read returns at most 1,000 rows, so a read that could be longer is
+ *  taken a page at a time until a page comes back short. */
+const ROWS_PER_READ = 1000;
+async function everyRow<T>(what: string, page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += ROWS_PER_READ) {
+    const rows = (must(await page(from, from + ROWS_PER_READ - 1) as { data: T[] | null; error: { message?: string } | null }, what) ?? []) as T[];
+    out.push(...rows);
+    if (rows.length < ROWS_PER_READ) return out;
+  }
+}
+function inGroupsOf<T>(items: T[], size: number): T[][] {
+  const groups: T[][] = [];
+  for (let i = 0; i < items.length; i += size) groups.push(items.slice(i, i + size));
+  return groups;
+}
+
+export interface CalendarRows {
+  logs: Array<{ id: string; source_id: string | null; workout_date: string; status: string | null }>;
+  blocks: Array<{ id: string; log_id: string; block_type: string | null; sort_order: number; score: string | null; rx: boolean | null; rpe: number | null; performed_date: string | null; sets_logged: number }>;
+  /** The stored program days the logs point at. */
+  days: Array<{ id: string; program_id: string; archived: boolean }>;
+  written: Array<{ program_workout_id: string; block_type: string | null; sort_order: number }>;
+  archivedProgramIds: string[];
+  engineDates: string[];
+  activityDates: string[];
+  schedule: Array<{ id: string; scheduled_date: string; archived: boolean | null }>;
+}
+
+/** Everything the Training Log's calendar is worked out from: every log the
+ *  member has, not a recent window. */
+export async function pullCalendarRows(supa: SupabaseClient, userId: string): Promise<CalendarRows> {
+  type Log = CalendarRows["logs"][number];
+  const [logs, programs, engine, activities, scheduleRows] = await Promise.all([
+    everyRow<Log>("workout_logs", (from, to) =>
+      supa.from("workout_logs").select("id, source_id, workout_date, status").eq("user_id", userId).order("id").range(from, to)),
+    everyRow<{ id: string; archived_at: string | null }>("programs", (from, to) =>
+      supa.from("programs").select("id, archived_at").eq("user_id", userId).order("id").range(from, to)),
+    everyRow<{ date: string }>("engine_workout_sessions", (from, to) =>
+      supa.from("engine_workout_sessions").select("id, date").eq("user_id", userId).eq("completed", true).order("id").range(from, to)),
+    everyRow<{ date: string }>("athlete_activities", (from, to) =>
+      supa.from("athlete_activities").select("id, date").eq("user_id", userId).order("id").range(from, to)),
+    everyRow<{ id: string; scheduled_date: string; program_workout_id: string | null; engine_workout_id: string | null; program_workouts: { program_id: string } | null; engine_workouts: { id: string } | null }>("training_schedule", (from, to) =>
+      supa.from("training_schedule").select("id, scheduled_date, program_workout_id, engine_workout_id, program_workouts(program_id), engine_workouts(id)").eq("user_id", userId).order("id").range(from, to)),
+  ]);
+  const archivedProgramIds = programs.filter((p) => p.archived_at != null).map((p) => p.id);
+  const archived = new Set(archivedProgramIds);
+  const mine = new Set(programs.map((p) => p.id));
+
+  const logIds = logs.map((l) => l.id);
+  const dayIds = [...new Set(logs.map((l) => l.source_id).filter((id): id is string => !!id))];
+  // Fifty logs or days a read, each read paged: a log or a day has a handful
+  // of blocks.
+  const [blockReads, dayReads, writtenReads] = await Promise.all([
+    Promise.all(inGroupsOf(logIds, 50).map((ids) =>
+      everyRow<{ id: string; log_id: string; block_type: string | null; sort_order: number; score: string | null; rx: boolean | null; rpe: number | null; performed_date: string | null; workout_log_entries?: Array<{ count: number }> | null }>("workout_log_blocks", (from, to) =>
+        supa.from("workout_log_blocks")
+          .select("id, log_id, block_type, sort_order, score, rx, rpe, performed_date, workout_log_entries(count)")
+          .or("completed.is.null,completed.eq.true", { referencedTable: "workout_log_entries" })
+          .in("log_id", ids).order("id").range(from, to)))),
+    Promise.all(inGroupsOf(dayIds, 50).map((ids) =>
+      everyRow<{ id: string; program_id: string }>("program_workouts", (from, to) =>
+        supa.from("program_workouts").select("id, program_id").in("id", ids).order("id").range(from, to)))),
+    Promise.all(inGroupsOf(dayIds, 50).map((ids) =>
+      everyRow<{ program_workout_id: string; block_type: string | null; sort_order: number }>("program_blocks_v2", (from, to) =>
+        supa.from("program_blocks_v2").select("id, program_workout_id, block_type, sort_order").in("program_workout_id", ids).order("id").range(from, to)))),
+  ]);
+
+  // A day counts as the member's only when its program is theirs.
+  const days = dayReads.flat().filter((d) => mine.has(d.program_id)).map((d) => ({ id: d.id, program_id: d.program_id, archived: archived.has(d.program_id) }));
+  const stored = new Set(days.map((d) => d.id));
+  return {
+    logs,
+    blocks: blockReads.flat().map((b) => ({
+      id: b.id, log_id: b.log_id, block_type: b.block_type, sort_order: b.sort_order, score: b.score, rx: b.rx ?? null, rpe: b.rpe ?? null,
+      performed_date: b.performed_date, sets_logged: b.workout_log_entries?.[0]?.count ?? 0,
+    })),
+    days,
+    written: writtenReads.flat().filter((w) => stored.has(w.program_workout_id)).map((w) => ({ program_workout_id: w.program_workout_id, block_type: w.block_type, sort_order: w.sort_order })),
+    archivedProgramIds,
+    engineDates: engine.map((e) => e.date),
+    activityDates: activities.map((a) => a.date),
+    // The page shows a program row only with its day, and an Engine row only
+    // with its workout: a row whose day or workout is gone is not shown.
+    schedule: scheduleRows
+      .filter((s) => (s.program_workout_id && s.program_workouts) || (s.engine_workout_id && s.engine_workouts))
+      .map((s) => ({ id: s.id, scheduled_date: s.scheduled_date, archived: s.program_workout_id && s.program_workouts ? archived.has(s.program_workouts.program_id) : null })),
+  };
+}
+
 // ── Where a member stands in a program (program-position) ────────────────────
 
 export interface PositionProgram { id: string; name: string | null; program_version: string | null; generated_months: number | null; archived_at: string | null }

@@ -4,7 +4,7 @@ import type { Session } from '@supabase/supabase-js';
 import { Calendar, Plus, X, ChevronDown } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { ordinal } from '../lib/ordinal';
-import { blockHasWork, TRAINED_LOG_STATUSES } from '../../supabase/functions/_shared/day-trained-rule.ts';
+import type { CalendarAnswer } from '../../supabase/functions/_shared/training-calendar-answer.ts';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -523,14 +523,18 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const [navOpen, setNavOpen] = useState(false);
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
   const [scheduled, setScheduled] = useState<ScheduledEntry[]>([]);
-  // Archived programs (2026-11-21): their sessions stay on the calendar and
-  // in analytics under their original dates, but are view only — no editing
-  // a logged session, no scheduling one of their days. Days = program day ids.
-  const [archivedProgramIds, setArchivedProgramIds] = useState<Set<string>>(new Set());
-  const [archivedDayIds, setArchivedDayIds] = useState<Set<string>>(new Set());
-  // The program days these sessions were logged on that are still stored.
-  // null until read: a session's day is then not known either way.
-  const [storedDayIds, setStoredDayIds] = useState<Set<string> | null>(null);
+  // The calendar as the server works it out (training-calendar): which
+  // dates are trained, each session's label, whether it can be edited and
+  // where. null until it answers and when it could not be read: nothing is
+  // then marked, labelled or editable.
+  const [calendar, setCalendar] = useState<CalendarAnswer | null>(null);
+  const [calendarFailed, setCalendarFailed] = useState(false);
+  const fetchCalendar = useCallback(async () => {
+    const { data, error } = await supabase.functions.invoke('training-calendar', { body: {} });
+    const answer = !error && data && !(data as { error?: string }).error ? data as CalendarAnswer : null;
+    setCalendar(answer);
+    setCalendarFailed(!answer);
+  }, []);
   const [engineSessions, setEngineSessions] = useState<EngineSession[]>([]);
   const [activities, setActivities] = useState<AthleteActivity[]>([]);
   const [engineScheduled, setEngineScheduled] = useState<EngineSchedEntry[]>([]);
@@ -753,6 +757,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         return next;
       });
       setEditingEntryId(null);
+      void fetchCalendar(); // a removed set can leave its block with no work
     } catch {
       window.alert("We couldn't delete that entry. Please try again.");
     } finally {
@@ -763,7 +768,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // Forward-looking scheduled days (both sources) for the calendar overlay.
   // Re-run after a calendar-first add/remove so the grid + day-detail update.
   const fetchSchedules = useCallback(async () => {
-    const today = localDateString();
     const [{ data: sched }, { data: engSched }] = await Promise.all([
       supabase
         .from('training_schedule')
@@ -791,11 +795,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
           archived: !!pw.programs?.archived_at,
         };
       })
-      .filter((r): r is ScheduledEntry => r !== null)
-      // A day of an archived program is never upcoming: the archive removes
-      // its future calendar entries, and any that slipped through are not
-      // shown. Past ones stay as a record of what was planned.
-      .filter((r) => !r.archived || r.scheduled_date < today);
+      .filter((r): r is ScheduledEntry => r !== null);
     setScheduled(schedRows);
     // Sequence-identity: routes address program positions, so resolve each
     // scheduled catalog day to its (earliest) position in the user's current
@@ -825,8 +825,10 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         : null,
     }));
     setEngineScheduled(engSchedRows);
+    // Which of these rows show, and on which dates, is the server's answer.
+    await fetchCalendar();
     return { schedRows, engSchedRows };
-  }, [session.user.id]);
+  }, [session.user.id, fetchCalendar]);
 
   // Lazy-load the schedulable pools the first time the Add panel opens.
   //  - Program: once-and-done → drop completed + already-scheduled days.
@@ -996,35 +998,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
 
       await fetchSchedules();
 
-      // Which of the member's program days are still stored, and which belong
-      // to an archived program. A session is edited on its day's page, so one
-      // whose day is gone is view only, like one on an archived program
-      // (2026-12-17).
-      const { data: myProgs, error: progsErr } = await supabase
-        .from('programs').select('id, archived_at').eq('user_id', session.user.id);
-      const progRows = (myProgs as { id: string; archived_at: string | null }[] | null) ?? [];
-      const archIds = new Set(progRows.filter((p) => p.archived_at != null).map((p) => p.id));
-      setArchivedProgramIds(archIds);
-      const stored = new Set<string>();
-      const archived = new Set<string>();
-      // The database returns at most 1,000 rows to a read. A member with that
-      // many program days would get a cut-off list, so the days are then
-      // treated as not known rather than as gone.
-      const DAY_ROWS_CAP = 1000;
-      let daysKnown = !progsErr;
-      if (daysKnown && progRows.length) {
-        const { data: days, error: daysErr } = await supabase
-          .from('program_workouts').select('id, program_id').in('program_id', progRows.map((p) => p.id)).limit(DAY_ROWS_CAP);
-        const dayRows = (days as { id: string; program_id: string }[] | null) ?? [];
-        if (daysErr || dayRows.length === DAY_ROWS_CAP) daysKnown = false;
-        for (const d of dayRows) {
-          stored.add(d.id);
-          if (archIds.has(d.program_id)) archived.add(d.id);
-        }
-      }
-      setArchivedDayIds(archived);
-      setStoredDayIds(daysKnown ? stored : null);
-
       // Completed Engine sessions → completed days on the same calendar.
       const { data: engRows } = await supabase
         .from('engine_workout_sessions')
@@ -1160,14 +1133,21 @@ export default function TrainingLogPage({ session }: { session: Session }) {
 
   // ── Derived data for overview tab ──
 
+  // The schedule rows the server's calendar shows (a future day of an
+  // archived program is not one of them).
+  const shownScheduleIds = useMemo(
+    () => new Set(Object.values(calendar?.dates ?? {}).flatMap((d) => d.schedule_ids)),
+    [calendar],
+  );
   const scheduledByDate = useMemo(() => {
     const map: Record<string, ScheduledEntry[]> = {};
     for (const s of scheduled) {
+      if (!shownScheduleIds.has(s.id)) continue;
       if (!map[s.scheduled_date]) map[s.scheduled_date] = [];
       map[s.scheduled_date].push(s);
     }
     return map;
-  }, [scheduled]);
+  }, [scheduled, shownScheduleIds]);
 
   const engineByDate = useMemo(() => {
     const map: Record<string, EngineSession[]> = {};
@@ -1181,11 +1161,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const engineScheduledByDate = useMemo(() => {
     const map: Record<string, EngineSchedEntry[]> = {};
     for (const s of engineScheduled) {
+      if (!shownScheduleIds.has(s.id)) continue;
       if (!map[s.scheduled_date]) map[s.scheduled_date] = [];
       map[s.scheduled_date].push(s);
     }
     return map;
-  }, [engineScheduled]);
+  }, [engineScheduled, shownScheduleIds]);
 
   // "YYYY-MM-DD__modality" → time trial, to backfill metrics on time-trial cards.
   const timeTrialByKey = useMemo(() => {
@@ -1194,52 +1175,25 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     return map;
   }, [engineTimeTrials]);
 
-  // Journal core: a workout's blocks can land on different calendar days
-  // (per-block performed_date). Group each log's blocks by the date performed
-  // (for the day sheet), and mark the dates on which training occurred
-  // (founder, 2026-12-12): a date with a block in which work was done, by the
-  // shared day-trained rule — a logged set, or a metcon result — whether the
-  // log is finished or still in progress. Finishing is not the test.
-  const { logBlocksByDate, trainedDates, trainedLogIds, workedBlockIds } = useMemo(() => {
+  // Journal core: a workout's blocks can land on different calendar days.
+  // Which session and which of its blocks belong to each date, which
+  // sessions have work in them and which blocks, are the server's answer
+  // (training-calendar). The page only matches them to the rows it shows.
+  const { logBlocksByDate, trainedLogIds, workedBlockIds } = useMemo(() => {
     const byDate = new Map<string, Map<string, WorkoutLogBlock[]>>();
-    const trained = new Set<string>();
-    // The logs and blocks with work in them, by the same rule, for the
-    // Overview's "Last 7 days" and Recent workouts (founder, 2026-12-13).
-    const trainedLogs = new Set<string>();
-    const workedBlocks = new Set<string>();
-    const place = (date: string, logId: string, block: WorkoutLogBlock | null) => {
-      if (!byDate.has(date)) byDate.set(date, new Map());
-      const m = byDate.get(date)!;
-      if (!m.has(logId)) m.set(logId, []);
-      if (block) m.get(logId)!.push(block);
-    };
-    const statuses = TRAINED_LOG_STATUSES as readonly string[];
-    for (const log of logs) {
-      const blocks = blocksByLog[log.id] || [];
-      const countsAsTraining = statuses.includes(log.status);
-      if (blocks.length === 0) {
-        // v1 prose log (no structured blocks): anchor on its workout_date. It
-        // has no sets to read, so a finished one counts as trained.
-        place(log.workout_date, log.id, null);
-        if (log.status === 'completed') { trained.add(log.workout_date); trainedLogs.add(log.id); }
-        continue;
-      }
-      const setsByBlock = new Map<string, number>();
-      for (const e of entriesByLog[log.id] || []) {
-        if (e.block_id && e.completed !== false) setsByBlock.set(e.block_id, (setsByBlock.get(e.block_id) ?? 0) + 1);
-      }
-      for (const b of blocks) {
-        const d = b.performed_date || log.workout_date;
-        place(d, log.id, b);
-        if (countsAsTraining && blockHasWork({ block_type: b.block_type, score: b.score, sets_logged: setsByBlock.get(b.id) ?? 0, rx: b.rx, rpe: b.rpe })) {
-          trained.add(d);
-          trainedLogs.add(log.id);
-          workedBlocks.add(b.id);
-        }
+    const blockById = new Map<string, WorkoutLogBlock>();
+    for (const list of Object.values(blocksByLog)) for (const b of list) blockById.set(b.id, b);
+    const held = new Set(logs.map((l) => l.id));
+    for (const [date, cell] of Object.entries(calendar?.dates ?? {})) {
+      for (const s of cell.logs) {
+        if (!held.has(s.log_id)) continue;
+        if (!byDate.has(date)) byDate.set(date, new Map());
+        byDate.get(date)!.set(s.log_id, s.block_ids.map((id) => blockById.get(id)).filter((b): b is WorkoutLogBlock => !!b));
       }
     }
-    return { logBlocksByDate: byDate, trainedDates: trained, trainedLogIds: trainedLogs, workedBlockIds: workedBlocks };
-  }, [logs, blocksByLog, entriesByLog]);
+    const trainedLogs = new Set(Object.entries(calendar?.sessions ?? {}).filter(([, v]) => v.trained).map(([id]) => id));
+    return { logBlocksByDate: byDate, trainedLogIds: trainedLogs, workedBlockIds: new Set(calendar?.worked_block_ids ?? []) };
+  }, [calendar, logs, blocksByLog]);
 
   // source_id (program_workout_id) → its scheduled entry, for day-detail labels.
   const scheduleBySource = useMemo(() => {
@@ -1248,31 +1202,26 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     return m;
   }, [scheduled]);
   const logById = useMemo(() => new Map(logs.map(l => [l.id, l])), [logs]);
-  // Sessions logged against a day of an archived program — shown, not editable.
-  const archivedLogIds = useMemo(
-    () => new Set(logs.filter(l => !!l.source_id && archivedDayIds.has(l.source_id)).map(l => l.id)),
-    [logs, archivedDayIds],
-  );
-  const isArchivedLog = (logId: string | null | undefined) => !!logId && archivedLogIds.has(logId);
-  /** The day page a session is edited on; null when its day is no longer
-   *  stored, or is not known. */
-  const editDayOf = (log: { source_id: string | null }): string | null =>
-    log.source_id && storedDayIds?.has(log.source_id) ? log.source_id : null;
+  // Whether a session can be edited, and on which day page, is the server's
+  // answer. A session it has not answered for is not editable.
+  const sessionOf = (logId: string | null | undefined) => (logId ? calendar?.sessions[logId] : undefined);
+  const isArchivedLog = (logId: string | null | undefined) => sessionOf(logId)?.view_only === 'archived';
+  /** The day page a session is edited on; null when it is view only. */
+  const editDayOf = (log: { id: string }): string | null => sessionOf(log.id)?.edit_day ?? null;
   /** Shown, not editable: a session of an archived program, or one whose
    *  program day is no longer stored. */
   const isViewOnlyLog = (logId: string | null | undefined) => {
-    if (isArchivedLog(logId)) return true;
-    const log = logId ? logById.get(logId) : undefined;
-    return !!log && !!storedDayIds && !editDayOf(log);
+    const known = sessionOf(logId);
+    return !known || !!known.view_only;
   };
   const VIEW_ONLY_STYLE: React.CSSProperties = { fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', flexShrink: 0, padding: '4px 0' };
-  // Month-grid inputs: completed-day counts (heatmap fallback) + per-date status.
+  // Month-grid inputs, from the server's calendar: sessions done per date
+  // and each date's status.
   const workoutCounts = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const log of logs) map[log.workout_date] = (map[log.workout_date] || 0) + 1;
-    for (const e of engineSessions) map[e.date] = (map[e.date] || 0) + 1;
+    for (const [d, cell] of Object.entries(calendar?.dates ?? {})) if (cell.sessions > 0) map[d] = cell.sessions;
     return map;
-  }, [logs, engineSessions]);
+  }, [calendar]);
   // Outside activities per date.
   const activitiesByDate = useMemo(() => {
     const map: Record<string, AthleteActivity[]> = {};
@@ -1282,20 +1231,19 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     }
     return map;
   }, [activities]);
-  // The calendar is a record of what was done: a date shows as trained when
-  // program work was logged on it, an Engine session was done, or an outside
-  // activity was added. Scheduled + trained = both. (No "in progress" state:
-  // logged work is training, finished or not — founder, 2026-12-12.)
-  const dayStatus = useMemo(() => {
+  // The calendar is a record of what was done. Trained, scheduled and
+  // outside activity per date are the server's answer; an outside activity
+  // has its own mark and is not training (owner, 2026-12-16).
+  const { dayStatus, outsideDates } = useMemo(() => {
     const map: Record<string, 'scheduled' | 'trained' | 'both'> = {};
-    for (const d of trainedDates) map[d] = 'trained';
-    for (const d of Object.keys(engineByDate)) map[d] = 'trained';
-    for (const d of Object.keys(activitiesByDate)) map[d] = 'trained';
-    for (const d of [...Object.keys(scheduledByDate), ...Object.keys(engineScheduledByDate)]) {
-      map[d] = map[d] === 'trained' || map[d] === 'both' ? 'both' : 'scheduled';
+    const outside = new Set<string>();
+    for (const [d, cell] of Object.entries(calendar?.dates ?? {})) {
+      if (cell.trained) map[d] = cell.scheduled ? 'both' : 'trained';
+      else if (cell.scheduled) map[d] = 'scheduled';
+      if (cell.outside) outside.add(d);
     }
-    return map;
-  }, [trainedDates, engineByDate, activitiesByDate, scheduledByDate, engineScheduledByDate]);
+    return { dayStatus: map, outsideDates: outside };
+  }, [calendar]);
 
   // Today (local) — calendar-first add is offered for today-forward dates only.
   const todayStr = localDateString();
@@ -1845,9 +1793,15 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                     <Plus size={14} /> Add External Activity
                   </button>
                 </div>
+                {calendarFailed && (
+                  <p role="alert" style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: 13, marginBottom: 12 }}>
+                    The calendar could not be loaded. Reload the page to try again.
+                  </p>
+                )}
                 <WorkoutCalendar
                   workoutCounts={workoutCounts}
                   dayStatus={dayStatus}
+                  outsideDates={outsideDates}
                   allowFuture
                   selectedDate={selectedDate}
                   onDayClick={(key) => setSelectedDate(selectedDate === key ? null : key)}
@@ -1855,6 +1809,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 <div className="wc-legend">
                   <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--trained" />Trained</span>
                   <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--scheduled" />Scheduled</span>
+                  <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--outside" />Outside</span>
                   <span className="wc-legend-item"><span className="wc-legend-swatch wc-legend-swatch--today" />Today</span>
                 </div>
 
@@ -2042,7 +1997,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                         <button
                           type="button"
                           className="wc-day-scheduled-open"
-                          onClick={() => { if (confirm('Remove this activity?')) deleteActivity(a.id).then(() => listActivities(400).then(setActivities)).catch(() => {}); }}
+                          onClick={() => { if (confirm('Remove this activity?')) deleteActivity(a.id).then(() => listActivities(400).then(setActivities)).then(fetchCalendar).catch(() => {}); }}
                           aria-label="Remove activity"
                         >
                           <X size={13} />
@@ -2063,21 +2018,21 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                       const schedNote = sched && sched.scheduled_date !== selectedDate
                         ? `Scheduled ${new Date(sched.scheduled_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
                         : null;
-                      const inProgress = log.status !== 'completed';
+                      const label = sessionOf(log.id)?.label ?? null;
                       return (
                         <div key={log.id} style={{ marginBottom: 8 }}>
                           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
                             <div style={{ minWidth: 0 }}>
                               <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{groupLabel}</div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                                <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: inProgress ? '#f39c12' : 'var(--accent)' }}>{inProgress ? 'In progress' : 'Done'}</span>
+                                {label && <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: label === 'Done' ? 'var(--accent)' : label === 'In progress' ? '#f39c12' : 'var(--text-muted)' }}>{label}</span>}
                                 {schedNote && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>· {schedNote}</span>}
                               </div>
                             </div>
                             {isArchivedLog(log.id) ? (
                               <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', flexShrink: 0, padding: '4px 0' }}>Archived · view only</span>
                             ) : !editDayOf(log) ? (
-                              storedDayIds ? <span style={VIEW_ONLY_STYLE}>View only</span> : null
+                              sessionOf(log.id) ? <span style={VIEW_ONLY_STYLE}>View only</span> : null
                             ) : (
                             <button
                               onClick={() => navigate(`/day/${editDayOf(log)}`)}
@@ -2359,7 +2314,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
                               <div style={{ fontSize: 13, fontWeight: 500 }}>
                                 {p.name || 'Untitled program'}
-                                {archivedProgramIds.has(p.id) && (
+                                {(calendar?.archived_program_ids ?? []).includes(p.id) && (
                                   <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textTransform: 'uppercase', color: 'var(--text-muted)', border: '1px solid var(--border)', borderRadius: 999, padding: '1px 7px' }}>Archived</span>
                                 )}
                               </div>
@@ -2458,7 +2413,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                   {isArchivedLog(log.id) ? (
                                     <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', padding: '4px 0' }}>Archived · view only</span>
                                   ) : !editDayOf(log) ? (
-                                    storedDayIds ? <span style={VIEW_ONLY_STYLE}>View only</span> : null
+                                    sessionOf(log.id) ? <span style={VIEW_ONLY_STYLE}>View only</span> : null
                                   ) : (
                                   <button
                                     onClick={(e) => {

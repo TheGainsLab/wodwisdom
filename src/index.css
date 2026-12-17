@@ -671,6 +671,8 @@ body.landing-body{overflow:auto;height:auto}
 .wc-cell--trained,.wc-cell--both{background:rgba(255,58,58,.24)}
 .wc-cell--scheduled{background:rgba(255,58,58,.06);outline:1.5px dashed var(--accent);outline-offset:-2px}
 .wc-cell--both{outline:1.5px dashed var(--accent);outline-offset:-2px}
+/* An outside activity: its own colour, apart from trained. */
+.wc-cell--outside{background:rgba(167,139,250,.18)}
 .wc-cell--today{background:transparent;box-shadow:inset 0 0 0 2px var(--accent)}
 /* Today + a plan: solid ring (today) over a faint fill, with the dashed
    scheduled outline still reading inside it. */
@@ -682,12 +684,14 @@ body.landing-body{overflow:auto;height:auto}
 .wc-cell--selected.wc-cell--today{outline-color:var(--text)}
 .wc-cell-num{font-size:14px;font-weight:600;color:var(--text);line-height:1}
 .wc-cell-check{color:var(--accent);line-height:0;margin-top:1px}
+.wc-cell-check--outside{color:#a78bfa}
 .wc-cell-plus{color:var(--text-muted);line-height:0;margin-top:1px}
 .wc-legend{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin:-4px 0 16px}
 .wc-legend-item{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text);font-weight:500}
 .wc-legend-swatch{width:14px;height:14px;border-radius:4px;flex-shrink:0;box-sizing:border-box}
 .wc-legend-swatch--trained{background:rgba(255,58,58,.24)}
 .wc-legend-swatch--scheduled{background:rgba(255,58,58,.06);border:1.5px dashed var(--accent)}
+.wc-legend-swatch--outside{background:rgba(167,139,250,.18)}
 .wc-legend-swatch--today{box-shadow:inset 0 0 0 2px var(--accent)}
 .wc-stats{display:grid;grid-template-columns:1fr;gap:12px;margin-top:16px}
 .wc-stat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:18px 12px}
