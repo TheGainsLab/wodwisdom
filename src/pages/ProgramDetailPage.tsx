@@ -15,7 +15,7 @@ import { useWorkoutReview } from '../lib/useWorkoutReview';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
 import { noteReadBy } from '../../supabase/functions/_shared/note-readers.ts';
 import { loggedHead, loggedLines, benchmarkLine, loggedOneLine } from '../lib/loggedBlockSummary';
-import BlockLog, { type DayLogController, type SavedBlockSnapshot, loggedMovementNames, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
+import BlockLog, { type DayLogController, type SavedBlockSnapshot, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
 import { formatMovementName } from '../lib/movementName';
 
@@ -1748,7 +1748,9 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
   // Logged blocks dim to read as "done". The Log/Edit footer stays full-bright
   // (rendered outside the dimmed wrapper). Editing un-dims so fields are clear.
   const savedSnap = logging?.savedSnapshot?.(block.sort_order) ?? null;
-  const loggedNames = loggedMovementNames(savedSnap);
+  // Which rows carry a tick is the server's answer: the written movements
+  // with a saved set (log-form.ts).
+  const loggedIds = new Set(logging?.ticks(block.sort_order) ?? []);
   const loggedLine = savedSnap ? loggedOneLine(savedSnap, logging?.userUnits ?? 'lbs') : '';
   // Logged or not is the server's answer (day-log-answer.ts): saved with work in it.
   const fullyLogged = !!logging && logging.isSaved(block.sort_order) && logging.isLogged(block.sort_order);
@@ -1937,7 +1939,7 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
         {!(logOpen && !editing) && block.movements.map((m) => (
           editing
             ? <V3MovementEditRow key={m.id} movement={m} onUpdate={onUpdateMovement!} onRemove={onRemoveMovement} />
-            : <V3MovementRow key={m.id} movement={m} logged={loggedNames.has(m.movement)} />
+            : <V3MovementRow key={m.id} movement={m} logged={loggedIds.has(m.id)} />
         ))}
         {editing && onAddMovement && (
           <button type="button" className="movement-add-btn" onClick={() => onAddMovement(block.id)}>

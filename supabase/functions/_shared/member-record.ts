@@ -1188,7 +1188,7 @@ export interface WrittenDayBlockRow {
   id: string;
   sort_order: number;
   block_type: string | null;
-  scheme_format: { format?: string | null } | null;
+  scheme_format: { format?: string | null; minutes?: number | null; rounds?: number | null; stations?: number[][] | null } | null;
   expected_benchmark: { median_score?: string | null; excellent_score?: string | null; cohort_anchors?: Array<{ p: number; score: string }> | null } | null;
   time_cap_seconds: number | null;
 }
@@ -1209,6 +1209,34 @@ export async function pullRepSchemes(supa: SupabaseClient, blockIds: string[]): 
   ) ?? []) as Array<{ block_id: string; rep_scheme: unknown }>;
 }
 
+/** One written movement, as a block's logging form is built from it
+ *  (log-form.ts). */
+export interface WrittenMovementRow {
+  id: string;
+  block_id: string;
+  movement: string;
+  sort_order: number;
+  sets: number | null;
+  reps: number | null;
+  rep_scheme: number[] | null;
+  weight: number | null;
+  weight_unit: string | null;
+  time_seconds: number | null;
+  distance: number | null;
+  distance_unit: string | null;
+  calories: number | null;
+}
+/** Every written movement of these blocks, in page order. */
+export async function pullWrittenMovements(supa: SupabaseClient, blockIds: string[]): Promise<WrittenMovementRow[]> {
+  if (blockIds.length === 0) return [];
+  return (must(
+    await supa.from("program_movements_v2")
+      .select("id, block_id, movement, sort_order, sets, reps, rep_scheme, weight, weight_unit, time_seconds, distance, distance_unit, calories")
+      .in("block_id", blockIds).order("sort_order"),
+    "program_movements_v2",
+  ) ?? []) as WrittenMovementRow[];
+}
+
 /** One saved block of a log with its sets, as the day page shows it again. */
 export interface DayLogBlockRow {
   id: string;
@@ -1226,6 +1254,9 @@ export interface DayLogBlockRow {
     movement: string; set_number: number | null; reps: number | null; hold_seconds: number | null;
     distance: number | null; distance_unit: string | null; weight: number | null; rpe: number | null;
     calories: number | null; faults_observed: string[] | null; completed: boolean | null; skip_reason: string | null;
+    /** What was tapped, and the written movement the set belongs to: stored
+     *  by the save since the Rx tap moved to the server; null on older sets. */
+    claim: string | null; program_movement_id: string | null;
   }>;
 }
 /** The id of the member's newest log on a program day, or null with none. */
@@ -1240,7 +1271,7 @@ export async function pullDayLogId(supa: SupabaseClient, userId: string, workout
 export async function pullDayLogBlocks(supa: SupabaseClient, logId: string): Promise<DayLogBlockRow[]> {
   const [blocks, entries] = await Promise.all([
     supa.from("workout_log_blocks").select("id, sort_order, block_type, rx, rpe, notes, score, capped, percentile, median_benchmark, excellent_benchmark").eq("log_id", logId),
-    supa.from("workout_log_entries").select("block_id, movement, set_number, reps, hold_seconds, distance, distance_unit, weight, rpe, calories, faults_observed, completed, skip_reason").eq("log_id", logId).order("sort_order"),
+    supa.from("workout_log_entries").select("block_id, movement, set_number, reps, hold_seconds, distance, distance_unit, weight, rpe, calories, faults_observed, completed, skip_reason, claim, program_movement_id").eq("log_id", logId).order("sort_order"),
   ]);
   const byBlock = new Map<string, DayLogBlockRow["entries"]>();
   for (const e of (must(entries, "workout_log_entries") ?? []) as Array<DayLogBlockRow["entries"][number] & { block_id: string | null }>) {
