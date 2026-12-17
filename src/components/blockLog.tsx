@@ -51,9 +51,9 @@ import { metconLogKind, METCON_LOG_FIELDS, metconResultProblem, tidyMetconResult
 
 // ── Save payload (the `block` body of save-workout-block) ──
 export interface SaveBlockPayload {
-  label: string;
+  /** Which kind of block this is. Its label, text, scheme and time cap are
+   *  read from the written block by the save. */
   type: string;
-  text: string;
   /** A metcon's result as typed; null for every other block. */
   score: string | null;
   /** A metcon's own tap: Rx, Modify or none. A row block's taps are on its
@@ -74,8 +74,6 @@ export interface SaveBlockPayload {
   /** The work time as typed; the server reads it. */
   cardio_work_time?: string | null;
   cardio_modality?: string | null;
-  block_scheme?: string | null;
-  time_cap_seconds?: number | null;
 }
 
 // ── Saved-state snapshot: what the server says is saved for a block ──
@@ -106,7 +104,6 @@ export interface DayLogController {
 
 // ── helpers ──
 const numOrNull = (s: string): number | null => { const n = parseFloat(s.trim()); return Number.isFinite(n) ? n : null; };
-const blockText = (b: ProgramBlockV2) => b.block_scheme || b.block_label || '';
 // Match the coach review's common_faults to a movement by fuzzy name (same as
 // the old logger). Coaching is lazy — empty until the review loads.
 const normalizeName = (name: string): string => name.toLowerCase().replace(/[-\s'']/g, '').replace(/[^a-z0-9]/g, '');
@@ -309,11 +306,10 @@ function NoForm() {
 }
 
 // ── Strength / skills / accessory: the rows ARE the logger ──
-function RowLogger({ block, controller, coaching, label, type, onSaved }: {
+function RowLogger({ block, controller, coaching, type, onSaved }: {
   block: ProgramBlockV2;
   controller: DayLogController;
   coaching: ReviewBlock | null;
-  label: string;
   type: string;
   onSaved: () => void;
 }) {
@@ -385,7 +381,7 @@ function RowLogger({ block, controller, coaching, label, type, onSaved }: {
     }
     setSaveFailed(false);
     controller.saveBlock({
-      label: block.block_label || label, type, text: blockText(block), score: null,
+      type, score: null,
       notes: notes.trim() || null,
       sort_order: block.sort_order, movements, capped: false,
     }).then((res) => { if (res === true) onSaved(); else setSaveFailed(failureOf(res)); }, () => setSaveFailed('failed'));
@@ -507,11 +503,10 @@ function MetconLog({ block, controller, coaching, onSaved }: {
     // The result goes as typed. The save scores it against the written block,
     // and gives a capped result the written cap as its score.
     controller.saveBlock({
-      label: block.block_label || 'Metcon', type: 'metcon', text: blockText(block),
+      type: 'metcon',
       score: capped ? null : (result || null), claim, notes: notes.trim() || null,
       sort_order: block.sort_order, movements, capped, capped_progress: capped ? (cappedReps.trim() || null) : null,
       rpe,
-      block_scheme: block.block_scheme, time_cap_seconds: block.time_cap_seconds,
     }).then((res) => { if (res === true) onSaved(); else setSaveFailed(failureOf(res)); }, () => setSaveFailed('failed'));
   };
   return (
@@ -599,7 +594,7 @@ function CardioLog({ block, controller, onSaved }: { block: ProgramBlockV2; cont
   const save = () => {
     setSaveFailed(false);
     controller.saveBlock({
-      label: block.block_label || 'Cardio', type: 'cardio', text: blockText(block), score: null, notes: notes.trim() || null,
+      type: 'cardio', score: null, notes: notes.trim() || null,
       // No taps on a cardio block: the save stores its written movements.
       sort_order: block.sort_order, movements: [], capped: false, rpe,
       cardio_avg_watts: numOrNull(watts), cardio_work_time: time.trim() || null, cardio_modality: null,
@@ -648,7 +643,6 @@ export default function BlockLog({ block, controller, coaching, open, onOpenChan
           ? <CardioLog block={block} controller={controller} onSaved={onSaved} />
           : <RowLogger
               block={block} controller={controller} coaching={coaching ?? null}
-              label={block.block_type === 'strength' ? 'Strength' : block.block_type === 'skills' ? 'Skills' : 'Accessory'}
               type={block.block_type}
               onSaved={onSaved}
             />}

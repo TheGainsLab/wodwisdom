@@ -45,6 +45,10 @@ describe('program day: the save carries what was entered, and the page shows the
     await waitFor(() => expect(sent.length).toBe(1));
     // The date trained is the server's to work out: the page sends none.
     expect(sent[0]).not.toHaveProperty('workout_date');
+    // The day's text and the block's label, text, scheme and cap are read
+    // from the written day by the save: the page sends none.
+    for (const built of ['workout_text', 'workout_type']) expect(sent[0], `the page sent its own ${built}`).not.toHaveProperty(built);
+    for (const built of ['label', 'text', 'block_scheme', 'time_cap_seconds']) expect(sent[0].block, `the page sent its own ${built}`).not.toHaveProperty(built);
     const block = sent[0].block;
     expect(block.type).toBe('strength');
     // The tap for each written movement, by its id. No sets: the save builds them.

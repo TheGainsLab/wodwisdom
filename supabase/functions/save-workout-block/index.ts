@@ -35,6 +35,7 @@ import { scoreLoggedMetcon } from "../_shared/metcon-score.ts";
 import { clockText, typedTimeSeconds } from "../_shared/typed-time.ts";
 import { type DayLogState, dayLogState, rowBlockRxAndEffort } from "../_shared/day-log-answer.ts";
 import { entriesFromTaps, type SentMovement } from "../_shared/log-form.ts";
+import { dayText, writtenBlockLabel, writtenBlockText } from "../_shared/day-text.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -104,8 +105,11 @@ interface SaveBlockBody {
   source_id?: string | null;
   /** Sent by older pages; not used. The save works out the member's date. */
   workout_date?: string;
-  workout_text: string;
-  workout_type: string;
+  /** The day's text, sent by older pages and by pages that log something
+   *  other than a program day. The day page sends none: the save builds it
+   *  from the written day (day-text.ts). */
+  workout_text?: string;
+  workout_type?: string;
   /** The block data */
   block: {
     label?: string;
@@ -287,9 +291,32 @@ Deno.serve(async (req) => {
     }
     const blockEntries: Entry[] = builtEntries ?? block.entries ?? [];
 
+    // A save from the day page takes the block's label, text, scheme and time
+    // cap from the written block, and the day's text from the written day
+    // (day-text.ts). The page sends none of them. An older page, or one that
+    // logs something other than a program day, still sends its own.
+    const fromWritten = builtEntries ? written : null;
+    const savedLabel = fromWritten ? writtenBlockLabel(fromWritten) : (block.label?.trim() || null);
+    const blockText = fromWritten ? writtenBlockText(fromWritten) : (block.text?.trim() || "");
+    // A scheme and a cap are stored with a metcon only, as the page sent them.
+    const savedScheme = fromWritten
+      ? (blockType === "metcon" ? (fromWritten.block_scheme?.trim() || null) : null)
+      : (block.block_scheme?.trim() || null);
+    const sentCap = fromWritten ? (blockType === "metcon" ? fromWritten.time_cap_seconds : null) : block.time_cap_seconds;
+    const savedCap = typeof sentCap === "number" && sentCap > 0 ? sentCap : null;
+    // The day's text is stored when the day's log is first made.
+    let builtDayText: string | null = null;
+    if (!logId && fromWritten) {
+      const dayMovements = await pullWrittenMovements(supa, writtenDay.map((w) => w.id));
+      builtDayText = dayText(
+        writtenDay.map((w) => ({ ...w, movements: dayMovements.filter((m) => m.block_id === w.id) })),
+        memberUnits,
+      );
+    }
+
     if (!logId) {
       // Create a new in-progress log
-      const workoutText = body.workout_text?.trim() || "";
+      const workoutText = builtDayText ?? (body.workout_text?.trim() || "");
       const workoutType = WORKOUT_TYPES.includes(
         (body.workout_type ?? "other") as (typeof WORKOUT_TYPES)[number]
       )
@@ -338,8 +365,6 @@ Deno.serve(async (req) => {
       .delete()
       .eq("log_id", logId)
       .eq("sort_order", block.sort_order);
-
-    const blockText = block.text?.trim() || "";
 
     const isCapped = block.capped === true;
     // What the member typed is read here. The older page still sends a total.
@@ -396,7 +421,7 @@ Deno.serve(async (req) => {
       .insert({
         log_id: logId,
         block_type: blockType,
-        block_label: block.label?.trim() || null,
+        block_label: savedLabel,
         block_text: blockText,
         // A capped for-time score is the cap itself — the client sends it so a
         // capped workout is distinguishable from an unlogged one.
@@ -417,11 +442,8 @@ Deno.serve(async (req) => {
         // One rule for every save, read from the block's text (owner,
         // 2026-12-16). A domain sent by a page is not used.
         time_domain: blockType === "metcon" && blockText ? inferTimeDomain(blockText) : null,
-        block_scheme: block.block_scheme?.trim() || null,
-        time_cap_seconds:
-          typeof block.time_cap_seconds === "number" && block.time_cap_seconds > 0
-            ? block.time_cap_seconds
-            : null,
+        block_scheme: savedScheme,
+        time_cap_seconds: savedCap,
         // Cardio power columns — populated inline for cardio blocks; null
         // otherwise. (Metcon power is filled by the async pass below.)
         cardio_modality: blockType === "cardio" ? (block.cardio_modality?.trim() || null) : null,
@@ -477,7 +499,7 @@ Deno.serve(async (req) => {
       // Delete entries that reference blocks at this sort_order for this log
       // Since we already deleted the old block, cascade should handle this,
       // but let's also clean up any orphaned entries for this log + block_label
-      const blockLabel = block.label?.trim() || null;
+      const blockLabel = savedLabel;
       if (blockLabel) {
         await supa
           .from("workout_log_entries")
@@ -505,7 +527,7 @@ Deno.serve(async (req) => {
             : null,
         scaling_note: entry.scaling_note?.trim() || null,
         sort_order: i,
-        block_label: block.label?.trim() || null,
+        block_label: savedLabel,
         block_id: insertedBlock?.id ?? null,
         set_number:
           entry.set_number != null && entry.set_number > 0
@@ -612,12 +634,12 @@ Deno.serve(async (req) => {
       const savedBlockId = insertedBlock.id;
       const task = (async () => {
         const metconInput: MetconBlockInput = {
-          block_scheme: block.block_scheme ?? null,
-          block_text: block.text ?? null,
+          block_scheme: fromWritten ? savedScheme : (block.block_scheme ?? null),
+          block_text: fromWritten ? blockText : (block.text ?? null),
           score: savedScore,
           capped: block.capped ?? null,
           capped_reps: cappedReps,
-          time_cap_seconds: block.time_cap_seconds ?? null,
+          time_cap_seconds: fromWritten ? savedCap : (block.time_cap_seconds ?? null),
           movements: blockEntries
             .filter((e) => e.movement?.trim())
             .map((e) => {

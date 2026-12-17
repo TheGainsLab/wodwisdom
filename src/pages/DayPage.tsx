@@ -189,7 +189,9 @@ export default function DayPage(_props: { session: Session }) {
     setSavingSort(block.sort_order);
     try {
       const { data, error } = await supabase.functions.invoke('save-workout-block', {
-        body: { log_id: logId, source_id: workoutId, workout_text: workoutText, workout_type: 'other', block },
+        // The day's text, and each block's label, text, scheme and cap, are
+        // read from the written day by the save. The page sends none.
+        body: { log_id: logId, source_id: workoutId, block },
       });
       if (error || data?.error) {
         // The save refuses a block that is no longer written as shown here.
@@ -211,7 +213,7 @@ export default function DayPage(_props: { session: Session }) {
     } finally {
       setSavingSort(null);
     }
-  }, [logId, workoutId, workoutText, readDayLog, showState]);
+  }, [logId, workoutId, readDayLog, showState]);
 
   const logController = useMemo<DayLogController>(() => ({
     userUnits,
