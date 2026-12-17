@@ -18,8 +18,8 @@
  * One call to the power service per block previewed or used as a control;
  * none in any other mode.
  *
- * Auth (either): X-Cron-Key = LIFECYCLE_CRON_KEY, or the service role key as
- * the bearer. It is a one-off owner's tool; no member can call it.
+ * Auth (either): X-Cron-Key = LIFECYCLE_CRON_KEY, or a service key of this
+ * project as the bearer (the "service_role" key or a "secret" key). It is a one-off owner's tool; no member can call it.
  *
  * Deploy: supabase functions deploy recompute-kilo-benchmarks --no-verify-jwt
  */
@@ -47,7 +47,20 @@ Deno.serve(async (req) => {
   try {
     const supa = createClient(SUPABASE_URL, SERVICE_KEY);
     const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-    const allowed = requireCronKey(req, CRON_KEY) === null || (token.length > 0 && token === SERVICE_KEY);
+    let allowed = requireCronKey(req, CRON_KEY) === null || (token.length > 0 && token === SERVICE_KEY);
+    // The project can hold more than one service key (the older "service_role"
+    // one and a newer "secret" one), so a key that is not this function's own
+    // is tried against the database's admin interface: only a service key can
+    // list users. Nothing is changed by the check.
+    if (!allowed && token.length > 0) {
+      try {
+        const probe = createClient(SUPABASE_URL, token, { auth: { persistSession: false, autoRefreshToken: false } });
+        const { error } = await probe.auth.admin.listUsers({ page: 1, perPage: 1 });
+        allowed = !error;
+      } catch {
+        allowed = false;
+      }
+    }
     if (!allowed) return json({ error: "Not allowed" }, 403);
 
     const body = await req.json().catch(() => ({})) as { mode?: unknown; limit?: unknown };
