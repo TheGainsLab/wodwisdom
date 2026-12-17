@@ -61,6 +61,9 @@ export interface WorkCalcResult {
   /** True only when every movement actually produced joules — the real
    *  "total_joules is the athlete's complete effort" signal. */
   fully_computed: boolean;
+  /** The service's whole reply, kept so a movement it could not compute can
+   *  be found when it names one. */
+  reply?: unknown;
 }
 
 /** Work + power for a workout, or null on any failure. */
@@ -146,6 +149,7 @@ export async function computeWork(
       compute_status: typeof json.compute_status === "string" ? json.compute_status : null,
       fully_modeled: json.fully_modeled === true,
       fully_computed: json.fully_computed === true,
+      reply: json,
     };
   } catch (err) {
     if ((err as Error).name === "AbortError") {

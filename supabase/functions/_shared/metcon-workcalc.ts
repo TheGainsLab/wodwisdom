@@ -23,18 +23,17 @@
 import { computeWork } from "./work-calc.ts";
 import type { WorkCalcMovement, Gender } from "./compute-benchmarks.ts";
 import { MODELS } from "./model-profiles.ts";
+import { bodyweightKg, KG_PER_LB } from "./units.ts";
 
 const MODEL = MODELS.sonnet;
 const RESOLVE_TIMEOUT_MS = 30_000;
-const LBS_PER_KG = 0.45359237;
+const LBS_PER_KG = KG_PER_LB;
 
 // ── athlete param normalizers (mirror log-throwback) ───────────────────────
 
-/** Stored bodyweight → kilograms. Null when unusable. */
-export function toKg(weight: unknown, units: unknown): number | null {
-  if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) return null;
-  return units === "lbs" ? weight * LBS_PER_KG : weight;
-}
+/** Stored bodyweight → kilograms. Null when unusable; a unit that is
+ *  neither "lbs" nor "kg" is not read as either (units.ts). */
+export const toKg = bodyweightKg;
 
 /** Profile gender → work-calc "men"/"women"; null when unknown. */
 export function normalizeGender(raw: unknown): Gender | null {
@@ -87,6 +86,55 @@ export interface MetconPowerResult {
   avg_power_watts: number | null;
   avg_w_per_kg: number | null;
   body_mass_kg: number | null;
+  /** The clock the power is worked out over: the finish time, or the fixed
+   *  time of an AMRAP or EMOM. */
+  work_seconds: number;
+  /** True when the service used its default bodyweight (84 kg men, 64 kg
+   *  women) because none was sent. */
+  body_mass_was_default: boolean;
+}
+
+/** Why a metcon has no power. Stored with the result, so the causes can be
+ *  counted (owner, 2026-12-17). */
+export type MetconPowerSkip =
+  | "no_gender"
+  | "no_movements"
+  | "capped"
+  | "not_read"            // the reading of the workout's structure failed
+  | "unsure"              // it was read, without confidence
+  | "format_not_covered"  // not for-time, AMRAP or EMOM
+  | "no_time"
+  | "no_rounds"
+  | "nothing_to_compute"
+  | "service_no_answer"
+  | "movement_not_computed"; // the service could not compute every movement
+
+export type MetconPowerOutcome =
+  | { ok: true; power: MetconPowerResult }
+  | { ok: false; reason: MetconPowerSkip; detail: { movements: string[]; note?: string; reply?: unknown } };
+
+/** A saved metcon's movement lines as the power step reads them. A calorie
+ *  line carries its count in `calories` (the day page's save), or, from the
+ *  older page, in `reps` under a "cal" distance unit. Either way it goes to
+ *  the service as calories, never as reps. */
+export function powerMovements(entries: ReadonlyArray<{
+  movement?: string | null; reps?: number | null; weight?: number | null; weight_unit?: string | null;
+  distance?: number | null; distance_unit?: string | null; calories?: number | null;
+}>): MetconMovementInput[] {
+  return entries.filter((e) => e.movement?.trim()).map((e) => {
+    const flagged = e.distance_unit === "cal";
+    const calories = typeof e.calories === "number" && e.calories > 0 ? e.calories : flagged ? (e.reps ?? e.distance ?? null) : null;
+    const isCal = calories != null || flagged;
+    return {
+      movement: (e.movement as string).trim(),
+      reps: isCal ? null : (e.reps ?? null),
+      weight: e.weight ?? null,
+      weight_unit: e.weight_unit ?? null,
+      distance: isCal ? null : (e.distance ?? null),
+      distance_unit: isCal ? null : (e.distance_unit ?? null),
+      calories,
+    };
+  });
 }
 
 // ── the resolution AI call ─────────────────────────────────────────────────
@@ -235,34 +283,50 @@ export async function computeMetconPower(
   athlete: MetconAthlete,
   apiKey: string,
 ): Promise<MetconPowerResult | null> {
+  const outcome = await metconPowerOutcome(block, athlete, apiKey);
+  return outcome.ok ? outcome.power : null;
+}
+
+/**
+ * The same, with the reason when there is no power: what the save stores.
+ */
+export async function metconPowerOutcome(
+  block: MetconBlockInput,
+  athlete: MetconAthlete,
+  apiKey: string,
+  deps: { resolve?: typeof resolveMetcon; work?: typeof computeWork } = {},
+): Promise<MetconPowerOutcome> {
+  const names = block.movements.map((m) => m.movement);
+  const skip = (reason: MetconPowerSkip, extra: { note?: string; reply?: unknown } = {}): MetconPowerOutcome =>
+    ({ ok: false, reason, detail: { movements: names, ...extra } });
   const gender = normalizeGender(athlete.gender);
   if (!gender) {
     console.warn("[metcon-workcalc] skip: athlete gender unknown");
-    return null;
+    return skip("no_gender");
   }
   if (!block.movements.length) {
     console.warn("[metcon-workcalc] skip: block has no movements");
-    return null;
+    return skip("no_movements");
   }
   if (block.capped) {
     console.warn("[metcon-workcalc] skip: block is capped");
-    return null;
+    return skip("capped");
   }
 
   const bodyMassKg = toKg(athlete.bodyweight, athlete.units);
 
-  const resolution = await resolveMetcon(block, apiKey);
+  const resolution = await (deps.resolve ?? resolveMetcon)(block, apiKey);
   if (!resolution) {
     console.warn("[metcon-workcalc] skip: resolution call failed");
-    return null;
+    return skip("not_read");
   }
   if (resolution.uncertain_note) {
     console.warn(`[metcon-workcalc] skip: uncertain — ${resolution.uncertain_note}`);
-    return null;
+    return skip("unsure", { note: String(resolution.uncertain_note).slice(0, 300) });
   }
   if (resolution.workout_type === "other") {
     console.warn("[metcon-workcalc] skip: workout_type=other");
-    return null;
+    return skip("format_not_covered");
   }
 
   const isAmrap = resolution.workout_type === "amrap";
@@ -278,14 +342,14 @@ export async function computeMetconPower(
     const cap = block.time_cap_seconds;
     if (typeof cap !== "number" || cap <= 0) {
       console.warn(`[metcon-workcalc] skip: ${resolution.workout_type} has no time_cap_seconds`);
-      return null;
+      return skip("no_time", { note: `${resolution.workout_type} with no time cap` });
     }
     timeSeconds = cap;
   } else {
     const t = resolution.decomposed_result.time_seconds;
     if (typeof t !== "number" || t <= 0) {
       console.warn("[metcon-workcalc] skip: no usable time_seconds for For-Time");
-      return null;
+      return skip("no_time");
     }
     timeSeconds = t;
   }
@@ -297,7 +361,7 @@ export async function computeMetconPower(
     const r = resolution.decomposed_result.rounds;
     if (typeof r !== "number" || r < 0) {
       console.warn("[metcon-workcalc] skip: AMRAP missing rounds in decomposed_result");
-      return null;
+      return skip("no_rounds");
     }
     rounds = r;
     partialRemaining = resolution.decomposed_result.partial_reps ?? 0;
@@ -354,10 +418,10 @@ export async function computeMetconPower(
   }
   if (movements.length === 0) {
     console.warn("[metcon-workcalc] skip: no usable movements after build");
-    return null;
+    return skip("nothing_to_compute");
   }
 
-  const result = await computeWork(
+  const result = await (deps.work ?? computeWork)(
     { movements },
     {
       gender,
@@ -367,7 +431,7 @@ export async function computeMetconPower(
   );
   if (!result) {
     console.warn("[metcon-workcalc] skip: work-calc returned null");
-    return null;
+    return skip("service_no_answer");
   }
   // Store only when every movement was computed — then total_joules is the
   // athlete's complete effort. `unit`/`compute_status` are not validity
@@ -377,7 +441,8 @@ export async function computeMetconPower(
     console.warn(
       `[metcon-workcalc] skip: gate — fully_computed=${result.fully_computed} fully_modeled=${result.fully_modeled} unit=${result.unit}`,
     );
-    return null;
+    // What was sent and what came back, so the movement at fault can be found.
+    return skip("movement_not_computed", { reply: result.reply ?? { fully_modeled: result.fully_modeled, fully_computed: result.fully_computed, unit: result.unit } });
   }
 
   // Average power = work ÷ time. The upstream returns watts:null for inline
@@ -398,9 +463,14 @@ export async function computeMetconPower(
     `[metcon-workcalc] computed: joules=${result.total_joules} watts=${watts} w/kg=${wPerKg}`,
   );
   return {
-    joules: result.total_joules,
-    avg_power_watts: watts,
-    avg_w_per_kg: wPerKg,
-    body_mass_kg: bodyMass,
+    ok: true,
+    power: {
+      joules: result.total_joules,
+      avg_power_watts: watts,
+      avg_w_per_kg: wPerKg,
+      body_mass_kg: bodyMass,
+      work_seconds: timeSeconds,
+      body_mass_was_default: result.body_mass_was_default === true,
+    },
   };
 }

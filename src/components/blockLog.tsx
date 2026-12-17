@@ -70,7 +70,8 @@ export interface SaveBlockPayload {
   capped_progress?: string | null;
   /** A metcon's or cardio block's own effort. A row block sends none. */
   rpe?: number | null;
-  cardio_avg_watts?: number | null;
+  /** The average watts as typed; the server reads the number. */
+  cardio_watts?: string | null;
   /** The work time as typed; the server reads it. */
   cardio_work_time?: string | null;
   cardio_modality?: string | null;
@@ -103,7 +104,6 @@ export interface DayLogController {
 }
 
 // ── helpers ──
-const numOrNull = (s: string): number | null => { const n = parseFloat(s.trim()); return Number.isFinite(n) ? n : null; };
 // Match the coach review's common_faults to a movement by fuzzy name (same as
 // the old logger). Coaching is lazy — empty until the review loads.
 const normalizeName = (name: string): string => name.toLowerCase().replace(/[-\s'']/g, '').replace(/[^a-z0-9]/g, '');
@@ -597,7 +597,7 @@ function CardioLog({ block, controller, onSaved }: { block: ProgramBlockV2; cont
       type: 'cardio', score: null, notes: notes.trim() || null,
       // No taps on a cardio block: the save stores its written movements.
       sort_order: block.sort_order, movements: [], capped: false, rpe,
-      cardio_avg_watts: numOrNull(watts), cardio_work_time: time.trim() || null, cardio_modality: null,
+      cardio_watts: watts.trim() || null, cardio_work_time: time.trim() || null, cardio_modality: null,
     }).then((res) => { if (res === true) onSaved(); else setSaveFailed(failureOf(res)); }, () => setSaveFailed('failed'));
   };
   const canSave = watts.trim() !== '' || time.trim() !== '' || rpe != null || notes.trim() !== '';

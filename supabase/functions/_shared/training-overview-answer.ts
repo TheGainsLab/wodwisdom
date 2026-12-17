@@ -21,10 +21,11 @@
  * Pure: no database.
  */
 
+import { LB_PER_KG } from "./units.ts";
 import { blockHasWork, TRAINED_LOG_STATUSES, trainedDayLogs } from "./day-trained-rule.ts";
 import { countsTowardDay } from "./day-block-count.ts";
 
-const LBS_PER_KG = 2.20462;
+const LBS_PER_KG = LB_PER_KG;
 
 export interface OverviewLog { id: string; source_id: string | null; workout_date: string; status: string | null }
 export interface OverviewBlock {

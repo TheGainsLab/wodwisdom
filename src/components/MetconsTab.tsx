@@ -247,7 +247,7 @@ export default function MetconsTab({ answer }: Props) {
           if (!b) return null;
           const w = b.wkg;
           const stats: Array<{ label: string; value: string }> = [];
-          if (w != null) stats.push({ label: 'Power', value: `${w.toFixed(2)} W/kg` });
+          if (w != null) stats.push({ label: 'Power', value: `${w.toFixed(2)} W/kg${b.default_bodyweight ? ' (default bodyweight)' : ''}` });
           if (b.score) stats.push({ label: 'Score', value: b.score });
           if (b.time_domain) stats.push({ label: 'Time domain', value: b.time_domain });
           if (b.work_seconds != null) stats.push({ label: 'Work time', value: fmtSeconds(b.work_seconds) });
@@ -289,7 +289,7 @@ export default function MetconsTab({ answer }: Props) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {historyList.map(b => {
               const w = b.wkg;
-              const wkgLabel = w != null ? `${w.toFixed(2)} W/kg` : null;
+              const wkgLabel = w != null ? `${w.toFixed(2)} W/kg${b.default_bodyweight ? ' (default bodyweight)' : ''}` : null;
               return (
                 <div key={b.id} style={{
                   padding: 10, background: 'var(--surface)', borderRadius: 6,

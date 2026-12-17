@@ -23,7 +23,8 @@
  *     time was stored, joules over watts;
  *   - a heat-map cell counts each metcon once. It used to count movement
  *     lines, so a movement written twice in one metcon counted twice;
- *   - a movement line marked not done is left out.
+ *   - a movement line marked not done is left out;
+ *   - a figure worked out on the default bodyweight is marked (stage 4d-2).
  * Scaled results stay in every figure, with the Rx count shown beside the
  * total. A capped result counts as completed.
  *
@@ -44,6 +45,7 @@ export interface MetconBlock {
   rx: boolean | null; rpe: number | null; capped: boolean | null; percentile: number | string | null; time_domain: string | null;
   avg_power_watts: number | string | null; avg_w_per_kg: number | string | null; joules: number | string | null;
   work_seconds: number | string | null; notes: string | null; performed_date: string | null; sort_order: number | null;
+  body_mass_was_default?: boolean | null;
 }
 /** One logged movement line of a metcon (a line marked not done is not read). */
 export interface MetconLine { id: string; block_id: string | null; movement: string | null; faults_observed: string[] | null; sort_order: number | null }
@@ -60,6 +62,9 @@ export interface MetconItem {
   percentile: number | null;
   /** Watts per kilo as stored at the save. */
   wkg: number | null;
+  /** True when that figure used the service's default bodyweight (84 kg
+   *  men, 64 kg women) because none was on file at the save. */
+  default_bodyweight: boolean;
   work_seconds: number | null;
   notes: string | null;
   faults: Array<{ movement: string; faults: string[] }>;
@@ -144,6 +149,7 @@ export function metconsAnswer(input: {
         time_domain: b.time_domain,
         percentile: num(b.percentile),
         wkg: positive(b.avg_w_per_kg),
+        default_bodyweight: b.body_mass_was_default === true,
         work_seconds: positive(b.work_seconds),
         notes: b.notes,
         faults: lines.filter((l) => l.movement && l.faults_observed && l.faults_observed.length > 0)
