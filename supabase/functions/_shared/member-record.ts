@@ -403,6 +403,43 @@ export async function pullCardioRows(supa: SupabaseClient, userId: string): Prom
   return { logs, blocks: reads.flat() };
 }
 
+export interface MetconRows {
+  logs: LiftRows["logs"];
+  blocks: Array<{
+    id: string; log_id: string; block_label: string | null; block_text: string | null; score: string | null; rx: boolean | null;
+    rpe: number | null; capped: boolean | null; percentile: number | string | null; time_domain: string | null;
+    avg_power_watts: number | string | null; avg_w_per_kg: number | string | null; joules: number | string | null;
+    work_seconds: number | string | null; notes: string | null; performed_date: string | null; sort_order: number | null;
+  }>;
+  lines: Array<{ id: string; block_id: string | null; movement: string | null; faults_observed: string[] | null; sort_order: number | null }>;
+  /** The movement catalog: slug -> display name. */
+  catalog: Record<string, string>;
+}
+
+/** Every session of the member, its saved metcon blocks, their movement
+ *  lines (a line marked not done is left out) and the movement catalog. */
+export async function pullMetconRows(supa: SupabaseClient, userId: string): Promise<MetconRows> {
+  const [logs, movements] = await Promise.all([
+    everyRow<MetconRows["logs"][number]>("workout_logs", (from, to) =>
+      supa.from("workout_logs").select("id, workout_date, status").eq("user_id", userId).order("id").range(from, to)),
+    everyRow<{ canonical_name: string; display_name: string }>("movements", (from, to) =>
+      supa.from("movements").select("canonical_name, display_name").order("canonical_name").range(from, to)),
+  ]);
+  const blockReads = await Promise.all(inGroupsOf(logs.map((l) => l.id), 50).map((ids) =>
+    everyRow<MetconRows["blocks"][number]>("workout_log_blocks", (from, to) =>
+      supa.from("workout_log_blocks")
+        .select("id, log_id, block_label, block_text, score, rx, rpe, capped, percentile, time_domain, avg_power_watts, avg_w_per_kg, joules, work_seconds, notes, performed_date, sort_order")
+        .eq("block_type", "metcon").in("log_id", ids).order("id").range(from, to))));
+  const blocks = blockReads.flat();
+  const lineReads = await Promise.all(inGroupsOf(blocks.map((b) => b.id), 50).map((ids) =>
+    everyRow<MetconRows["lines"][number]>("workout_log_entries", (from, to) =>
+      supa.from("workout_log_entries").select("id, block_id, movement, faults_observed, sort_order")
+        .in("block_id", ids).or("completed.is.null,completed.eq.true").order("id").range(from, to))));
+  const catalog: Record<string, string> = {};
+  for (const m of movements) if (m.canonical_name && m.display_name && !(m.canonical_name in catalog)) catalog[m.canonical_name] = m.display_name;
+  return { logs, blocks, lines: lineReads.flat(), catalog };
+}
+
 export interface PoolRows {
   days: Array<{ id: string; program_id: string; week_num: number; day_num: number; sort_order: number | null; status: string | null }>;
   written: Array<{ program_workout_id: string; block_type: string | null; block_label: string | null; block_scheme: string | null; sort_order: number; movements: Array<{ movement: string; sort_order: number }> }>;

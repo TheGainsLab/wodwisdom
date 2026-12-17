@@ -3,7 +3,7 @@
  * tabs, worked out on the server (stages 4c-3 and 4c-4).
  *
  * Body: { want: "strength" | "accessory" | "skills", window: "d30" | "d90" | "d180" | "all" }
- *    or { want: "cardio" }
+ *    or { want: "cardio" } or { want: "metcons" }
  *
  * "strength" returns StrengthAnswer (training-strength-answer.ts): the volume
  * and top-set bars across the lift cards, and each card's days, sets, reps,
@@ -15,6 +15,9 @@
  * ratings, chart and ledger.
  * These three are for the window counted back from the member's own date.
  * "cardio" returns CardioAnswer: the saved cardio blocks by machine.
+ * "metcons" returns MetconsAnswer (training-metcons-answer.ts): every logged
+ * metcon with its counts, power, grid, heat map and history, and whether a
+ * bodyweight is on file.
  *
  * The page used to work these out in the browser from the newest 200 logs,
  * with its own estimated one-rep max formula.
@@ -26,11 +29,12 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { loadMemberProfile, pullCardioRows, pullLiftRows, pullMemberTimezone } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullCardioRows, pullLiftRows, pullMetconRows, pullMemberTimezone } from "../_shared/member-record.ts";
 import { memberDay } from "../_shared/account-status.ts";
 import { LIFT_WINDOWS, type LiftWindow, strengthAnswer } from "../_shared/training-strength-answer.ts";
 import { accessoryAnswer } from "../_shared/training-accessory-answer.ts";
 import { cardioAnswer, skillsAnswer } from "../_shared/training-skills-answer.ts";
+import { metconsAnswer } from "../_shared/training-metcons-answer.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -49,6 +53,13 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({})) as { want?: unknown; window?: unknown };
     if (body.want === "cardio") return json(cardioAnswer(await pullCardioRows(supa, user.id)));
+    if (body.want === "metcons") {
+      const [rows, profile] = await Promise.all([pullMetconRows(supa, user.id), loadMemberProfile(supa, user.id)]);
+      // A profile that cannot be read is a failed answer, not "no bodyweight".
+      if (profile.status === "failed") throw new Error("profile could not be read");
+      const bw = Number(profile.data?.bodyweight);
+      return json({ ...metconsAnswer(rows), bodyweight_on_file: Number.isFinite(bw) && bw > 0 });
+    }
     if (body.want !== "strength" && body.want !== "accessory" && body.want !== "skills") return json({ error: "Missing want" }, 400);
     if (!LIFT_WINDOWS.includes(body.window as LiftWindow)) return json({ error: "Missing window" }, 400);
 

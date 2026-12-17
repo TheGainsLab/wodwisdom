@@ -1,22 +1,8 @@
-import { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { useState } from 'react';
+import type { MetconsAnswer } from '../../supabase/functions/_shared/training-metcons-answer.ts';
 
-interface HeatmapCell {
-  movement: string;
-  time_domain: 'short' | 'medium' | 'long';
-  avg_percentile: number | null;
-  workout_count: number;
-}
-
-interface DrillDownItem {
-  block_id: string;
-  block_label: string | null;
-  block_text: string | null;
-  score: string | null;
-  percentile: number;
-  performance_tier: string | null;
-  workout_date: string;
-}
+type HeatmapCell = MetconsAnswer['heat']['cells'][number];
+type DrillDownItem = MetconsAnswer['history'][number];
 
 const TIME_DOMAINS = ['short', 'medium', 'long'] as const;
 const TD_LABELS: Record<string, string> = { short: 'Short', medium: 'Medium', long: 'Long' };
@@ -37,63 +23,29 @@ function percentileTextColor(p: number): string {
   return '#f87171';
 }
 
-export default function MetconHeatmap({ userId }: { userId: string }) {
-  // `get_metcon_frequency` returns every (movement × time-domain) cell with at
-  // least one logged workout. `avg_percentile` is null on cells whose workouts
-  // all lack a percentile (edge fn failed / EMOM / etc.) — those cells render
-  // as "did the work, no benchmark" instead of being dropped.
-  const [cells, setCells] = useState<HeatmapCell[]>([]);
-  const [loading, setLoading] = useState(true);
+export default function MetconHeatmap({ heat, history }: { heat: MetconsAnswer['heat']; history: MetconsAnswer['history'] }) {
+  // The server (training-metcons-answer.ts) sends every movement × time-domain
+  // cell with at least one logged metcon, each metcon counted once.
+  // `avg_percentile` is null on cells whose metcons all lack a percentile —
+  // those render as "did the work, no benchmark". `scored` lists the cell's
+  // scored metcons, newest first, for the drill-down.
+  const cells = heat.cells;
   const [drillDown, setDrillDown] = useState<{ movement: string; td: string } | null>(null);
-  const [drillItems, setDrillItems] = useState<DrillDownItem[]>([]);
-  const [drillLoading, setDrillLoading] = useState(false);
   const [expandedBlockId, setExpandedBlockId] = useState<string | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      const result = await supabase.rpc('get_metcon_frequency', { p_user_id: userId });
-      if (result.error) console.error('get_metcon_frequency error:', result.error);
-      if (!result.error && result.data) setCells(result.data as HeatmapCell[]);
-      setLoading(false);
-    })();
-  }, [userId]);
-
-  // Build grid: unique movements as rows
-  const movements = [...new Set(cells.map(c => c.movement))].sort();
+  const movements = heat.movements;
   const cellMap = new Map<string, HeatmapCell>();
   for (const c of cells) {
     cellMap.set(`${c.movement}|${c.time_domain}`, c);
   }
+  const drillItems: DrillDownItem[] = drillDown
+    ? (cellMap.get(`${drillDown.movement}|${drillDown.td}`)?.scored ?? [])
+      .map(id => history.find(h => h.id === id))
+      .filter((h): h is DrillDownItem => !!h)
+    : [];
 
-  async function openDrillDown(movement: string, td: string) {
+  function openDrillDown(movement: string, td: string) {
     setDrillDown({ movement, td });
-    setDrillLoading(true);
-    const { data, error } = await supabase.rpc('get_metcon_drilldown', {
-      p_user_id: userId,
-      p_movement: movement,
-      p_time_domain: td,
-    });
-
-    if (error) {
-      console.error('get_metcon_drilldown error:', error);
-    } else if (data) {
-      const items: DrillDownItem[] = (data as any[]).map((row) => ({
-        block_id: row.block_id,
-        block_label: row.block_label,
-        block_text: row.block_text,
-        score: row.score,
-        percentile: row.percentile,
-        performance_tier: row.performance_tier,
-        workout_date: row.workout_date ?? '',
-      }));
-      items.sort((a, b) => b.workout_date.localeCompare(a.workout_date));
-      setDrillItems(items);
-    }
-    setDrillLoading(false);
-  }
-
-  if (loading) {
-    return <div className="page-loading"><div className="loading-pulse" /></div>;
   }
 
   if (cells.length === 0) {
@@ -121,17 +73,15 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
         <h3 className="engine-header">
           {drillDown.movement} — {TD_LABELS[drillDown.td]}
         </h3>
-        {drillLoading ? (
-          <div className="page-loading"><div className="loading-pulse" /></div>
-        ) : drillItems.length === 0 ? (
+        {drillItems.length === 0 ? (
           <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No results found.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {drillItems.map((item) => {
-              const isExpanded = expandedBlockId === item.block_id;
+              const isExpanded = expandedBlockId === item.id;
               return (
                 <div
-                  key={item.block_id}
+                  key={item.id}
                   style={{
                     background: 'var(--surface)',
                     border: '1px solid var(--border)',
@@ -141,7 +91,7 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
                 >
                   <button
                     type="button"
-                    onClick={() => setExpandedBlockId(isExpanded ? null : item.block_id)}
+                    onClick={() => setExpandedBlockId(isExpanded ? null : item.id)}
                     style={{
                       width: '100%',
                       display: 'flex',
@@ -160,13 +110,13 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
                       fontFamily: "'JetBrains Mono', monospace",
                       fontSize: 15,
                       fontWeight: 700,
-                      color: percentileTextColor(item.percentile),
+                      color: percentileTextColor(item.percentile ?? 0),
                       minWidth: 36,
                     }}>
                       {item.percentile}
                     </span>
                     <span style={{ flex: 1, fontSize: 14, color: 'var(--text)' }}>
-                      {item.block_label || 'Metcon'}
+                      {item.label || 'Metcon'}
                     </span>
                     <span style={{
                       fontFamily: "'JetBrains Mono', monospace",
@@ -176,7 +126,7 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
                       {item.score || '—'}
                     </span>
                     <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      {item.workout_date ? new Date(item.workout_date + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}
+                      {item.date ? new Date(item.date + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}
                     </span>
                     <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 4 }}>
                       {isExpanded ? '▲' : '▼'}
@@ -188,7 +138,7 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
                       borderTop: '1px solid var(--border)',
                       background: 'var(--surface2)',
                     }}>
-                      {item.block_text ? (
+                      {item.text ? (
                         <pre style={{
                           margin: 0,
                           fontFamily: 'inherit',
@@ -198,7 +148,7 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
                           whiteSpace: 'pre-wrap',
                           wordBreak: 'break-word',
                         }}>
-                          {item.block_text}
+                          {item.text}
                         </pre>
                       ) : (
                         <div style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
@@ -279,7 +229,7 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
                     //  1. no cell / N=0 → muted "—", no count
                     //  2. N>0, percentile null → muted "—" + count (did the work, no benchmark)
                     //  3. N>0, percentile set → colored bg, percentile big, count small
-                    if (!cell || cell.workout_count <= 0) {
+                    if (!cell || cell.count <= 0) {
                       return (
                         <td key={td} style={{
                           textAlign: 'center',
@@ -318,7 +268,7 @@ export default function MetconHeatmap({ userId }: { userId: string }) {
                           color: 'var(--text-muted)',
                           marginTop: 2,
                         }}>
-                          {cell.workout_count}x
+                          {cell.count}x
                         </div>
                       </td>
                     );
