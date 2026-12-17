@@ -1,6 +1,6 @@
 // Shared coaching renderers + types for the workout review ("Coach") content.
 // Used by the standalone WorkoutReviewPage and by the per-block inline coaching
-// on ProgramDetailPage / StartWorkoutPage (Option A: coaching lives on the block).
+// on ProgramDetailPage (Option A: coaching lives on the block).
 import { useState } from 'react';
 
 // ---------------------------------------------------------------------------

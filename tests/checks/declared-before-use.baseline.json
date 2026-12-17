@@ -20,5 +20,6 @@
   "src/pages/ProgramDetailPage.tsx::pollJob",
   "src/pages/ProgramsListPage.tsx::loadAll",
   "src/pages/TrainingLogPage.tsx::isArchivedLog",
+  "src/pages/TrainingLogPage.tsx::isViewOnlyLog",
   "src/pages/WorkoutAnalysisPage.tsx::loadPastAnalyses"
 ]

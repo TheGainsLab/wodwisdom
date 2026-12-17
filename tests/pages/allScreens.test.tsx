@@ -26,7 +26,6 @@ import EngineTrainingDayReviewPage from '../../src/pages/EngineTrainingDayReview
 import EngineAnalyticsPage from '../../src/pages/EngineAnalyticsPage';
 import NutritionDashboardPage from '../../src/pages/NutritionDashboardPage';
 import WorkoutReviewPage from '../../src/pages/WorkoutReviewPage';
-import StartWorkoutPage from '../../src/pages/StartWorkoutPage';
 import CheckoutCompletePage from '../../src/pages/CheckoutCompletePage';
 import CheckoutPage from '../../src/pages/CheckoutPage';
 import PricingPage from '../../src/pages/PricingPage';
@@ -64,7 +63,6 @@ const SCREENS: Array<{ name: string; path: string; route: string; el: (s: S) => 
   { name: 'Engine analytics', path: '/engine/analytics', route: '/engine/analytics', el: (s) => <EngineAnalyticsPage session={s} /> },
   { name: 'Nutrition', path: '/nutrition', route: '/nutrition', el: (s) => <NutritionDashboardPage session={s} /> },
   { name: 'Workout review', path: '/workout-review', route: '/workout-review', el: (s) => <WorkoutReviewPage session={s} /> },
-  { name: 'Logger', path: '/workout/start', route: '/workout/start', el: (s) => <StartWorkoutPage session={s} /> },
   { name: 'Checkout', path: '/checkout?plan=programming', route: '/checkout', el: (s) => <CheckoutPage session={s} /> },
   { name: 'Checkout complete', path: '/checkout/complete', route: '/checkout/complete', el: () => <CheckoutCompletePage /> },
   { name: 'Pricing', path: '/pricing', route: '/pricing', el: () => <PricingPage signedIn /> },

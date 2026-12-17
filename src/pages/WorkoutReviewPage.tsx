@@ -401,18 +401,6 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
 
                 {/* Actions */}
                 <div style={{ display: 'flex', gap: 12, marginTop: 24, flexWrap: 'wrap' }}>
-                  <button
-                    className="auth-btn"
-                    onClick={() => navigate('/workout/start', {
-                      state: {
-                        workout_text: workoutText,
-                        source_id: fromProgramState?.source_id ?? null,
-                      },
-                    })}
-                    style={{ flex: 1, minWidth: 160 }}
-                  >
-                    Start This Workout
-                  </button>
                   {fromProgramState?.program_id ? (
                     <button
                       className="auth-btn"

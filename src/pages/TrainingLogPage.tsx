@@ -528,6 +528,9 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // a logged session, no scheduling one of their days. Days = program day ids.
   const [archivedProgramIds, setArchivedProgramIds] = useState<Set<string>>(new Set());
   const [archivedDayIds, setArchivedDayIds] = useState<Set<string>>(new Set());
+  // The program days these sessions were logged on that are still stored.
+  // null until read: a session's day is then not known either way.
+  const [storedDayIds, setStoredDayIds] = useState<Set<string> | null>(null);
   const [engineSessions, setEngineSessions] = useState<EngineSession[]>([]);
   const [activities, setActivities] = useState<AthleteActivity[]>([]);
   const [engineScheduled, setEngineScheduled] = useState<EngineSchedEntry[]>([]);
@@ -676,7 +679,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const [editSaving, setEditSaving] = useState(false);
 
   const startEdit = (entry: WorkoutLogEntry) => {
-    if (isArchivedLog(entry.log_id)) return; // archived sessions are view only
+    if (isViewOnlyLog(entry.log_id)) return; // archived sessions, and ones whose day is gone, are view only
     setEditingEntryId(entry.id);
     setEditFields({
       weight: entry.weight != null ? String(entry.weight) : '',
@@ -993,16 +996,34 @@ export default function TrainingLogPage({ session }: { session: Session }) {
 
       await fetchSchedules();
 
-      // Which program days belong to an archived program (view only).
-      const { data: archProgs } = await supabase
-        .from('programs').select('id').eq('user_id', session.user.id).not('archived_at', 'is', null);
-      const archIds = ((archProgs as { id: string }[] | null) ?? []).map((p) => p.id);
-      if (archIds.length) {
-        const { data: archDays } = await supabase
-          .from('program_workouts').select('id').in('program_id', archIds).limit(5000);
-        setArchivedProgramIds(new Set(archIds));
-        setArchivedDayIds(new Set(((archDays as { id: string }[] | null) ?? []).map((d) => d.id)));
+      // Which of the member's program days are still stored, and which belong
+      // to an archived program. A session is edited on its day's page, so one
+      // whose day is gone is view only, like one on an archived program
+      // (2026-12-17).
+      const { data: myProgs, error: progsErr } = await supabase
+        .from('programs').select('id, archived_at').eq('user_id', session.user.id);
+      const progRows = (myProgs as { id: string; archived_at: string | null }[] | null) ?? [];
+      const archIds = new Set(progRows.filter((p) => p.archived_at != null).map((p) => p.id));
+      setArchivedProgramIds(archIds);
+      const stored = new Set<string>();
+      const archived = new Set<string>();
+      // The database returns at most 1,000 rows to a read. A member with that
+      // many program days would get a cut-off list, so the days are then
+      // treated as not known rather than as gone.
+      const DAY_ROWS_CAP = 1000;
+      let daysKnown = !progsErr;
+      if (daysKnown && progRows.length) {
+        const { data: days, error: daysErr } = await supabase
+          .from('program_workouts').select('id, program_id').in('program_id', progRows.map((p) => p.id)).limit(DAY_ROWS_CAP);
+        const dayRows = (days as { id: string; program_id: string }[] | null) ?? [];
+        if (daysErr || dayRows.length === DAY_ROWS_CAP) daysKnown = false;
+        for (const d of dayRows) {
+          stored.add(d.id);
+          if (archIds.has(d.program_id)) archived.add(d.id);
+        }
       }
+      setArchivedDayIds(archived);
+      setStoredDayIds(daysKnown ? stored : null);
 
       // Completed Engine sessions → completed days on the same calendar.
       const { data: engRows } = await supabase
@@ -1233,6 +1254,18 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     [logs, archivedDayIds],
   );
   const isArchivedLog = (logId: string | null | undefined) => !!logId && archivedLogIds.has(logId);
+  /** The day page a session is edited on; null when its day is no longer
+   *  stored, or is not known. */
+  const editDayOf = (log: { source_id: string | null }): string | null =>
+    log.source_id && storedDayIds?.has(log.source_id) ? log.source_id : null;
+  /** Shown, not editable: a session of an archived program, or one whose
+   *  program day is no longer stored. */
+  const isViewOnlyLog = (logId: string | null | undefined) => {
+    if (isArchivedLog(logId)) return true;
+    const log = logId ? logById.get(logId) : undefined;
+    return !!log && !!storedDayIds && !editDayOf(log);
+  };
+  const VIEW_ONLY_STYLE: React.CSSProperties = { fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', flexShrink: 0, padding: '4px 0' };
   // Month-grid inputs: completed-day counts (heatmap fallback) + per-date status.
   const workoutCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -2043,9 +2076,11 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                             </div>
                             {isArchivedLog(log.id) ? (
                               <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', flexShrink: 0, padding: '4px 0' }}>Archived · view only</span>
+                            ) : !editDayOf(log) ? (
+                              storedDayIds ? <span style={VIEW_ONLY_STYLE}>View only</span> : null
                             ) : (
                             <button
-                              onClick={() => navigate('/workout/start', { state: { edit_log_id: log.id } })}
+                              onClick={() => navigate(`/day/${editDayOf(log)}`)}
                               style={{
                                 background: 'none', border: '1px solid var(--border)', borderRadius: 6,
                                 color: 'var(--text-dim)', cursor: 'pointer', padding: '4px 10px',
@@ -2422,11 +2457,13 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
                                   {isArchivedLog(log.id) ? (
                                     <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', padding: '4px 0' }}>Archived · view only</span>
+                                  ) : !editDayOf(log) ? (
+                                    storedDayIds ? <span style={VIEW_ONLY_STYLE}>View only</span> : null
                                   ) : (
                                   <button
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      navigate('/workout/start', { state: { edit_log_id: log.id } });
+                                      navigate(`/day/${editDayOf(log)}`);
                                     }}
                                     style={{
                                       background: 'none', border: '1px solid var(--border)', borderRadius: 6,
@@ -2594,7 +2631,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                                     <button onClick={() => deleteEntry(entry.id)} disabled={editSaving} style={{ padding: '2px 6px', fontSize: 11, background: 'transparent', color: 'var(--danger, #e74c3c)', border: 'none', cursor: 'pointer' }}>Delete</button>
                                                   </div>
                                                 ) : (
-                                                <span key={ei} onClick={(ev) => { ev.stopPropagation(); startEdit(entry); }} style={{ fontSize: 12, color: 'var(--text-dim)', background: 'var(--surface2)', padding: '3px 8px', borderRadius: 4, cursor: isArchivedLog(entry.log_id) ? 'default' : 'pointer' }} title={isArchivedLog(entry.log_id) ? 'Archived program · view only' : 'Click to edit'}>
+                                                <span key={ei} onClick={(ev) => { ev.stopPropagation(); startEdit(entry); }} style={{ fontSize: 12, color: 'var(--text-dim)', background: 'var(--surface2)', padding: '3px 8px', borderRadius: 4, cursor: isViewOnlyLog(entry.log_id) ? 'default' : 'pointer' }} title={isViewOnlyLog(entry.log_id) ? (isArchivedLog(entry.log_id) ? 'Archived program · view only' : 'View only') : 'Click to edit'}>
                                                   {formatMovementName(entry.movement)}
                                                   {entry.reps != null && ` x${entry.reps}`}
                                                   {entry.weight != null && ` @${entry.weight}${entry.weight_unit}`}
@@ -2904,7 +2941,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                     {e.isPR && (
                                       <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.5, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 3 }}>PR</span>
                                     )}
-                                    <button hidden={isArchivedLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
+                                    <button hidden={isViewOnlyLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
                                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                                     </button>
                                   </div>
@@ -3227,7 +3264,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                     {e.faults_observed && e.faults_observed.length > 0 && (
                                       <span className="tl-set-detail" style={{ color: 'var(--danger, #e74c3c)', fontSize: 11 }}>{e.faults_observed.join(', ')}</span>
                                     )}
-                                    <button hidden={isArchivedLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
+                                    <button hidden={isViewOnlyLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
                                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                                     </button>
                                   </div>
@@ -3379,7 +3416,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                           {e.isPR && (
                             <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.5, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 3 }}>PR</span>
                           )}
-                          <button hidden={isArchivedLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ marginLeft: 'auto', padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
+                          <button hidden={isViewOnlyLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ marginLeft: 'auto', padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                           </button>
                         </div>
