@@ -1,15 +1,17 @@
 /**
- * training-lifts — the Training Log's Strength tab, worked out on the server
- * (stage 4c-3).
+ * training-lifts — the Training Log's Strength and Accessory tabs, worked out
+ * on the server (stage 4c-3).
  *
- * Body: { want: "strength", window: "d30" | "d90" | "d180" | "all" }
+ * Body: { want: "strength" | "accessory", window: "d30" | "d90" | "d180" | "all" }
  *
- * Returns StrengthAnswer (training-strength-answer.ts): the volume and
- * top-set bars across the lift cards, and each card's days, sets, reps, best
- * set, charts and ledger, for the window counted back from the member's own
- * date.
+ * "strength" returns StrengthAnswer (training-strength-answer.ts): the volume
+ * and top-set bars across the lift cards, and each card's days, sets, reps,
+ * best set, charts and ledger.
+ * "accessory" returns AccessoryAnswer (training-accessory-answer.ts): one
+ * card per movement with its days, sets, reps, best set, trend and ledger.
+ * Both are for the window counted back from the member's own date.
  *
- * The page used to work this out in the browser from the newest 200 logs,
+ * The page used to work these out in the browser from the newest 200 logs,
  * with its own estimated one-rep max formula.
  *
  * Reads only; writes nothing.
@@ -22,6 +24,7 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import { loadMemberProfile, pullLiftRows, pullMemberTimezone } from "../_shared/member-record.ts";
 import { memberDay } from "../_shared/account-status.ts";
 import { LIFT_WINDOWS, type LiftWindow, strengthAnswer } from "../_shared/training-strength-answer.ts";
+import { accessoryAnswer } from "../_shared/training-accessory-answer.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -39,8 +42,14 @@ Deno.serve(async (req) => {
     if (authErr || !user) return json({ error: "Unauthorized" }, 401);
 
     const body = await req.json().catch(() => ({})) as { want?: unknown; window?: unknown };
-    if (body.want !== "strength") return json({ error: "Missing want" }, 400);
+    if (body.want !== "strength" && body.want !== "accessory") return json({ error: "Missing want" }, 400);
     if (!LIFT_WINDOWS.includes(body.window as LiftWindow)) return json({ error: "Missing window" }, 400);
+
+    if (body.want === "accessory") {
+      const [rows, zone] = await Promise.all([pullLiftRows(supa, user.id, "accessory"), pullMemberTimezone(supa, user.id)]);
+      if (!zone.ok) throw new Error(`timezone: ${zone.error}`);
+      return json(accessoryAnswer({ ...rows, window: body.window as LiftWindow, today: memberDay(zone.timezone).date }));
+    }
 
     const [rows, profile, zone] = await Promise.all([
       pullLiftRows(supa, user.id, "strength"),
