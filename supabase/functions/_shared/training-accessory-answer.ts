@@ -21,11 +21,12 @@
  * Pure: no database.
  */
 
+import { LB_PER_KG } from "./units.ts";
 import { TRAINED_LOG_STATUSES } from "./day-trained-rule.ts";
 import { shiftDate } from "./training-overview-answer.ts";
 import type { LedgerSet, LiftBlock, LiftLog, LiftSet, LiftWindow } from "./training-strength-answer.ts";
 
-const LBS_PER_KG = 2.20462;
+const LBS_PER_KG = LB_PER_KG;
 const WINDOW_DAYS: Record<LiftWindow, number | null> = { d30: 30, d90: 90, d180: 180, all: null };
 const toLbs = (weight: number, unit: string | null): number => (unit === "kg" ? weight * LBS_PER_KG : weight);
 

@@ -24,12 +24,13 @@
  * Pure: no database.
  */
 
+import { LB_PER_KG } from "./units.ts";
 import { TRAINED_LOG_STATUSES } from "./day-trained-rule.ts";
 import { liftCountedToward } from "./counts-toward.ts";
 import { oneRepMaxEstimate } from "./one-rep-max.ts";
 import { shiftDate } from "./training-overview-answer.ts";
 
-const LBS_PER_KG = 2.20462;
+const LBS_PER_KG = LB_PER_KG;
 
 export type LiftWindow = "d30" | "d90" | "d180" | "all";
 export const LIFT_WINDOWS: readonly LiftWindow[] = ["d30", "d90", "d180", "all"];

@@ -24,7 +24,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { inferTimeDomain } from "../_shared/time-domain.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { ARCHIVED_PROGRAM_ERROR, isLogOfArchivedProgram, isProgramDayArchived } from "../_shared/program-archive.ts";
-import { computeMetconPower, type MetconBlockInput } from "../_shared/metcon-workcalc.ts";
+import { type MetconBlockInput, metconPowerOutcome, powerMovements } from "../_shared/metcon-workcalc.ts";
 import { computeCardioPower } from "../_shared/cardio-power.ts";
 import { UNCOUNTED_BLOCK_TYPES_FILTER } from "../_shared/day-block-count.ts";
 import { insertLogEntries } from "../_shared/log-counts-toward.ts";
@@ -140,12 +140,20 @@ interface SaveBlockBody {
     time_cap_seconds?: number | null;
     // Cardio blocks only — machine-displayed average watts + work time.
     cardio_avg_watts?: number | null;
+    /** The average watts as the member typed them; read here. */
+    cardio_watts?: string | null;
     cardio_work_seconds?: number | null;
     /** The work time as the member typed it ("12:30", or "12" for minutes). */
     cardio_work_time?: string | null;
     cardio_modality?: string | null;
     time_domain?: string | null;
   };
+}
+
+/** The time domain a written block's benchmark was worked out for. */
+function benchmarkDomain(benchmark: unknown): "short" | "medium" | "long" | null {
+  const d = (benchmark as { time_domain?: unknown } | null)?.time_domain;
+  return d === "short" || d === "medium" || d === "long" ? d : null;
 }
 
 Deno.serve(async (req) => {
@@ -381,11 +389,17 @@ Deno.serve(async (req) => {
       ? typedTimeSeconds(block.cardio_work_time)
       : block.cardio_work_seconds;
 
+    // Typed watts are read here too; the older page still sends a number.
+    const typedWatts = typeof block.cardio_watts === "string" ? parseFloat(block.cardio_watts.trim()) : NaN;
+    const cardioWatts = typeof block.cardio_watts === "string"
+      ? (Number.isFinite(typedWatts) ? typedWatts : null)
+      : block.cardio_avg_watts;
+
     // Cardio power is pure arithmetic (machine watts × time) — computed inline,
     // not via the async metcon pass. Null for non-cardio blocks.
     const cardioPower =
       blockType === "cardio"
-        ? computeCardioPower(block.cardio_avg_watts, cardioWorkSeconds, apr?.bodyweight ?? null, apr?.units ?? null)
+        ? computeCardioPower(cardioWatts, cardioWorkSeconds, apr?.bodyweight ?? null, apr?.units ?? null)
         : null;
 
     // A capped result's score is the written time cap.
@@ -439,9 +453,12 @@ Deno.serve(async (req) => {
         performance_tier: scored.performance_tier,
         median_benchmark: scored.median_benchmark,
         excellent_benchmark: scored.excellent_benchmark,
-        // One rule for every save, read from the block's text (owner,
-        // 2026-12-16). A domain sent by a page is not used.
-        time_domain: blockType === "metcon" && blockText ? inferTimeDomain(blockText) : null,
+        // A result is filed where it was scored: the written block's
+        // benchmark domain. With no benchmark, the rule that reads the
+        // block's text (owner, 2026-12-17). A domain sent by a page is not used.
+        time_domain: blockType === "metcon"
+          ? (benchmarkDomain(written?.expected_benchmark) ?? (blockText ? inferTimeDomain(blockText) : null))
+          : null,
         block_scheme: savedScheme,
         time_cap_seconds: savedCap,
         // Cardio power columns — populated inline for cardio blocks; null
@@ -640,32 +657,16 @@ Deno.serve(async (req) => {
           capped: block.capped ?? null,
           capped_reps: cappedReps,
           time_cap_seconds: fromWritten ? savedCap : (block.time_cap_seconds ?? null),
-          movements: blockEntries
-            .filter((e) => e.movement?.trim())
-            .map((e) => {
-              // A calorie movement logs its count in `reps` with
-              // distance_unit='cal' as the only flag. Route it to `calories`
-              // — work-calc's monostructural path needs the calorie key;
-              // reps_total on a monostructural movement computes nothing.
-              const isCal = (e.distance_unit as string | null) === "cal";
-              return {
-                movement: e.movement.trim(),
-                reps: isCal ? null : (e.reps ?? null),
-                weight: e.weight ?? null,
-                weight_unit: e.weight_unit ?? null,
-                distance: isCal ? null : (e.distance ?? null),
-                distance_unit: isCal ? null : (e.distance_unit ?? null),
-                calories: isCal ? (e.reps ?? e.distance ?? null) : null,
-              };
-            }),
+          movements: powerMovements(blockEntries),
         };
         try {
-          const power = await computeMetconPower(
+          const outcome = await metconPowerOutcome(
             metconInput,
             { bodyweight: apr?.bodyweight ?? null, units: apr?.units ?? null, gender: apr?.gender ?? null },
             apiKey,
           );
-          if (power) {
+          if (outcome.ok) {
+            const power = outcome.power;
             await supa
               .from("workout_log_blocks")
               .update({
@@ -673,7 +674,17 @@ Deno.serve(async (req) => {
                 avg_power_watts: power.avg_power_watts,
                 avg_w_per_kg: power.avg_w_per_kg,
                 body_mass_kg: power.body_mass_kg,
+                work_seconds: Math.round(power.work_seconds),
+                body_mass_was_default: power.body_mass_was_default,
               })
+              .eq("id", savedBlockId);
+          } else {
+            // No power: the reason is stored, with the movements involved.
+            const reply = outcome.detail.reply;
+            const fits = reply == null || JSON.stringify(reply).length <= 4000;
+            await supa
+              .from("workout_log_blocks")
+              .update({ power_skip_reason: outcome.reason, power_skip_detail: fits ? outcome.detail : { ...outcome.detail, reply: "too long to store" } })
               .eq("id", savedBlockId);
           }
         } catch (e) {

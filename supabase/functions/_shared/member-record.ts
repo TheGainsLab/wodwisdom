@@ -410,6 +410,7 @@ export interface MetconRows {
     rpe: number | null; capped: boolean | null; percentile: number | string | null; time_domain: string | null;
     avg_power_watts: number | string | null; avg_w_per_kg: number | string | null; joules: number | string | null;
     work_seconds: number | string | null; notes: string | null; performed_date: string | null; sort_order: number | null;
+    body_mass_was_default: boolean | null;
   }>;
   lines: Array<{ id: string; block_id: string | null; movement: string | null; faults_observed: string[] | null; sort_order: number | null }>;
   /** The movement catalog: slug -> display name. */
@@ -428,7 +429,7 @@ export async function pullMetconRows(supa: SupabaseClient, userId: string): Prom
   const blockReads = await Promise.all(inGroupsOf(logs.map((l) => l.id), 50).map((ids) =>
     everyRow<MetconRows["blocks"][number]>("workout_log_blocks", (from, to) =>
       supa.from("workout_log_blocks")
-        .select("id, log_id, block_label, block_text, score, rx, rpe, capped, percentile, time_domain, avg_power_watts, avg_w_per_kg, joules, work_seconds, notes, performed_date, sort_order")
+        .select("id, log_id, block_label, block_text, score, rx, rpe, capped, percentile, time_domain, avg_power_watts, avg_w_per_kg, joules, work_seconds, notes, performed_date, sort_order, body_mass_was_default")
         .eq("block_type", "metcon").in("log_id", ids).order("id").range(from, to))));
   const blocks = blockReads.flat();
   const lineReads = await Promise.all(inGroupsOf(blocks.map((b) => b.id), 50).map((ids) =>

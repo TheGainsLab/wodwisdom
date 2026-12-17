@@ -407,7 +407,8 @@ function metconEntries(block: FormBlock, sent: readonly SentMovement[], claim: C
     return {
       ...blank(m, units),
       claim,
-      reps: isCal ? null : (edited ? intOrNull(s!.value) : (m.reps ?? null)),
+      // A typed distance is the distance only: it is not saved as reps too.
+      reps: isCal ? null : (edited && m.distance == null ? intOrNull(s!.value) : (m.reps ?? null)),
       calories: isCal ? (edited ? value : (m.calories ?? null)) : null,
       weight: edited ? numOrNull(s!.weight) : (m.weight ?? null),
       distance: isCal ? null : (edited && m.distance != null ? value : (m.distance ?? null)),

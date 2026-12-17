@@ -152,7 +152,7 @@ Deno.test("a metcon has one tap for the block; its sets are the written numbers,
   // Rx and no tap save what is written, whatever sits in the typed boxes.
   assertEquals(pick("rx"), writtenSets("rx"));
   assertEquals(pick(null), writtenSets(null));
-  assertEquals(pick("mod"), [["Row", "mod", null, 12, null, null, null], ["Thruster", "mod", 15, null, 65, null, null], ["Run", "mod", 200, null, null, 200, "m"]]);
+  assertEquals(pick("mod"), [["Row", "mod", null, 12, null, null, null], ["Thruster", "mod", 15, null, 65, null, null], ["Run", "mod", null, null, null, 200, "m"]]);
   // Fault notes are saved with any tap.
   assertEquals(entriesFromTaps({ block, sent, claim: null, units: "lbs" })[1].faults_observed, ["Elbows dropped"]);
 

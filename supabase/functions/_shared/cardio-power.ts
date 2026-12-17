@@ -14,7 +14,7 @@
  * joules; bodyweight only adds w/kg. Missing watts → null (nothing to store).
  */
 
-const LBS_PER_KG = 0.45359237;
+import { bodyweightKg as bodyweightToKg } from "./units.ts";
 
 export interface CardioPowerResult {
   /** avg_watts × work_seconds, or null when no work time was logged. */
@@ -25,12 +25,6 @@ export interface CardioPowerResult {
   body_mass_kg: number | null;
   /** The logged work duration in seconds, or null when none was logged. */
   work_seconds: number | null;
-}
-
-/** Stored bodyweight → kilograms. Null when unusable. */
-function bodyweightToKg(weight: unknown, units: unknown): number | null {
-  if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) return null;
-  return units === "lbs" ? weight * LBS_PER_KG : weight;
 }
 
 /**
