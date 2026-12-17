@@ -645,10 +645,13 @@ export async function refreshMetconBenchmark(
   blockId: string,
   proposal: BlockPrescription,
   gender: string | null,
+  units: string | null,
 ): Promise<void> {
   if (proposal.block_type !== "metcon") return;
   try {
-    const benchmark = await computeBlockBenchmark(proposal, normalizeGender(gender));
+    // The member's own edit: kilo weights are converted, and no gender on
+    // file means no benchmark.
+    const benchmark = await computeBlockBenchmark(proposal, normalizeGender(gender), { units: units === "kg" ? "kg" : units === "lbs" ? "lbs" : null });
     if (benchmark) {
       await supa.from("program_blocks_v2").update({ expected_benchmark: benchmark }).eq("id", blockId);
     }

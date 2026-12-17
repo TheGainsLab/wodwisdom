@@ -663,7 +663,9 @@ async function stageBenchmarkAudit(
 
   // Finish-time estimates for every metcon (the rate-limit-prone pass), in
   // its own run of a stage.
-  await recomputeBenchmarks(output, gender, [], PACK);
+  // A member's weeks: kilo weights are converted, and no gender on file
+  // means no benchmark (owner, 2026-12-17).
+  await recomputeBenchmarks(output, gender, [], PACK, undefined, { units: payload.basics.units });
 
   // The one thing code changes in what was written: a weight above the
   // member's own max for that lift is a fact error, and is lowered to the

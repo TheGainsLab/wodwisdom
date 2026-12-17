@@ -29,7 +29,7 @@ export function refreshChangedMetconsInBackground(
   const work = (async () => {
     try {
       // A read that failed: the prediction is left empty rather than worked
-      // out for the wrong gender (a missing gender defaults to men's).
+      // out for the wrong gender. (A member with no gender on file gets none.)
       const read = profile ?? await loadMemberProfile(supa, userId);
       const prof = read.data;
       const profileFailed = read.status === "failed";
@@ -38,7 +38,7 @@ export function refreshChangedMetconsInBackground(
       }
       let enqueued = 0;
       for (const c of metcons) {
-        if (!profileFailed) await refreshMetconBenchmark(supa, c.block_id, c.block, (prof as { gender?: string | null } | null)?.gender ?? null);
+        if (!profileFailed) await refreshMetconBenchmark(supa, c.block_id, c.block, (prof as { gender?: string | null } | null)?.gender ?? null, (prof as { units?: string | null } | null)?.units ?? null);
         const stats = await enqueueSignatureDraftForBlock(supa, c.block, origin);
         console.log(`[${origin}] signature enqueue: ${formatEnqueueStats(stats)}`);
         enqueued += stats.enqueued;

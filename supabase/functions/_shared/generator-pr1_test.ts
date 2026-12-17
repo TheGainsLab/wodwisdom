@@ -27,7 +27,7 @@ Deno.test("every metcon with no estimate is listed with its format and the reaso
 
 Deno.test("the reason is kept when the estimate is computed, and logged at save under its own stage", () => {
   const src = read("./compute-block-benchmark.ts");
-  assert(src.includes("const { bench: benchmark, reason } = await computeBlockBenchmarkExplained(block, gender);"));
+  assert(src.includes("const { bench: benchmark, reason } = await computeBlockBenchmarkExplained(block, gender, member);"));
   assert(src.includes('block.expected_benchmark_reason = benchmark ? null : (reason ?? "unknown");'));
   const gen = read("../generate-program-v3/index.ts");
   const saving = gen.slice(gen.indexOf("async function stageSaving("), gen.indexOf("async function runStage("));

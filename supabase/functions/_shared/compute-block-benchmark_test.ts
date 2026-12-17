@@ -111,3 +111,34 @@ Deno.test("mergeLoadsWomen refuses indices that don't match what was seeded", ()
   expectEq(mergeLoadsWomen(block, { "0": 0 }).invalid, [0], "zero refused");
   expectEq(mergeLoadsWomen(block, null).invalid, [], "null loads = no-op");
 });
+
+// ── Stage 4d-3 (owner, 2026-12-17): a member's weights and gender ──────────
+
+Deno.test("a member's weight written in kilos reaches the service in pounds; with no unit it is read in the member's own", async () => {
+  const jerk = { movement: "Push Jerk", reps: 10, weight: 25, weight_unit: "kg" } as unknown as MovementPrescription;
+  const bare = { movement: "Push Jerk", reps: 10, weight: 25 } as unknown as MovementPrescription;
+  const lbs = 25 / 0.45359237;
+  // Written in kilos for a member.
+  expectEq(toWorkCalcMovement(jerk, "for_time", { units: "kg" })?.load_lbs_men, lbs, "kilos converted");
+  expectEq(toWorkCalcMovement(jerk, "for_time", { units: "kg" })?.load_lbs_women, lbs, "women's slot converted too");
+  // No unit on the weight: the member's.
+  expectEq(toWorkCalcMovement(bare, "for_time", { units: "kg" })?.load_lbs_men, lbs, "unit-less, kilo member");
+  expectEq(toWorkCalcMovement(bare, "for_time", { units: "lbs" })?.load_lbs_men, 25, "unit-less, pound member");
+  expectEq(toWorkCalcMovement({ ...jerk, weight_unit: "lbs" } as MovementPrescription, "for_time", { units: "kg" })?.load_lbs_men, 25, "written in pounds stays");
+  // No member (a gym class, a library workout): as before.
+  expectEq(toWorkCalcMovement(jerk, "for_time")?.load_lbs_men, 25, "no member: unchanged");
+});
+
+Deno.test("a member with no gender on file gets no benchmark; without a member the old path is untouched", async () => {
+  const { computeBlockBenchmarkExplained } = await import("./compute-block-benchmark.ts");
+  const block = { block_type: "metcon", block_scheme: "For Time", movements: [{ movement: "Burpee", reps: 50 }] } as unknown as BlockPrescription;
+  // Decided before any call to the service.
+  expectEq(await computeBlockBenchmarkExplained(block, null, { units: "lbs" }), { bench: null, reason: "no_gender" }, "member, no gender");
+});
+
+Deno.test("the member paths say who the benchmark is for; the gym path does not", () => {
+  const read = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
+  if (!read("../generate-program-v3/index.ts").includes("recomputeBenchmarks(output, gender, [], PACK, undefined, { units: payload.basics.units })")) throw new Error("a written week names its member");
+  if (!/computeBlockBenchmark\(proposal, normalizeGender\(gender\), \{ units:/.test(read("./block-edit.ts"))) throw new Error("a Coach edit names its member");
+  if (!read("./engine/pipeline.ts").includes("await recomputeBenchmarks(output, resolveGender(payload), [], pack);")) throw new Error("the gym path is as it was");
+});
