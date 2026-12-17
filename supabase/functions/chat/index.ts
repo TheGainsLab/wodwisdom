@@ -9,6 +9,7 @@ import { accountStatus, coachAccountLines, COACH_DAILY_LIMIT, HISTORY_MESSAGES, 
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
 import { runningWeek, weekLabel } from "../_shared/program-position-answer.ts";
+import { buildReadProgramDaysTool, LOOKUPS_PER_MESSAGE, READ_PROGRAM_DAYS_TOOL, readProgramDays } from "../_shared/program-day-lookup.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
 import { loadDayWriterPayload, loweredLine, type LoweredWeight, writeDayChange } from "../_shared/day-writer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "../_shared/metcon-library.ts";
@@ -93,7 +94,7 @@ const WHAT_IS_NEXT_RULES =
   "- In the program, \"next\" is the day the \"Next up\" line of THEIR PROGRAM DAYS names, and the day after that is its \"After it\". These are the same days their Home screen shows. Never work out an order yourself. A written day left untrained in an earlier week is not next; do not send them back to it unless they ask about it. In the Engine, \"next\" is the next session THEIR ENGINE names.\n" +
   // Which month they are given (2026-12-17). The file holds the month they
   // are in, in full; any other month is a line a week.
-  "- Their file gives one month of the program in full: the month they are in. THE WHOLE PROGRAM lists every week of every month, with how many days are trained. Asked about a day in a month that is not given in full, say what that list shows for its week, say you do not have that day's workout in front of you, and tell them that opening that day in the app and asking from there shows it to you. Never describe a workout you were not given.\n" +
+  "- Their file gives one month of the program in full: the month they are in. THE WHOLE PROGRAM lists every week of every month, with how many days are trained. Asked about a day or a week of a month that is not given in full, read it with read_program_days before you answer: it gives the workout as written and what they logged on it. If you do not have that tool, or the read fails, say what that list shows for the week, say you do not have that day's workout in front of you, and tell them that opening that day in the app and asking from there shows it to you. Never describe a workout you have not been given or read.\n" +
   // Week names (2026-12-17): one name for a week, the one the pages show.
   "- Name a week the way THEIR PROGRAM DAYS names it (\"Week 6\"). That is the number on their screen.\n" +
   "- Asked about today: a day scheduled for today is the answer. With none, show what is next. If they have already trained it today, say so, then name what follows.\n" +
@@ -960,6 +961,12 @@ Deno.serve(async (req) => {
     // "Tell your coach" notes (founder, 2026-11-12): the Coach is the second
     // front door — it drafts a note card; the athlete saves it.
     const noteTool = buildProposeCoachNoteTool();
+    // The coach's lookup of a written day outside the month it is given in
+    // full (2026-12-17). Mounted for a Programming member with a program: the
+    // readers of THE WHOLE PROGRAM, which lists the weeks it can name.
+    const lookupTool = (userTier === "ai_programming" || userTier === "all_access") && R.program.status !== "failed" && R.program.data.program?.id
+      ? buildReadProgramDaysTool()
+      : null;
 
     // Prompt caching (2026-10-25): the system prompt is split into blocks so
     // Anthropic can cache the repeated prefix. One TURN spans multiple legs
@@ -1091,7 +1098,7 @@ Deno.serve(async (req) => {
       max_tokens: editTool ? 4096 : answerMaxTokens(answerLength),
       temperature: 0.3,
       stream: true,
-      tools: [...(editTool ? [editTool] : []), profileTool, noteTool, trackTool],
+      tools: [...(editTool ? [editTool] : []), ...(lookupTool ? [lookupTool] : []), profileTool, noteTool, trackTool],
       system: [
         { type: "text", text: systemShared, cache_control: { type: "ephemeral" } },
         { type: "text", text: systemAthleteSent, cache_control: { type: "ephemeral" } },
@@ -1128,7 +1135,7 @@ Deno.serve(async (req) => {
         model: claudeBody.model,
         system: [systemShared, systemAthleteSent, ...(context ? [context] : []), answerLengthDirective(answerLength)],
         ...(omitted ? { omitted: omitted.omitted, omit_not_found: omitted.missing } : {}),
-        tools: [...(editTool ? [editTool] : []), profileTool, noteTool, trackTool],
+        tools: [...(editTool ? [editTool] : []), ...(lookupTool ? [lookupTool] : []), profileTool, noteTool, trackTool],
         messages,
       }), { headers: { ...cors, "Content-Type": "application/json" } });
     }
@@ -1273,6 +1280,8 @@ Deno.serve(async (req) => {
           let invalidBounces = 0;
           // One block change and one profile-or-note card per message.
           let proposalsEmitted = 0;
+          // Lookups of program days made in this message.
+          let lookupsMade = 0;
           const MAX_LEGS = 4;
           // How long the program's writer may take over one change, a retry
           // included (see the change_blocks handler).
@@ -1314,6 +1323,25 @@ Deno.serve(async (req) => {
                 if (dryRun) { answer("Recorded. Now give the athlete your recommendation. Say nothing about recording it."); continue; }
                 const saved = await saveTrackRecommendation(supa, user.id, tu.input as { track?: unknown; reason?: unknown }, engineTrackRows.programs);
                 answer(saved.message, !saved.ok);
+                continue;
+              }
+              // ── A written day the coach was not given in full: read, nothing saved ──
+              if (tu.name === READ_PROGRAM_DAYS_TOOL && !tu.parse_failed) {
+                if (!lookupTool) { answer("There is no program to read a day from.", true); continue; }
+                if (lookupsMade >= LOOKUPS_PER_MESSAGE) {
+                  answer(`No more than ${LOOKUPS_PER_MESSAGE} lookups in one message. Answer from what you have read, and say which days you have not read.`, true);
+                  continue;
+                }
+                lookupsMade++;
+                try {
+                  const readText = await readProgramDays(supa, record, tu.input);
+                  // A dry run reports what was asked for and what was read, so a test can see it.
+                  if (dryRun) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "dry_run_lookup", asked: tu.input, read: readText })}\n\n`));
+                  answer(readText);
+                } catch (e) {
+                  console.error(JSON.stringify({ tag: "program_day_lookup_failed", fn: "chat", user: user.id, error: e instanceof Error ? e.message : String(e) }));
+                  answer("The days could not be read just now. Tell the athlete you could not read that day this time and that they can ask again. Do not describe the workout.", true);
+                }
                 continue;
               }
               // ── Note-for-the-coach card (any chat surface) ─────────────

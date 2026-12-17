@@ -249,6 +249,7 @@ Deno.serve(async (req) => {
         reply: events.reply,
         receipt: events.byType("change_applied"),
         changes: events.byType("dry_run_change"),
+        lookups: events.byType("dry_run_lookup"),
         cards: [...events.byType("profile_proposal"), ...events.byType("note_proposal")],
         errors: events.byType("error"),
         saved: "nothing",
