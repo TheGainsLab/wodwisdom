@@ -544,7 +544,7 @@ Deno.serve(async (req) => {
       // The plan the week is written from is the one passed in: it is put in
       // the record, so the member's text shows it as a build's text does.
       const writerFile = memberTextFromRecord(recordWithMonthPlan(await loadRecordForText(supa, userId), build.monthNumber, skeleton)).text;
-      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, writerFile);
+      const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, writerFile, build.monthNumber);
       // What the week writer itself returned for a metcon (its form offers none).
       const writerWroteMetcon = (wk.days ?? []).filter((d) => (d.blocks ?? []).some((b) => b.block_type === "metcon")).map((d) => d.day_num);
       placeComposedMetcons(wk, pieces, (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null);

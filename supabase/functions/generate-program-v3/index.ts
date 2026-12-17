@@ -582,7 +582,7 @@ async function stageFillWeek(
   // On a send-back the week writer is told, first, what could not be saved.
   const sentBack = rs.weekSendBack?.week === weekNum ? formSendBack(rs.weekSendBack.problems, rs.weekSendBack.asWritten) : "";
   // What the athlete actually did on their program days is in their file.
-  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, sentBack, PACK, weekMetcons, memberFileFor(rs));
+  const wk = await callWeekFill(payload, skeleton, weekNum, priorWeeks, sentBack, PACK, weekMetcons, memberFileFor(rs), rs.continuation?.monthNumber ?? null);
   // Render every header from scheme_format + rows BEFORE audits/benchmarks —
   // downstream stages read block_scheme text and must see the final strings.
   renderWeekSchemesInPlace(wk);

@@ -29,6 +29,7 @@ import type { Gender } from "../compute-benchmarks.ts";
 import type { DomainPack } from "../domain-packs/types.ts";
 import type { ComposedMetcon } from "../metcon-composer.ts";
 import { MODELS } from "../model-profiles.ts";
+import { weekLabel } from "../program-position-answer.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "../counts-toward.ts";
 import { normalizeMetconTimeDomains } from "../metcon-composer.ts";
 import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_SKILL_CAPS_FIRST, WRITER_RULE_WORK } from "../writer-rules.ts";
@@ -315,8 +316,14 @@ export async function callWeekFill(
   // which is written for a cohort and has no member: the class payload is
   // then what it reads.
   memberFile: string | null = null,
+  // The month the week is in, for a member: the week is then named as their
+  // file names it (program-position-answer.ts weekLabel). Not given: the first.
+  monthNumber: number | null = null,
 ): Promise<WeekPrescription> {
   if (!ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY not configured");
+  // One name for the week in everything a member's writer reads. week_num,
+  // the field it fills, stays the week's number in its month.
+  const weekName = weekLabel(monthNumber ?? 1, weekNum);
 
   const daysPerWeek = payload.training_context.days_per_week;
   const units = payload.basics.units ?? "lbs";
@@ -325,9 +332,11 @@ export async function callWeekFill(
 
   const ruleRecap = [
     "=== KEY RULES (re-check before emit) ===",
-    `- Emit EXACTLY week ${weekNum}: week_num=${weekNum} with ${daysPerWeek} days (day_num 1..${daysPerWeek}).`,
+    memberFile && weekName !== `Week ${weekNum}`
+      ? `- Emit EXACTLY ${weekName}: week_num=${weekNum} (week_num is the week's number in its month) with ${daysPerWeek} days (day_num 1..${daysPerWeek}).`
+      : `- Emit EXACTLY week ${weekNum}: week_num=${weekNum} with ${daysPerWeek} days (day_num 1..${daysPerWeek}).`,
     memberFile
-      ? `- Honor week ${weekNum} of THE MONTH'S PLAN: each day's blocks, lift, strength scheme, skills, accessory and metcon time domain are already decided. Fill in movement-level prescriptions only.`
+      ? `- Honor ${weekName === `Week ${weekNum}` ? `week ${weekNum}` : weekName} of THE MONTH'S PLAN: each day's blocks, lift, strength scheme, skills, accessory and metcon time domain are already decided. Fill in movement-level prescriptions only.`
       : "- Honor THIS WEEK's skeleton: each day's block_types, primary_lift, strength_scheme, metcon time domain, skill_focus are already decided. Fill in movement-level prescriptions only.",
     ...(payload.vocabulary_by_block
       ? [WRITER_RULE_MOVEMENT_LIST]
@@ -405,7 +414,7 @@ export async function callWeekFill(
   // as plain text (THEIR PROGRAM: every written day in full, then THE MONTH'S
   // PLAN). Until 2026-12-09 the plan was also sent here twice as JSON and the
   // written weeks once more as JSON. One line says which week to write.
-  const weekLine = `WRITE WEEK ${weekNum}. Its plan, and the whole month's, is ${MONTH_PLAN_TITLE} in their file, under THEIR PROGRAM: where these instructions say "the skeleton", that plan is meant. The weeks already written are in THEIR PROGRAM, as they stand now.`;
+  const weekLine = `WRITE ${weekName.toUpperCase()}. Its plan, and the whole month's, is ${MONTH_PLAN_TITLE} in their file, under THEIR PROGRAM: where these instructions say "the skeleton", that plan is meant. The weeks already written are in THEIR PROGRAM, as they stand now.`;
   const baseMessage = (memberFile
     ? [weekLine, composedBlock, payloadBlock, ruleRecap]
     : [thisWeekBlock, composedBlock, priorBlock, arcBlock, payloadBlock, ruleRecap])

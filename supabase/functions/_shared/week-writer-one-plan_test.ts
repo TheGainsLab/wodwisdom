@@ -112,7 +112,7 @@ Deno.test("5. the plan is written in full: every field of every day, and the mon
   for (const s of strings) assert(text.includes(s), `"${s}" is not in:\n${text}`);
   for (const n of numbers) assert(new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(text), `${n} is not in:\n${text}`);
   assert(text.startsWith("THE MONTH'S PLAN — month 2"));
-  assert(text.indexOf("Week 1 (base):") < text.indexOf("Week 2 (build):"));
+  assert(text.indexOf("Week 5 (Month 2, Week 1) (base):") > 0 && text.indexOf("Week 5 (Month 2, Week 1) (base):") < text.indexOf("Week 6 (Month 2, Week 2) (build):"));
   // A plan that holds the time domain twice has it written once.
   const once = monthPlanText(1, { weeks: [{ week_num: 1, days: [{ day_num: 1, metcon_time_domain: "long", metcon_focus: "long" }] }] });
   assertEquals(once.split("long").length - 1, 1);
@@ -121,7 +121,11 @@ Deno.test("5. the plan is written in full: every field of every day, and the mon
 Deno.test("6. the week writer is sent one line for a member, and no JSON copy of the plan or the written weeks", () => {
   const src = read("./engine/pipeline.ts");
   assert(src.includes("? [weekLine, composedBlock, payloadBlock, ruleRecap]"));
-  assert(src.includes("const weekLine = `WRITE WEEK ${weekNum}."));
+  assert(src.includes("const weekLine = `WRITE ${weekName.toUpperCase()}."));
+  // The week has the name the member's file gives it; week_num stays its number in the month.
+  assert(src.includes("const weekName = weekLabel(monthNumber ?? 1, weekNum);"));
+  assert(src.includes("week_num=${weekNum} (week_num is the week's number in its month)"));
+  assert(src.includes("week.week_num = weekNum; // enforce regardless of what the model emitted"));
   // A job that has just planned a month puts the plan in its record.
   const gen = read("../generate-program-v3/index.ts");
   assert(gen.includes("resumeState: { ...rs, memberRecord: withMonthPlan(rs.memberRecord, rs.continuation.monthNumber, skeleton), skeleton, weeks: [] }"));

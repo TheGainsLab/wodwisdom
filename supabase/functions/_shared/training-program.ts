@@ -172,7 +172,7 @@ export function monthPlanText(month: number, skeleton: unknown): string {
   if (said(mp.for_the_member)) lines.push(`The planner's words to the member: ${mp.for_the_member}`);
   // deno-lint-ignore no-explicit-any
   for (const wk of [...sk.weeks].sort((a: any, b: any) => (a?.week_num ?? 0) - (b?.week_num ?? 0)) as any[]) {
-    lines.push(`Week ${wk.week_num}${said(wk.weekly_intent) ? ` (${wk.weekly_intent})` : ""}:`);
+    lines.push(`${weekLabel(month, wk.week_num)}${said(wk.weekly_intent) ? ` (${wk.weekly_intent})` : ""}:`);
     // deno-lint-ignore no-explicit-any
     for (const d of (wk.days ?? []) as any[]) {
       lines.push(`  Day ${d.day_num}${said(d.day_intent) ? `: ${d.day_intent}` : ""}`);
