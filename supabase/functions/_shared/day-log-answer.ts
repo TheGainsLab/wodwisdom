@@ -22,6 +22,7 @@
 import { countsTowardDay } from "./day-block-count.ts";
 import { blockHasWork } from "./day-trained-rule.ts";
 import { loggedOneLine, ordinal, type SavedBlockSnapshot } from "./logged-block-summary.ts";
+import { type BlockForm, blockForm, type FormMovement, type FormSchemeFormat, loggedMovementIds } from "./log-form.ts";
 
 const LABEL: Record<string, string> = {
   skills: "Skills", strength: "Strength", accessory: "Accessory", metcon: "Metcon", cardio: "Cardio",
@@ -121,15 +122,31 @@ export interface DayLogBlockInput extends Omit<SavedBlockSnapshot, "rx" | "cappe
 }
 
 /** What the day page is given, by the read and by every save: each saved
- *  block (so its logger opens with what was saved) and where the day stands. */
+ *  block, the form each block's logger opens with, the written movements
+ *  that have a saved set, and where the day stands. */
 export interface DayLogState {
   /** Saved blocks keyed by their place in the day. */
   blocks: Record<number, SavedBlockSnapshot>;
+  /** Each loggable written block's form, keyed by its place in the day
+   *  (log-form.ts): its set rows, holding what was saved or what is written,
+   *  and what was tapped. */
+  forms: Record<number, BlockForm>;
+  /** The written movements with a saved set, keyed by their block's place:
+   *  the ticks on the card's rows. */
+  ticks: Record<number, string[]>;
   day: DayLogAnswer;
 }
 
+/** A written block as the state is built from it. */
+export interface DayLogWrittenBlock extends WrittenDayBlock {
+  id?: string;
+  scheme_format?: FormSchemeFormat | null;
+}
+
 export function dayLogState(input: {
-  written: readonly WrittenDayBlock[];
+  written: readonly DayLogWrittenBlock[];
+  /** Every written movement of the day's blocks, in page order. */
+  movements?: readonly FormMovement[];
   rows: readonly DayLogBlockInput[];
   units: "lbs" | "kg";
 }): DayLogState {
@@ -148,5 +165,22 @@ export function dayLogState(input: {
   }));
   const blocks: Record<number, SavedBlockSnapshot> = {};
   for (const { sort_order, block_type: _type, ...snapshot } of saved) blocks[sort_order] = snapshot;
-  return { blocks, day: dayLogAnswer({ written: input.written, saved, units: input.units }) };
+
+  const forms: Record<number, BlockForm> = {};
+  const ticks: Record<number, string[]> = {};
+  for (const w of input.written) {
+    if (!w.id) continue;
+    const block = {
+      id: w.id, sort_order: w.sort_order, block_type: w.block_type, scheme_format: w.scheme_format ?? null,
+      movements: (input.movements ?? []).filter((m) => m.block_id === w.id),
+    };
+    // A saved block belongs to the written block at the same place.
+    const mine = input.rows.find((b) => b.sort_order === w.sort_order) ?? null;
+    const savedBlock = mine ? { rx: mine.rx === true, entries: mine.entries } : null;
+    const form = blockForm(block, savedBlock, input.units);
+    if (form) forms[w.sort_order] = form;
+    const ids = loggedMovementIds(block, savedBlock);
+    if (ids.length) ticks[w.sort_order] = ids;
+  }
+  return { blocks, forms, ticks, day: dayLogAnswer({ written: input.written, saved, units: input.units }) };
 }

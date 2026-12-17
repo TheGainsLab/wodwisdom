@@ -28,12 +28,13 @@ import { computeMetconPower, type MetconBlockInput } from "../_shared/metcon-wor
 import { computeCardioPower } from "../_shared/cardio-power.ts";
 import { UNCOUNTED_BLOCK_TYPES_FILTER } from "../_shared/day-block-count.ts";
 import { insertLogEntries } from "../_shared/log-counts-toward.ts";
-import { loadMemberProfile, pullDayLogBlocks, pullMemberTimezone, pullRepSchemes, pullWrittenDayBlocks, type WrittenDayBlockRow } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullDayLogBlocks, pullMemberTimezone, pullWrittenMovements, pullRepSchemes, pullWrittenDayBlocks, type WrittenDayBlockRow } from "../_shared/member-record.ts";
 import { memberDay } from "../_shared/account-status.ts";
 import { cappedRepsOf, roundSizeOf } from "../_shared/capped-progress.ts";
 import { scoreLoggedMetcon } from "../_shared/metcon-score.ts";
 import { clockText, typedTimeSeconds } from "../_shared/typed-time.ts";
 import { type DayLogState, dayLogState, rowBlockRxAndEffort } from "../_shared/day-log-answer.ts";
+import { entriesFromTaps, type SentMovement } from "../_shared/log-form.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -90,8 +91,10 @@ interface Entry {
   prescribed_hold_seconds?: number | null;
   prescribed_rpe?: number | null;
   /** What the member tapped for this set's movement: done as written, or
-   *  changed. Not stored; the block's Rx flag is worked out from it. */
+   *  changed. Stored with the set; the block's Rx flag is worked out from it. */
   claim?: "rx" | "mod" | null;
+  /** The written movement the set belongs to. Set by this save, never sent. */
+  program_movement_id?: string | null;
 }
 
 interface SaveBlockBody {
@@ -112,7 +115,13 @@ interface SaveBlockBody {
     rx?: boolean;
     notes?: string | null;
     sort_order: number;
+    /** The sets, built by an older page. The day page sends `movements`. */
     entries?: Entry[];
+    /** What was tapped and typed for each written movement (log-form.ts).
+     *  When sent, the save builds the sets itself from the written block. */
+    movements?: SentMovement[];
+    /** A metcon's own tap: "rx", "mod" or none. */
+    claim?: string | null;
     capped?: boolean | null;
     capped_reps?: number | null;
     /** How far a capped member got, as typed: "4+7" or a total. */
@@ -229,6 +238,55 @@ Deno.serve(async (req) => {
     const cappedBlock = cappedTyped != null ? writtenDay.find((w) => w.sort_order === block.sort_order && w.block_type === "metcon") ?? null : null;
     const cappedRoundSize = cappedBlock ? roundSizeOf(await pullRepSchemes(supa, [cappedBlock.id])) : null;
 
+    const blockType = BLOCK_TYPES.includes(
+      (block.type ?? "other") as (typeof BLOCK_TYPES)[number]
+    )
+      ? (block.type ?? "other")
+      : "other";
+
+    // Athlete profile — the member's unit, and body mass for the power
+    // numbers. From the member record, read before anything is written.
+    const profileRead = await loadMemberProfile(supa, user.id);
+    if (profileRead.status === "failed") {
+      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "save-workout-block", user: user.id, log_id: logId, effect: "saved without power numbers", error: profileRead.error ?? null }));
+    }
+    const apr = profileRead.data as { bodyweight?: number; units?: string; gender?: string } | null;
+    const memberUnits: "lbs" | "kg" = apr?.units === "kg" ? "kg" : "lbs";
+
+    // The written block this save belongs to: the one at the same place in
+    // the day, of the same kind.
+    const written = writtenDay.find((w) => w.sort_order === block.sort_order && w.block_type === blockType) ?? null;
+
+    // The day page sends what was tapped and typed for each written movement;
+    // the sets are built here from the written block (log-form.ts). An Rx tap
+    // saves the written sets. All of it is read before anything is written:
+    // a block that is no longer written as the page showed it, or a member
+    // whose unit cannot be read, stops the save with nothing changed.
+    let builtEntries: Entry[] | null = null;
+    if (Array.isArray(block.movements)) {
+      if (!written) {
+        return new Response(
+          JSON.stringify({ error: "This block has changed since the page loaded. Reload the day and log it again.", code: "BLOCK_CHANGED" }),
+          { status: 409, headers: { ...cors, "Content-Type": "application/json" } },
+        );
+      }
+      if (profileRead.status === "failed") {
+        return new Response(JSON.stringify({ error: "Could not read your profile. Nothing was saved." }), {
+          status: 500,
+          headers: { ...cors, "Content-Type": "application/json" },
+        });
+      }
+      const movements = await pullWrittenMovements(supa, [written.id]);
+      builtEntries = entriesFromTaps({
+        block: { id: written.id, sort_order: written.sort_order, block_type: written.block_type, scheme_format: written.scheme_format, movements },
+        sent: block.movements,
+        claim: block.claim ?? null,
+        rpe: block.rpe ?? null,
+        units: memberUnits,
+      }) as Entry[];
+    }
+    const blockEntries: Entry[] = builtEntries ?? block.entries ?? [];
+
     if (!logId) {
       // Create a new in-progress log
       const workoutText = body.workout_text?.trim() || "";
@@ -281,11 +339,6 @@ Deno.serve(async (req) => {
       .eq("log_id", logId)
       .eq("sort_order", block.sort_order);
 
-    const blockType = BLOCK_TYPES.includes(
-      (block.type ?? "other") as (typeof BLOCK_TYPES)[number]
-    )
-      ? (block.type ?? "other")
-      : "other";
     const blockText = block.text?.trim() || "";
 
     const isCapped = block.capped === true;
@@ -297,20 +350,6 @@ Deno.serve(async (req) => {
       : typeof block.capped_reps === "number" && Number.isFinite(block.capped_reps)
       ? Math.max(0, Math.floor(block.capped_reps))
       : null;
-
-    // Athlete profile — body mass for cardio power, reused by the metcon pass.
-    // From the member record. A read that fails must not stop the block being
-    // saved: it is saved without its power numbers, and the miss is logged.
-    const profileRead = await loadMemberProfile(supa, user.id);
-    if (profileRead.status === "failed") {
-      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "save-workout-block", user: user.id, log_id: logId, effect: "saved without power numbers", error: profileRead.error ?? null }));
-    }
-    const apr = profileRead.data as { bodyweight?: number; units?: string; gender?: string } | null;
-    const memberUnits: "lbs" | "kg" = apr?.units === "kg" ? "kg" : "lbs";
-
-    // The written block this save belongs to: the one at the same place in
-    // the day, of the same kind.
-    const written = writtenDay.find((w) => w.sort_order === block.sort_order && w.block_type === blockType) ?? null;
 
     // A typed work time is read here; the older page still sends seconds.
     const cardioWorkSeconds = typeof block.cardio_work_time === "string"
@@ -344,11 +383,12 @@ Deno.serve(async (req) => {
 
     // A row block's Rx flag and effort come from its sets when the page says
     // what was tapped for each; otherwise as sent.
-    const sentEntries = (block.entries ?? []).filter((e) => e.movement?.trim());
+    const sentEntries = blockEntries.filter((e) => e.movement?.trim());
     const fromSets = ROW_BLOCK_TYPES.includes(blockType) && sentEntries.some((e) => e.claim != null)
       ? rowBlockRxAndEffort(sentEntries)
       : null;
-    const savedRx = fromSets ? fromSets.rx : (block.rx ?? false);
+    // A metcon's Rx flag is its own tap; an older page sends the flag itself.
+    const savedRx = fromSets ? fromSets.rx : builtEntries ? block.claim === "rx" : (block.rx ?? false);
     const savedRpe = fromSets ? fromSets.rpe : (block.rpe != null && block.rpe >= 1 && block.rpe <= 10 ? block.rpe : null);
 
     const { data: insertedBlock, error: blockErr } = await supa
@@ -447,7 +487,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    const entries = (block.entries ?? [])
+    const entries = blockEntries
       .filter((e) => e.movement?.trim())
       .map((entry, i) => ({
         log_id: logId,
@@ -511,13 +551,23 @@ Deno.serve(async (req) => {
           typeof entry.prescribed_hold_seconds === "number" ? entry.prescribed_hold_seconds : null,
         prescribed_rpe:
           typeof entry.prescribed_rpe === "number" ? entry.prescribed_rpe : null,
+        // What was tapped, and the written movement the set belongs to: what
+        // the logger opens with next time (log-form.ts).
+        claim: entry.claim === "rx" || entry.claim === "mod" ? entry.claim : null,
+        program_movement_id: typeof entry.program_movement_id === "string" ? entry.program_movement_id : null,
       }));
 
     if (entries.length > 0) {
       // Each entry carries what its movement counts toward (2026-11-25).
       const entriesErr = await insertLogEntries(supa, entries, body.source_id ?? null);
       if (entriesErr) {
+        // The block row is saved and its sets are not: say so, so the page
+        // shows the save as failed and a second tap saves it whole.
         console.error("save-workout-block: entries insert error", entriesErr);
+        return new Response(
+          JSON.stringify({ error: "The block's sets could not be saved. Tap save again." }),
+          { status: 500, headers: { ...cors, "Content-Type": "application/json" } },
+        );
       }
     }
 
@@ -568,7 +618,7 @@ Deno.serve(async (req) => {
           capped: block.capped ?? null,
           capped_reps: cappedReps,
           time_cap_seconds: block.time_cap_seconds ?? null,
-          movements: (block.entries ?? [])
+          movements: blockEntries
             .filter((e) => e.movement?.trim())
             .map((e) => {
               // A calorie movement logs its count in `reps` with
@@ -617,7 +667,11 @@ Deno.serve(async (req) => {
     let state: DayLogState | null = null;
     if (writtenDay.length > 0) {
       try {
-        state = dayLogState({ written: writtenDay, rows: await pullDayLogBlocks(supa, logId as string), units: memberUnits });
+        const [rows, movements] = await Promise.all([
+          pullDayLogBlocks(supa, logId as string),
+          pullWrittenMovements(supa, writtenDay.map((w) => w.id)),
+        ]);
+        state = dayLogState({ written: writtenDay, movements, rows, units: memberUnits });
       } catch (e) {
         console.error(JSON.stringify({ tag: "day_state_read_failed", fn: "save-workout-block", user: user.id, log_id: logId, error: e instanceof Error ? e.message : String(e) }));
       }
@@ -629,6 +683,8 @@ Deno.serve(async (req) => {
         block_id: insertedBlock?.id ?? null,
         auto_completed: autoCompleted,
         blocks: state?.blocks ?? null,
+        forms: state?.forms ?? null,
+        ticks: state?.ticks ?? null,
         day: state?.day ?? null,
       }),
       { status: 200, headers: { ...cors, "Content-Type": "application/json" } }

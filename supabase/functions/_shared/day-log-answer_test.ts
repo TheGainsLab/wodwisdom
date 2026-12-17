@@ -213,3 +213,33 @@ Deno.test("the date trained is the member's own, worked out by the save", () => 
   // No zone on file reads as UTC.
   assertEquals(memberDay(null, evening).date, "2026-12-17");
 });
+
+Deno.test("the day's state carries each loggable block's form and its ticked movements, by the block's place", () => {
+  const mv = (id: string, block_id: string, o: Record<string, unknown> = {}) => ({
+    id, block_id, movement: id, sort_order: 0, sets: null, reps: null, rep_scheme: null, weight: null, weight_unit: null,
+    time_seconds: null, distance: null, distance_unit: null, calories: null, ...o,
+  });
+  const state = dayLogState({
+    written: [
+      { id: "w0", sort_order: 0, block_type: "warm-up" }, { id: "w1", sort_order: 1, block_type: "strength" },
+      { id: "w2", sort_order: 2, block_type: "metcon" }, { id: "w3", sort_order: 3, block_type: "cardio" },
+    ],
+    movements: [mv("Row", "w0"), mv("Squat", "w1", { sets: 2, reps: 5, weight: 100 }), mv("Burpee", "w2", { reps: 10 }), mv("Bike", "w3")],
+    rows: [{
+      sort_order: 1, block_type: "strength", rx: true, capped: null, rpe: 7, notes: null, score: null,
+      entries: [1, 2].map((n) => ({ movement: "Squat", set_number: n, reps: 5, weight: 100, weight_unit: "kg", hold_seconds: null, distance: null, distance_unit: null, rpe: 7, calories: null, faults_observed: null, completed: true, claim: "rx", program_movement_id: "Squat" })),
+    }] as never,
+    units: "kg",
+  });
+  // Strength and metcon have a form; a warm-up and cardio have none.
+  assertEquals(Object.keys(state.forms), ["1", "2"]);
+  const strength = state.forms[1];
+  assert(strength.type === "rows");
+  assertEquals([strength.tasks[0].claim, strength.tasks[0].rpe, strength.tasks[0].movements[0].rows.length], ["rx", 7, 2]);
+  const metcon = state.forms[2];
+  assert(metcon.type === "metcon");
+  assertEquals([metcon.claim, metcon.movements[0].value], [null, "10"]);
+  assertEquals(state.ticks, { 1: ["Squat"] });
+  // Without the written movements (nothing read) there are no forms to draw wrongly.
+  assertEquals(dayLogState({ written: [{ sort_order: 1, block_type: "strength" }], rows: [], units: "lbs" }).forms, {});
+});

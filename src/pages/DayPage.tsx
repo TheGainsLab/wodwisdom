@@ -8,7 +8,7 @@ import {
   V3DayView, v3BlocksToProse,
   type ProgramBlockV2, type ProgramMovementV2,
 } from './ProgramDetailPage';
-import type { DayLogController, SaveBlockPayload, SavedBlockSnapshot } from '../components/blockLog';
+import type { BlockForm, DayLogController, SaveBlockPayload, SavedBlockSnapshot } from '../components/blockLog';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
 import type { DayLogAnswer, DayLogState } from '../../supabase/functions/_shared/day-log-answer.ts';
 import type { PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
@@ -94,6 +94,9 @@ export default function DayPage(_props: { session: Session }) {
   const [logId, setLogId] = useState<string | null>(null);
   const [savedSorts, setSavedSorts] = useState<Set<number>>(new Set());
   const [snapshots, setSnapshots] = useState<Record<number, SavedBlockSnapshot>>({});
+  // Each block's log form and its ticked rows, from the server (log-form.ts).
+  const [forms, setForms] = useState<Record<number, BlockForm>>({});
+  const [ticks, setTicks] = useState<Record<number, string[]>>({});
   const [savingSort, setSavingSort] = useState<number | null>(null);
   // Where this day sits in its program and what comes after it, from the
   // server (program-position): the page's title and the Day complete card.
@@ -120,6 +123,8 @@ export default function DayPage(_props: { session: Session }) {
   const [logRead, setLogRead] = useState<'reading' | 'read' | 'failed'>('reading');
   const showState = useCallback((state: DayLogState) => {
     setSnapshots(state.blocks);
+    setForms(state.forms ?? {});
+    setTicks(state.ticks ?? {});
     setSavedSorts(new Set(Object.keys(state.blocks).map(Number)));
     setDay(state.day);
   }, []);
@@ -150,6 +155,8 @@ export default function DayPage(_props: { session: Session }) {
     setLogId(null);
     setSavedSorts(new Set());
     setSnapshots({});
+    setForms({});
+    setTicks({});
     setDay(null);
     setNextUp(null);
     setLogRead('reading');
@@ -178,18 +185,22 @@ export default function DayPage(_props: { session: Session }) {
     return () => { active = false; };
   }, [reloadKey, readDayLog, showState]);
 
-  const saveBlock = useCallback(async (block: SaveBlockPayload): Promise<true | null> => {
+  const saveBlock = useCallback(async (block: SaveBlockPayload): Promise<true | 'changed' | null> => {
     setSavingSort(block.sort_order);
     try {
       const { data, error } = await supabase.functions.invoke('save-workout-block', {
         body: { log_id: logId, source_id: workoutId, workout_text: workoutText, workout_type: 'other', block },
       });
-      if (error || data?.error) return null;
+      if (error || data?.error) {
+        // The save refuses a block that is no longer written as shown here.
+        const refused = data ?? await (error as { context?: Response } | null)?.context?.json?.().catch(() => null);
+        return refused?.code === 'BLOCK_CHANGED' ? 'changed' : null;
+      }
       if (data?.log_id && !logId) setLogId(data.log_id);
       // What is saved and where the day stands come back with the save. If
       // they did not (the block is saved, the read after it failed), they are
       // read again; until that answers the block is at least shown as saved.
-      const state = data?.blocks && data?.day ? (data as DayLogState) : await readDayLog();
+      const state = data?.blocks && data?.forms && data?.day ? (data as DayLogState) : await readDayLog();
       if (state) showState(state);
       else setSavedSorts(prev => new Set(prev).add(block.sort_order));
       return true;
@@ -211,7 +222,9 @@ export default function DayPage(_props: { session: Session }) {
     saveBlock,
     reopen: (s) => setSavedSorts(prev => { const n = new Set(prev); n.delete(s); return n; }),
     savedSnapshot: (s) => snapshots[s] ?? null,
-  }), [userUnits, savedSorts, snapshots, day, roundsAndReps, savingSort, saveBlock]);
+    form: (s) => forms[s] ?? null,
+    ticks: (s) => ticks[s] ?? [],
+  }), [userUnits, savedSorts, snapshots, forms, ticks, day, roundsAndReps, savingSort, saveBlock]);
 
   // ── Where the day stands (2026-12-11) ──
   // Finishing a day used to end without a word: "Done" went back to the week

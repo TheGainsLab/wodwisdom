@@ -30,58 +30,40 @@
 //  - The saved card shows a red ✓ on each logged movement's plan row (parent
 //    renders those); the header button reads "Log" until the block is logged,
 //    "Edit log" after. The card owns the open state.
-//  - THE PAGE COLLECTS, THE SERVER WORKS OUT (stage 4b-1, 2026-12-16). This
-//    component sends what the member entered and tapped. The save
-//    (save-workout-block) works out a metcon's percentile, a capped result's
-//    score and total reps, the time domain, a typed work time in seconds, and a row block's
-//    Rx flag and effort; it answers with the saved blocks and where the day
+//  - THE PAGE COLLECTS, THE SERVER WORKS OUT (stage 4b-1, 2026-12-16; the
+//    form and the taps, 2026-12-17). This component draws the form the server
+//    sends for each block (log-form.ts: the set rows, what is saved in them,
+//    what was tapped) and sends back what the member tapped and typed. The
+//    save (save-workout-block) builds the sets from the written block: an Rx
+//    tap saves the written sets, Modify the typed ones. It also works out a
+//    metcon's percentile, a capped result's score and total reps, the time
+//    domain, a typed work time in seconds, and a row block's Rx flag and
+//    effort; it answers with the saved blocks, their forms and where the day
 //    stands, which is what the page then shows.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { ProgramBlockV2, ProgramMovementV2 } from '../pages/ProgramDetailPage';
 import type { ReviewBlock } from '../components/reviewCoaching';
 import type { SavedBlockSnapshot, SavedEntrySnapshot } from '../../supabase/functions/_shared/logged-block-summary.ts';
+import type { BlockForm, FormRow, SentMovement } from '../../supabase/functions/_shared/log-form.ts';
 import { formatMovementName } from '../lib/movementName';
 import { prescriptionText } from '../lib/formatMovement';
 import { metconLogKind, METCON_LOG_FIELDS, metconResultProblem, tidyMetconResult } from '../lib/metconLogKind';
 
 // ── Save payload (the `block` body of save-workout-block) ──
-export interface LogEntry {
-  movement: string;
-  sets: number | null;
-  reps: number | null;
-  weight: number | null;
-  /** Left out when the set has no unit of its own: the save uses the member's. */
-  weight_unit?: string;
-  rpe: number | null;
-  set_number: number | null;
-  reps_completed: number | null;
-  hold_seconds: number | null;
-  distance: number | null;
-  distance_unit: string | null;
-  calories: number | null;
-  quality: string | null;
-  variation: string | null;
-  faults_observed: string[] | null;
-  completed: boolean;
-  skip_reason: string | null;
-  prescribed_weight: number | null;
-  prescribed_reps: number | null;
-  /** What was tapped for this set's movement. The server works the block's
-   *  Rx flag out from it. */
-  claim?: 'rx' | 'mod';
-}
 export interface SaveBlockPayload {
   label: string;
   type: string;
   text: string;
   /** A metcon's result as typed; null for every other block. */
   score: string | null;
-  /** A metcon's or cardio block's own Rx tap. A row block sends none: the
-   *  server works it out from each set's claim. */
-  rx?: boolean;
+  /** A metcon's own tap: Rx, Modify or none. A row block's taps are on its
+   *  movements. */
+  claim?: 'rx' | 'mod' | null;
   notes: string | null;
   sort_order: number;
-  entries: LogEntry[];
+  /** What was tapped and typed for each written movement. The save builds
+   *  the sets from the written block; the page builds none. */
+  movements: SentMovement[];
   capped: boolean;
   /** How far a capped member got, as typed ("4+7" or a total). The save
    *  works the total reps out. */
@@ -97,17 +79,9 @@ export interface SaveBlockPayload {
 }
 
 // ── Saved-state snapshot: what the server says is saved for a block ──
-// Enough to (a) rehydrate the panel's claims on reopen and (b) let the parent
-// card draw ✓ on logged plan rows. It comes from the server: the day's read
-// (day-log) and the answer to every save.
-export type { SavedBlockSnapshot, SavedEntrySnapshot };
-
-/** Movement names carrying at least one saved entry — the parent card's ✓s. */
-export function loggedMovementNames(snap: SavedBlockSnapshot | null | undefined): Set<string> {
-  const names = new Set<string>();
-  for (const e of snap?.entries ?? []) names.add(e.movement);
-  return names;
-}
+// The saved card's result lines, notes and score. It comes from the server:
+// the day's read (day-log) and the answer to every save.
+export type { SavedBlockSnapshot, SavedEntrySnapshot, BlockForm };
 
 export interface DayLogController {
   userUnits: 'lbs' | 'kg';
@@ -117,88 +91,22 @@ export interface DayLogController {
   /** The server's answer: a capped result here can be typed as rounds + reps. */
   roundsAndReps: (sortOrder: number) => boolean;
   saving: number | null;
-  /** Resolves true when the block was saved, null when it was not. */
-  saveBlock: (block: SaveBlockPayload) => Promise<true | null>;
+  /** Resolves true when the block was saved, null when it was not, and
+   *  'changed' when the block is no longer written as the page shows it. */
+  saveBlock: (block: SaveBlockPayload) => Promise<true | 'changed' | null>;
   reopen: (sortOrder: number) => void;
-  /** Saved-state snapshot for rehydration + the parent's row checkmarks. */
+  /** What is saved for the block: its result, notes and effort. */
   savedSnapshot?: (sortOrder: number) => SavedBlockSnapshot | null;
+  /** The server's form for the block: its set rows, holding what is saved or
+   *  what is written, and what was tapped. */
+  form: (sortOrder: number) => BlockForm | null;
+  /** The server's answer: the written movements with a saved set. */
+  ticks: (sortOrder: number) => string[];
 }
 
 // ── helpers ──
 const numOrNull = (s: string): number | null => { const n = parseFloat(s.trim()); return Number.isFinite(n) ? n : null; };
-const intOrNull = (s: string): number | null => { const n = parseInt(s.trim(), 10); return Number.isFinite(n) ? n : null; };
-
-/**
- * Shape-aware per-set plan for one movement. A row is a set; the value column
- * depends on how the work is prescribed:
- *   - rep-counted (rep_scheme / reps)      → reps, prefilled per set
- *   - time-based (time_seconds, no reps)   → seconds (saved as hold_seconds)
- *   - distance-based                       → distance (saved with its unit)
- *   - sets only ("3 sets max pull-ups")    → reps, EMPTY prefill (the blank
- *     is the feature: the athlete fills their actual max)
- * Same precedence the day card's display uses, so the log form can never
- * disagree with the prescription the athlete is looking at.
- */
-type SetKind = 'reps' | 'seconds' | 'distance';
-/** Rounds implied by the block's typed scheme for the movement at `idx`,
- *  used only when the movement row carries no set structure of its own.
- *  A skills EMOM's "Ring Muscle Up — 3 reps" row is really N rounds of 3
- *  (minutes across stations); a rounds_ntf block's rows repeat every round.
- *  Without this, Rx logged one set where the athlete did several
- *  (founder report, 2026-10-01). Null = scheme implies nothing. */
-export function schemeRoundsFor(block: ProgramBlockV2, idx: number): number | null {
-  const sf = block.scheme_format;
-  if (!sf) return null;
-  if ((sf.format === 'rounds_ntf' || sf.format === 'rft' || sf.format === 'intervals')
-      && sf.rounds != null && sf.rounds > 1) {
-    return sf.rounds;
-  }
-  if (sf.format === 'emom' && sf.minutes != null && sf.minutes > 0) {
-    const stations = sf.stations;
-    if (stations && stations.length > 0) {
-      let n = 0;
-      for (let min = 0; min < sf.minutes; min++) {
-        if ((stations[min % stations.length] ?? []).includes(idx)) n++;
-      }
-      return n > 1 ? n : null;
-    }
-    // No stations: a single-movement EMOM does that movement every minute.
-    if (block.movements.length === 1) return sf.minutes > 1 ? sf.minutes : null;
-  }
-  return null;
-}
-
-export function plannedSets(m: ProgramMovementV2, schemeRounds?: number | null): { kind: SetKind; count: number; prefill: (number | null)[]; unitLabel: string } {
-  const scheme = Array.isArray(m.rep_scheme) ? m.rep_scheme : null;
-  // A ladder needs at least two rungs. A single-element scheme ([3]) is
-  // uniform reps, NOT one set — the display formatter has always treated it
-  // that way (its guard is length > 1), and the mismatch made a "4×3" row
-  // open a one-set editor (founder report, 2026-10-01).
-  if (scheme && scheme.length > 1) {
-    return { kind: 'reps', count: scheme.length, prefill: scheme, unitLabel: 'reps' };
-  }
-  // The movement's own sets win; the block scheme's rounds only fill the
-  // gap for rows that state none (the EMOM / quality-rounds shapes).
-  const count = m.sets ?? (schemeRounds != null && schemeRounds > 1 ? schemeRounds : 1);
-  const uniformReps = m.reps ?? (scheme && scheme.length === 1 ? scheme[0] : null);
-  if (uniformReps != null) {
-    return { kind: 'reps', count, prefill: Array.from({ length: count }, () => uniformReps), unitLabel: 'reps' };
-  }
-  if (m.time_seconds != null) {
-    return { kind: 'seconds', count, prefill: Array.from({ length: count }, () => m.time_seconds), unitLabel: 'sec' };
-  }
-  if (m.distance != null) {
-    return { kind: 'distance', count, prefill: Array.from({ length: count }, () => m.distance), unitLabel: m.distance_unit || 'dist' };
-  }
-  return { kind: 'reps', count, prefill: Array.from({ length: count }, () => null), unitLabel: 'reps' };
-}
 const blockText = (b: ProgramBlockV2) => b.block_scheme || b.block_label || '';
-const emptyEntry = (movement: string, extra: Partial<LogEntry>): LogEntry => ({
-  movement, sets: null, reps: null, weight: null, rpe: null, set_number: null,
-  reps_completed: null, hold_seconds: null, distance: null, distance_unit: null, calories: null, quality: null,
-  variation: null, faults_observed: null, completed: true, skip_reason: null,
-  prescribed_weight: null, prescribed_reps: null, ...extra,
-});
 // Match the coach review's common_faults to a movement by fuzzy name (same as
 // the old logger). Coaching is lazy — empty until the review loads.
 const normalizeName = (name: string): string => name.toLowerCase().replace(/[-\s'']/g, '').replace(/[^a-z0-9]/g, '');
@@ -305,13 +213,17 @@ function CoachNoteChips({ faults, checked, onToggle, showLabel = true }: { fault
  *  mid-workout assumed it was recorded. What they typed is kept, so a second
  *  tap is all it takes. */
 const SAVE_FAILED_MESSAGE = "Couldn't save — check your connection and tap again.";
+/** The block is no longer written as this page shows it (the save says so). */
+const BLOCK_CHANGED_MESSAGE = 'This block has changed since the page loaded. Reload the page and log it again.';
+type SaveFailure = false | 'failed' | 'changed';
+const failureOf = (res: true | 'changed' | null): SaveFailure => (res === true ? false : res === 'changed' ? 'changed' : 'failed');
 
 /** Additional notes + Save. Save lights up once anything is asserted. */
 function SaveFooter({ saving, canSave, onSave, notes, onNotes, failed }: {
   saving: boolean; canSave: boolean; onSave: () => void;
   notes: string; onNotes: (v: string) => void;
-  /** The last save attempt for this block did not go through. */
-  failed?: boolean;
+  /** The last save attempt for this block did not go through, and why. */
+  failed?: SaveFailure;
 }) {
   return (
     // Dashed divider above the notes field, matching the line between
@@ -329,7 +241,7 @@ function SaveFooter({ saving, canSave, onSave, notes, onNotes, failed }: {
       </button>
       {failed && !saving && (
         <div role="alert" style={{ marginTop: 8, fontSize: 13, fontWeight: 600, color: '#e5484d', textAlign: 'center' }}>
-          {SAVE_FAILED_MESSAGE}
+          {failed === 'changed' ? BLOCK_CHANGED_MESSAGE : SAVE_FAILED_MESSAGE}
         </div>
       )}
     </div>
@@ -337,16 +249,16 @@ function SaveFooter({ saving, canSave, onSave, notes, onNotes, failed }: {
 }
 
 // ── Editable per-set rows (the Modify path) ──
-type RowState = { weight: string; value: string; skipped: boolean };
-function EditableRows({ m, rows, showWeight, units, onRow, schemeRounds }: {
-  m: ProgramMovementV2; rows: RowState[]; showWeight: boolean; units: string;
-  onRow: (i: number, patch: Partial<RowState>) => void; schemeRounds?: number | null;
+// The rows are the server's (log-form.ts): one per set, holding what is saved
+// or what is written. The page keeps what is typed into them.
+type RowState = FormRow;
+function EditableRows({ rows, unitLabel, showWeight, units, onRow }: {
+  rows: RowState[]; unitLabel: string; showWeight: boolean; units: string;
+  onRow: (i: number, patch: Partial<RowState>) => void;
 }) {
-  const { count, unitLabel } = plannedSets(m, schemeRounds);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 0 2px' }}>
-      {Array.from({ length: count }, (_, i) => {
-        const r = rows[i] ?? { weight: '', value: '', skipped: false };
+      {rows.map((r, i) => {
         if (r.skipped) {
           return (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 34, cursor: 'pointer' }} onClick={() => onRow(i, { skipped: false })}>
@@ -375,9 +287,10 @@ function EditableRows({ m, rows, showWeight, units, onRow, schemeRounds }: {
   );
 }
 
-// ── Task state + hydration ──
-// A TASK is one movement (skills/accessory) or the whole movement group
-// (strength — a complex is one bar cycle, claimed together).
+// ── Task state ──
+// A TASK is one thing to tap: one movement (skills/accessory) or the whole
+// movement group (strength — a complex is one bar cycle, claimed together).
+// Which movements make a task, and what each opens with, is the server's form.
 interface TaskState {
   claim: Claim;
   /** Editor open right now — separate from the claim, so a saved Modified
@@ -385,87 +298,57 @@ interface TaskState {
   expanded: boolean;
   rpe: number | null;
 }
-function hydrateFromSnapshot(
-  block: ProgramBlockV2,
-  tasks: ProgramMovementV2[][],
-  snap: SavedBlockSnapshot | null,
-  showWeight: boolean,
-): { states: Record<string, TaskState>; rows: Record<string, RowState[]>; checked: Record<string, string[]> } {
-  const states: Record<string, TaskState> = {};
-  const rows: Record<string, RowState[]> = {};
-  const checked: Record<string, string[]> = {};
-  const byMovement = new Map<string, SavedEntrySnapshot[]>();
-  for (const e of snap?.entries ?? []) {
-    const list = byMovement.get(e.movement) ?? [];
-    list.push(e);
-    byMovement.set(e.movement, list);
-  }
-  for (const t of tasks) {
-    const key = t.map((m) => m.id).join('+');
-    let claimed = false;
-    let anyDeviation = false;
-    let taskRpe: number | null = null;
-    for (const m of t) {
-      const { kind, count, prefill } = plannedSets(m, schemeRoundsFor(block, block.movements.indexOf(m)));
-      const saved = (byMovement.get(m.movement) ?? []).sort((a, b) => (a.set_number ?? 0) - (b.set_number ?? 0));
-      const fresh = Array.from({ length: count }, (_, i) => ({
-        weight: m.weight != null ? String(m.weight) : '',
-        value: prefill[i] != null ? String(prefill[i]) : '',
-        skipped: false,
-      }));
-      if (saved.length > 0) {
-        claimed = true;
-        const faults = new Set<string>();
-        saved.forEach((e) => (e.faults_observed ?? []).forEach((f) => faults.add(f)));
-        if (faults.size > 0) checked[m.id] = [...faults];
-        for (let i = 0; i < count; i++) {
-          const e = saved[i];
-          if (!e) continue;
-          if (e.rpe != null && taskRpe == null) taskRpe = e.rpe;
-          if (e.completed === false) { fresh[i].skipped = true; anyDeviation = true; continue; }
-          const actual = kind === 'reps' ? e.reps : kind === 'seconds' ? e.hold_seconds : e.distance;
-          if (actual != null) fresh[i].value = String(actual);
-          if (showWeight && e.weight != null) fresh[i].weight = String(e.weight);
-          const matchesPlan = actual != null && prefill[i] != null && actual === prefill[i] &&
-            (!showWeight || e.weight == null || m.weight == null || e.weight === m.weight);
-          if (!matchesPlan) anyDeviation = true;
-        }
-      }
-      rows[m.id] = fresh;
-    }
-    states[key] = {
-      claim: claimed ? (anyDeviation ? 'mod' : 'rx') : null,
-      expanded: false,
-      rpe: taskRpe,
-    };
-  }
-  return { states, rows, checked };
+
+/** Shown in place of a logger whose form the server did not send. */
+function NoForm() {
+  return (
+    <div className="block-log" role="alert" style={{ padding: '10px 0', fontSize: 13, color: 'var(--text-dim)' }}>
+      This block's log could not be loaded. Reload the page to log it.
+    </div>
+  );
 }
 
 // ── Strength / skills / accessory: the rows ARE the logger ──
-function RowLogger({ block, controller, coaching, label, type, showWeight, onSaved }: {
+function RowLogger({ block, controller, coaching, label, type, onSaved }: {
   block: ProgramBlockV2;
   controller: DayLogController;
   coaching: ReviewBlock | null;
   label: string;
   type: string;
-  showWeight: boolean;
   onSaved: () => void;
 }) {
   const saving = controller.saving === block.sort_order;
-  const [saveFailed, setSaveFailed] = useState(false);
-  const tasks: ProgramMovementV2[][] = useMemo(
-    () => (type === 'strength' ? [block.movements] : block.movements.map((m) => [m])),
-    [block, type],
-  );
-  const taskKey = (t: ProgramMovementV2[]) => t.map((m) => m.id).join('+');
+  const [saveFailed, setSaveFailed] = useState<SaveFailure>(false);
+  const sent = controller.form(block.sort_order);
+  const form = sent?.type === 'rows' ? sent : null;
+  const showWeight = form?.show_weight ?? false;
+  // The form's tasks, each movement joined to its written row on the page
+  // (for its name and prescription text) by id.
+  const written = new Map(block.movements.map((m) => [m.id, m]));
+  const tasks = (form?.tasks ?? [])
+    .map((t) => t.movements.flatMap((fm) => { const m = written.get(fm.id); return m ? [{ m, fm }] : []; }))
+    .filter((t) => t.length > 0);
+  const taskKey = (t: { m: ProgramMovementV2 }[]) => t.map(({ m }) => m.id).join('+');
   const snap = controller.savedSnapshot?.(block.sort_order) ?? null;
-  const hydrated = useMemo(() => hydrateFromSnapshot(block, tasks, snap, showWeight), [block, tasks, snap, showWeight]);
 
-  const [states, setStates] = useState(hydrated.states);
-  const [rows, setRows] = useState(hydrated.rows);
-  const [checked, setChecked] = useState(hydrated.checked);
+  const [states, setStates] = useState<Record<string, TaskState>>(() => {
+    const out: Record<string, TaskState> = {};
+    for (const t of form?.tasks ?? []) out[t.movements.map((m) => m.id).join('+')] = { claim: t.claim, expanded: false, rpe: t.rpe };
+    return out;
+  });
+  const [rows, setRows] = useState<Record<string, RowState[]>>(() => {
+    const out: Record<string, RowState[]> = {};
+    for (const t of form?.tasks ?? []) for (const m of t.movements) out[m.id] = m.rows;
+    return out;
+  });
+  const [checked, setChecked] = useState<Record<string, string[]>>(() => {
+    const out: Record<string, string[]> = {};
+    for (const t of form?.tasks ?? []) for (const m of t.movements) if (m.faults.length > 0) out[m.id] = m.faults;
+    return out;
+  });
   const [notes, setNotes] = useState(snap?.notes ?? '');
+
+  if (!form) return <NoForm />;
 
   const setTask = (k: string, patch: Partial<TaskState>) =>
     setStates((p) => ({ ...p, [k]: { ...p[k], ...patch } }));
@@ -483,54 +366,29 @@ function RowLogger({ block, controller, coaching, label, type, showWeight, onSav
   }) || Object.values(checked).some((c) => c.length > 0) || notes.trim() !== '';
 
   const save = () => {
-    const entries: LogEntry[] = [];
-    const claimedTasks = tasks.filter((t) => states[taskKey(t)]?.claim != null);
-    for (const t of claimedTasks) {
+    // What was tapped and typed, per written movement. The save builds the
+    // sets: the written ones for Rx, the typed ones for Modify. A movement
+    // that was not tapped is not sent, and so is not logged.
+    const movements: SentMovement[] = [];
+    for (const t of tasks) {
       const st = states[taskKey(t)];
-      for (const m of t) {
-        const { kind, count, prefill } = plannedSets(m, schemeRoundsFor(block, block.movements.indexOf(m)));
-        const movementFaults = checked[m.id] ?? [];
-        for (let i = 0; i < count; i++) {
-          const prescribed = {
-            prescribed_weight: m.weight ?? null,
-            prescribed_reps: kind === 'reps' ? (prefill[i] ?? null) : null,
-          };
-          const r = rows[m.id]?.[i] ?? { weight: '', value: '', skipped: false };
-          if (st.claim === 'mod' && r.skipped) {
-            entries.push(emptyEntry(m.movement, {
-              sets: 1, set_number: i + 1, completed: false, skip_reason: 'skipped',
-              weight_unit: m.weight_unit || controller.userUnits, rpe: st.rpe, claim: st.claim ?? undefined, ...prescribed,
-            }));
-            continue;
-          }
-          const weightStr = st.claim === 'rx' ? (m.weight != null ? String(m.weight) : '') : r.weight;
-          const valueStr = st.claim === 'rx' ? (prefill[i] != null ? String(prefill[i]) : '') : r.value;
-          const v = kind === 'distance' ? numOrNull(valueStr) : intOrNull(valueStr);
-          entries.push(emptyEntry(m.movement, {
-            sets: 1,
-            set_number: i + 1,
-            reps: kind === 'reps' ? v : null,
-            hold_seconds: kind === 'seconds' ? v : null,
-            distance: kind === 'distance' ? v : null,
-            distance_unit: kind === 'distance' ? (m.distance_unit ?? null) : null,
-            weight: showWeight ? numOrNull(weightStr) : null,
-            weight_unit: m.weight_unit || controller.userUnits,
-            rpe: st.rpe,
-            claim: st.claim ?? undefined,
-            faults_observed: movementFaults.length ? movementFaults : null,
-            ...prescribed,
-          }));
-        }
+      if (st?.claim == null) continue;
+      for (const { m } of t) {
+        movements.push({
+          movement_id: m.id,
+          claim: st.claim,
+          rpe: st.rpe,
+          faults: checked[m.id] ?? [],
+          rows: st.claim === 'mod' ? (rows[m.id] ?? []) : null,
+        });
       }
     }
     setSaveFailed(false);
-    // The block's Rx flag and effort are worked out by the save, from each
-    // set's claim and effort.
     controller.saveBlock({
       label: block.block_label || label, type, text: blockText(block), score: null,
       notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped: false,
-    }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
+      sort_order: block.sort_order, movements, capped: false,
+    }).then((res) => { if (res === true) onSaved(); else setSaveFailed(failureOf(res)); }, () => setSaveFailed('failed'));
   };
 
   return (
@@ -552,7 +410,7 @@ function RowLogger({ block, controller, coaching, label, type, showWeight, onSav
             {/* Name over grey prescription; buttons own the right side. */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ flex: 1, minWidth: 0 }}>
-                {t.map((m) => (
+                {t.map(({ m }) => (
                   <span key={m.id} style={{ display: 'block' }}>
                     <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--text)' }}>{formatMovementName(m.movement)}</span>
                     <span style={{ display: 'block', fontSize: 12, color: 'var(--text-dim)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
@@ -563,16 +421,16 @@ function RowLogger({ block, controller, coaching, label, type, showWeight, onSav
               </span>
               {choice}
             </div>
-            {st.claim === 'mod' && st.expanded && t.map((m) => (
+            {st.claim === 'mod' && st.expanded && t.map(({ m, fm }) => (
               <div key={m.id}>
                 {t.length > 1 && <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-dim)', marginTop: 6 }}>{formatMovementName(m.movement)}</div>}
-                <EditableRows m={m} rows={rows[m.id] ?? []} showWeight={showWeight} units={m.weight_unit || controller.userUnits} onRow={(i, p) => setRow(m.id, i, p)} schemeRounds={schemeRoundsFor(block, block.movements.indexOf(m))} />
+                <EditableRows rows={rows[m.id] ?? []} unitLabel={fm.unit_label} showWeight={showWeight} units={fm.weight_unit} onRow={(i, p) => setRow(m.id, i, p)} />
               </div>
             ))}
             <div style={{ marginTop: 8 }}>
               <RpeStepper value={st.rpe} onChange={(v) => setTask(k, { rpe: v })} />
             </div>
-            {t.map((m) => (
+            {t.map(({ m }) => (
               <CoachNoteChips key={m.id} faults={faultsForMovement(coaching, m.movement)} checked={checked[m.id] ?? []} onToggle={(f) => toggleChip(m.id, f)} />
             ))}
           </div>
@@ -588,8 +446,13 @@ function MetconLog({ block, controller, coaching, onSaved }: {
   block: ProgramBlockV2; controller: DayLogController; coaching: ReviewBlock | null; onSaved: () => void;
 }) {
   const saving = controller.saving === block.sort_order;
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveFailed, setSaveFailed] = useState<SaveFailure>(false);
   const snap = controller.savedSnapshot?.(block.sort_order) ?? null;
+  // What was tapped, the fault notes and the per-movement numbers this panel
+  // opens with are the server's form (log-form.ts).
+  const sent = controller.form(block.sort_order);
+  const form = sent?.type === 'metcon' ? sent : null;
+  const formOf = (id: string) => form?.movements.find((fm) => fm.id === id) ?? null;
   const [score, setScore] = useState(snap?.score ?? '');
   // "Hit the cap" exists only for a race against the clock: an older log of
   // an interval piece saved as capped must not reopen with its result hidden.
@@ -600,15 +463,10 @@ function MetconLog({ block, controller, coaching, onSaved }: {
   const [cappedReps, setCappedReps] = useState('');
   const [notes, setNotes] = useState(snap?.notes ?? '');
   const [rpe, setRpe] = useState<number | null>(snap?.rpe ?? null);
-  const [claim, setClaim] = useState<Claim>(snap ? (snap.rx ? 'rx' : snap.entries.length ? 'mod' : null) : null);
+  const [claim, setClaim] = useState<Claim>(form?.claim ?? null);
   const [checked, setChecked] = useState<Record<string, string[]>>(() => {
     const c: Record<string, string[]> = {};
-    for (const m of block.movements) {
-      const faults = new Set<string>();
-      (snap?.entries ?? []).filter((e) => e.movement === m.movement)
-        .forEach((e) => (e.faults_observed ?? []).forEach((f) => faults.add(f)));
-      if (faults.size > 0) c[m.id] = [...faults];
-    }
+    for (const fm of form?.movements ?? []) if (fm.faults.length > 0) c[fm.id] = fm.faults;
     return c;
   });
   const toggleChip = (mId: string, f: string) =>
@@ -616,22 +474,12 @@ function MetconLog({ block, controller, coaching, onSaved }: {
       const cur = p[mId] ?? [];
       return { ...p, [mId]: cur.includes(f) ? cur.filter((x) => x !== f) : [...cur, f] };
     });
-  // Per-movement actuals for the Modify path, hydrated from saved entries.
-  const initialActuals = useMemo(() => {
+  // Per-movement numbers for the Modify path: what is saved, or what is written.
+  const [actuals, setActuals] = useState<Record<string, { weight: string; value: string }>>(() => {
     const a: Record<string, { weight: string; value: string }> = {};
-    for (const m of block.movements) {
-      const isCal = m.calories != null && m.calories > 0;
-      const saved = (snap?.entries ?? []).find((e) => e.movement === m.movement);
-      a[m.id] = {
-        weight: saved?.weight != null ? String(saved.weight) : m.weight != null ? String(m.weight) : '',
-        value: saved != null
-          ? String((isCal ? saved.calories : saved.reps ?? saved.distance) ?? '')
-          : isCal ? String(m.calories) : m.reps != null ? String(m.reps) : m.distance != null ? String(m.distance) : '',
-      };
-    }
+    for (const fm of form?.movements ?? []) a[fm.id] = { weight: fm.weight, value: fm.value };
     return a;
-  }, [block, snap]);
-  const [actuals, setActuals] = useState(initialActuals);
+  });
   // The fields come from the block's STORED format, never from its title
   // (src/lib/metconLogKind.ts).
   const logKind = metconLogKind(block.scheme_format?.format);
@@ -649,33 +497,22 @@ function MetconLog({ block, controller, coaching, onSaved }: {
     setScoreProblem(problem);
     if (problem) return;
     const result = tidyMetconResult(logKind, score);
-    const entries: LogEntry[] = block.movements.map((m) => {
-      const isCal = m.calories != null && m.calories > 0;
-      const f = checked[m.id] ?? [];
+    // What was tapped and typed. The save builds each movement's set: the
+    // written numbers, or for Modify the typed ones.
+    const movements: SentMovement[] = block.movements.map((m) => {
       const a = actuals[m.id] ?? { weight: '', value: '' };
-      const useEdited = claim === 'mod';
-      const editedVal = numOrNull(a.value);
-      return emptyEntry(m.movement, {
-        reps: isCal ? null : (useEdited ? intOrNull(a.value) : (m.reps ?? null)),
-        calories: isCal ? (useEdited ? editedVal : (m.calories ?? null)) : null,
-        weight: useEdited ? numOrNull(a.weight) : (m.weight ?? null),
-        weight_unit: m.weight_unit || controller.userUnits,
-        distance: isCal ? null : (useEdited && m.distance != null ? editedVal : (m.distance ?? null)),
-        distance_unit: isCal ? null : (m.distance_unit ?? null),
-        faults_observed: f.length ? f : null,
-        prescribed_weight: m.weight ?? null, prescribed_reps: isCal ? null : (m.reps ?? null),
-      });
+      return { movement_id: m.id, faults: checked[m.id] ?? [], weight: a.weight, value: a.value };
     });
     setSaveFailed(false);
     // The result goes as typed. The save scores it against the written block,
     // and gives a capped result the written cap as its score.
     controller.saveBlock({
       label: block.block_label || 'Metcon', type: 'metcon', text: blockText(block),
-      score: capped ? null : (result || null), rx: claim === 'rx', notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped, capped_progress: capped ? (cappedReps.trim() || null) : null,
+      score: capped ? null : (result || null), claim, notes: notes.trim() || null,
+      sort_order: block.sort_order, movements, capped, capped_progress: capped ? (cappedReps.trim() || null) : null,
       rpe,
       block_scheme: block.block_scheme, time_cap_seconds: block.time_cap_seconds,
-    }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
+    }).then((res) => { if (res === true) onSaved(); else setSaveFailed(failureOf(res)); }, () => setSaveFailed('failed'));
   };
   return (
     <div className="block-log">
@@ -702,14 +539,15 @@ function MetconLog({ block, controller, coaching, onSaved }: {
       {claim === 'mod' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}>
           {block.movements.map((m) => {
-            const isCal = m.calories != null && m.calories > 0;
+            const fm = formOf(m.id);
+            if (!fm) return null;
             const a = actuals[m.id] ?? { weight: '', value: '' };
-            const unit = isCal ? 'cal' : m.distance != null ? (m.distance_unit || 'dist') : 'reps';
+            const unit = fm.unit;
             return (
               <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 13, fontWeight: 600, flex: 1, minWidth: 0 }}>{formatMovementName(m.movement)}</span>
-                {m.weight != null && (
-                  <input style={{ ...inputStyle, width: 72 }} inputMode="decimal" placeholder={m.weight_unit || controller.userUnits}
+                {fm.has_weight && (
+                  <input style={{ ...inputStyle, width: 72 }} inputMode="decimal" placeholder={fm.weight_unit}
                     value={a.weight} onChange={e => setActuals(p => ({ ...p, [m.id]: { ...p[m.id], weight: e.target.value } }))} />
                 )}
                 <input style={{ ...inputStyle, width: 72 }} inputMode="decimal" placeholder={unit}
@@ -752,20 +590,20 @@ function MetconLog({ block, controller, coaching, onSaved }: {
 // ── Cardio: machine avg watts + work time (power) ──
 function CardioLog({ block, controller, onSaved }: { block: ProgramBlockV2; controller: DayLogController; onSaved: () => void }) {
   const saving = controller.saving === block.sort_order;
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveFailed, setSaveFailed] = useState<SaveFailure>(false);
   const snap = controller.savedSnapshot?.(block.sort_order) ?? null;
   const [watts, setWatts] = useState('');
   const [time, setTime] = useState('');
   const [rpe, setRpe] = useState<number | null>(snap?.rpe ?? null);
   const [notes, setNotes] = useState(snap?.notes ?? '');
   const save = () => {
-    const entries: LogEntry[] = block.movements.map((m) => emptyEntry(m.movement, { distance: m.distance ?? null, distance_unit: m.distance_unit ?? null, rpe }));
     setSaveFailed(false);
     controller.saveBlock({
-      label: block.block_label || 'Cardio', type: 'cardio', text: blockText(block), score: null, rx: false, notes: notes.trim() || null,
-      sort_order: block.sort_order, entries, capped: false, rpe,
+      label: block.block_label || 'Cardio', type: 'cardio', text: blockText(block), score: null, notes: notes.trim() || null,
+      // No taps on a cardio block: the save stores its written movements.
+      sort_order: block.sort_order, movements: [], capped: false, rpe,
       cardio_avg_watts: numOrNull(watts), cardio_work_time: time.trim() || null, cardio_modality: null,
-    }).then((res) => { if (res) onSaved(); else setSaveFailed(true); }, () => setSaveFailed(true));
+    }).then((res) => { if (res === true) onSaved(); else setSaveFailed(failureOf(res)); }, () => setSaveFailed('failed'));
   };
   const canSave = watts.trim() !== '' || time.trim() !== '' || rpe != null || notes.trim() !== '';
   return (
@@ -812,7 +650,6 @@ export default function BlockLog({ block, controller, coaching, open, onOpenChan
               block={block} controller={controller} coaching={coaching ?? null}
               label={block.block_type === 'strength' ? 'Strength' : block.block_type === 'skills' ? 'Skills' : 'Accessory'}
               type={block.block_type}
-              showWeight={block.block_type !== 'skills'}
               onSaved={onSaved}
             />}
     </div>

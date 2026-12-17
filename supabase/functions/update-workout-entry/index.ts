@@ -72,7 +72,7 @@ Deno.serve(async (req) => {
     // Verify ownership: entry → workout_log → user
     const { data: entry } = await supa
       .from("workout_log_entries")
-      .select("id, log_id")
+      .select("id, log_id, block_id, claim, weight, reps, hold_seconds, distance")
       .eq("id", body.entry_id)
       .single();
 
@@ -200,6 +200,16 @@ Deno.serve(async (req) => {
       });
     }
 
+    // A set saved as Rx (done exactly as written) whose work is changed here
+    // is no longer Rx: its stored tap becomes Modify, and its strength, skills
+    // or accessory block is no longer all-Rx (log-form.ts reads the stored
+    // tap when the day's logger reopens).
+    const before = entry as Record<string, unknown>;
+    const same = (a: unknown, b: unknown) => (a == null && b == null) || (a != null && b != null && Number(a) === Number(b));
+    const noLongerRx = before.claim === "rx" &&
+      ["weight", "reps", "hold_seconds", "distance"].some((k) => k in update && !same(update[k], before[k]));
+    if (noLongerRx) update.claim = "mod";
+
     const { data: updated, error: updErr } = await supa
       .from("workout_log_entries")
       .update(update)
@@ -213,6 +223,15 @@ Deno.serve(async (req) => {
         status: 500,
         headers: { ...cors, "Content-Type": "application/json" },
       });
+    }
+
+    if (noLongerRx && before.block_id) {
+      const { error: rxErr } = await supa
+        .from("workout_log_blocks")
+        .update({ rx: false })
+        .eq("id", before.block_id as string)
+        .in("block_type", ["strength", "skills", "accessory"]);
+      if (rxErr) console.error(JSON.stringify({ tag: "block_rx_not_cleared", fn: "update-workout-entry", entry: body.entry_id, error: rxErr.message }));
     }
 
     return new Response(
