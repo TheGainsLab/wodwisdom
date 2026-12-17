@@ -1188,6 +1188,8 @@ export interface WrittenDayBlockRow {
   id: string;
   sort_order: number;
   block_type: string | null;
+  block_label: string | null;
+  block_scheme: string | null;
   scheme_format: { format?: string | null; minutes?: number | null; rounds?: number | null; stations?: number[][] | null } | null;
   expected_benchmark: { median_score?: string | null; excellent_score?: string | null; cohort_anchors?: Array<{ p: number; score: string }> | null } | null;
   time_cap_seconds: number | null;
@@ -1195,7 +1197,7 @@ export interface WrittenDayBlockRow {
 /** The written blocks of one program day, in page order. */
 export async function pullWrittenDayBlocks(supa: SupabaseClient, workoutId: string): Promise<WrittenDayBlockRow[]> {
   return (must(
-    await supa.from("program_blocks_v2").select("id, sort_order, block_type, scheme_format, expected_benchmark, time_cap_seconds").eq("program_workout_id", workoutId).order("sort_order"),
+    await supa.from("program_blocks_v2").select("id, sort_order, block_type, block_label, block_scheme, scheme_format, expected_benchmark, time_cap_seconds").eq("program_workout_id", workoutId).order("sort_order"),
     "program_blocks_v2",
   ) ?? []) as WrittenDayBlockRow[];
 }
@@ -1209,8 +1211,8 @@ export async function pullRepSchemes(supa: SupabaseClient, blockIds: string[]): 
   ) ?? []) as Array<{ block_id: string; rep_scheme: unknown }>;
 }
 
-/** One written movement, as a block's logging form is built from it
- *  (log-form.ts). */
+/** One written movement, as a block's logging form (log-form.ts) and the
+ *  day's stored text (day-text.ts) are built from it. */
 export interface WrittenMovementRow {
   id: string;
   block_id: string;
@@ -1225,13 +1227,18 @@ export interface WrittenMovementRow {
   distance: number | null;
   distance_unit: string | null;
   calories: number | null;
+  cal_scheme: number[] | null;
+  distance_scheme: number[] | null;
+  max_effort: boolean | null;
+  rpe: number | null;
+  scaling_note: string | null;
 }
 /** Every written movement of these blocks, in page order. */
 export async function pullWrittenMovements(supa: SupabaseClient, blockIds: string[]): Promise<WrittenMovementRow[]> {
   if (blockIds.length === 0) return [];
   return (must(
     await supa.from("program_movements_v2")
-      .select("id, block_id, movement, sort_order, sets, reps, rep_scheme, weight, weight_unit, time_seconds, distance, distance_unit, calories")
+      .select("id, block_id, movement, sort_order, sets, reps, rep_scheme, weight, weight_unit, time_seconds, distance, distance_unit, calories, cal_scheme, distance_scheme, max_effort, rpe, scaling_note")
       .in("block_id", blockIds).order("sort_order"),
     "program_movements_v2",
   ) ?? []) as WrittenMovementRow[];
