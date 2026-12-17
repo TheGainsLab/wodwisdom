@@ -15,6 +15,7 @@ import { fakeSupabase, type FakeData } from './fakeSupabase';
 import { holder } from './holder';
 import { programPosition } from './programPosition';
 import { dayLog } from './dayLog';
+import { coachNotes } from './coachNotes';
 
 export { USER } from './ids';
 import { USER } from './ids';
@@ -27,7 +28,7 @@ export interface Opened extends RenderResult { errors: string[]; fake: ReturnTyp
 
 export async function openPage(opts: { data: FakeData; path: string; route: string; element: (session: never) => ReactElement }): Promise<Opened> {
   // The server's program position and day log, worked out from the test's own rows unless the test gives its own.
-  const data = { ...opts.data, functions: { 'program-position': programPosition(opts.data.tables, opts.data.userId), 'day-log': dayLog(opts.data.tables, opts.data.userId), ...opts.data.functions } };
+  const data = { ...opts.data, functions: { 'program-position': programPosition(opts.data.tables, opts.data.userId), 'day-log': dayLog(opts.data.tables, opts.data.userId), 'coach-notes': coachNotes(opts.data.tables, opts.data.userId), ...opts.data.functions } };
   const fake = fakeSupabase(data);
   holder.fake = fake;
   const errors: string[] = [];

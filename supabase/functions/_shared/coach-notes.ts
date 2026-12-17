@@ -15,8 +15,22 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { runningWeek } from "./program-position-answer.ts";
 
 export const NOTE_TTL_DAYS = 21;
+/** A this-month request's backstop: its month's last week is written within
+ *  21 days of the build, so it has nothing left to do after that. */
+export const NOTE_MONTH_TTL_DAYS = 35;
+const DAY_MS = 864e5;
+
+/** When a request stops being read, set by the server and nowhere else
+ *  (owner, 2026-12-16): 21 days for the next week written, 35 for this
+ *  month, never for one kept until removed. */
+export function noteExpiry(horizon: CoachNote["horizon"], now: Date = new Date()): string | null {
+  if (horizon === "next_week") return new Date(now.getTime() + NOTE_TTL_DAYS * DAY_MS).toISOString();
+  if (horizon === "this_month") return new Date(now.getTime() + NOTE_MONTH_TTL_DAYS * DAY_MS).toISOString();
+  return null;
+}
 export type NoteProduct = "engine" | "programming";
 export type NoteAudience = NoteProduct | "coach";
 
@@ -32,6 +46,58 @@ export interface CoachNote {
   week_num: number | null;
   consumed_engine_at: string | null;
   consumed_programming_at: string | null;
+  /** The month and the week of that month AI Programming was writing when it
+   *  used this request. Null on a request not used, and on one used before
+   *  this was stored. */
+  used_month_number?: number | null;
+  used_week_num?: number | null;
+  source?: string | null;
+}
+
+/** The week a request was used for, as the pages number weeks (running
+ *  through the program), or null when none is stored. */
+export function usedForWeek(n: Pick<CoachNote, "used_month_number" | "used_week_num">): { month: number; week: number; running_week: number } | null {
+  if (n.used_month_number == null || n.used_week_num == null) return null;
+  return { month: n.used_month_number, week: n.used_week_num, running_week: runningWeek({ month_number: n.used_month_number, week_num: n.used_week_num }) };
+}
+
+/** One saved request as a page shows it. The page works none of it out. */
+export interface NoteView {
+  id: string;
+  text: string;
+  horizon: CoachNote["horizon"];
+  program_id: string | null;
+  /** The week it was typed under on the program page; null otherwise. */
+  week_num: number | null;
+  created_at: string;
+  /** The chip beside the note: how long it lasts, or the week it was used for. */
+  label: string;
+  /** For the list under a finished week: " · used for Week 6", or "". */
+  used_line: string;
+}
+
+/** Pure: the member's unexpired requests as the pages show them, newest
+ *  first. A one-week request that was used says which week it was used for,
+ *  from what the writer stored; a standing or this-month request says how
+ *  long it lasts. */
+export function noteViews(notes: CoachNote[], now: Date = new Date()): NoteView[] {
+  const nowMs = now.getTime();
+  return notes
+    .filter((n) => !n.expires_at || new Date(n.expires_at).getTime() > nowMs)
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+    .map((n) => {
+      const used = usedForWeek(n);
+      const spent = [n.consumed_engine_at && "Engine", n.consumed_programming_at && "Programming"].filter(Boolean);
+      const label = n.horizon === "until_removed" ? "until removed"
+        : n.horizon === "this_month" ? "this month"
+        : used ? `used for Week ${used.running_week}`
+        : spent.length ? `read by ${spent.join(" and ")}`
+        : "next week";
+      const used_line = n.horizon !== "next_week" || !n.consumed_programming_at ? ""
+        : used ? ` · used for Week ${used.running_week}`
+        : " · used, week not recorded";
+      return { id: n.id, text: n.text, horizon: n.horizon, program_id: n.program_id ?? null, week_num: n.week_num, created_at: n.created_at, label, used_line };
+    });
 }
 
 /** Where a reader is in the athlete's program: used for 'this_month' notes. */
@@ -75,7 +141,13 @@ export function activeNotes(
 export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean } = {}): string {
   const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
   // For the coach, which is shown a request after a week was written with it.
-  const used = (n: CoachNote) => opts.markUsed && n.horizon === "next_week" && n.consumed_programming_at ? "; used in a written week" : "";
+  // The week is named both ways: its month and week, and the running week
+  // number the member's pages show.
+  const used = (n: CoachNote) => {
+    if (!opts.markUsed || n.horizon !== "next_week" || !n.consumed_programming_at) return "";
+    const w = usedForWeek(n);
+    return w ? `; used to write Month ${w.month}, Week ${w.week} (shown to the member as Week ${w.running_week})` : "; used in a written week";
+  };
   return notes
     .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)}${used(n)})`)
     .join("\n");
@@ -130,12 +202,30 @@ export function savedRequestsBlock(
   return { text: lines ? `${SAVED_REQUESTS_HEADING}\n${lines}` : "", ids: active.map((n) => n.id) };
 }
 
-/** Spend 'next_week' notes for a product after it has written with them. */
-export async function markNotesConsumed(supa: SupabaseClient, ids: string[], product: NoteProduct): Promise<void> {
+/** Spend 'next_week' notes for a product after it has written with them.
+ *  `usedFor` is the month and the week of that month just written: stored
+ *  with the request, so the pages and the Coach can say which week it was
+ *  used for. Only the server writes it. */
+export async function markNotesConsumed(
+  supa: SupabaseClient,
+  ids: string[],
+  product: NoteProduct,
+  usedFor?: { month: number; week: number } | null,
+): Promise<void> {
   if (ids.length === 0) return;
   const col = product === "engine" ? "consumed_engine_at" : "consumed_programming_at";
-  await supa.from("coach_notes").update({ [col]: new Date().toISOString() }).in("id", ids).eq("horizon", "next_week")
-    .then(() => {}, (e: unknown) => console.warn("[coach-notes] mark consumed failed:", e));
+  const at = new Date().toISOString();
+  const mark = (row: Record<string, unknown>) => supa.from("coach_notes").update(row).in("id", ids).eq("horizon", "next_week");
+  try {
+    const week = usedFor && Number.isInteger(usedFor.month) && Number.isInteger(usedFor.week)
+      ? { used_month_number: usedFor.month, used_week_num: usedFor.week } : {};
+    let { error } = await mark({ [col]: at, ...week });
+    // Before the two columns exist, the request is still marked used.
+    if (error && /used_(month_number|week_num)/.test(error.message ?? "")) ({ error } = await mark({ [col]: at }));
+    if (error) console.warn("[coach-notes] mark consumed failed:", error.message);
+  } catch (e) {
+    console.warn("[coach-notes] mark consumed failed:", e);
+  }
 }
 
 /**

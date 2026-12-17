@@ -843,6 +843,9 @@ async function stageSaving(
         supa,
         noteIdsToConsume(rs.coachNoteIds, rs.replan ?? { failed: false, notesNeededIt: false }),
         "programming",
+        // The week just written: a weekly job's own week; a month build
+        // writes from the month's first week (owner, 2026-12-16).
+        { month: monthNumber, week: rs.weeklyFill?.weekNum ?? 1 },
       );
 
       // Per-generation avoidance record (handoff 1.5 / T6): persist the effective

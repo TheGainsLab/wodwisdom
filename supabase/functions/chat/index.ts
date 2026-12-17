@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
-import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, NOTE_TTL_DAYS, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
+import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, noteExpiry, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
@@ -1686,9 +1686,7 @@ Deno.serve(async (req) => {
                     // build, so a this-month request has nothing left to do
                     // after that. The 35-day end is a backstop for readers
                     // that do not know about months.
-                    expires_at: horizon === "next_week"
-                      ? new Date(Date.now() + NOTE_TTL_DAYS * 864e5).toISOString()
-                      : horizon === "this_month" ? new Date(Date.now() + 35 * 864e5).toISOString() : null,
+                    expires_at: noteExpiry(horizon),
                   })
                   .select("id")
                   .single();

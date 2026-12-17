@@ -267,7 +267,8 @@ Deno.test("weeks not written yet: the athlete's own request is kept for as long 
   assert(chat.includes("const horizon = keptAs(keepOf(input.keep));"));
   assert(chat.includes('program_id: horizon === "this_month" ? (editPosition?.programId ?? null) : null,'));
   assert(chat.includes('...(horizon === "this_month" ? { month_number: editPosition?.month ?? null } : {}),'));
-  assert(chat.includes(': horizon === "this_month" ? new Date(Date.now() + 35 * 864e5).toISOString() : null,'));
+  // How long each lasts is one rule on the server (coach-notes.ts noteExpiry).
+  assert(chat.includes("expires_at: noteExpiry(horizon),"));
   // What is kept does not depend on a guess at their week: the coach names a written week's days itself.
   assert(chat.includes("const keepIt = !!request;"));
   assert(!chat.includes("nextWeekIsWritten"));
