@@ -110,7 +110,6 @@ export function loggedMovementNames(snap: SavedBlockSnapshot | null | undefined)
 }
 
 export interface DayLogController {
-  workoutDate: string;
   userUnits: 'lbs' | 'kg';
   isSaved: (sortOrder: number) => boolean;
   /** The server's answer: this block was saved with work in it. */

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { localDateString } from '../lib/localDate';
 import Nav from '../components/Nav';
 import CoachChat from '../components/CoachChat';
 import {
@@ -91,7 +90,6 @@ export default function DayPage(_props: { session: Session }) {
   const workoutText = useMemo(() => v3BlocksToProse(blocks), [blocks]);
 
   // ── Logging controller (per-block-type log UI on the cards) ──
-  const workoutDate = localDateString();
   const [userUnits, setUserUnits] = useState<'lbs' | 'kg'>('lbs');
   const [logId, setLogId] = useState<string | null>(null);
   const [savedSorts, setSavedSorts] = useState<Set<number>>(new Set());
@@ -184,7 +182,7 @@ export default function DayPage(_props: { session: Session }) {
     setSavingSort(block.sort_order);
     try {
       const { data, error } = await supabase.functions.invoke('save-workout-block', {
-        body: { log_id: logId, source_id: workoutId, workout_date: workoutDate, workout_text: workoutText, workout_type: 'other', block },
+        body: { log_id: logId, source_id: workoutId, workout_text: workoutText, workout_type: 'other', block },
       });
       if (error || data?.error) return null;
       if (data?.log_id && !logId) setLogId(data.log_id);
@@ -202,10 +200,10 @@ export default function DayPage(_props: { session: Session }) {
     } finally {
       setSavingSort(null);
     }
-  }, [logId, workoutId, workoutDate, workoutText, readDayLog, showState]);
+  }, [logId, workoutId, workoutText, readDayLog, showState]);
 
   const logController = useMemo<DayLogController>(() => ({
-    workoutDate, userUnits,
+    userUnits,
     isSaved: (s) => savedSorts.has(s),
     isLogged: (s) => !!day?.logged.some((b) => b.sort_order === s),
     roundsAndReps: (s) => roundsAndReps.includes(s),
@@ -213,7 +211,7 @@ export default function DayPage(_props: { session: Session }) {
     saveBlock,
     reopen: (s) => setSavedSorts(prev => { const n = new Set(prev); n.delete(s); return n; }),
     savedSnapshot: (s) => snapshots[s] ?? null,
-  }), [workoutDate, userUnits, savedSorts, snapshots, day, roundsAndReps, savingSort, saveBlock]);
+  }), [userUnits, savedSorts, snapshots, day, roundsAndReps, savingSort, saveBlock]);
 
   // ── Where the day stands (2026-12-11) ──
   // Finishing a day used to end without a word: "Done" went back to the week

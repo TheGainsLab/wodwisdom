@@ -28,7 +28,8 @@ import { computeMetconPower, type MetconBlockInput } from "../_shared/metcon-wor
 import { computeCardioPower } from "../_shared/cardio-power.ts";
 import { UNCOUNTED_BLOCK_TYPES_FILTER } from "../_shared/day-block-count.ts";
 import { insertLogEntries } from "../_shared/log-counts-toward.ts";
-import { loadMemberProfile, pullDayLogBlocks, pullRepSchemes, pullWrittenDayBlocks, type WrittenDayBlockRow } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullDayLogBlocks, pullMemberTimezone, pullRepSchemes, pullWrittenDayBlocks, type WrittenDayBlockRow } from "../_shared/member-record.ts";
+import { memberDay } from "../_shared/account-status.ts";
 import { cappedRepsOf, roundSizeOf } from "../_shared/capped-progress.ts";
 import { scoreLoggedMetcon } from "../_shared/metcon-score.ts";
 import { clockText, typedTimeSeconds } from "../_shared/typed-time.ts";
@@ -98,7 +99,8 @@ interface SaveBlockBody {
   log_id?: string | null;
   /** Required when creating the log row for the first time */
   source_id?: string | null;
-  workout_date: string;
+  /** Sent by older pages; not used. The save works out the member's date. */
+  workout_date?: string;
   workout_text: string;
   workout_type: string;
   /** The block data */
@@ -169,13 +171,20 @@ Deno.serve(async (req) => {
       });
     }
 
-    const dateStr = new Date(body.workout_date).toISOString().slice(0, 10);
-    if (isNaN(new Date(body.workout_date).getTime())) {
-      return new Response(JSON.stringify({ error: "Invalid workout_date" }), {
-        status: 400,
+    // The date trained is the member's own date, worked out here from their
+    // saved time zone (owner, 2026-12-16). A date sent by a page is not used.
+    // Before this a new block took the database's date, which is UTC: a block
+    // saved in a member's evening was dated the next day. A zone that cannot
+    // be read stops the save with nothing changed.
+    const zoneRead = await pullMemberTimezone(supa, user.id);
+    if (!zoneRead.ok) {
+      console.error(JSON.stringify({ tag: "timezone_read_failed", fn: "save-workout-block", user: user.id, error: zoneRead.error }));
+      return new Response(JSON.stringify({ error: "Could not read your account. Nothing was saved." }), {
+        status: 500,
         headers: { ...cors, "Content-Type": "application/json" },
       });
     }
+    const dateStr = memberDay(zoneRead.timezone).date;
 
     // ── 1. Ensure parent workout_logs row exists ──────────────────
     let logId = body.log_id ?? null;
@@ -256,8 +265,8 @@ Deno.serve(async (req) => {
     // ── 2. Delete any existing block at this sort_order, then insert ──
     // (This acts as an upsert keyed on log_id + sort_order)
     // First preserve the block's original performed_date across the upsert, so
-    // editing a block on a later day doesn't move when it was actually done. New
-    // blocks (no prior row) fall through to the column's CURRENT_DATE default.
+    // editing a block on a later day doesn't move when it was actually done. A new
+    // block (no prior row) takes the member's own date.
     const { data: priorBlk } = await supa
       .from("workout_log_blocks")
       .select("performed_date")
@@ -356,9 +365,9 @@ Deno.serve(async (req) => {
         rpe: savedRpe,
         notes: block.notes?.trim().slice(0, 1000) || null,
         sort_order: block.sort_order,
-        // Preserve a re-saved block's original date; omit for new blocks so the
-        // column's CURRENT_DATE default stamps the save day.
-        ...(priorPerformedDate ? { performed_date: priorPerformedDate } : {}),
+        // A re-saved block keeps its original date; a new one takes the
+        // member's own date.
+        performed_date: priorPerformedDate ?? dateStr,
         capped: isCapped,
         capped_reps: cappedReps,
         percentile: scored.percentile,

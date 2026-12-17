@@ -42,6 +42,8 @@ describe('program day: the save carries what was entered, and the page shows the
     fireEvent.click(page.getAllByRole('button', { name: 'Raise RPE' })[0]);
     fireEvent.click(page.getAllByRole('button', { name: 'Save block' })[0]);
     await waitFor(() => expect(sent.length).toBe(1));
+    // The date trained is the server's to work out: the page sends none.
+    expect(sent[0]).not.toHaveProperty('workout_date');
     const block = sent[0].block;
     expect(block.type).toBe('strength');
     expect(block.entries.length).toBeGreaterThan(0);
