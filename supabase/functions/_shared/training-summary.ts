@@ -18,6 +18,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { ALL_LIFT_KEYS } from "./tier-status.ts";
 import { normalizeMovementKey } from "./athlete-model.ts";
 import { pullLoggedSets } from "./member-record.ts";
+import { oneRepMaxEstimate } from "./one-rep-max.ts";
 
 export const TRAINING_SUMMARY_VERSION = "v1";
 
@@ -108,17 +109,9 @@ export function trainingSummaryDiff(
   };
 }
 
-// ── e1RM estimate (Epley + reps-in-reserve from RPE) ─────────────────
-// effective_reps = reps + RIR, where RIR = max(0, 10 - rpe). A set of
-// 5 @ RPE 8 (2 in reserve) implies ~a 7-rep capacity → a higher 1RM than
-// 5 @ RPE 10. No RPE → no RIR bonus (conservative). The Inference Engine,
-// not this function, decides whether the estimate moves a belief.
+// ── e1RM estimate: the one rule lives in one-rep-max.ts; this is it, rounded ──
 export function estimateOneRepMax(weight: number, reps: number, rpe: number | null): number {
-  const rir = rpe != null && rpe >= 1 && rpe <= 10 ? Math.max(0, 10 - rpe) : 0;
-  const effReps = Math.max(1, reps + rir);
-  // Epley; clamp effective reps so a 20-rep set doesn't produce a wild 1RM.
-  const capped = Math.min(effReps, 12);
-  return Math.round(weight * (1 + capped / 30));
+  return Math.round(oneRepMaxEstimate(weight, reps, rpe));
 }
 
 function isQualifyingStrengthSet(e: RawLogEntry): boolean {

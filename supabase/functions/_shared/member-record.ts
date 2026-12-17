@@ -354,6 +354,35 @@ export async function pullLoggedWeights(supa: SupabaseClient, blockIds: string[]
   return reads.flat().map((e) => ({ block_id: e.block_id, movement: e.movement, weight: e.weight, weight_unit: e.weight_unit }));
 }
 
+// ── The Training Log's Strength and Accessory tabs (training-lifts) ──────────
+
+export interface LiftRows {
+  logs: Array<{ id: string; workout_date: string; status: string | null }>;
+  blocks: Array<{ id: string; log_id: string; performed_date: string | null; rpe: number | null }>;
+  sets: Array<{
+    id: string; log_id: string; block_id: string | null; movement: string; sets: number | null; reps: number | null;
+    weight: number | null; weight_unit: string | null; rpe: number | null; set_number: number | null; reps_completed: number | null;
+    hold_seconds: number | null; quality: string | null; faults_observed: string[] | null; sort_order: number | null; counts_toward: string | null;
+  }>;
+}
+
+/** Every session of the member, its saved blocks of one kind, and the logged
+ *  sets of those blocks (a set marked not done is left out). */
+export async function pullLiftRows(supa: SupabaseClient, userId: string, blockType: string): Promise<LiftRows> {
+  const logs = await everyRow<LiftRows["logs"][number]>("workout_logs", (from, to) =>
+    supa.from("workout_logs").select("id, workout_date, status").eq("user_id", userId).order("id").range(from, to));
+  const blockReads = await Promise.all(inGroupsOf(logs.map((l) => l.id), 50).map((ids) =>
+    everyRow<LiftRows["blocks"][number]>("workout_log_blocks", (from, to) =>
+      supa.from("workout_log_blocks").select("id, log_id, performed_date, rpe").eq("block_type", blockType).in("log_id", ids).order("id").range(from, to))));
+  const blocks = blockReads.flat();
+  const setReads = await Promise.all(inGroupsOf(blocks.map((b) => b.id), 50).map((ids) =>
+    everyRow<LiftRows["sets"][number]>("workout_log_entries", (from, to) =>
+      supa.from("workout_log_entries")
+        .select("id, log_id, block_id, movement, sets, reps, weight, weight_unit, rpe, set_number, reps_completed, hold_seconds, quality, faults_observed, sort_order, counts_toward")
+        .in("block_id", ids).or("completed.is.null,completed.eq.true").order("id").range(from, to))));
+  return { logs, blocks, sets: setReads.flat() };
+}
+
 export interface PoolRows {
   days: Array<{ id: string; program_id: string; week_num: number; day_num: number; sort_order: number | null; status: string | null }>;
   written: Array<{ program_workout_id: string; block_type: string | null; block_label: string | null; block_scheme: string | null; sort_order: number; movements: Array<{ movement: string; sort_order: number }> }>;

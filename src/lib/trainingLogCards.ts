@@ -11,26 +11,12 @@
  * Press" fell into Other Strength, a "Snatch Grip Deadlift" onto the Snatch
  * card, a "Clean Pull" onto Clean & Jerk.
  */
-import { isLabelled, liftCountedToward, skillCountedToward } from '../../supabase/functions/_shared/counts-toward.ts';
+import { isLabelled, skillCountedToward } from '../../supabase/functions/_shared/counts-toward.ts';
 
-/** Profile lift key → the lift card that shows it. The Olympic variations
- *  share the Snatch and Clean & Jerk cards, as they always have. */
-export const LIFT_CARD_OF: Record<string, string> = {
-  back_squat: 'back_squat',
-  front_squat: 'front_squat',
-  overhead_squat: 'overhead_squat',
-  deadlift: 'deadlift',
-  bench_press: 'bench_press',
-  press: 'press',
-  push_press: 'push_press',
-  snatch: 'snatch',
-  power_snatch: 'snatch',
-  clean: 'clean_and_jerk',
-  power_clean: 'clean_and_jerk',
-  clean_and_jerk: 'clean_and_jerk',
-  jerk: 'clean_and_jerk',
-  push_jerk: 'clean_and_jerk',
-};
+/** Profile lift key → the lift card that shows it: the server's list. The
+ *  Strength tab itself is worked out on the server (training-lifts), from the
+ *  stored label alone. */
+export { LIFT_CARD_OF, liftCardOf } from '../../supabase/functions/_shared/training-strength-answer.ts';
 
 /** Profile skill key → the skill card that shows it. */
 export const SKILL_CARD_OF: Record<string, string> = {
@@ -57,12 +43,6 @@ export const SKILL_CARD_OF: Record<string, string> = {
 };
 
 type Entry = { movement: string; counts_toward?: string | null };
-
-export function liftCardFor(e: Entry, byName: (movement: string) => string): string {
-  if (!isLabelled(e.counts_toward)) return byName(e.movement);
-  const lift = liftCountedToward(e.counts_toward);
-  return (lift && LIFT_CARD_OF[lift]) || 'other';
-}
 
 export function skillCardFor(e: Entry, byName: (movement: string) => string): string {
   if (!isLabelled(e.counts_toward)) return byName(e.movement);
