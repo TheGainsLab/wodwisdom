@@ -65,7 +65,7 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({})) as { mode?: unknown; limit?: unknown };
     const mode = body.mode;
-    if (mode !== "status" && mode !== "preview" && mode !== "control" && mode !== "apply" && mode !== "undo") return json({ error: "mode must be status, preview, control, apply or undo" }, 400);
+    if (mode !== "status" && mode !== "preview" && mode !== "control" && mode !== "apply" && mode !== "undo" && mode !== "requeue") return json({ error: "mode must be status, preview, control, requeue, apply or undo" }, 400);
 
     const every = (await pullKiloBenchmarkRows(supa, BLOCK_COLUMNS, MOVEMENT_COLUMNS)).blocks;
     const rows = every.filter(scoredOnKilosAsPounds);
@@ -120,28 +120,48 @@ Deno.serve(async (req) => {
 
     if (mode === "status") return json({ ...count(rows), blocks: rows.map(beforeAfterLine) });
 
+    // A refusal that says nothing about the block itself: the platform's limit
+    // on calls from one run, a timeout, the network. Never stored as a failure.
+    const notTheBlock = (reason: string | null | undefined) =>
+      reason === "work_calc_platform_rate_limited" || reason === "work_calc_timeout" || reason === "work_calc_network" || /^work_calc_http_(429|5\d\d)$/.test(reason ?? "");
+
+    if (mode === "requeue") {
+      // Put failed previews back in the queue: by default only those refused
+      // for a reason that is not about the block; with all:true, every one
+      // (after a fix).
+      const all = (body as { all?: unknown }).all === true;
+      const back = rows.filter((r) => recomputeState(r) === "preview_failed" && (all || notTheBlock(r.block.expected_benchmark_proposed?.reason)));
+      for (const r of back) {
+        const { error } = await supa.from("program_blocks_v2").update({ expected_benchmark_proposed: null }).eq("id", r.block.id);
+        if (error) throw new Error(`block ${r.block.id}: ${error.message}`);
+        r.block.expected_benchmark_proposed = null;
+      }
+      return json({ requeued: back.length, ...count(rows) });
+    }
+
     if (mode === "preview") {
-      const limit = typeof body.limit === "number" && body.limit > 0 ? Math.min(Math.floor(body.limit), 100) : 40;
+      // One at a time, a small batch a run: the platform limits how many
+      // calls one run may make, and once tripped refuses the rest of that run
+      // (2026-12-17: 9 of the first 40 were refused that way).
+      const limit = typeof body.limit === "number" && body.limit > 0 ? Math.min(Math.floor(body.limit), 40) : 12;
       const todo = rows.filter((r) => recomputeState(r) === "to_preview").slice(0, limit);
-      let cursor = 0;
       const done: Array<ReturnType<typeof beforeAfterLine>> = [];
-      // Three at a time: the service limits how fast it is called.
-      const worker = async () => {
-        while (cursor < todo.length) {
-          const r = todo[cursor++];
-          const b = r.block;
-          const prescription = prescriptionOf(r);
-          const units = unitsOf(r);
-          const { bench, reason } = await computeBlockBenchmarkExplained(prescription, normalizeGender(r.gender), { units });
-          const proposed = { bench, reason: bench ? null : (reason ?? "unknown"), units, computed_at: new Date().toISOString(), applied_at: null };
-          const { error } = await supa.from("program_blocks_v2").update({ expected_benchmark_proposed: proposed }).eq("id", b.id);
-          if (error) throw new Error(`block ${b.id}: ${error.message}`);
-          b.expected_benchmark_proposed = proposed;
-          done.push(beforeAfterLine(r));
+      let stopped: string | null = null;
+      for (const r of todo) {
+        const b = r.block;
+        const units = unitsOf(r);
+        const { bench, reason, detail } = await computeBlockBenchmarkExplained(prescriptionOf(r), normalizeGender(r.gender), { units });
+        if (!bench && notTheBlock(reason)) {
+          stopped = reason ?? null;
+          break;
         }
-      };
-      await Promise.all([worker(), worker(), worker()]);
-      return json({ service_calls: done.length, ...count(rows), blocks: done });
+        const proposed = { bench, reason: bench ? null : (reason ?? "unknown"), ...(detail ? { detail } : {}), units, computed_at: new Date().toISOString(), applied_at: null };
+        const { error } = await supa.from("program_blocks_v2").update({ expected_benchmark_proposed: proposed }).eq("id", b.id);
+        if (error) throw new Error(`block ${b.id}: ${error.message}`);
+        b.expected_benchmark_proposed = proposed;
+        done.push(beforeAfterLine(r));
+      }
+      return json({ service_calls: done.length + (stopped ? 1 : 0), stopped_early: stopped, ...count(rows), blocks: done });
     }
 
     if (mode === "apply") {

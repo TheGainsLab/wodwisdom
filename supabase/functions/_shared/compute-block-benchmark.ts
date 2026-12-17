@@ -295,6 +295,9 @@ export interface BlockBenchmarkExplained {
   /** Named reason when bench is null — the reason codes are product
    *  surface: evidence-row statuses and audit per-workout statuses. */
   reason: string | null;
+  /** What the service said about the part it could not compute, when it
+   *  said anything. For the person fixing it; nothing branches on it. */
+  detail?: string;
 }
 
 /**
@@ -363,7 +366,7 @@ export async function computeBlockBenchmarkExplained(
     return { bench: null, reason: "amrap_no_cap" };
   }
 
-  const diag: { reason?: string } = {};
+  const diag: { reason?: string; detail?: string } = {};
   let result: ComputeBenchmarksResult | null;
   try {
     result = await computeBenchmarks(input, diag);
@@ -371,7 +374,7 @@ export async function computeBlockBenchmarkExplained(
     console.warn(`[compute-block-benchmark] computeBenchmarks threw: ${(e as Error).message}`);
     return { bench: null, reason: `engine_threw:${(e as Error).message.slice(0, 80)}` };
   }
-  if (result === null) return { bench: null, reason: diag.reason ?? "engine_null" };
+  if (result === null) return { bench: null, reason: diag.reason ?? "engine_null", ...(diag.detail ? { detail: diag.detail } : {}) };
 
   let medianScore = result.median_score;
   let medianSeconds = parseScoreToSeconds(result.median_score);

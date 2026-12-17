@@ -153,7 +153,7 @@ export async function computeBenchmarks(
   input: ComputeBenchmarksInput,
   /** Optional diagnostic sink: on a null return, `reason` names why —
    *  the reason codes flow to evidence rows and audit statuses. */
-  diag?: { reason?: string },
+  diag?: { reason?: string; detail?: string },
 ): Promise<ComputeBenchmarksResult | null> {
   console.log(
     `[compute-benchmarks] called: workout_type=${input.workout_type} n_movements=${input.movements.length} time_cap=${input.time_cap_seconds ?? "none"} user_id=${input.user_id ?? "unknown"}`,
@@ -175,7 +175,10 @@ export async function computeBenchmarks(
   const wc = await fetchWorkCalcJoulesEx(input.movements, gender);
   if (wc.joules === null || wc.joules <= 0) {
     console.warn(`[compute-benchmarks] returning null: fetchWorkCalcJoules failed (specific reason logged above by that fn)`);
-    if (diag) diag.reason = wc.reason ?? "work_calc_failed";
+    if (diag) {
+      diag.reason = wc.reason ?? "work_calc_failed";
+      if (wc.detail) diag.detail = wc.detail;
+    }
     return null;
   }
   const joules = wc.joules;
@@ -312,6 +315,8 @@ function buildCohortAnchors(
 interface WorkCalcOutcome {
   joules: number | null;
   reason: string | null;
+  /** The service's warnings on a partial answer. */
+  detail?: string;
 }
 
 // In-instance memo: identical movement sets ask identical questions — the
@@ -493,7 +498,7 @@ async function workCalcOnce(
         `[compute-benchmarks] work-calc not fully_computed (fully_computed=${String(obj.fully_computed)}, ` +
           `warnings=${JSON.stringify(warnings).slice(0, 200)}); skipping benchmark (returning null)`,
       );
-      return { joules: null, reason: "work_calc_partial" };
+      return { joules: null, reason: "work_calc_partial", detail: JSON.stringify(warnings).slice(0, 1500) };
     }
     return { joules: obj.total_joules, reason: null };
   } catch (err) {
