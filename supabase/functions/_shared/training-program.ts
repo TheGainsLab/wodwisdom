@@ -11,6 +11,7 @@
 
 import { BLOCK_COLUMNS, type BlockRow, MOVEMENT_COLUMNS, type MovementRow, v3DaysFromRows } from "./v3-workout-prose.ts";
 import { currentMonthOf, type MemberRecord } from "./member-record.ts";
+import { weekLabel } from "./program-position-answer.ts";
 
 interface ProgramRow {
   id: string;
@@ -86,6 +87,9 @@ export function programContextFromRows(input: {
   blocks: BlockRow[];
   movements: MovementRow[];
   openDayId?: string | null;
+  /** The month given in full: the month the member is in, for the coach.
+   *  Not given: the newest month. */
+  month?: number | null;
 }): string {
   const { program } = input;
   const openDayId = input.openDayId ?? null;
@@ -96,9 +100,10 @@ export function programContextFromRows(input: {
   // outline rows (status='outline', no blocks), which would render here
   // as empty days. The count of outline weeks is appended instead.
   const workouts = allRows.filter((w) => w.status !== "outline");
-  const outlineWeeks = [...new Set(allRows.filter((w) => w.status === "outline").map((w) => w.week_num as number))].sort((a, b) => a - b);
+  const outlineRows = allRows.filter((w) => w.status === "outline").sort((a, b) => (a.month_number ?? 1) - (b.month_number ?? 1) || (a.week_num as number) - (b.week_num as number));
+  const outlineWeeks = [...new Set(outlineRows.map((w) => weekLabel(w.month_number ?? 1, w.week_num as number)))];
   const outlineNote = outlineWeeks.length
-    ? `\nWeek${outlineWeeks.length === 1 ? "" : "s"} ${outlineWeeks.join(", ")}: not yet written — each week is written once every day of the week before has something logged, or on its weekly date from when the month was built, whichever comes first.`
+    ? `\n${outlineWeeks.join("; ")}: not yet written — each week is written once every day of the week before has something logged, or on its weekly date from when the month was built, whichever comes first.`
     : "";
 
   if (workouts.length === 0) return "";
@@ -107,7 +112,8 @@ export function programContextFromRows(input: {
   // structured rows, IN FULL for the current month (founder, 2026-11-28: the
   // coach used to get one line per day, cut at 120 characters).
   if (program.program_version === "v3") {
-    const month = Math.max(1, ...allRows.map((r) => r.month_number ?? 1));
+    const newestMonth = Math.max(1, ...allRows.map((r) => r.month_number ?? 1));
+    const month = input.month ?? newestMonth;
     const inMonth = allRows.filter((r) => (r.month_number ?? 1) === month);
     const written = inMonth.filter((r) => r.status !== "outline");
     const writtenIds = new Set(written.map((w) => w.id));
@@ -120,6 +126,7 @@ export function programContextFromRows(input: {
       v3DaysFromRows(blocks, input.movements.filter((m) => blockIds.has(m.block_id))),
       monthPlanText(month, input.skeleton),
       openDayId,
+      newestMonth,
     ) + outlineNote;
   }
 
@@ -133,10 +140,11 @@ export function programTextFromRecord(record: MemberRecord): string {
   const r = record.sections;
   const { program, days } = r.program.data;
   if (!program) return "";
-  const month = currentMonthOf(days);
+  const month = record.month ?? currentMonthOf(days);
   return programContextFromRows({
     program,
     days,
+    month,
     skeleton: r.month_plans.data.find((p) => p.month_number === month)?.skeleton ?? null,
     blocks: r.day_blocks.data.blocks as BlockRow[],
     movements: r.day_blocks.data.movements as MovementRow[],
@@ -201,13 +209,19 @@ export function formatV3ProgramMonth(
   dayText: Map<string, string>,
   outlineText: string,
   openDayId: string | null = null,
+  /** The newest month built, when it is later than this one. */
+  newestMonth: number | null = null,
 ): string {
   const sorted = [...written].sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num || a.sort_order - b.sort_order);
-  const parts: string[] = [`TRAINING PROGRAM: "${program.name}" — month ${month}. Every written day in full:`];
+  // Facts only: what to do about a month that is not here is the chat's rule.
+  const later = newestMonth != null && newestMonth > month
+    ? ` This is the month they are in. Month${newestMonth - month === 1 ? ` ${newestMonth} is` : `s ${month + 1} to ${newestMonth} are`} built after it; ${newestMonth - month === 1 ? "its" : "their"} workouts are not given here (THE WHOLE PROGRAM lists ${newestMonth - month === 1 ? "its" : "their"} weeks).`
+    : "";
+  const parts: string[] = [`TRAINING PROGRAM: "${program.name}" — month ${month}.${later} Every written day${later ? ` of month ${month}` : ""} in full:`];
   for (const w of sorted) {
     const text = openDayId && w.id === openDayId ? `${OPEN_DAY_LINE[0].toUpperCase()}${OPEN_DAY_LINE.slice(1)}.` : dayText.get(w.id);
     if (!text) continue;
-    parts.push(`=== Week ${w.week_num}, Day ${w.day_num} ===\n${text}`);
+    parts.push(`=== ${weekLabel(month, w.week_num)}, Day ${w.day_num} ===\n${text}`);
   }
   if (outlineText) parts.push(outlineText);
   return parts.join("\n\n");

@@ -113,7 +113,7 @@ Deno.test("3. the chat builds no TODAY'S TRAINING of its own and never calls the
   for (const gone of ["TODAY'S TRAINING", "today's training", "today's workout", "workoutContext"]) assert(!chat.includes(gone), `chat/index.ts still has "${gone}"`);
   // The day's text goes into the member's text, and nowhere else in the prompt.
   assertEquals(count(chat, "programDay,"), 1);
-  assert(chat.includes("programDay = `Week ${workout.week_num}, Day ${workout.day_num}:\\n${workoutText}`;"));
+  assert(chat.includes("programDay = `${weekLabel(workout.month_number ?? 1, workout.week_num)}, Day ${workout.day_num}:\\n${workoutText}`;"));
   const athlete = chat.slice(chat.indexOf("const systemAthlete ="), chat.indexOf("const systemAthlete =") + 600);
   assert(athlete.includes('sectionsText(file, read) +') && !athlete.includes("programDay"));
 });

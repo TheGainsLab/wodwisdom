@@ -112,7 +112,8 @@ Deno.test("the coach reads every written day of the month in full, then the plan
     { id: "d2", week_num: 1, day_num: 2, sort_order: 2 }, { id: "d1", week_num: 1, day_num: 1, sort_order: 1 },
   ], new Map([["d1", long], ["d2", "Strength\nDeadlift — 4×4"]]), outline);
   assert(text.startsWith('TRAINING PROGRAM: "My Program" — month 3. Every written day in full:'));
-  assert(text.indexOf("=== Week 1, Day 1 ===") < text.indexOf("=== Week 1, Day 2 ==="));
+  // A week is named as the pages number it, with its place in the month.
+  assert(text.indexOf("=== Week 9 (Month 3, Week 1), Day 1 ===") > 0 && text.indexOf("=== Week 9 (Month 3, Week 1), Day 1 ===") < text.indexOf("=== Week 9 (Month 3, Week 1), Day 2 ==="));
   assert(text.includes(long)); // not cut to one short line
   assert(text.endsWith(outline));
   const src = read("./training-program.ts");
@@ -140,7 +141,7 @@ Deno.test("the block briefing reads what the chats read, and nothing from an arc
   const wr = read("../workout-review/index.ts");
   // The profile comes from the member record, read once (2026-12-04), not
   // from a read of its own; the archive date comes off that same row.
-  assert(wr.includes('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes"])'));
+  assert(wr.includes('await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS, month: "member" }, ["account", "engine_detail", "coach_changes"])'));
   assert(!wr.includes('from("athlete_profiles")'), "the briefing reads the profile table for itself");
   assert(!wr.includes("loadArchiveCutoff"), "the briefing reads the archive date a second time");
   // One profile block, the chat's (2026-12-04): the briefing no longer builds its own.
@@ -307,7 +308,7 @@ Deno.test("a change is saved at once, the answer to the coach says exactly what 
   assert(from > 0 && to > from);
   assert(handler.includes("await applyBlockProposal(supa, c.block_id,"));
   assert(handler.includes('.update({ outcome: "accepted"'));
-  assert(handler.includes('type: "change_applied", title, scope: null, days: days.map((d) => ({ week: d.week_num, day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null'));
+  assert(handler.includes('type: "change_applied", title, scope: null, days: days.map((d) => ({ week: runningWeek(d), day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null'));
   // The coach is answered with what the writer says it changed, block by block, and told to report from that alone.
   assert(handler.includes("` CHANGED — ${saved.map((c) =>"));
   assert(handler.includes("from THIS report and nothing else"));
@@ -398,7 +399,7 @@ Deno.test("the coach decides what and names the days; the server checks them; th
   // call per week. No call is made per day.
   assert(handler.includes("loadDaysBlocks(supa, days.map((d) => d.id)),"));
   assert(handler.includes("const weekDays = days.filter((d) => d.week_num === weekNum).map((d) => ({ d, dayBlocks: blocksOf(d) }));"));
-  assert(handler.includes("weekNum, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };"));
+  assert(handler.includes("weekNum, monthNum: shown[0].d.month_number ?? 1, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };"));
   assert(handler.includes("let out = await writeDayChange(weekInput);"));
   assert(handler.includes("const weekNums = [...new Set(days.map((d) => d.week_num))];"));
   assert(handler.includes("(await Promise.all(weekNums.map(writeWeek))).flat()"));

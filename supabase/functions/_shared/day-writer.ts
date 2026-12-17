@@ -50,6 +50,7 @@ import { metconComposerSystemPrompt } from "./metcon-composer-prompt.ts";
 import { buildEmitBlockTool, type BlockPrescription } from "./v2-output-schema.ts";
 import { buildWriterPayload, fetchMovementsByBlock, type WriterPayload } from "./build-writer-payload.ts";
 import { MODELS } from "./model-profiles.ts";
+import { weekLabel } from "./program-position-answer.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "./counts-toward.ts";
 import { weightToStore } from "./save-program-v3.ts";
 import { clampLoadSanity } from "./programmatic-fixes.ts";
@@ -116,6 +117,9 @@ export interface DayChangeInput {
   period: string;
   /** The week the days are in. */
   weekNum: number | null;
+  /** The month that week is in. Not given: the first. The week is named
+   *  as every reader is given it (program-position-answer.ts weekLabel). */
+  monthNum?: number | null;
   /** The days of that week the change covers, in order. */
   days: ChangeDayInput[];
   /** The composer's reference articles (metcon-library.ts). "" = none loaded. */
@@ -181,7 +185,7 @@ function daysWords(nums: number[]): string {
 /** Pure: the message for the days of one week a change covers. */
 export function buildDayWriterMessage(input: DayChangeInput): string {
   const { payload } = input;
-  const week = input.weekNum != null ? `Week ${input.weekNum}` : "This week";
+  const week = input.weekNum != null ? weekLabel(input.monthNum ?? 1, input.weekNum) : "This week";
   const where = input.days.length ? `${week}, ${daysWords(input.days.map((d) => d.dayNum))}` : week;
   const said = input.memberWords.map((w) => w.trim()).filter(Boolean);
   const days = input.days.map((d) =>

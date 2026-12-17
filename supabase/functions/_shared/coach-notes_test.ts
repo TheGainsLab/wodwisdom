@@ -131,10 +131,10 @@ Deno.test("the generator says which program and month it is writing when it read
 
 Deno.test("a used request says which week it was used for, from what the writer stored (2026-12-17)", () => {
   const used = (o: Partial<CoachNote>) => note({ id: "u", text: "easy shoulders", consumed_programming_at: "2026-11-20T00:00:00Z", ...o });
-  // The coach is told the week both ways: its month and week, and the number the pages show.
+  // The week is named as every reader is given it: the pages' number, with its place in the month after the first.
   assert(savedRequestsText([used({ used_month_number: 2, used_week_num: 2 })], { markUsed: true })
-    .endsWith("(for the next week written; asked 2026-11-12; used to write Month 2, Week 2 (shown to the member as Week 6))"));
-  assert(savedRequestsText([used({ used_month_number: 1, used_week_num: 3 })], { markUsed: true }).includes("Month 1, Week 3 (shown to the member as Week 3)"));
+    .endsWith("(for the next week written; asked 2026-11-12; used to write Week 6 (Month 2, Week 2))"));
+  assert(savedRequestsText([used({ used_month_number: 1, used_week_num: 3 })], { markUsed: true }).includes("used to write Week 3)"));
   // Used before the week was stored: said as before, no week made up.
   assert(savedRequestsText([used({})], { markUsed: true }).endsWith("; used in a written week)"));
   assertEquals(usedForWeek({ used_month_number: 2, used_week_num: 1 }), { month: 2, week: 1, running_week: 5 });

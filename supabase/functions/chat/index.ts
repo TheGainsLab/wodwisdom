@@ -8,6 +8,7 @@ import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullConversati
 import { accountStatus, coachAccountLines, COACH_DAILY_LIMIT, HISTORY_MESSAGES, HISTORY_WINDOW_MINUTES, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
+import { runningWeek, weekLabel } from "../_shared/program-position-answer.ts";
 import { blockFormProblems } from "../_shared/form-check.ts";
 import { loadDayWriterPayload, loweredLine, type LoweredWeight, writeDayChange } from "../_shared/day-writer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "../_shared/metcon-library.ts";
@@ -82,13 +83,19 @@ const PROGRAM_DAYS_RULES =
  *  (founder, 2026-12-10). It replaces the 2026-12-03 rule that no "next
  *  session" was ever named: members ask what they are doing today, and a list
  *  of untrained days is not an answer. The facts it reads are counted for it:
- *  the days after the furthest one trained (block-edit.ts programDaysFacts),
+ *  the next day and the one after it, by the pages' own rule (block-edit.ts
+ *  programDaysFacts, from program-position-answer.ts nextDayOf),
  *  the next Engine session (engine-section.ts) and their calendar
  *  (schedule-text.ts). */
 const WHAT_IS_NEXT_RULES =
   "\n\nWHAT IS NEXT. Show them what is upcoming; when to train it is theirs to decide. They may train any day, in any order, and skip days. There is no fixed schedule unless they set one themselves (WHAT THEY HAVE SCHEDULED).\n" +
   "- Answer from what is in their file. With THEIR PROGRAM only, the program. With THEIR ENGINE only, the Engine. With both, give both: what is next in the program, and what is next in the Engine.\n" +
-  "- In the program, \"next\" is the day after the furthest day they have trained, as WHICH DAYS THEY HAVE TRAINED gives it. Do not send them back to a day they skipped unless they ask about it. In the Engine, \"next\" is the next session THEIR ENGINE names.\n" +
+  "- In the program, \"next\" is the day the \"Next up\" line of THEIR PROGRAM DAYS names, and the day after that is its \"After it\". These are the same days their Home screen shows. Never work out an order yourself. A written day left untrained in an earlier week is not next; do not send them back to it unless they ask about it. In the Engine, \"next\" is the next session THEIR ENGINE names.\n" +
+  // Which month they are given (2026-12-17). The file holds the month they
+  // are in, in full; any other month is a line a week.
+  "- Their file gives one month of the program in full: the month they are in. THE WHOLE PROGRAM lists every week of every month, with how many days are trained. Asked about a day in a month that is not given in full, say what that list shows for its week, say you do not have that day's workout in front of you, and tell them that opening that day in the app and asking from there shows it to you. Never describe a workout you were not given.\n" +
+  // Week names (2026-12-17): one name for a week, the one the pages show.
+  "- Name a week the way THEIR PROGRAM DAYS names it (\"Week 6\"). That is the number on their screen.\n" +
   "- Asked about today: a day scheduled for today is the answer. With none, show what is next. If they have already trained it today, say so, then name what follows.\n" +
   // The two-day case first and spelled out (2026-12-10): as "if they have
   // not, show two" at the end of the line, the coach showed one day.
@@ -279,7 +286,7 @@ Deno.serve(async (req) => {
     // THE MEMBER RECORD, read once per message (2026-12-06). Everything this
     // function says about the member comes from it: nothing below reads a
     // member's rows for itself.
-    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["account", "engine_detail", "coach_changes", "schedule"]);
+    const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS, month: "member" }, ["account", "engine_detail", "coach_changes", "schedule"]);
     const R = record.sections;
     const accountRead = R.account!;
     if (accountRead.status === "failed") {
@@ -634,7 +641,7 @@ Deno.serve(async (req) => {
             .then((rows) => v3DaysFromRows(rows.blocks as any, rows.movements as any).get(workout!.id) ?? null, () => null);
         }
         if (workoutText) {
-          programDay = `Week ${workout.week_num}, Day ${workout.day_num}:\n${workoutText}`;
+          programDay = `${weekLabel(workout.month_number ?? 1, workout.week_num)}, Day ${workout.day_num}:\n${workoutText}`;
         }
       }
     }
@@ -903,7 +910,7 @@ Deno.serve(async (req) => {
         // period word (today, this week...) and the server turned that into
         // days from a guess at where the member was; the guess was wrong for
         // anyone who skips days or trains them out of order.
-        "- WHICH DAYS: you name the exact written days the change is for, in days, from THEIR PROGRAM DAYS (see WHAT A CHANGE CAN REACH). Work them out from the athlete's words and those facts. In a day chat the day open on their screen settles it: 'today' is that day and 'this week' is the untrained days of that day's week, and nothing else. Make that change without asking which week: the open day already answered it, however many other weeks have untrained days. In the Chat tab no day is open, so: when their words and the facts leave one reading (they name a day or a week; only one week has untrained days; they say 'from now on' or 'in my program', which is every untrained day, days \"all\"), make the change. When they leave more than one reading ('today' or 'this week' with untrained days in more than one week), ask ONCE, offering the real choices by name ('Week 1 Days 3 and 5, or Week 2 Days 2 to 5?'). 'This week' NEVER means every untrained day: it is one week's days, and when you cannot tell which week, you ask before changing anything. A date they give ('until Sunday', 'tomorrow') is turned into days using TODAY'S DATE and the dates in THEIR PROGRAM DAYS; if that does not settle it, ask. You may also ask one thing you truly need to know to make the change. Do not ask them to choose or approve what replaces something: the writer decides.\n" +
+        "- WHICH DAYS: you name the exact written days the change is for, in days, from THEIR PROGRAM DAYS (see WHAT A CHANGE CAN REACH). Work them out from the athlete's words and those facts. In a day chat the day open on their screen settles it: 'today' is that day and 'this week' is the untrained days of that day's week, and nothing else. Make that change without asking which week: the open day already answered it, however many other weeks have untrained days. In the Chat tab no day is open, so: when their words and the facts leave one reading (they name a day or a week; only one week has untrained days; they say 'from now on' or 'in my program', which is every untrained day, days \"all\"), make the change. When they leave more than one reading ('today' or 'this week' with untrained days in more than one week), ask ONCE, offering the real choices by name, with the weeks as THEIR PROGRAM DAYS numbers them ('Week 5 Days 3 and 5, or Week 6 Days 2 to 5?'). 'This week' NEVER means every untrained day: it is one week's days, and when you cannot tell which week, you ask before changing anything. A date they give ('until Sunday', 'tomorrow') is turned into days using TODAY'S DATE and the dates in THEIR PROGRAM DAYS; if that does not settle it, ask. You may also ask one thing you truly need to know to make the change. Do not ask them to choose or approve what replaces something: the writer decides.\n" +
         "- WEEKS NOT WRITTEN YET: keep says what happens there. 'none' when they mean only the days you named. 'next_week' when they mean the week after and it is NOT written yet (if it is written, name its days and keep 'none'). 'this_month' for the rest of this program month. 'forever' for good. With any of the three, also give request_to_keep, so those weeks are written from it for exactly that long. Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own. What goes in its place is decided when each week is written. If no written day is involved (a request about a week that is not written yet), call change_blocks with keep and request_to_keep and no days. Do not use propose_coach_note for a change to their training.\n" +
         // One owner for each decision (founder, 2026-12-01). The coach used
         // to pick the blocks from a list and write an instruction per block.
@@ -1467,7 +1474,7 @@ Deno.serve(async (req) => {
                 continue;
               }
               const days = named.days;
-              const dayName = (d: ChangeDay) => `Week ${d.week_num} Day ${d.day_num}`;
+              const dayName = (d: ChangeDay) => `${weekLabel(d.month_number ?? 1, d.week_num)} Day ${d.day_num}`;
               if (stopAtDays) {
                 controller.enqueue(encoder.encode(`data: ${JSON.stringify({
                   type: "dry_run_change",
@@ -1530,7 +1537,7 @@ Deno.serve(async (req) => {
                     const weekDays = days.filter((d) => d.week_num === weekNum).map((d) => ({ d, dayBlocks: blocksOf(d) }));
                     const shown = weekDays.filter((w) => w.dayBlocks.length > 0);
                     if (shown.length === 0) return weekDays.map((w) => ({ ...w, out: null }));
-                    const weekInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, articles, examples, weekNum, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };
+                    const weekInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, articles, examples, weekNum, monthNum: shown[0].d.month_number ?? 1, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };
                     let out = await writeDayChange(weekInput);
                     // A malformed block sends the week back to the writer once, with what is wrong.
                     const dayOfBlock = (id: string) => shown.find((w) => w.dayBlocks.some((b) => b.id === id))?.d.day_num;
@@ -1704,14 +1711,15 @@ Deno.serve(async (req) => {
                 ai_edit_log_id: idOf.get(c.block_id)!,
                 block_id: c.block_id,
                 block_type: c.block.block_type,
-                week_num: c.day.week_num,
+                // The week as the pages number it, since the receipt shows it.
+                week_num: runningWeek(c.day),
                 day_num: c.day.day_num,
               }));
               // The receipt: what changed and what was kept, with Undo. A copy
               // of the app loaded before this release ignores the event and
               // shows the coach's sentence alone; the change is saved either way.
               controller.enqueue(
-                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope: null, days: days.map((d) => ({ week: d.week_num, day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null })}\n\n`)
+                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope: null, days: days.map((d) => ({ week: runningWeek(d), day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null })}\n\n`)
               );
               // A dry run sends back everything a real change would have
               // saved: the request, the days read, every block the writer

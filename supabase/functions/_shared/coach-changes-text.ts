@@ -14,6 +14,7 @@
  * and whether it is in force or was undone. What the block holds now is in
  * THEIR PROGRAM and is not written again.
  */
+import { weekLabel } from "./program-position-answer.ts";
 import { type BlockRow, formatBlock, type MovementRow } from "./v3-workout-prose.ts";
 
 type Row = Record<string, unknown>;
@@ -43,7 +44,7 @@ export function coachChangesText(
     const block = blockOf.get(String(c.block_id));
     const day = block ? dayOf.get(block.program_workout_id) : undefined;
     if (!block || !day) continue;
-    const where = `Month ${day.month_number ?? 1} Week ${day.week_num} Day ${day.day_num} ${BLOCK_NAME[block.block_type] ?? block.block_type}`;
+    const where = `${weekLabel(day.month_number ?? 1, day.week_num)} Day ${day.day_num} ${BLOCK_NAME[block.block_type] ?? block.block_type}`;
     const head = `- ${localDate(c.created_at)}, ${where}. They asked: "${String(c.request ?? "").trim()}".`;
     if (c.outcome === "undone") {
       out.push(`${head} They tapped Undo on ${localDate(c.resolved_at)}: the block was put back as it was before this change.`);

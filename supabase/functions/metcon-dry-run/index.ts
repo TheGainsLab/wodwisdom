@@ -361,7 +361,7 @@ Deno.serve(async (req) => {
         payload, memberFile: file.text, request, articles, examples,
         memberWords: typeof body.member_words === "string" ? [body.member_words] : [],
         period: typeof body.period === "string" ? body.period : "today only",
-        weekNum: dayRow.week_num, days: [{ dayNum: dayRow.day_num, blocks }],
+        weekNum: dayRow.week_num, monthNum: dayRow.month_number ?? 1, days: [{ dayNum: dayRow.day_num, blocks }],
       });
       const line = (b: BlockPrescription | null | undefined) => (b?.movements ?? []).map((m) => {
         const r = Array.isArray(m.rep_scheme) && m.rep_scheme.length ? m.rep_scheme.join("-") : m.reps ?? m.calories ?? (m.distance != null ? `${m.distance}${m.distance_unit ?? ""}` : m.time_seconds != null ? `${m.time_seconds}s` : "");
