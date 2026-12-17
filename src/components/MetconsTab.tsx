@@ -3,23 +3,21 @@
  * only: metcons logged from programs. Competition history (including the
  * year-over-year Historical Power chart) lives on Athlete Data.
  *
- * Hierarchy of importance, top→bottom:
- *   1. Performance grid + skill cost (training percentiles)
- *   2. Power stats + power-vs-duration chart + power by time domain
- *   3. Heatmap (collapsed by default)
- *   4. Chronological history list with search
+ * Top to bottom:
+ *   1. Power stats + power-vs-duration chart + power by time domain
+ *   2. Chronological history list with search (every score)
+ *
+ * No percentile, performance grid or heat map: a program metcon is not
+ * given a percentile (owner, 2026-12-17).
  *
  * Every figure here is worked out on the server (training-lifts, want
  * "metcons": training-metcons-answer.ts). This tab displays it.
  */
 import { useMemo, useState } from 'react';
-import MetconHeatmap from './MetconHeatmap';
 import type { WkgBucketStat } from '../lib/competitionHistory';
-import { PerformanceGrid, SkillCostTable } from './PerformanceGrid';
 import type { MetconsAnswer } from '../../supabase/functions/_shared/training-metcons-answer.ts';
 import { BucketLegend, Stat, WkgBarChart } from './WkgBarChart';
 import { BUCKET_COLOR, BUCKET_LABEL } from '../lib/powerBuckets';
-import { ordinal } from '../lib/ordinal';
 
 interface Props {
   /** The server's answer, with whether a bodyweight is on the profile. */
@@ -185,23 +183,10 @@ export default function MetconsTab({ answer }: Props) {
     return answer.history.filter(b => `${b.text} ${b.label ?? ''} ${b.score ?? ''}`.toLowerCase().includes(q));
   }, [answer, historySearch]);
 
-  const trainingScored = answer.scored;
-  const trainingGrid = answer.grid;
-  const trainingSkills = answer.skills;
   const programBuckets: WkgBucketStat[] = answer.buckets;
 
   return (
     <div>
-      {trainingScored > 0 && (
-        <CollapsibleSection title="Performance Grid" defaultOpen>
-          <PerformanceGrid
-            title="In training"
-            subtitle={`Open-field percentile · logged metcons — ${trainingScored} scored`}
-            rows={trainingGrid}
-          />
-          <SkillCostTable rows={trainingSkills} overallLabel="your training overall" />
-        </CollapsibleSection>
-      )}
       {/* ── Power charts — each chart sits directly under its own stats ── */}
       <CollapsibleSection title="Power Charts" defaultOpen>
         {/* Program group: program stats, then the program chart. */}
@@ -251,18 +236,12 @@ export default function MetconsTab({ answer }: Props) {
           if (b.score) stats.push({ label: 'Score', value: b.score });
           if (b.time_domain) stats.push({ label: 'Time domain', value: b.time_domain });
           if (b.work_seconds != null) stats.push({ label: 'Work time', value: fmtSeconds(b.work_seconds) });
-          if (b.percentile != null) stats.push({ label: 'Percentile', value: ordinal(Math.round(b.percentile)) });
           const title = new Date(b.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
           const sub = [b.label, b.rx ? 'Rx' : null].filter(Boolean).join(' · ') || undefined;
           return <MetconDetailCard title={title} sub={sub} stats={stats} body={b.text} notes={b.notes} faults={b.faults} onClose={() => setSelected(null)} />;
         })()}
         <div style={{ borderTop: '1px solid var(--border)', margin: '28px 0 0' }} />
         <TimeDomainBreakdown program={programBuckets} />
-      </CollapsibleSection>
-
-      {/* ── Heatmap — collapsed by default ── */}
-      <CollapsibleSection title="Heatmap (Movement × Time Domain)" defaultOpen={false}>
-        <MetconHeatmap heat={answer.heat} history={answer.history} />
       </CollapsibleSection>
 
       {/* ── History list ── */}

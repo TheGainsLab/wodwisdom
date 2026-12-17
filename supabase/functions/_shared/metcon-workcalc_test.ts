@@ -82,9 +82,9 @@ Deno.test("a bodyweight's unit is what the profile says: with neither, nothing i
   assertEquals(toKg(0, "kg"), null);
 });
 
-Deno.test("the save stores the reason, the work time and the flag, and files a result under its benchmark's time domain", () => {
+Deno.test("the save stores the reason, the work time and the flag, and files a result under the length its written block states", () => {
   const save = repoFile("supabase/functions/save-workout-block/index.ts");
-  for (const kept of ["power_skip_reason: outcome.reason", "work_seconds: Math.round(power.work_seconds)", "body_mass_was_default: power.body_mass_was_default", "movements: powerMovements(blockEntries)", "benchmarkDomain(written?.expected_benchmark) ??"]) {
+  for (const kept of ["power_skip_reason: outcome.reason", "work_seconds: Math.round(power.work_seconds)", "body_mass_was_default: power.body_mass_was_default", "movements: powerMovements(blockEntries)", "writtenDomain(written?.block_intent) ??"]) {
     assertEquals(save.includes(kept), true, kept);
   }
 });

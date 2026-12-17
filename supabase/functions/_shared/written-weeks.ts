@@ -24,7 +24,6 @@ export interface BlockRow {
   time_cap_seconds?: number | null;
   block_notes?: string | null;
   cardio_modality?: string | null;
-  expected_benchmark?: unknown;
   sort_order?: number | null;
 }
 export interface MovementRow {
@@ -83,7 +82,6 @@ function blockFromRow(b: BlockRow, movements: MovementRow[]): BlockPrescription 
   if (b.time_cap_seconds != null) out.time_cap_seconds = b.time_cap_seconds;
   if (b.block_notes != null) out.block_notes = b.block_notes;
   if (b.cardio_modality != null) out.cardio_modality = b.cardio_modality;
-  if (b.expected_benchmark != null) out.expected_benchmark = b.expected_benchmark;
   out.movements = [...movements].sort(bySort).map(movementFromRow);
   return out as unknown as BlockPrescription;
 }

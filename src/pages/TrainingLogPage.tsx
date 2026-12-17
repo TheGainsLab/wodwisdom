@@ -3,7 +3,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { Calendar, Plus, X, ChevronDown } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { ordinal } from '../lib/ordinal';
 import type { CalendarAnswer } from '../../supabase/functions/_shared/training-calendar-answer.ts';
 import type { OverviewAnswer, PoolAnswer } from '../../supabase/functions/_shared/training-overview-answer.ts';
 import type { LedgerSet, StrengthAnswer } from '../../supabase/functions/_shared/training-strength-answer.ts';
@@ -178,10 +177,6 @@ interface WorkoutLogBlock {
   rx: boolean;
   rpe?: number | null;
   sort_order: number;
-  percentile: number | null;
-  performance_tier: string | null;
-  median_benchmark: string | null;
-  excellent_benchmark: string | null;
   capped: boolean | null;
   capped_reps: number | null;
   // Power (P5/P5b) — computed per logged metcon/cardio block.
@@ -887,7 +882,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         const [{ data: blocks }, { data: entries }] = await Promise.all([
           supabase
             .from('workout_log_blocks')
-            .select('id, log_id, block_type, block_label, block_text, notes, score, rx, rpe, sort_order, percentile, performance_tier, median_benchmark, excellent_benchmark, capped, capped_reps, joules, avg_power_watts, avg_w_per_kg, body_mass_kg, work_seconds, cardio_modality, time_domain, performed_date')
+            .select('id, log_id, block_type, block_label, block_text, notes, score, rx, rpe, sort_order, capped, capped_reps, joules, avg_power_watts, avg_w_per_kg, body_mass_kg, work_seconds, cardio_modality, time_domain, performed_date')
             .in('log_id', logIds),
           supabase
             .from('workout_log_entries')
@@ -1428,13 +1423,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                 }}>
                                   {block.capped_reps != null ? `Capped @ ${block.capped_reps} reps` : 'Capped'}
                                 </span>
-                              ) : block.percentile != null && (
-                                <span style={{
-                                  fontSize: 11, padding: '1px 6px', borderRadius: 4, fontWeight: 600,
-                                  background: block.percentile >= 75 ? 'rgba(34,197,94,0.15)' : block.percentile >= 40 ? 'rgba(234,179,8,0.15)' : 'rgba(239,68,68,0.15)',
-                                  color: block.percentile >= 75 ? '#22c55e' : block.percentile >= 40 ? '#eab308' : '#ef4444',
-                                }}>{ordinal(Math.round(block.percentile))} %ile</span>
-                              )}
+                              ) : null}
                             </div>
                             <div className="wc-day-detail-text">{block.block_text}</div>
                             {blockEntries.length > 0 && (
@@ -1823,18 +1812,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                               }}>
                                                 {block.capped_reps != null ? `Capped @ ${block.capped_reps} reps` : 'Capped'}
                                               </span>
-                                            ) : block.percentile != null && (
-                                              <span style={{
-                                                fontSize: 11,
-                                                padding: '1px 6px',
-                                                borderRadius: 4,
-                                                fontWeight: 600,
-                                                background: block.percentile >= 75 ? 'rgba(34,197,94,0.15)' : block.percentile >= 40 ? 'rgba(234,179,8,0.15)' : 'rgba(239,68,68,0.15)',
-                                                color: block.percentile >= 75 ? '#22c55e' : block.percentile >= 40 ? '#eab308' : '#ef4444',
-                                              }}>
-                                                {ordinal(Math.round(block.percentile))} %ile
-                                              </span>
-                                            )}
+                                            ) : null}
                                           </div>
                                           <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, color: 'var(--text-dim)', paddingLeft: 8 }}>
                                             {block.block_text}

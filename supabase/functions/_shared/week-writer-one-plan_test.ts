@@ -40,7 +40,7 @@ Deno.test("2. nothing saved on a movement is left off its line", () => {
   assertEquals(formatMovement(mv("Thruster", { rep_scheme: [21, 15, 9], sets: 3, weight: 95, weight_unit: "lbs" })), "Thruster — 21-15-9 reps · 95lbs");
 });
 
-Deno.test("3. a block's working note, machine, exact cap and expected results are in its text", () => {
+Deno.test("3. a block's working note, machine and exact cap are in its text; expected results are not", () => {
   const text = formatBlock({
     id: "b", block_type: "metcon", block_label: null, block_scheme: "3 rounds: 2:30 on / 1:15 off", time_cap_seconds: 675,
     stimulus_note: "Hold the same pace each round.", block_notes: "Bike calories sized to 2:30 at 70 rpm.", cardio_modality: "echo_bike",
@@ -50,7 +50,8 @@ Deno.test("3. a block's working note, machine, exact cap and expected results ar
   assert(lines.includes("3 rounds: 2:30 on / 1:15 off — cap 11 min 15 s"), text);
   assert(lines.includes("Machine: echo_bike"), text);
   assert(lines.includes("Writer's working note (not shown to the athlete): Bike calories sized to 2:30 at 70 rpm."), text);
-  assert(lines.includes("Expected results worked out for this metcon: basis open_p50; joules 12001.7; median score 7+3; cohort anchors: p 10; score 3+0; watts 50.2 | p 90; score 9+4; watts 152.3"), text);
+  // A benchmark stored by an older version is not told (owner, 2026-12-17).
+  assert(!text.includes("Expected results") && !text.includes("7+3"), text);
   // A whole-minute cap reads as before.
   assert(formatBlock({ id: "b", block_type: "metcon", block_label: null, block_scheme: "For time", time_cap_seconds: 720 } as Any, []).includes("For time — cap 12 min"));
   // A metcon's note is the same words as its purpose line: written once.

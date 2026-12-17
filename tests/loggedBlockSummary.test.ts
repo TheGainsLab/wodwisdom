@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loggedOneLine, loggedLines, loggedHead, benchmarkLine } from '../src/lib/loggedBlockSummary';
+import { loggedOneLine, loggedLines, loggedHead } from '../src/lib/loggedBlockSummary';
 import type { SavedBlockSnapshot, SavedEntrySnapshot } from '../src/components/blockLog';
 
 const entry = (o: Partial<SavedEntrySnapshot>): SavedEntrySnapshot => ({
@@ -60,15 +60,6 @@ test('a distance carries the unit it was saved with', () => {
   assert.deepEqual(loggedLines(snap({ entries: [entry({ movement: 'Run', distance: 400, distance_unit: 'm' })] }), 'lbs'), ['Run: 400 m']);
   // An old entry saved without a unit still shows its number.
   assert.deepEqual(loggedLines(snap({ entries: [entry({ movement: 'Run', distance: 400 })] }), 'lbs'), ['Run: 400']);
-});
-
-test('benchmarks: what there is, with the right ordinal', () => {
-  assert.equal(benchmarkLine(snap({ percentile: 50, median_benchmark: '8:30', excellent_benchmark: '6:15' })), '50th percentile · median 8:30 · excellent 6:15');
-  assert.equal(benchmarkLine(snap({ percentile: 61 })), '61st percentile');
-  assert.equal(benchmarkLine(snap({ percentile: 12 })), '12th percentile');
-  assert.equal(benchmarkLine(snap({ percentile: 83 })), '83rd percentile');
-  assert.equal(benchmarkLine(snap({ median_benchmark: '5+10' })), 'median 5+10');
-  assert.equal(benchmarkLine(snap({})), null);
 });
 
 test('nothing logged in detail: nothing claimed', () => {

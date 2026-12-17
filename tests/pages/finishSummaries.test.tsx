@@ -53,7 +53,8 @@ describe('program day: what the day page says about where the day stands', () =>
     const text = () => card()?.textContent ?? '';
     expect(text()).toMatch(/Strength5×5 at 100 kg · RPE 7/);
     expect(text()).toMatch(/Metcon60 reps at 24 kg · RPE 8/);
-    expect(text()).toMatch(/Metcon6\+4 · Rx · RPE 9 · 61st percentile/);
+    expect(text()).toMatch(/Metcon6\+4 · Rx · RPE 9/);
+    expect(text()).not.toMatch(/percentile/);
     await waitFor(() => expect(text()).toMatch(/Next up: Week 1 · Day 2/));
     fireEvent.click(page.getByText('Open it →'));
     // Day 2 has nothing logged: its page opens, with no card.

@@ -29,10 +29,6 @@ export interface SavedBlockSnapshot {
   score: string | null;
   capped: boolean;
   entries: SavedEntrySnapshot[];
-  /** A metcon's place against its benchmarks, as worked out at save time. */
-  percentile?: number | null;
-  median_benchmark?: string | null;
-  excellent_benchmark?: string | null;
 }
 
 type Units = 'lbs' | 'kg';
@@ -107,15 +103,6 @@ export function loggedLines(snap: SavedBlockSnapshot, units: Units): string[] {
     }
   }
   return lines;
-}
-
-/** "50th percentile · median 8:30 · excellent 6:15", or null with nothing to say. */
-export function benchmarkLine(snap: SavedBlockSnapshot): string | null {
-  const parts: string[] = [];
-  if (snap.percentile != null) parts.push(`${ordinal(snap.percentile)} percentile`);
-  if (snap.median_benchmark) parts.push(`median ${snap.median_benchmark}`);
-  if (snap.excellent_benchmark) parts.push(`excellent ${snap.excellent_benchmark}`);
-  return parts.length ? parts.join(' · ') : null;
 }
 
 /** The line under a collapsed, logged block: "5×5 at 225 lbs · RPE 7",

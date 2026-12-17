@@ -6,7 +6,8 @@
  * Stage 4b-1 (2026-12-16): for a block of a written program day, the figures
  * saved with it are worked out HERE, from the written block and what the
  * member entered, not taken from the page:
- *   - a metcon's percentile, tier and benchmarks (metcon-score.ts);
+ *   - (no percentile, band or expected score: not worked out for a program
+ *     metcon since 2026-12-17);
  *   - a capped result's score, the written time cap, and how far the member
  *     got as total reps, from what they typed (capped-progress.ts);
  *   - a metcon's time domain (time-domain.ts, for every save);
@@ -21,7 +22,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { inferTimeDomain } from "../_shared/time-domain.ts";
+import { inferTimeDomain, writtenDomain } from "../_shared/time-domain.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { ARCHIVED_PROGRAM_ERROR, isLogOfArchivedProgram, isProgramDayArchived } from "../_shared/program-archive.ts";
 import { type MetconBlockInput, metconPowerOutcome, powerMovements } from "../_shared/metcon-workcalc.ts";
@@ -31,7 +32,6 @@ import { insertLogEntries } from "../_shared/log-counts-toward.ts";
 import { loadMemberProfile, pullDayLogBlocks, pullMemberTimezone, pullWrittenMovements, pullRepSchemes, pullWrittenDayBlocks, type WrittenDayBlockRow } from "../_shared/member-record.ts";
 import { memberDay } from "../_shared/account-status.ts";
 import { cappedRepsOf, roundSizeOf } from "../_shared/capped-progress.ts";
-import { scoreLoggedMetcon } from "../_shared/metcon-score.ts";
 import { clockText, typedTimeSeconds } from "../_shared/typed-time.ts";
 import { type DayLogState, dayLogState, rowBlockRxAndEffort } from "../_shared/day-log-answer.ts";
 import { entriesFromTaps, type SentMovement } from "../_shared/log-form.ts";
@@ -132,10 +132,6 @@ interface SaveBlockBody {
     capped_progress?: string | null;
     /** Block-level effort (1-10) — the one RPE signal per block. */
     rpe?: number | null;
-    percentile?: number | null;
-    performance_tier?: string | null;
-    median_benchmark?: string | null;
-    excellent_benchmark?: string | null;
     block_scheme?: string | null;
     time_cap_seconds?: number | null;
     // Cardio blocks only — machine-displayed average watts + work time.
@@ -148,12 +144,6 @@ interface SaveBlockBody {
     cardio_modality?: string | null;
     time_domain?: string | null;
   };
-}
-
-/** The time domain a written block's benchmark was worked out for. */
-function benchmarkDomain(benchmark: unknown): "short" | "medium" | "long" | null {
-  const d = (benchmark as { time_domain?: unknown } | null)?.time_domain;
-  return d === "short" || d === "medium" || d === "long" ? d : null;
 }
 
 Deno.serve(async (req) => {
@@ -407,18 +397,9 @@ Deno.serve(async (req) => {
       ? clockText(written.time_cap_seconds)
       : block.score?.trim() || null;
 
-    // A metcon of a written day is scored here, against its written block.
-    // With no written block at this place (the older logging page), what the
-    // page sent is kept.
-    const sentPercentile = !isCapped && block.percentile != null && block.percentile >= 1 && block.percentile <= 99 ? block.percentile : null;
-    const scored = written && blockType === "metcon"
-      ? scoreLoggedMetcon({ result: savedScore, capped: isCapped, format: written.scheme_format?.format ?? null, benchmark: written.expected_benchmark })
-      : {
-        percentile: sentPercentile,
-        performance_tier: isCapped ? null : block.performance_tier?.trim() || null,
-        median_benchmark: block.median_benchmark?.trim() || null,
-        excellent_benchmark: block.excellent_benchmark?.trim() || null,
-      };
+    // No percentile, band or expected score is worked out for a program
+    // metcon, and none a page sends is kept: benchmarks are the competition
+    // service's job (owner, 2026-12-17). The member's score is what is saved.
 
     // A row block's Rx flag and effort come from its sets when the page says
     // what was tapped for each; otherwise as sent.
@@ -449,15 +430,12 @@ Deno.serve(async (req) => {
         performed_date: priorPerformedDate ?? dateStr,
         capped: isCapped,
         capped_reps: cappedReps,
-        percentile: scored.percentile,
-        performance_tier: scored.performance_tier,
-        median_benchmark: scored.median_benchmark,
-        excellent_benchmark: scored.excellent_benchmark,
-        // A result is filed where it was scored: the written block's
-        // benchmark domain. With no benchmark, the rule that reads the
-        // block's text (owner, 2026-12-17). A domain sent by a page is not used.
+        // A result is filed under the length its written block states for
+        // itself (short, medium or long). With none stated, the rule that
+        // reads the block's text (owner, 2026-12-17). A domain sent by a page
+        // is not used.
         time_domain: blockType === "metcon"
-          ? (benchmarkDomain(written?.expected_benchmark) ?? (blockText ? inferTimeDomain(blockText) : null))
+          ? (writtenDomain(written?.block_intent) ?? (blockText ? inferTimeDomain(blockText) : null))
           : null,
         block_scheme: savedScheme,
         time_cap_seconds: savedCap,

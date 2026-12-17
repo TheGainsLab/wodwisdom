@@ -407,102 +407,30 @@ export interface MetconRows {
   logs: LiftRows["logs"];
   blocks: Array<{
     id: string; log_id: string; block_label: string | null; block_text: string | null; score: string | null; rx: boolean | null;
-    rpe: number | null; capped: boolean | null; percentile: number | string | null; time_domain: string | null;
+    rpe: number | null; capped: boolean | null; time_domain: string | null;
     avg_power_watts: number | string | null; avg_w_per_kg: number | string | null; joules: number | string | null;
     work_seconds: number | string | null; notes: string | null; performed_date: string | null; sort_order: number | null;
     body_mass_was_default: boolean | null;
   }>;
   lines: Array<{ id: string; block_id: string | null; movement: string | null; faults_observed: string[] | null; sort_order: number | null }>;
-  /** The movement catalog: slug -> display name. */
-  catalog: Record<string, string>;
 }
 
-/** Every session of the member, its saved metcon blocks, their movement
- *  lines (a line marked not done is left out) and the movement catalog. */
+/** Every session of the member, its saved metcon blocks and their movement
+ *  lines (a line marked not done is left out). */
 export async function pullMetconRows(supa: SupabaseClient, userId: string): Promise<MetconRows> {
-  const [logs, movements] = await Promise.all([
-    everyRow<MetconRows["logs"][number]>("workout_logs", (from, to) =>
-      supa.from("workout_logs").select("id, workout_date, status").eq("user_id", userId).order("id").range(from, to)),
-    everyRow<{ canonical_name: string; display_name: string }>("movements", (from, to) =>
-      supa.from("movements").select("canonical_name, display_name").order("canonical_name").range(from, to)),
-  ]);
+  const logs = await everyRow<MetconRows["logs"][number]>("workout_logs", (from, to) =>
+    supa.from("workout_logs").select("id, workout_date, status").eq("user_id", userId).order("id").range(from, to));
   const blockReads = await Promise.all(inGroupsOf(logs.map((l) => l.id), 50).map((ids) =>
     everyRow<MetconRows["blocks"][number]>("workout_log_blocks", (from, to) =>
       supa.from("workout_log_blocks")
-        .select("id, log_id, block_label, block_text, score, rx, rpe, capped, percentile, time_domain, avg_power_watts, avg_w_per_kg, joules, work_seconds, notes, performed_date, sort_order, body_mass_was_default")
+        .select("id, log_id, block_label, block_text, score, rx, rpe, capped, time_domain, avg_power_watts, avg_w_per_kg, joules, work_seconds, notes, performed_date, sort_order, body_mass_was_default")
         .eq("block_type", "metcon").in("log_id", ids).order("id").range(from, to))));
   const blocks = blockReads.flat();
   const lineReads = await Promise.all(inGroupsOf(blocks.map((b) => b.id), 50).map((ids) =>
     everyRow<MetconRows["lines"][number]>("workout_log_entries", (from, to) =>
       supa.from("workout_log_entries").select("id, block_id, movement, faults_observed, sort_order")
         .in("block_id", ids).or("completed.is.null,completed.eq.true").order("id").range(from, to))));
-  const catalog: Record<string, string> = {};
-  for (const m of movements) if (m.canonical_name && m.display_name && !(m.canonical_name in catalog)) catalog[m.canonical_name] = m.display_name;
-  return { logs, blocks, lines: lineReads.flat(), catalog };
-}
-
-export interface KiloBenchmarkRows {
-  /** Every written metcon block that has a computed benchmark, with its
-   *  member's gender and unit and whether the program is archived. */
-  blocks: Array<{
-    // deno-lint-ignore no-explicit-any
-    block: any;
-    user_id: string | null; gender: string | null; units: string | null; archived: boolean;
-    // deno-lint-ignore no-explicit-any
-    movements: any[];
-  }>;
-}
-
-/** What the kilo-benchmark recompute works from (stage 4d-4): every written
- *  metcon with a computed benchmark, whole, with its movements and its
- *  member's gender and unit. The caller picks the ones with a kilo weight. */
-export async function pullKiloBenchmarkRows(supa: SupabaseClient, blockColumns: string, movementColumns: string): Promise<KiloBenchmarkRows> {
-  // deno-lint-ignore no-explicit-any
-  const blocks = (await everyRow<any>("program_blocks_v2", (from, to) =>
-    supa.from("program_blocks_v2").select(`${blockColumns}, expected_benchmark_proposed, expected_benchmark_before`)
-      .eq("block_type", "metcon").not("expected_benchmark", "is", null).order("id").range(from, to)));
-  const dayIds = [...new Set(blocks.map((b) => b.program_workout_id as string))];
-  const days = (await Promise.all(inGroupsOf(dayIds, 100).map((ids) =>
-    everyRow<{ id: string; program_id: string }>("program_workouts", (from, to) =>
-      supa.from("program_workouts").select("id, program_id").in("id", ids).order("id").range(from, to))))).flat();
-  const programs = (await Promise.all(inGroupsOf([...new Set(days.map((d) => d.program_id))], 100).map((ids) =>
-    everyRow<{ id: string; user_id: string | null; archived_at: string | null }>("programs", (from, to) =>
-      supa.from("programs").select("id, user_id, archived_at").in("id", ids).order("id").range(from, to))))).flat();
-  const userIds = [...new Set(programs.map((p) => p.user_id).filter((u): u is string => !!u))];
-  // Each member's profile, by the one profile reader. One that cannot be
-  // read stops the run: a block is not worked out for a guessed gender.
-  const profiles: Array<{ user_id: string; gender: string | null; units: string | null }> = [];
-  for (const userId of userIds) {
-    const read = await loadMemberProfile(supa, userId);
-    if (read.status === "failed") throw new Error(`profile of ${userId}: ${read.error ?? "read failed"}`);
-    const d = read.data as { gender?: string | null; units?: string | null } | null;
-    profiles.push({ user_id: userId, gender: d?.gender ?? null, units: d?.units ?? null });
-  }
-  // deno-lint-ignore no-explicit-any
-  const movements = (await Promise.all(inGroupsOf(blocks.map((b) => b.id as string), 50).map((ids) =>
-    // deno-lint-ignore no-explicit-any
-    everyRow<any>("program_movements_v2", (from, to) =>
-      supa.from("program_movements_v2").select(`id, ${movementColumns}`).in("block_id", ids).order("id").range(from, to))))).flat();
-  const dayOf = new Map(days.map((d) => [d.id, d]));
-  const programOf = new Map(programs.map((p) => [p.id, p]));
-  const profileOf = new Map(profiles.map((p) => [p.user_id, p]));
-  // deno-lint-ignore no-explicit-any
-  const byBlock = new Map<string, any[]>();
-  for (const m of movements) byBlock.set(m.block_id, [...(byBlock.get(m.block_id) ?? []), m]);
-  return {
-    blocks: blocks.map((block) => {
-      const program = programOf.get(dayOf.get(block.program_workout_id)?.program_id ?? "");
-      const profile = program?.user_id ? profileOf.get(program.user_id) : undefined;
-      return {
-        block,
-        user_id: program?.user_id ?? null,
-        gender: profile?.gender ?? null,
-        units: profile?.units ?? null,
-        archived: !!program?.archived_at,
-        movements: (byBlock.get(block.id) ?? []).slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)),
-      };
-    }),
-  };
+  return { logs, blocks, lines: lineReads.flat() };
 }
 
 export interface PoolRows {
@@ -860,30 +788,6 @@ export async function pullLoggedCompetition(supa: SupabaseClient, userId: string
     .order("performed_at", { ascending: false })
     .limit(50);
   return (must(res, "competition_workout_results") ?? []) as Array<Record<string, unknown>>;
-}
-
-export interface ScoredMetconRows {
-  blocks: Array<{ id: string; log_id: string; block_label: string | null; time_domain: string | null; percentile: number | string }>;
-  entries: Array<{ log_id: string; block_id: string | null; block_label: string | null; movement: string | null }>;
-}
-
-/** The member's scored metcons (up to 200 logs, since the archive when there
- *  is one) and the movements logged in them. */
-export async function pullScoredMetcons(supa: SupabaseClient, userId: string, loggedAfter: string | null): Promise<ScoredMetconRows> {
-  let logQuery = supa.from("workout_logs").select("id").eq("user_id", userId);
-  if (loggedAfter) logQuery = logQuery.gt("created_at", loggedAfter);
-  const { data: logRows } = await logQuery.limit(200);
-  const logIds = ((logRows ?? []) as Array<{ id: string }>).map((l) => l.id);
-  if (logIds.length === 0) return { blocks: [], entries: [] };
-  const [{ data: blocks }, { data: entries }] = await Promise.all([
-    supa.from("workout_log_blocks")
-      .select("id, log_id, block_label, time_domain, percentile")
-      .in("log_id", logIds).eq("block_type", "metcon").not("percentile", "is", null),
-    supa.from("workout_log_entries")
-      .select("log_id, block_id, block_label, movement")
-      .in("log_id", logIds),
-  ]);
-  return { blocks: (blocks ?? []) as ScoredMetconRows["blocks"], entries: (entries ?? []) as ScoredMetconRows["entries"] };
 }
 
 /** Every set the member logged since `sinceDate` (and since the archive when
@@ -1489,13 +1393,13 @@ export interface WrittenDayBlockRow {
   block_label: string | null;
   block_scheme: string | null;
   scheme_format: { format?: string | null; minutes?: number | null; rounds?: number | null; stations?: number[][] | null } | null;
-  expected_benchmark: { median_score?: string | null; excellent_score?: string | null; cohort_anchors?: Array<{ p: number; score: string }> | null } | null;
+  block_intent: { focus?: string | null } | null;
   time_cap_seconds: number | null;
 }
 /** The written blocks of one program day, in page order. */
 export async function pullWrittenDayBlocks(supa: SupabaseClient, workoutId: string): Promise<WrittenDayBlockRow[]> {
   return (must(
-    await supa.from("program_blocks_v2").select("id, sort_order, block_type, block_label, block_scheme, scheme_format, expected_benchmark, time_cap_seconds").eq("program_workout_id", workoutId).order("sort_order"),
+    await supa.from("program_blocks_v2").select("id, sort_order, block_type, block_label, block_scheme, scheme_format, block_intent, time_cap_seconds").eq("program_workout_id", workoutId).order("sort_order"),
     "program_blocks_v2",
   ) ?? []) as WrittenDayBlockRow[];
 }
@@ -1552,9 +1456,6 @@ export interface DayLogBlockRow {
   notes: string | null;
   score: string | null;
   capped: boolean | null;
-  percentile: number | null;
-  median_benchmark: string | null;
-  excellent_benchmark: string | null;
   entries: Array<{
     movement: string; set_number: number | null; reps: number | null; hold_seconds: number | null;
     distance: number | null; distance_unit: string | null; weight: number | null; rpe: number | null;
@@ -1575,7 +1476,7 @@ export async function pullDayLogId(supa: SupabaseClient, userId: string, workout
 /** Every saved block of one log, each with its sets. */
 export async function pullDayLogBlocks(supa: SupabaseClient, logId: string): Promise<DayLogBlockRow[]> {
   const [blocks, entries] = await Promise.all([
-    supa.from("workout_log_blocks").select("id, sort_order, block_type, rx, rpe, notes, score, capped, percentile, median_benchmark, excellent_benchmark").eq("log_id", logId),
+    supa.from("workout_log_blocks").select("id, sort_order, block_type, rx, rpe, notes, score, capped").eq("log_id", logId),
     supa.from("workout_log_entries").select("block_id, movement, set_number, reps, hold_seconds, distance, distance_unit, weight, rpe, calories, faults_observed, completed, skip_reason, claim, program_movement_id").eq("log_id", logId).order("sort_order"),
   ]);
   const byBlock = new Map<string, DayLogBlockRow["entries"]>();
@@ -1633,8 +1534,6 @@ export interface MemberRecord {
     competition_linked: Section<Tier4Bundle | null>;
     /** Competition workouts the member logged by hand. */
     competition_logged: Section<Array<Record<string, unknown>>>;
-    /** Their scored metcons and the movements in them. */
-    scored_metcons: Section<ScoredMetconRows>;
     /** Every set logged in the last 8 weeks, from `since`. */
     logged_sets: Section<{ since: string; rows: Array<Record<string, unknown>> }>;
     /** The names on the movement list. */
@@ -1703,7 +1602,7 @@ export async function loadMemberRecord(
 
   const [
     saved_requests, program, recent_training, outside_training,
-    competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, evaluations, engine, signature,
+    competition_linked, competition_logged, logged_sets, movement_list, evaluations, engine, signature,
   ] = await Promise.all([
     section<CoachNote[]>([], (v) => v.length === 0, () => pullCoachNotes(supa, userId)),
     section<ProgramRows>({ program: null, days: [] }, (v) => v.program == null, () => pullProgram(supa, userId)),
@@ -1719,7 +1618,6 @@ export async function loadMemberRecord(
     ),
     section<Tier4Bundle | null>(null, (v) => v == null, () => pullLinkedCompetition(profile.data?.competition_athlete_id)),
     section<Array<Record<string, unknown>>>([], (v) => v.length === 0, () => pullLoggedCompetition(supa, userId)),
-    section<ScoredMetconRows>({ blocks: [], entries: [] }, (v) => v.blocks.length === 0, () => pullScoredMetcons(supa, userId, archivedAt)),
     section<{ since: string; rows: Array<Record<string, unknown>> }>(
       { since: setsSince, rows: [] },
       (v) => v.rows.length === 0,
@@ -1778,7 +1676,7 @@ export async function loadMemberRecord(
     readAt,
     sections: {
       profile, saved_requests, program, trained, month_plans, day_blocks, recent_training, outside_training,
-      competition_linked, competition_logged, scored_metcons, logged_sets, movement_list, evaluations, engine, signature,
+      competition_linked, competition_logged, logged_sets, movement_list, evaluations, engine, signature,
       ...asked,
     },
   };

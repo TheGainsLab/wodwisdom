@@ -42,10 +42,10 @@ const LONG_METCON = (): Any => ({ month_plan: {}, weeks: [{ week_num: 1, days: [
   { block_type: "metcon", block_scheme: "For time", scheme_format: { format: "for_time" }, movements: [{ movement: "Row", distance: 5000, distance_unit: "m" }], expected_benchmark: { median_seconds: 1200 } },
 ] }] }] });
 
-// Stage 4d-3. Kept here, not with the benchmark's own tests: this one reads
-// source files, and that file also runs in a job with no read permission.
-Deno.test("the member paths say who the benchmark is for; the gym path does not", () => {
-  assert(read("../generate-program-v3/index.ts").includes("recomputeBenchmarks(output, gender, [], PACK, undefined, { units: payload.basics.units })"), "a written week names its member");
-  assert(/computeBlockBenchmark\(proposal, normalizeGender\(gender\), \{ units:/.test(read("./block-edit.ts")), "a Coach edit names its member");
+// Kept here, not with the benchmark's own tests: this one reads source files,
+// and that file also runs in a job with no read permission.
+Deno.test("no benchmark is worked out for a member's program; the gym path is as it was", () => {
+  assert(!read("../generate-program-v3/index.ts").includes("recomputeBenchmarks"), "a member's written week works out no benchmark (owner, 2026-12-17)");
+  assert(!read("./block-edit.ts").includes("computeBlockBenchmark"), "a Coach edit works out no benchmark");
   assert(read("./engine/pipeline.ts").includes("await recomputeBenchmarks(output, resolveGender(payload), [], pack);"), "the gym path is as it was");
 });

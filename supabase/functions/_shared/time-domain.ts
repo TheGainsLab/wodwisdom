@@ -151,3 +151,11 @@ export function inferTimeDomain(text: string): TimeDomain {
   if (totalReps <= 300) return "medium";
   return "long";
 }
+
+/** The length a written metcon states for itself: the first word of its
+ *  stored focus ("short", "medium · build, sustained threshold", "long"). */
+export function writtenDomain(intent: unknown): "short" | "medium" | "long" | null {
+  const focus = (intent as { focus?: unknown } | null)?.focus;
+  const word = typeof focus === "string" ? focus.trim().toLowerCase().match(/^(short|medium|long)\b/)?.[1] : null;
+  return word === "short" || word === "medium" || word === "long" ? word : null;
+}
