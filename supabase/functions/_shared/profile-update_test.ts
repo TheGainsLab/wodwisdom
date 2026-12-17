@@ -45,7 +45,8 @@ Deno.test("a card drawn before 2026-12-05 still applies as drawn: its goal line 
   const r = await applyProposalToProfile(supa, "u", SNAPSHOT, { goal_append: "Nov 2026: hold 5 sets of strict HSPU" });
   assertEquals(r.error, null); assertEquals(r.changed, { goal: true });
   assertEquals(db.row.goal, "Get strong and fix my snatch\n\nNov 2026: hold 5 sets of strict HSPU");
-  assertEquals(db.row.engine_goal, db.row.goal);
+  // The Engine's goal is a separate goal (2026-12-17) and is left as it was.
+  assertEquals(db.row.engine_goal, "Get strong");
 });
 
 Deno.test("a card drawn before 2026-12-05 still applies as drawn: days and its injury text", async () => {
@@ -246,7 +247,8 @@ Deno.test("what the member typed in the box is what is saved, for the goal and t
   const { db, supa } = fakeSupa({ goal: "Get strong", engine_goal: "Get strong", injuries_constraints: "Achilles tendinitis" });
   const r = await applyProposalToProfile(supa, "u", snap, { edit_goal: true, edit_injuries: true }, { goal: " Hyrox in March ", injuries: "Achilles tendinitis. Sore right shoulder." });
   assertEquals(r.error, null); assertEquals(r.changed, { goal: true, injuries: true });
-  assertEquals([db.row.goal, db.row.engine_goal, db.row.injuries_constraints], ["Hyrox in March", "Hyrox in March", "Achilles tendinitis. Sore right shoulder."]);
+  // The Engine's goal is a separate goal (2026-12-17): the card does not copy the profile's goal into it.
+  assertEquals([db.row.goal, db.row.engine_goal, db.row.injuries_constraints], ["Hyrox in March", "Get strong", "Achilles tendinitis. Sore right shoulder."]);
 });
 
 Deno.test("an emptied box is saved the way the profile page saves it; a box left as shown saves nothing", async () => {
@@ -254,7 +256,8 @@ Deno.test("an emptied box is saved the way the profile page saves it; a box left
   const a = fakeSupa({ goal: "Get strong", injuries_constraints: "Achilles tendinitis" });
   const cleared = await applyProposalToProfile(a.supa, "u", snap, { edit_goal: true, edit_injuries: true }, { goal: "", injuries: "  " });
   assertEquals(cleared.error, null);
-  assertEquals([a.db.row.goal, a.db.row.engine_goal, a.db.row.injuries_constraints], [null, null, "None"]);
+  // An emptied injury note is stored empty (2026-12-17), not as the word "None".
+  assertEquals([a.db.row.goal, a.db.row.engine_goal, a.db.row.injuries_constraints], [null, undefined, null]);
   const b = fakeSupa({ goal: "Get strong", injuries_constraints: "Achilles tendinitis" });
   const untouched = await applyProposalToProfile(b.supa, "u", snap, { edit_goal: true, edit_injuries: true }, { goal: "Get strong ", injuries: "Achilles tendinitis" });
   assertEquals(untouched.error, "Nothing to apply."); assertEquals(b.db.writes.length, 0);

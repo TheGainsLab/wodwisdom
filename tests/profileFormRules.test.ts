@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   checkDaysPerWeek, DAYS_PER_WEEK_MESSAGE, draftFieldsToRestore, GOAL_BOX_MAX_CHARS,
-  intakeSaveAction, sameEquipment, type DraftFields,
+  sameEquipment, type DraftFields,
   generateOutcomeMessage, GENERATE_FAILED_MESSAGE, GENERATE_NOT_STARTED_MESSAGE, afterLostContact,
   freshEvaluationNote, generateReminder, FRESH_EVALUATION_NOTE, GENERATE_REMINDER, GENERATE_REMINDER_WITH_FRESH_EVALUATION,
 } from '../src/lib/profileFormRules';
@@ -29,26 +29,6 @@ test('days per week: anything else is refused with a short message, never saved 
 
 test('the goal boxes accept as much as the coach and the Engine read (not 500)', () => {
   assert.equal(GOAL_BOX_MAX_CHARS, 4000);
-});
-
-// ── Signup answers ─────────────────────────────────────────────────────────
-
-test('intake: an answer with text is extracted', () => {
-  assert.equal(intakeSaveAction({ anything_else: 'I love chippers' }, {}), 'extract');
-  // One answer cleared, a retired one still holding text: re-extract from what is left.
-  assert.equal(intakeSaveAction({ anything_else: '', history: 'ten years of CrossFit' }, { anything_else: 'old', history: 'ten years of CrossFit' }), 'extract');
-});
-
-test('intake: every answer deleted while something is stored clears what is stored', () => {
-  assert.equal(intakeSaveAction({ anything_else: '' }, { anything_else: 'I love chippers' }), 'clear');
-  assert.equal(intakeSaveAction({ anything_else: '   ' }, { anything_else: 'I love chippers' }), 'clear');
-  assert.equal(intakeSaveAction({}, { history: 'ten years' }), 'clear');
-});
-
-test('intake: nothing typed and nothing stored does nothing', () => {
-  assert.equal(intakeSaveAction({}, {}), 'none');
-  assert.equal(intakeSaveAction({ anything_else: '' }, null), 'none');
-  assert.equal(intakeSaveAction({ anything_else: '' }, { anything_else: ' ' }), 'none');
 });
 
 // ── Draft vs a newer stored value ──────────────────────────────────────────

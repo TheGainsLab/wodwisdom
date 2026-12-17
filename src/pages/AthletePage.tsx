@@ -3,10 +3,9 @@ import { planOf, usePlanList } from '../hooks/useAccountStatus';
 import { track } from '../lib/appEvents';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
-import { supabase } from '../lib/supabase';
-import { classifyAthlete } from '../utils/classify-athlete';
+import { supabase, FunctionsHttpError } from '../lib/supabase';
 import { getTierStatus, type AthleteProfileInput, type TierSection, type TierStatus } from '../utils/tier-status';
-import { clampLift, maxLift, filterTimeChars, isValidTimeStr, normalizeTimeStr, tidyTimeStr, TIME_MESSAGE } from '../utils/profileValidation';
+import { clampLift, maxLift, filterTimeChars, isValidTimeStr, tidyTimeStr, TIME_MESSAGE } from '../utils/profileValidation';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { formatMarkdown } from '../lib/formatMarkdown';
@@ -14,13 +13,13 @@ import { ATHLETEDATA_PUBLIC_TIER } from '../lib/featureFlags';
 import { isSinceArchive, sinceArchive } from '../lib/programArchive';
 import { loadReviewList, reviewSpan, type ReviewList } from '../lib/monthReview';
 import {
-  checkDaysPerWeek, draftFieldsToRestore, GOAL_BOX_MAX_CHARS, intakeSaveAction,
+  checkDaysPerWeek, draftFieldsToRestore, GOAL_BOX_MAX_CHARS,
   freshEvaluationNote, generateReminder, generateOutcomeMessage,
   evaluationStillRunning, fieldSitsUnderPill,
   afterLostContact, STATUS_CHECK_FAILURES_BEFORE_LOOKUP,
   type DraftFields, type StoredDraft,
 } from '../lib/profileFormRules';
-import { changedBySave, saveEffectNotes, NO_SAVE_EFFECT, type SaveEffectNotes } from '../lib/profileSaveEffect';
+import { NO_SAVE_EFFECT, type SaveEffectNotes } from '../lib/profileSaveEffect';
 
 /** The session length the slider shows before the athlete touches it — and what is saved if they never do. */
 const DEFAULT_SESSION_LENGTH_MINUTES = 60;
@@ -420,8 +419,9 @@ const CONDITIONING_GROUPS = [
 const SKILL_LEVELS = ['none', 'beginner', 'intermediate', 'advanced'] as const;
 type SkillLevel = typeof SKILL_LEVELS[number];
 
-// Open-ended coaching-intake prompts (free-text / voice). Extracted server-side
-// (process-coaching-intake) into the structured coaching_intake object. Kept
+// Open-ended signup prompts (free-text / voice). Stored as the member typed
+// them, by the server, with the profile (2026-12-17; an AI used to rewrite
+// them into notes). Kept
 // distinct from Tier-3's structured goal/injuries fields to avoid duplication.
 //
 // Trimmed Aug '26 (founder ruling): the essay prompts (loved_disliked,
@@ -714,23 +714,6 @@ export default function AthletePage({ session }: { session: Session }) {
   const [gender, setGender] = useState<'male' | 'female' | ''>('');
   const [lifts, setLifts] = useState<Record<string, number>>({});
 
-  /** Switching units CONVERTS what is on file (2026-11-23). It used to only
-   *  flip the label, so a 315 lb squat became a 315 kg squat and the next
-   *  week was loaded from it. Lifts and bodyweight convert between lb and kg,
-   *  height between inches and cm; nothing changes when the unit is the same. */
-  const switchUnits = (to: 'lbs' | 'kg') => {
-    if (to === units) return;
-    const toKg = to === 'kg';
-    const weight = (v: number) => (toKg ? Math.round((v * 0.45359237) * 2) / 2 : Math.round(v / 0.45359237));
-    const length = (v: number) => (toKg ? Math.round(v * 2.54) : Math.round((v / 2.54) * 2) / 2);
-    setLifts(prev => Object.fromEntries(
-      Object.entries(prev).map(([k, v]) => [k, typeof v === 'number' && isFinite(v) && v > 0 ? weight(v) : v]),
-    ));
-    setBodyweight(prev => { const n = parseFloat(prev); return isFinite(n) && n > 0 ? String(weight(n)) : prev; });
-    setHeight(prev => { const n = parseFloat(prev); return isFinite(n) && n > 0 ? String(length(n)) : prev; });
-    setUnits(to);
-    markDirty();
-  };
   // When the athlete first saved their Athletic Data (null = never saved).
   // Gates T2 (reviewed semantics, 2026-10-05) and the one-time sparse-save
   // confirm in saveProfile.
@@ -1241,37 +1224,17 @@ export default function AthletePage({ session }: { session: Session }) {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [isDirty, saving]);
 
-  // "Save & analyze" for Section 2 — persists the structured columns (goals +
-  // injuries, via the full profile save) AND, when there are free-text intake
-  // answers, LLM-extracts the structured coaching_intake (a short LLM call).
-  // Goals/injuries alone save without touching the extractor (no NO_ANSWERS).
+  // The save of Section 2: the goal, the injury note and the free-text signup
+  // answers, all through the one profile save.
   const saveIntake = async () => {
     setIntakeSaving(true); setIntakeError(''); setSaveNote(null);
     try {
-      const savedOk = await saveProfile();
+      // Their answers are saved with the profile, as typed, by the server
+      // (2026-12-17). A separate AI used to rewrite them into notes that were
+      // then given to the coach and the writer as facts; it is no longer
+      // called. Clearing every answer clears what was stored.
+      const savedOk = await saveProfile({ intake: intakeAnswers });
       if (!savedOk) throw new Error('Failed to save your profile');
-      // What the stored answers need (2026-11-23): 'extract' rewrites both
-      // stored columns from the non-empty answers; 'clear' is every answer
-      // deleted while something is still stored. Clearing used to do nothing,
-      // so the old answer and the facts extracted from it stayed, reappeared
-      // on reload and kept feeding generation. Both columns are nulled in one
-      // write, so no fact can outlive the words it came from.
-      let storedAnswers: Record<string, unknown> = {};
-      try { storedAnswers = JSON.parse(loadedIntakeRef.current) as Record<string, unknown>; } catch { /* treated as nothing stored */ }
-      const intakeAction = intakeSaveAction(intakeAnswers, storedAnswers);
-      if (intakeAction === 'extract') {
-        const { data, error } = await supabase.functions.invoke('process-coaching-intake', {
-          body: { answers: intakeAnswers },
-        });
-        const errMsg = (data as { error?: string } | null)?.error;
-        if (error || errMsg) throw new Error(errMsg || error?.message || 'Failed to analyze your answers');
-      } else if (intakeAction === 'clear') {
-        const { error } = await supabase
-          .from('athlete_profiles')
-          .update({ coaching_intake_raw: null, coaching_intake: null, coaching_intake_version: null })
-          .eq('user_id', session.user.id);
-        if (error) throw new Error('Failed to delete your answer');
-      }
       loadedIntakeRef.current = JSON.stringify(intakeAnswers);
       // Save collapses the card to its green summary; if the injury parse
       // comes back needing a sign-off, the show-back effect reopens it.
@@ -1284,6 +1247,30 @@ export default function AthletePage({ session }: { session: Session }) {
     } finally {
       setIntakeSaving(false);
     }
+  };
+
+  /** Switching units CONVERTS the numbers on screen (2026-11-23). It used to
+   *  only flip the label, so a 315 lb squat became a 315 kg squat and the next
+   *  week was loaded from it. The server does the converting (profile-save,
+   *  2026-12-17; it was done here, with this page's own factor and rounding):
+   *  lifts and bodyweight between lb and kg, height between inches and cm.
+   *  Nothing is saved until the member saves. */
+  const switchUnits = async (to: 'lbs' | 'kg') => {
+    if (to === units) return;
+    setError('');
+    const { data, error } = await supabase.functions.invoke('profile-save', {
+      body: { action: 'convert', from: units, to, lifts, bodyweight, height },
+    });
+    const said = data as { ok?: boolean; lifts?: Record<string, number>; bodyweight?: number | string | null; height?: number | string | null } | null;
+    if (error || !said?.ok) {
+      setError('Your numbers could not be converted just now, so the units were not changed. Try again.');
+      return;
+    }
+    setLifts(said.lifts ?? {});
+    setBodyweight(said.bodyweight != null ? String(said.bodyweight) : '');
+    setHeight(said.height != null ? String(said.height) : '');
+    setUnits(to);
+    markDirty();
   };
 
   const setLift = (key: string, value: string) => {
@@ -1508,207 +1495,117 @@ export default function AthletePage({ session }: { session: Session }) {
   // it — Step 1's save (and equipment / intake / pre-eval saves) just
   // persist data, so saving Basics can never complete a section the user
   // hasn't seen (founder, 2026-10-08).
-  const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean }): Promise<boolean> => {
+  // `intake` = the signup answers, sent only by that card's own save.
+  //
+  // THE SERVER CHECKS AND SAVES (profile-save, 2026-12-17). This page sends
+  // the form as typed and shows what comes back. It used to write the whole
+  // row itself, with its own working (lift levels, "None" for an empty injury
+  // box, "none" for unrated skills, the goal copied into the Engine goal) and
+  // no check behind it. A field outside its limits is refused with the reason.
+  const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean; intake?: Record<string, string> }): Promise<boolean> => {
     setSaving(true);
     setError('');
     setSaveEffect(NO_SAVE_EFFECT);
 
-    // Only store non-zero lifts
-    const cleanLifts: Record<string, number> = {};
-    for (const [key, val] of Object.entries(lifts)) {
-      if (val > 0) cleanLifts[key] = val;
-    }
-
-    const bw = bodyweight === '' ? null : parseFloat(bodyweight);
-    const ageNum = age === '' ? null : parseInt(age, 10);
-    const heightNum = height === '' ? null : parseFloat(height);
-    const genderVal = gender === '' ? null : gender;
-
-    const cleanConditioning: Record<string, string | number> = {};
-    // A time that cannot be read is refused, not silently dropped: the member
-    // sees which one and why, instead of "Saved" over a number that was not kept.
-    let badTime: string | null = null;
-    for (const [key, val] of Object.entries(conditioning)) {
-      if (val !== '' && val != null) {
-        const b = CONDITIONING_GROUPS.flatMap(g => g.benchmarks).find(bm => bm.key === key);
-        if (b?.isTime) {
-          // Only persist a valid time, normalized to mm:ss — drop garbage so it
-          // never reaches the coaching state / benchmark scoring.
-          const s = tidyTimeStr(String(val));
-          if (isValidTimeStr(s)) cleanConditioning[key] = normalizeTimeStr(s);
-          else if (!badTime) badTime = b.label;
-        } else {
-          cleanConditioning[key] = typeof val === 'number' ? val : parseInt(String(val), 10) || 0;
-        }
-      }
-    }
-
-    if (badTime) {
-      setSaving(false);
-      setError(`${badTime}: ${TIME_MESSAGE}. Fix it under Conditioning Benchmarks and save again.`);
-      setCondSectionOpen(true);
-      return false;
-    }
-
-    const tdeeOverrideNum = tdeeOverride === '' ? null : parseFloat(tdeeOverride);
-
-    const levels = classifyAthlete({
-      bodyweight: bw && !isNaN(bw) ? bw : null,
-      gender: genderVal,
-      units,
-      lifts: cleanLifts,
-    });
-
-    // Days per week: a whole number 2 to 6, or blank — nothing else is saved
-    // (2026-11-23). The save is refused, not silently changed, so the member
-    // sees the number they typed and why it did not save.
-    const daysChecked = checkDaysPerWeek(daysPerWeek);
-    if (daysChecked.error) {
-      setSaving(false);
-      setError(`Training days per week: ${daysChecked.error} Fix it under Step 3 and save again.`);
-      setSchedExpanded(true);
-      return false;
-    }
-    const daysPerWeekNum = daysChecked.value;
-    const sessionLengthNum = sessionLengthMinutes === '' ? null : parseInt(sessionLengthMinutes, 10);
-    // Default empty injuries field to "None" so T3 still completes for
-    // users who have no constraints and skip the field.
-    const injuriesVal = injuriesConstraints.trim() === '' ? 'None' : injuriesConstraints.trim();
-
-    // Fill any unrated skill with 'none' on save. The UI already shows
-    // None as the default selection for unrated skills (via `|| 'none'`
-    // in the button className), so persisting that defaulted value keeps
-    // the DB aligned with what the user sees. Tier 2 completion keys on
-    // the presence of every skill key — without this, users who scroll
-    // past skills they can't do silently leave them out of the jsonb
-    // and Tier 2 never ticks off.
-    const filledSkills: Record<string, SkillLevel> = { ...skills };
-    for (const group of SKILL_GROUPS) {
-      for (const skill of group.skills) {
-        if (!filledSkills[skill.key]) filledSkills[skill.key] = 'none';
-      }
-    }
-
-    // The sparse-save conversation happens BEFORE this function runs — the
-    // Save My Numbers button opens the two-choice modal when core numbers
-    // are blank, and each choice calls saveProfile with the review flag it
-    // means. By the time a review:true save reaches here, the athlete has
-    // already said "that's everything I have."
-    const review = overrides?.review === true;
-    // An existing stamp is always preserved; a new one only lands on a
-    // review save. Plain saves write back whatever was already there.
-    const reviewedAtIso = athleticReviewedAt ?? (review ? new Date().toISOString() : null);
-
-    const payload = {
-      user_id: session.user.id,
-      lifts: cleanLifts,
-      // Untouched equipment saves as {} — the review stays pending. The record
-      // only becomes non-empty via checkbox interaction or Save Equipment
-      // (both materialize the FULL key map first, never a partial one).
+    const form = {
+      units, age, height, bodyweight, gender,
+      lifts, skills, conditioning,
+      // Untouched equipment is sent as {}: the review stays pending.
       equipment: overrides?.equipment ?? equipment,
-      skills: filledSkills,
-      conditioning: cleanConditioning,
-      athletic_reviewed_at: reviewedAtIso,
-      bodyweight: bw && !isNaN(bw) ? bw : null,
-      units,
-      age: ageNum && !isNaN(ageNum) ? ageNum : null,
-      height: heightNum && !isNaN(heightNum) ? heightNum : null,
-      gender: genderVal,
-      tdee_override: tdeeOverrideNum && !isNaN(tdeeOverrideNum) ? tdeeOverrideNum : null,
-      days_per_week: daysPerWeekNum,
-      session_length_minutes: sessionLengthNum && !isNaN(sessionLengthNum) ? sessionLengthNum : DEFAULT_SESSION_LENGTH_MINUTES,
-      injuries_constraints: injuriesVal,
-      goal: goal.trim() || null,
-      // ONE GOAL (2026-11-10): the Engine sequencer reads engine_goal; keep it
-      // identical to the profile goal so the latest edit anywhere prevails.
-      engine_goal: goal.trim() || null,
-      ...levels,
-      updated_at: new Date().toISOString(),
+      days_per_week: daysPerWeek,
+      session_length_minutes: sessionLengthMinutes,
+      injuries_constraints: injuriesConstraints,
+      goal,
+      tdee_override: tdeeOverride,
+      // true = this save also says "that is all my numbers" (completes Step 2).
+      review: overrides?.review === true,
+      ...(overrides?.intake ? { intake_answers: overrides.intake } : {}),
     };
 
-    // iOS Safari occasionally drops the first fetch after an idle period
-    // with a transport-level "TypeError: Load failed". supabase-js sometimes
-    // surfaces that in { error }, sometimes as a thrown exception — handle
-    // both, and retry once on the network-class messages before giving up.
-    const attempt = async (): Promise<string | null> => {
+    type Said = {
+      ok?: boolean; error?: string;
+      problems?: { field: string; message: string }[];
+      profile?: Record<string, unknown>;
+      effect?: SaveEffectNotes;
+    };
+    // iOS Safari occasionally drops the first fetch after an idle period with
+    // a transport-level "Load failed": retry once on that, never on a refusal.
+    const attempt = async (): Promise<{ said: Said | null; network: boolean }> => {
       try {
-        const { error } = await supabase
-          .from('athlete_profiles')
-          .upsert(payload, { onConflict: 'user_id' });
-        return error?.message ?? null;
+        const { data, error } = await supabase.functions.invoke('profile-save', { body: { action: 'save', form } });
+        if (!error) return { said: data as Said, network: false };
+        if (error instanceof FunctionsHttpError && error.context) {
+          const body = await (error.context as Response).json().catch(() => null);
+          return { said: (body as Said | null) ?? { ok: false, error: 'Your profile could not be saved. Try again.' }, network: false };
+        }
+        return { said: { ok: false, error: error.message }, network: /load failed|failed to fetch|networkerror|failed to send/i.test(error.message) };
       } catch (e) {
-        return e instanceof Error ? e.message : String(e);
+        const msg = e instanceof Error ? e.message : String(e);
+        return { said: { ok: false, error: msg }, network: /load failed|failed to fetch|networkerror/i.test(msg) };
       }
     };
-    const isNetworkError = (msg: string | null) =>
-      !!msg && /load failed|failed to fetch|networkerror/i.test(msg);
 
-    let errMsg: string | null = null;
+    let said: Said | null = null;
     try {
-      errMsg = await attempt();
-      if (isNetworkError(errMsg)) {
-        await new Promise((r) => setTimeout(r, 500));
-        errMsg = await attempt();
+      let r = await attempt();
+      if (r.network) {
+        await new Promise((res) => setTimeout(res, 500));
+        r = await attempt();
       }
+      said = r.said;
     } finally {
       setSaving(false);
     }
 
-    if (errMsg) {
-      setError(errMsg);
+    if (!said?.ok || !said.profile) {
+      setError(said?.error || 'Your profile could not be saved. Try again.');
+      // Open the section that holds the field the server refused.
+      const fields = new Set((said?.problems ?? []).map((x) => x.field));
+      if (fields.has('conditioning')) setCondSectionOpen(true);
+      if (fields.has('days_per_week') || fields.has('session_length_minutes')) setSchedExpanded(true);
       return false;
     }
+    const stored = said.profile as {
+      lifts?: Record<string, number> | null; skills?: Record<string, SkillLevel> | null;
+      conditioning?: Record<string, string | number> | null; equipment?: Record<string, boolean> | null;
+      days_per_week?: number | null; session_length_minutes?: number | null;
+      injuries_constraints?: string | null; goal?: string | null; athletic_reviewed_at?: string | null;
+    };
     // Clear isNewUser and isDirty but STAY on /profile. The evaluation
     // flow (Save & Run Free Evaluation → Running… → Your evaluation is
     // ready) only works if the user stays on this page to see the
-    // status card and button flip through their states. The legacy
-    // "navigate to chat on first save" behavior actively broke that
-    // flow by unmounting the component mid-click.
+    // status card and button flip through their states.
     if (isNewUser) setIsNewUser(false);
+    // The form now shows what the server stored (every skill rated, times as
+    // m:ss, the whole equipment checklist once any of it is answered).
+    setLifts(stored.lifts ?? {});
+    setSkills(stored.skills ?? {});
+    setConditioning(stored.conditioning ?? {});
+    if (stored.equipment && Object.keys(stored.equipment).length > 0) {
+      setEquipment(stored.equipment);
+      // A non-empty equipment record completes the review: the same signal
+      // the Step 3 gate reads, so the header and the gate cannot drift.
+      setEquipmentReviewed(true);
+    }
     setIsDirty(false);
     setSavedCount((n) => n + 1);
-    // Saved-state mirrors: what was just persisted is what the collapsed
-    // Step 3 summaries may now show green.
+    // Saved-state mirrors: what was just stored is what the collapsed Step 3
+    // summaries may now show green.
     setSavedSched({ days: daysPerWeek, len: sessionLengthMinutes });
     setSavedGoal(goal);
-    const storedBefore = serverBaseRef.current;
     // What is stored now — the base of any draft typed after this save.
     serverBaseRef.current = {
-      days: payload.days_per_week != null ? String(payload.days_per_week) : '',
-      len: String(payload.session_length_minutes),
-      goal: payload.goal ?? '',
-      injuries: injuriesVal === 'None' ? '' : injuriesVal,
-      equipment: payload.equipment,
+      days: stored.days_per_week != null ? String(stored.days_per_week) : '',
+      len: stored.session_length_minutes != null ? String(stored.session_length_minutes) : '',
+      goal: stored.goal ?? '',
+      injuries: stored.injuries_constraints && stored.injuries_constraints !== 'None' ? stored.injuries_constraints : '',
+      equipment: stored.equipment ?? {},
     };
     // A member whose program is running is told what this save changes and
-    // when (2026-11-24). Best-effort: the save has already succeeded, so a
-    // failed lookup shows nothing rather than an error.
-    if (hasGeneratedProgram) {
-      const change = changedBySave(storedBefore, serverBaseRef.current);
-      if (Object.values(change).some(Boolean)) {
-        void (async () => {
-          try {
-            const { data: prog } = await supabase.from('programs').select('id, weekly_mode')
-              .eq('user_id', session.user.id).eq('source', 'generated').is('archived_at', null)
-              .order('created_at', { ascending: false }).limit(1).maybeSingle();
-            if (!prog?.id) return;
-            const { data: outline } = await supabase.from('program_workouts')
-              .select('week_num, month_number').eq('program_id', prog.id).eq('status', 'outline');
-            const weeks = new Set((outline ?? []).map((r) => `${r.month_number}-${r.week_num}`));
-            setSaveEffect(saveEffectNotes(change, { weekly: prog.weekly_mode === true, outlineWeeksLeft: weeks.size }));
-          } catch (err) {
-            console.error('[AthletePage] save-effect lookup failed:', err);
-          }
-        })();
-      }
-    }
-    // Step 2 completes only via a review save — a plain save leaves the
-    // stamp (and the tier state) exactly as it was.
-    if (reviewedAtIso) setAthleticReviewedAt(reviewedAtIso);
-    // Any save that persisted a non-empty equipment record completes the
-    // review — this is exactly the signal the T3 gate reads, so header state
-    // and gate can never drift.
-    if (Object.keys(payload.equipment).length > 0) setEquipmentReviewed(true);
+    // when (2026-11-24). The server works it out and sends it with the save.
+    if (hasGeneratedProgram && said.effect) setSaveEffect(said.effect);
+    // Step 2 completes only via a review save; the stamp is the server's.
+    if (stored.athletic_reviewed_at) setAthleticReviewedAt(stored.athletic_reviewed_at);
 
     // The injury note is saved as written and read as written: it is not
     // turned into a list of movements to confirm (2026-12-01).
@@ -1740,7 +1637,7 @@ export default function AthletePage({ session }: { session: Session }) {
     athletic_reviewed_at: athleticReviewedAt,
     days_per_week: daysPerWeek ? parseInt(daysPerWeek, 10) : null,
     session_length_minutes: sessionLengthMinutes ? parseInt(sessionLengthMinutes, 10) : DEFAULT_SESSION_LENGTH_MINUTES,
-    injuries_constraints: injuriesConstraints.trim() || 'None',
+    injuries_constraints: injuriesConstraints.trim() || null,
     goal: goal.trim() || null,
   };
   const tierStatus = getTierStatus(tierStatusInput);
@@ -2126,14 +2023,14 @@ export default function AthletePage({ session }: { session: Session }) {
                         <button
                           type="button"
                           className={'skill-level-btn' + (units === 'lbs' ? ' active' : '')}
-                          onClick={() => switchUnits('lbs')}
+                          onClick={() => { void switchUnits('lbs'); }}
                         >
                           Imperial (lbs / in)
                         </button>
                         <button
                           type="button"
                           className={'skill-level-btn' + (units === 'kg' ? ' active' : '')}
-                          onClick={() => switchUnits('kg')}
+                          onClick={() => { void switchUnits('kg'); }}
                         >
                           Metric (kg / cm)
                         </button>

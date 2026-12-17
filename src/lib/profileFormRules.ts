@@ -30,33 +30,6 @@ export function checkDaysPerWeek(input: string): { value: number | null; error: 
   return { value: n, error: null };
 }
 
-// ── Signup answers ("Anything else we should know?") ────────────────────────
-// Clearing the box left the old answer and the facts extracted from it stored:
-// the extractor was only called when some answer was non-empty, and it refuses
-// empty input. They reappeared on reload and kept feeding generation.
-
-export type IntakeSaveAction = 'extract' | 'clear' | 'none';
-
-const hasText = (answers: Record<string, unknown> | null | undefined) =>
-  Object.values(answers ?? {}).some(v => typeof v === 'string' && v.trim() !== '');
-
-/**
- * What saving the signup answers must do.
- *   extract — some answer has text: the extractor rewrites BOTH stored columns
- *             from the non-empty answers only, so a cleared answer and its
- *             facts go with it;
- *   clear   — every answer is empty but something is stored: both columns are
- *             set to null;
- *   none    — nothing typed and nothing stored.
- */
-export function intakeSaveAction(
-  answers: Record<string, string>,
-  stored: Record<string, unknown> | null | undefined,
-): IntakeSaveAction {
-  if (hasText(answers)) return 'extract';
-  return hasText(stored) ? 'clear' : 'none';
-}
-
 // ── Unsaved Step 3 draft vs a newer stored value ────────────────────────────
 // The draft (localStorage) used to win wherever it differed from the stored
 // profile. If the member typed, left without saving, then applied a coach card

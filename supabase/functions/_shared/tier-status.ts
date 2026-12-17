@@ -184,7 +184,6 @@ export const RUN_BENCHMARK_MISSING_LABEL = 'run (mile or 5k)';
 
 export const REQUIRED_T3_FIELDS = [
   'days_per_week',
-  'injuries_constraints',
   'goal',
   'equipment',
 ] as const;
@@ -302,7 +301,9 @@ export function getTierStatus(profile: AthleteProfileInput | null | undefined): 
   // --- T3: Training context ---
   const t3Missing: string[] = [];
   if (!isNumberSet(p.days_per_week)) t3Missing.push('days_per_week');
-  if (!isStringSet(p.injuries_constraints)) t3Missing.push('injuries_constraints');
+  // The injury note is not required (owner, 2026-12-17): a member with no
+  // injuries has nothing to write. An empty box used to be saved as the word
+  // "None" only so that this check would pass.
   if (!isStringSet(p.goal)) t3Missing.push('goal');
   const equipment = p.equipment ?? {};
   if (Object.keys(equipment).length === 0) t3Missing.push('equipment');

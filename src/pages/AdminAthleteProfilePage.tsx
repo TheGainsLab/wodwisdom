@@ -211,14 +211,6 @@ export default function AdminAthleteProfilePage({ session }: { session: Session 
             )}
           </Section>
 
-          <Section title="Strength Levels">
-            <Row label="Squat" value={profile.squat_level} />
-            <Row label="Bench Press" value={profile.bench_level} />
-            <Row label="Deadlift" value={profile.deadlift_level} />
-            <Row label="Snatch" value={profile.snatch_level} />
-            <Row label="Clean & Jerk" value={profile.clean_jerk_level} />
-          </Section>
-
           <Section title="Conditioning">
             {profile.conditioning && Object.keys(profile.conditioning).length > 0 ? (
               Object.entries(profile.conditioning).map(([key, val]) => (

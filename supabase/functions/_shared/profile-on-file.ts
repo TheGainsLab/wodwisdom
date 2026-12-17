@@ -108,6 +108,23 @@ export interface MemberProfileRow extends OnFileProfile {
  * evaluation reads the first two only). The tiers it keeps are word for word
  * the same.
  */
+/**
+ * The member's two goals, as every reader is given them (owner, 2026-12-17):
+ * the profile's goal and the Engine's own goal are separate goals, neither is
+ * copied into the other, and the coach, the program writer and the Engine's
+ * sequencer are all given both, in these words. Until then the profile page
+ * copied one over the other, the sequencer read only the Engine goal and the
+ * writer only the profile's.
+ */
+export function goalLines(p: { goal?: string | null; engine_goal?: string | null }): string[] {
+  const goal = goalForPrompt(p.goal);
+  const engineGoal = goalForPrompt(p.engine_goal);
+  return [
+    `Goal (whole, their words): ${goal ? JSON.stringify(goal) : "none saved"}`,
+    `Engine goal (whole, their words): ${engineGoal ? JSON.stringify(engineGoal) : "none saved"}`,
+  ];
+}
+
 export function memberProfileText(profile: MemberProfileRow | null | undefined, tiers: readonly number[] = [1, 2, 3]): string {
   if (!profile) return "";
   const p = profile;
@@ -158,12 +175,7 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
       ? `Session length: ${p.session_length_minutes} minutes`
       : `Session length: ${DEFAULT_SESSION_LENGTH_MINUTES} minutes (none saved; ${DEFAULT_SESSION_LENGTH_MINUTES} is what the program is built to)`),
   );
-  const goal = goalForPrompt(p.goal);
-  t3.push(`Goal (whole, their words): ${goal ? JSON.stringify(goal) : "none saved"}`);
-  const engineGoal = goalForPrompt(p.engine_goal);
-  if (engineGoal !== goal && (engineGoal || p.engine_program_version)) {
-    t3.push(`Engine goal (differs from the goal above): ${engineGoal ? JSON.stringify(engineGoal) : "none saved"}`);
-  }
+  t3.push(...goalLines(p));
   const injuryNote = (p.injuries_constraints ?? "").trim();
   t3.push(`Injury note (whole, their words): ${injuryNote ? JSON.stringify(injuryNote) : "none saved"}`);
 

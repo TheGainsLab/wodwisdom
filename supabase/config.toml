@@ -320,3 +320,8 @@ verify_jwt = false
 # The account status for the pages: plan, allowances, plan list. A signed-out
 # visitor gets the plan list only. Auth is verified in-function.
 verify_jwt = false
+
+[functions.profile-save]
+# The member's profile, checked and saved by the server. Auth is verified
+# in-function.
+verify_jwt = false

@@ -26,6 +26,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { ALL_CONDITIONING_KEYS, ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS, hydrateEquipment } from "./tier-status.ts";
 import { EQUIPMENT_LABELS } from "./equipment-labels.ts";
 import { GOAL_MAX_CHARS } from "./goal-text.ts";
+import { PROFILE_LIMITS } from "./profile-save.ts";
 
 /** The profile slider's values: 30 to 120 minutes in steps of 15. */
 export const SESSION_LENGTH_OPTIONS = [30, 45, 60, 75, 90, 105, 120] as const;
@@ -282,6 +283,17 @@ export function numbersOf(input: ProfileProposal): {
   return { any, problems, lifts, skills, conditioning, bodyweight };
 }
 
+/** PURE. The card's numbers held to the profile's limits (profile-save.ts):
+ *  a lift up to the cap, a bodyweight inside its range, a time as m:ss. */
+export function numbersOutsideLimits(n: ReturnType<typeof numbersOf>, units: "lbs" | "kg"): string[] {
+  const out: string[] = [];
+  const cap = PROFILE_LIMITS.lift[units];
+  for (const [k, v] of Object.entries(n.lifts)) if (v > cap) out.push(`${k.replace(/_/g, " ")}: a lift on the profile is at most ${cap} ${units}.`);
+  const bw = PROFILE_LIMITS.bodyweight[units];
+  if (n.bodyweight != null && !(n.bodyweight >= bw.min && n.bodyweight <= bw.max)) out.push(`Bodyweight: enter ${bw.min} to ${bw.max} ${bw.unit}.`);
+  return out;
+}
+
 /** The injury box's typing limit, as on the profile page. */
 export const INJURY_NOTE_MAX_CHARS = 500;
 /** A box's text for comparing: a missing value is an empty box. */
@@ -340,7 +352,7 @@ export async function applyProposalToProfile(
 ): Promise<ApplyResult> {
   const changed: ApplyResult["changed"] = {};
   const { data: live, error: readErr } = await supa
-    .from("athlete_profiles").select("goal, injuries_constraints, equipment, lifts, skills, conditioning").eq("user_id", userId).maybeSingle();
+    .from("athlete_profiles").select("goal, injuries_constraints, equipment, lifts, skills, conditioning, units").eq("user_id", userId).maybeSingle();
   if (readErr) return { error: readErr.message, changed };
 
   const update: Record<string, unknown> = {};
@@ -348,6 +360,10 @@ export async function applyProposalToProfile(
   // IS NOW, each where the profile page writes it.
   const numbers = numbersOf(proposal);
   if (numbers.problems.length > 0) return { error: numbers.problems.join(" "), changed: {} };
+  // The same limits the profile page's save is held to (profile-save.ts), so
+  // the card and the page cannot disagree about what a profile may hold.
+  const outside = numbersOutsideLimits(numbers, live?.units === "kg" ? "kg" : "lbs");
+  if (outside.length > 0) return { error: outside.join(" "), changed: {} };
   const merged = (stored: unknown, add: Record<string, unknown>) => ({ ...((stored && typeof stored === "object") ? stored as Record<string, unknown> : {}), ...add });
   if (Object.keys(numbers.lifts).length > 0) { update.lifts = merged(live?.lifts, numbers.lifts); changed.numbers = true; }
   if (Object.keys(numbers.skills).length > 0) { update.skills = merged(live?.skills, numbers.skills); changed.numbers = true; }
@@ -358,26 +374,26 @@ export async function applyProposalToProfile(
     const base = ((live?.goal as string | null) ?? "").trim();
     const next = base ? `${base}\n\n${proposal.goal_append.trim()}` : proposal.goal_append.trim();
     update.goal = next;
-    update.engine_goal = next;
     changed.goal = true;
   }
   if (proposal.injuries_replace?.trim()) { update.injuries_constraints = proposal.injuries_replace.trim(); changed.injuries = true; }
   // The member's own boxes (2026-12-05). Saved as typed, the way the profile
-  // page saves them: an empty goal is no goal, an empty injury note is "None".
+  // page saves them: an empty goal is no goal, an empty injury note is empty.
   // A box left exactly as it was shown changes nothing.
   const same = (a: unknown, b: unknown) => boxText(a) === boxText(b);
   if (proposal.edit_goal && typeof typed.goal === "string" && !same(typed.goal, current.goal)) {
     if (typed.goal.length > GOAL_MAX_CHARS) return { error: `Your goal is too long (${GOAL_MAX_CHARS} characters at most).`, changed: {} };
     if (!same(live?.goal, current.goal)) return { error: CHANGED_SINCE("goal"), changed: {} };
-    const next = typed.goal.trim() || null;
-    update.goal = next;
-    update.engine_goal = next;
+    // The profile's goal only (2026-12-17): the Engine has its own goal and
+    // this is no longer copied into it.
+    update.goal = typed.goal.trim() || null;
     changed.goal = true;
   }
   if (proposal.edit_injuries && typeof typed.injuries === "string" && !same(noneIsEmpty(typed.injuries), noneIsEmpty(current.injuries_constraints))) {
     if (typed.injuries.length > INJURY_NOTE_MAX_CHARS) return { error: `Your injury note is too long (${INJURY_NOTE_MAX_CHARS} characters at most).`, changed: {} };
     if (!same(noneIsEmpty(live?.injuries_constraints), noneIsEmpty(current.injuries_constraints))) return { error: CHANGED_SINCE("injury note"), changed: {} };
-    update.injuries_constraints = typed.injuries.trim() || "None";
+    // An empty note is stored empty (2026-12-17); it used to be the word "None".
+    update.injuries_constraints = typed.injuries.trim() || null;
     changed.injuries = true;
   }
   if (proposal.session_length_minutes !== undefined) {
