@@ -268,7 +268,7 @@ export function dayList(days: ChangeDay[]): string {
 // ---------------------------------------------------------------------------
 
 // deno-lint-ignore no-explicit-any
-function rowToMovement(m: any): MovementPrescription {
+export function rowToMovement(m: any): MovementPrescription {
   const mv: MovementPrescription = { movement: m.movement };
   if (m.sets != null) mv.sets = m.sets;
   if (m.reps != null) mv.reps = m.reps;
