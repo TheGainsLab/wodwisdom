@@ -9,6 +9,7 @@ import type { OverviewAnswer, PoolAnswer } from '../../supabase/functions/_share
 import type { LedgerSet, StrengthAnswer } from '../../supabase/functions/_shared/training-strength-answer.ts';
 import type { AccessoryAnswer, AccessoryCard } from '../../supabase/functions/_shared/training-accessory-answer.ts';
 import type { CardioAnswer, SkillSet, SkillsAnswer } from '../../supabase/functions/_shared/training-skills-answer.ts';
+import type { MetconsAnswer } from '../../supabase/functions/_shared/training-metcons-answer.ts';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -496,7 +497,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   }, [entLoading, loading, showAnalytics, view]);
   const [strengthSearch, setStrengthSearch] = useState('');
   const [expandedLiftGroups, setExpandedLiftGroups] = useState<Set<string>>(new Set());
-  const [bodyweightKg, setBodyweightKg] = useState<number | null>(null);
   const [skillsSearch, setSkillsSearch] = useState('');
   const [statsWindow, setStatsWindow] = useState<StatsWindow>('d90');
   const [expandedSkillFamilies, setExpandedSkillFamilies] = useState<Set<string>>(new Set());
@@ -559,6 +559,19 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     })();
   }, [view, cardio]);
   const hasCardio = (cardio?.cards.length ?? 0) > 0;
+  // ── Metcons: worked out on the server (training-lifts, want "metcons");
+  // asked each time the tab is opened.
+  const [metcons, setMetcons] = useState<(MetconsAnswer & { bodyweight_on_file: boolean }) | null>(null);
+  const [metconsFailed, setMetconsFailed] = useState(false);
+  useEffect(() => {
+    if (view !== 'analytics' || tab !== 'metcons') return;
+    (async () => {
+      setMetconsFailed(false);
+      const { data, error } = await supabase.functions.invoke('training-lifts', { body: { want: 'metcons' } });
+      if (error || !data || (data as { error?: string }).error) { setMetconsFailed(true); return; }
+      setMetcons(data as MetconsAnswer & { bodyweight_on_file: boolean });
+    })();
+  }, [view, tab]);
   // After a set is changed or removed from a ledger: ask again for the tab on screen.
   const refetchLedgerTab = useCallback(() => {
     if (tab === 'accessory') void fetchAccessory(statsWindow);
@@ -907,29 +920,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     })();
   }, [session.user.id, fetchSchedules]);
 
-  // ── Athlete profile: 1RMs + unit preference for the Strength cards ──
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase
-        .from('athlete_profiles')
-        .select('units, bodyweight')
-        .eq('user_id', session.user.id)
-        .maybeSingle();
-      if (!data) return;
-      const row = data as {
-        units: string | null;
-        bodyweight: number | string | null;
-      };
-      const unit = row.units === 'kg' ? 'kg' : 'lb';
-      // Bodyweight: convert lbs → kg if profile is in lbs. Profile values are
-      // numeric or numeric-string; null/zero treated as "no bodyweight on file."
-      const bwRaw = typeof row.bodyweight === 'number' ? row.bodyweight : parseFloat(String(row.bodyweight ?? ''));
-      if (Number.isFinite(bwRaw) && bwRaw > 0) {
-        setBodyweightKg(unit === 'kg' ? bwRaw : bwRaw * 0.453592);
-      }
-    })();
-  }, [session.user.id]);
-
   // ── Derived data for overview tab ──
 
   // The schedule rows the server's calendar shows (a future day of an
@@ -1057,47 +1047,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     document.addEventListener('keydown', onKey);
     return () => { document.body.style.overflow = prevOverflow; document.removeEventListener('keydown', onKey); };
   }, [view, selectedDate]);
-
-  // Metcon blocks flattened with their workout_date — fed into the new
-  // MetconsTab for stats, charts, heatmap, and history list.
-  const metconBlocks = useMemo(() => {
-    const out: Array<{
-      id: string; log_id: string; block_label: string | null; block_text: string;
-      score: string | null; rx: boolean;
-      avg_power_watts: number | null; avg_w_per_kg: number | null;
-      joules: number | null;
-      work_seconds: number | null; time_domain: string | null;
-      capped: boolean | null; percentile: number | null;
-      notes: string | null;
-      faults: Array<{ movement: string; faults: string[] }>;
-      movements: string[];
-      workout_date: string;
-    }> = [];
-    for (const log of logs) {
-      const logEntries = entriesByLog[log.id] || [];
-      for (const b of blocksByLog[log.id] || []) {
-        if (b.block_type !== 'metcon') continue;
-        const blockEntries = logEntries
-          .filter(e => (e.block_id ? e.block_id === b.id : e.block_label === b.block_label));
-        const faults = blockEntries
-          .filter(e => e.faults_observed && e.faults_observed.length > 0)
-          .map(e => ({ movement: e.movement, faults: e.faults_observed as string[] }));
-        out.push({
-          id: b.id, log_id: b.log_id, block_label: b.block_label, block_text: b.block_text,
-          score: b.score, rx: b.rx,
-          avg_power_watts: b.avg_power_watts, avg_w_per_kg: b.avg_w_per_kg,
-          joules: b.joules,
-          work_seconds: b.work_seconds, time_domain: b.time_domain,
-          capped: b.capped, percentile: b.percentile,
-          notes: b.notes,
-          faults,
-          movements: [...new Set(blockEntries.map(e => e.movement).filter(Boolean))],
-          workout_date: log.workout_date,
-        });
-      }
-    }
-    return out;
-  }, [logs, blocksByLog, entriesByLog]);
 
   // The Cardio tab only renders for users with completed cardio blocks —
   // everyone else would read it as their Engine sessions and find it empty.
@@ -2328,11 +2277,15 @@ export default function TrainingLogPage({ session }: { session: Session }) {
               </div>
             ) : tab === 'metcons' ? (
               /* ── Metcons Tab ── */
-              <MetconsTab
-                userId={session.user.id}
-                bodyweightKg={bodyweightKg}
-                metconBlocks={metconBlocks}
-              />
+              metconsFailed ? (
+                <div className="auth-error" role="alert" style={{ display: 'block', marginTop: 12 }}>
+                  Your metcons could not be loaded. Close this tab and open it again.
+                </div>
+              ) : metcons == null ? (
+                <div className="tl-empty"><div className="tl-empty-desc">Loading your metcons...</div></div>
+              ) : (
+                <MetconsTab answer={metcons} />
+              )
             ) : tab === 'skills' ? (
               /* ── Skills Tab ── */
               <div>

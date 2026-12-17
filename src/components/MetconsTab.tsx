@@ -9,64 +9,24 @@
  *   3. Heatmap (collapsed by default)
  *   4. Chronological history list with search
  *
- * W/kg is recomputed using the athlete's actual bodyweight from
- * athlete_profiles.bodyweight (converted to kg). When bodyweight is missing,
- * fall back to the cohort-default avg_w_per_kg already on the block (which
- * assumes the 84M/64W population basis).
+ * Every figure here is worked out on the server (training-lifts, want
+ * "metcons": training-metcons-answer.ts). This tab displays it.
  */
 import { useMemo, useState } from 'react';
 import MetconHeatmap from './MetconHeatmap';
-import { bucketByTimeDomain, type WkgBucketStat } from '../lib/competitionHistory';
+import type { WkgBucketStat } from '../lib/competitionHistory';
 import { PerformanceGrid, SkillCostTable } from './PerformanceGrid';
-import { computeGrid, computeSkillCost, hasBarbellMovementNames, skillsInMovementNames, type GridSourceRow } from '../lib/performanceGrid';
+import type { MetconsAnswer } from '../../supabase/functions/_shared/training-metcons-answer.ts';
 import { BucketLegend, Stat, WkgBarChart } from './WkgBarChart';
 import { BUCKET_COLOR, BUCKET_LABEL } from '../lib/powerBuckets';
 import { ordinal } from '../lib/ordinal';
 
-interface MetconBlockLite {
-  id: string;
-  log_id: string;
-  block_label: string | null;
-  block_text: string;
-  score: string | null;
-  rx: boolean;
-  avg_power_watts: number | null;
-  avg_w_per_kg: number | null;
-  joules: number | null;
-  work_seconds: number | null;
-  time_domain: string | null;
-  capped: boolean | null;
-  percentile: number | null;
-  notes: string | null;
-  faults: Array<{ movement: string; faults: string[] }>;
-  movements: string[];
-  workout_date: string;
-}
-
 interface Props {
-  userId: string;
-  bodyweightKg: number | null;
-  metconBlocks: MetconBlockLite[];
+  /** The server's answer, with whether a bodyweight is on the profile. */
+  answer: MetconsAnswer & { bodyweight_on_file: boolean };
 }
 
 const SECTION_BG = 'var(--surface2)';
-
-/** Personalized W/kg using the athlete's bodyweight. Falls back to the
- *  cohort-default `avg_w_per_kg` (population basis) when bodyweight is
- *  missing on the profile. */
-function wPerKg(avgWatts: number | null, fallbackWperKg: number | null, bwKg: number | null): number | null {
-  if (avgWatts != null && Number.isFinite(avgWatts) && avgWatts > 0 && bwKg && bwKg > 0) {
-    return avgWatts / bwKg;
-  }
-  if (fallbackWperKg != null && Number.isFinite(fallbackWperKg) && fallbackWperKg > 0) {
-    return fallbackWperKg;
-  }
-  return null;
-}
-
-function formatDate(d: string): string {
-  return new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
 
 function CollapsibleSection({
   title, defaultOpen, children,
@@ -201,90 +161,34 @@ function TimeDomainBreakdown({ program }: { program: WkgBucketStat[] }) {
   );
 }
 
-export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props) {
+export default function MetconsTab({ answer }: Props) {
   const [historySearch, setHistorySearch] = useState('');
   // Which chart bar (if any) is expanded into a detail card below the chart.
   const [selected, setSelected] = useState<string | null>(null);
 
-  // ── Program stats — every logged metcon (lifetime within the 200-log fetch) ──
-  const programStats = useMemo(() => {
-    let nWithPower = 0;
-    let sumWkg = 0;
-    for (const b of metconBlocks) {
-      const w = wPerKg(b.avg_power_watts, b.avg_w_per_kg, bodyweightKg);
-      if (w != null && Number.isFinite(w)) {
-        nWithPower++;
-        sumWkg += w;
-      }
-    }
-    return {
-      total: metconBlocks.length,
-      nWithPower,
-      avgWkg: nWithPower > 0 ? sumWkg / nWithPower : null,
-    };
-  }, [metconBlocks, bodyweightKg]);
+  const byId = useMemo(() => new Map(answer.history.map(h => [h.id, h])), [answer]);
 
-  // ── Program power-duration points — one per metcon with a power read.
-  // Duration is recovered exactly as joules / avg_power_watts (metcons don't
-  // persist work_seconds; the power calc's time is implicit in that ratio). ──
-  const programCurvePoints = useMemo(() => {
-    return metconBlocks
-      .map(b => {
-        const w = wPerKg(b.avg_power_watts, b.avg_w_per_kg, bodyweightKg);
-        if (w == null || !Number.isFinite(w)) return null;
-        if (b.joules == null || b.avg_power_watts == null || b.avg_power_watts <= 0) return null;
-        const durationSec = b.joules / b.avg_power_watts;
-        if (!Number.isFinite(durationSec) || durationSec <= 0) return null;
-        return { key: b.id, durationSec, wkg: w, bucket: b.time_domain ?? undefined, label: formatDate(b.workout_date), subLabel: b.score ?? undefined };
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [metconBlocks, bodyweightKg]);
+  // Bars arrive shortest first. Label is the workout's duration; the
+  // date/score ride along as the tooltip sub-label.
+  const programDurationBars = useMemo(() => answer.bars.map(p => ({
+    key: p.id,
+    label: fmtSeconds(p.duration_seconds),
+    subLabel: byId.get(p.id)?.score ?? undefined,
+    value: p.wkg,
+    bucket: p.bucket ?? undefined,
+  })), [answer, byId]);
 
-  // Bars ordered short → long by duration, so the power-duration shape reads
-  // left-to-right (high W/kg at short, falling off as duration grows). Label is
-  // the workout's duration; the date/score ride along as the tooltip sub-label.
-  const programDurationBars = useMemo(() =>
-    [...programCurvePoints]
-      .sort((a, b) => a.durationSec - b.durationSec)
-      .map(p => ({ key: p.key, label: fmtSeconds(p.durationSec), subLabel: p.subLabel, value: p.wkg, bucket: p.bucket })),
-    [programCurvePoints]);
-
-  // ── Per-time-domain power rollups (shared helper) ──
-  const programBuckets = useMemo(
-    () => bucketByTimeDomain(
-      metconBlocks,
-      b => b.time_domain,
-      b => wPerKg(b.avg_power_watts, b.avg_w_per_kg, bodyweightKg),
-    ),
-    [metconBlocks, bodyweightKg],
-  );
-  // ── Filtered history list ──
+  // ── History list: the server's order (newest first), narrowed by search ──
   const historyList = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
-    return [...metconBlocks]
-      .sort((a, b) => b.workout_date.localeCompare(a.workout_date))
-      .filter(b => {
-        if (!q) return true;
-        const hay = `${b.block_text} ${b.block_label ?? ''} ${b.score ?? ''}`.toLowerCase();
-        return hay.includes(q);
-      });
-  }, [metconBlocks, historySearch]);
+    if (!q) return answer.history;
+    return answer.history.filter(b => `${b.text} ${b.label ?? ''} ${b.score ?? ''}`.toLowerCase().includes(q));
+  }, [answer, historySearch]);
 
-  // ── Performance grid: duration × barbell presence, counts on every
-  // cell, from logged program metcons. Same construction as the admin card.
-  const trainingGridSource = useMemo((): GridSourceRow[] =>
-    metconBlocks
-      .filter(b => b.percentile != null)
-      .map(b => ({
-        timeDomain: b.time_domain === 'short' || b.time_domain === 'medium' || b.time_domain === 'long' ? b.time_domain : null,
-        percentile: b.percentile as number,
-        hasBarbell: hasBarbellMovementNames(b.movements),
-        skills: skillsInMovementNames(b.movements),
-        label: `${b.workout_date}${b.block_label ? ` · ${b.block_label}` : ''}`,
-      })), [metconBlocks]);
-  const trainingGrid = useMemo(() => computeGrid(trainingGridSource), [trainingGridSource]);
-  const trainingSkills = useMemo(() => computeSkillCost(trainingGridSource), [trainingGridSource]);
-  const trainingScored = trainingGridSource.filter(r => r.timeDomain !== null).length;
+  const trainingScored = answer.scored;
+  const trainingGrid = answer.grid;
+  const trainingSkills = answer.skills;
+  const programBuckets: WkgBucketStat[] = answer.buckets;
 
   return (
     <div>
@@ -309,16 +213,16 @@ export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props
             Power
           </div>
           <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-            <Stat label="MetCons completed" value={programStats.total.toString()} />
+            <Stat label="MetCons completed" value={answer.completed.toString()} sub={`${answer.rx} Rx`} />
             <Stat
               label="Average"
-              value={programStats.avgWkg != null ? `${programStats.avgWkg.toFixed(2)} W/kg` : '—'}
-              sub={programStats.nWithPower < programStats.total
-                ? `${programStats.nWithPower}/${programStats.total} with power`
+              value={answer.avg_wkg != null ? `${answer.avg_wkg.toFixed(2)} W/kg` : '—'}
+              sub={answer.with_power < answer.completed
+                ? `${answer.with_power}/${answer.completed} with power`
                 : undefined}
             />
           </div>
-          {bodyweightKg == null && (
+          {!answer.bodyweight_on_file && (
             <div style={{ marginTop: 10, fontSize: 11, color: 'var(--text-muted)', fontStyle: 'italic' }}>
               Add bodyweight to your profile for personalized W/kg. Currently using a cohort estimate.
             </div>
@@ -331,7 +235,7 @@ export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props
         <div style={{ height: 10 }} />
         <WkgBarChart
           items={programDurationBars}
-          referenceValue={programStats.avgWkg}
+          referenceValue={answer.avg_wkg}
           selectedKey={selected}
           onSelect={(k) => setSelected(prev => (prev === k ? null : k))}
         />
@@ -339,18 +243,18 @@ export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props
           shorter ← duration → longer
         </div>
         {selected != null && (() => {
-          const b = metconBlocks.find(x => x.id === selected);
+          const b = byId.get(selected);
           if (!b) return null;
-          const w = wPerKg(b.avg_power_watts, b.avg_w_per_kg, bodyweightKg);
+          const w = b.wkg;
           const stats: Array<{ label: string; value: string }> = [];
           if (w != null) stats.push({ label: 'Power', value: `${w.toFixed(2)} W/kg` });
           if (b.score) stats.push({ label: 'Score', value: b.score });
           if (b.time_domain) stats.push({ label: 'Time domain', value: b.time_domain });
           if (b.work_seconds != null) stats.push({ label: 'Work time', value: fmtSeconds(b.work_seconds) });
           if (b.percentile != null) stats.push({ label: 'Percentile', value: ordinal(Math.round(b.percentile)) });
-          const title = new Date(b.workout_date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-          const sub = [b.block_label, b.rx ? 'Rx' : null].filter(Boolean).join(' · ') || undefined;
-          return <MetconDetailCard title={title} sub={sub} stats={stats} body={b.block_text} notes={b.notes} faults={b.faults} onClose={() => setSelected(null)} />;
+          const title = new Date(b.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+          const sub = [b.label, b.rx ? 'Rx' : null].filter(Boolean).join(' · ') || undefined;
+          return <MetconDetailCard title={title} sub={sub} stats={stats} body={b.text} notes={b.notes} faults={b.faults} onClose={() => setSelected(null)} />;
         })()}
         <div style={{ borderTop: '1px solid var(--border)', margin: '28px 0 0' }} />
         <TimeDomainBreakdown program={programBuckets} />
@@ -358,7 +262,7 @@ export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props
 
       {/* ── Heatmap — collapsed by default ── */}
       <CollapsibleSection title="Heatmap (Movement × Time Domain)" defaultOpen={false}>
-        <MetconHeatmap userId={userId} />
+        <MetconHeatmap heat={answer.heat} history={answer.history} />
       </CollapsibleSection>
 
       {/* ── History list ── */}
@@ -384,7 +288,7 @@ export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {historyList.map(b => {
-              const w = wPerKg(b.avg_power_watts, b.avg_w_per_kg, bodyweightKg);
+              const w = b.wkg;
               const wkgLabel = w != null ? `${w.toFixed(2)} W/kg` : null;
               return (
                 <div key={b.id} style={{
@@ -393,10 +297,10 @@ export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-dim)', marginBottom: 4 }}>
                     <span style={{ color: 'var(--text)' }}>
-                      {new Date(b.workout_date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                      {new Date(b.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
                     </span>
-                    {b.block_label && <span>·</span>}
-                    {b.block_label && <span>{b.block_label}</span>}
+                    {b.label && <span>·</span>}
+                    {b.label && <span>{b.label}</span>}
                     {b.score && (
                       <span style={{ fontFamily: 'JetBrains Mono', color: 'var(--text)' }}>· {b.score}</span>
                     )}
@@ -410,7 +314,7 @@ export default function MetconsTab({ userId, bodyweightKg, metconBlocks }: Props
                     )}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-dim)', whiteSpace: 'pre-wrap' }}>
-                    {b.block_text}
+                    {b.text}
                   </div>
                 </div>
               );

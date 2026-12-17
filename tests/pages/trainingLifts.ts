@@ -5,6 +5,7 @@
 import { LIFT_WINDOWS, type LiftWindow, strengthAnswer } from '../../supabase/functions/_shared/training-strength-answer.ts';
 import { accessoryAnswer } from '../../supabase/functions/_shared/training-accessory-answer.ts';
 import { cardioAnswer, skillsAnswer } from '../../supabase/functions/_shared/training-skills-answer.ts';
+import { metconsAnswer } from '../../supabase/functions/_shared/training-metcons-answer.ts';
 
 type Row = Record<string, unknown>;
 
@@ -20,6 +21,27 @@ export function trainingLifts(tables: Record<string, Row[]>, userId: string) {
           performed_date: null, cardio_modality: null, avg_power_watts: null, avg_w_per_kg: null, joules: null, work_seconds: null, time_domain: null, ...b,
         })) as never,
       })));
+    }
+    if (body.want === 'metcons') {
+      const own = (r: Row) => r.user_id == null || r.user_id === userId;
+      const mine = (tables.workout_logs ?? []).filter(own);
+      const ids = new Set(mine.map((l) => l.id));
+      const blocks = (tables.workout_log_blocks ?? []).filter((b) => ids.has(b.log_id) && b.block_type === 'metcon').map((b) => ({
+        block_label: null, block_text: null, score: null, rx: null, rpe: null, capped: null, percentile: null, time_domain: null, avg_power_watts: null,
+        avg_w_per_kg: null, joules: null, work_seconds: null, notes: null, performed_date: null, sort_order: null, ...b,
+      }));
+      const blockIds = new Set(blocks.map((b) => b.id));
+      const catalog: Record<string, string> = {};
+      for (const m of tables.movements ?? []) catalog[String(m.canonical_name)] = String(m.display_name);
+      const bw = Number(((tables.athlete_profiles ?? []).find(own) ?? {}).bodyweight);
+      return JSON.parse(JSON.stringify({
+        ...metconsAnswer({
+          logs: mine as never, blocks: blocks as never, catalog,
+          lines: (tables.workout_log_entries ?? []).filter((e) => blockIds.has(e.block_id) && e.completed !== false)
+            .map((e) => ({ faults_observed: null, sort_order: null, ...e })) as never,
+        }),
+        bodyweight_on_file: Number.isFinite(bw) && bw > 0,
+      }));
     }
     if (body.want !== 'strength' && body.want !== 'accessory' && body.want !== 'skills') return { error: 'Missing want' };
     if (!LIFT_WINDOWS.includes(body.window as LiftWindow)) return { error: 'Missing window' };
