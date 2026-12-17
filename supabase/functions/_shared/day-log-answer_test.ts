@@ -6,7 +6,7 @@
 // it out.
 import { assert, assertEquals } from "jsr:@std/assert";
 import { dayLogAnswer, dayLogState, rowBlockRxAndEffort, type SavedDayBlock } from "./day-log-answer.ts";
-import { performanceTier, scoreKindOf, scoreLoggedMetcon } from "./metcon-score.ts";
+import { writtenDomain } from "./time-domain.ts";
 import { clockText, typedTimeSeconds } from "./typed-time.ts";
 import { cappedRepsOf, roundSizeOf } from "./capped-progress.ts";
 import { memberDay } from "./account-status.ts";
@@ -34,12 +34,12 @@ Deno.test("every block logged: the day is trained and complete; warm-up and cool
     saved(1, "skills", { entries: [set("Handstand Hold", { reps: null, hold_seconds: 30, weight: null })] }),
     saved(2, "strength", { entries: [1, 2, 3].map((n) => set("Back Squat", { set_number: n })) }),
     saved(3, "accessory", { entries: [set("Curl")] }),
-    saved(4, "metcon", { score: "7:42", rx: true, percentile: 61 }),
+    saved(4, "metcon", { score: "7:42", rx: true }),
   ]);
   assertEquals([a.total, a.logged.length, a.left.length, a.trained, a.complete], [4, 4, 0, true, true]);
   assertEquals(a.logged.map((b) => b.label), ["Skills", "Strength", "Accessory", "Metcon"]);
   assertEquals(a.logged[1].line, "3×5 at 100 lbs");
-  assertEquals(a.logged[3].line, "7:42 · Rx · 61st percentile");
+  assertEquals(a.logged[3].line, "7:42 · Rx");
   assertEquals(a.count_line, "4 of 4 blocks logged.");
   assertEquals(a.left_line, "");
 });
@@ -93,11 +93,11 @@ Deno.test("a day with no block that counts is never complete", () => {
 Deno.test("the page's state: each saved block by its place, and the answer beside it", () => {
   const s = dayLogState({
     written: WRITTEN,
-    rows: [{ sort_order: 4, block_type: "metcon", rx: null, capped: null, rpe: 8, notes: null, score: "5+3", entries: [], percentile: 40, median_benchmark: "6+0", excellent_benchmark: "8+0" }],
+    rows: [{ sort_order: 4, block_type: "metcon", rx: null, capped: null, rpe: 8, notes: null, score: "5+3", entries: [] }],
     units: "lbs",
   });
   assertEquals(Object.keys(s.blocks), ["4"]);
-  assertEquals([s.blocks[4].rx, s.blocks[4].capped, s.blocks[4].score, s.blocks[4].percentile], [false, false, "5+3", 40]);
+  assertEquals([s.blocks[4].rx, s.blocks[4].capped, s.blocks[4].score], [false, false, "5+3"]);
   assertEquals(s.day.logged.map((b) => b.sort_order), [4]);
 });
 
@@ -110,79 +110,29 @@ Deno.test("a row block's Rx flag and effort come from its sets", () => {
   assertEquals(rowBlockRxAndEffort([]), { rx: false, rpe: null });
 });
 
-const BENCH = {
-  median_score: "8:00", excellent_score: "6:00",
-  cohort_anchors: [{ p: 10, score: "12:00" }, { p: 25, score: "10:00" }, { p: 50, score: "8:00" }, { p: 75, score: "7:00" }, { p: 90, score: "6:00" }, { p: 99, score: "5:00" }],
-};
-
-Deno.test("a metcon result is scored against its written block", () => {
-  const s = scoreLoggedMetcon({ result: "7:30", capped: false, format: "for_time", benchmark: BENCH });
-  assertEquals(s, { percentile: 63, performance_tier: "Good", median_benchmark: "8:00", excellent_benchmark: "6:00" });
-  // Rounds for time is a time too.
-  assertEquals(scoreLoggedMetcon({ result: "7:30", capped: false, format: "rft", benchmark: BENCH }).percentile, 63);
-});
-
-Deno.test("what cannot be scored is not scored, and nothing is put in its place", () => {
-  const none = { percentile: null, performance_tier: null };
-  const kept = { median_benchmark: "8:00", excellent_benchmark: "6:00" };
-  // A capped result has no finish time.
-  assertEquals(scoreLoggedMetcon({ result: "12:00", capped: true, format: "for_time", benchmark: BENCH }), { ...none, ...kept });
-  // Intervals, an EMOM and a block with no stored format have no single result to compare.
-  for (const format of ["intervals", "emom", null]) assertEquals(scoreLoggedMetcon({ result: "7:30", capped: false, format, benchmark: BENCH }), { ...none, ...kept });
-  // A time that is not written as a time.
-  assertEquals(scoreLoggedMetcon({ result: "6'13", capped: false, format: "for_time", benchmark: BENCH }).percentile, null);
-  // No benchmark on the written block.
-  assertEquals(scoreLoggedMetcon({ result: "7:30", capped: false, format: "for_time", benchmark: null }), { ...none, median_benchmark: null, excellent_benchmark: null });
-  // A benchmark with fewer than two anchors.
-  assertEquals(scoreLoggedMetcon({ result: "7:30", capped: false, format: "for_time", benchmark: { median_score: "8:00", cohort_anchors: [{ p: 50, score: "8:00" }] } }).percentile, null);
-  assertEquals([scoreKindOf("for_time"), scoreKindOf("rft"), scoreKindOf("amrap"), scoreKindOf("emom"), scoreKindOf(undefined)], ["for_time", "for_time", "amrap", null, null]);
-});
-
-Deno.test("the scorer's answers, held as they were when the older page's own scorer was retired (2026-12-17)", () => {
-  const amrap = { median_score: "6+0", excellent_score: "9+0", cohort_anchors: [{ p: 10, score: "3+0" }, { p: 50, score: "6+0" }, { p: 90, score: "9+0" }, { p: 99, score: "11+5" }] };
-  // Each of these was the same from the page's scorer and the server's.
-  const cases: Array<[string, "for_time" | "amrap", typeof BENCH, number | null, string | null]> = [
-    ["4:10", "for_time", BENCH, 99, "Elite"], ["5:00", "for_time", BENCH, 99, "Elite"], ["6:30", "for_time", BENCH, 83, "Advanced"],
-    ["7:59", "for_time", BENCH, 50, "Average"], ["9:15", "for_time", BENCH, 34, "Below Average"], ["13:00", "for_time", BENCH, 10, "Needs Improvement"],
-    ["1:02:03", "for_time", BENCH, 10, "Needs Improvement"], ["12", "for_time", BENCH, null, null],
-    ["2+4", "amrap", amrap, 10, "Needs Improvement"], ["6+0", "amrap", amrap, 50, "Average"], ["7+12", "amrap", amrap, 63, "Good"],
-    ["12+0", "amrap", amrap, 99, "Elite"], ["5 + 3", "amrap", amrap, 37, "Below Average"],
-  ];
-  for (const [result, kind, bench, percentile, tier] of cases) {
-    const server = scoreLoggedMetcon({ result, capped: false, format: kind, benchmark: bench });
-    assertEquals([server.percentile, server.performance_tier], [percentile, tier], `${kind} ${result}`);
+Deno.test("a program metcon is given no percentile, band or expected score (owner, 2026-12-17)", () => {
+  const save = repoFile("supabase/functions/save-workout-block/index.ts") ?? "";
+  assert(save, "the save is read");
+  for (const gone of ["scoreLoggedMetcon", "metcon-score", "performance_tier:", "median_benchmark:", "excellent_benchmark:", "percentile:", "expected_benchmark"]) {
+    assert(!save.includes(gone), `the save still has ${gone}`);
   }
-  assertEquals([1, 24, 25, 39, 40, 59, 60, 74, 75, 89, 90, 99].map((p) => performanceTier(p)),
-    ["Needs Improvement", "Needs Improvement", "Below Average", "Below Average", "Average", "Average", "Good", "Good", "Advanced", "Advanced", "Elite", "Elite"]);
+  assertEquals(repoFile("supabase/functions/_shared/metcon-score.ts"), null, "the scorer is gone");
+  // Nothing is worked out when a week is written or a block is changed.
+  assert(!(repoFile("supabase/functions/generate-program-v3/index.ts") ?? "x recomputeBenchmarks").includes("recomputeBenchmarks"), "the member's program writer works out no benchmark");
+  assert(!(repoFile("supabase/functions/_shared/block-edit.ts") ?? "x computeBlockBenchmark").includes("computeBlockBenchmark"), "a block edit works out no benchmark");
+  // And none is told to the Coach or shown on the day.
+  assert(!(repoFile("supabase/functions/_shared/v3-workout-prose.ts") ?? "x expected_benchmark").includes("expected_benchmark"), "the Coach is not told expected results");
+  assert(!(repoFile("supabase/functions/_shared/logged-block-summary.ts") ?? "x percentile").includes("percentile"), "the logged summary has no percentile line");
   assertEquals(repoFile("src/pages/StartWorkoutPage.tsx"), null, "the older logging page is gone");
   assertEquals(repoFile("src/lib/metconScoring.ts"), null, "and its scorer with it");
 });
 
-Deno.test("a typed time: minutes:seconds as written, and a bare number is minutes", () => {
-  assertEquals(typedTimeSeconds("12:34"), 754);
-  assertEquals(typedTimeSeconds("1:02:03"), 3723);
-  assertEquals(typedTimeSeconds("12"), 720);
-  assertEquals(typedTimeSeconds("12.5"), 750);
-  assertEquals(typedTimeSeconds(" 20 "), 1200);
-  // Not a time: nothing is saved in its place.
-  for (const t of ["", "  ", "abc", "12:75", "6'13", "0", null, undefined]) assertEquals(typedTimeSeconds(t), null);
-  assertEquals([clockText(480), clockText(754), clockText(59)], ["8:00", "12:34", "0:59"]);
-});
-
-Deno.test("a capped member's progress: a total as typed; rounds and reps only when the piece has a round of one size", () => {
-  // 10 + 15 reps a round; the calorie row counts no reps.
-  const rounds = roundSizeOf([{ rep_scheme: [10, 10, 10] }, { rep_scheme: [15, 15, 15] }, { rep_scheme: null }]);
-  assertEquals(rounds, 25);
-  assertEquals(cappedRepsOf("4+7", rounds), 107);
-  assertEquals(cappedRepsOf(" 4 + 7 ", rounds), 107);
-  assertEquals(cappedRepsOf("43", rounds), 43);
-  assertEquals(cappedRepsOf("43 reps", rounds), 43);
-  // A ladder (21-15-9) or a chipper has no round of one size: rounds and reps are not read as some other number.
-  assertEquals(roundSizeOf([{ rep_scheme: [21, 15, 9] }]), null);
-  assertEquals(roundSizeOf([{ rep_scheme: null }, {}]), null);
-  assertEquals(cappedRepsOf("4+7", null), null);
-  assertEquals(cappedRepsOf("43", null), 43);
-  for (const t of ["", "  ", "lots", "4+", "+7", "4.5", null, undefined]) assertEquals(cappedRepsOf(t, rounds), null);
+Deno.test("a result is filed under the length its written block states for itself", () => {
+  assertEquals(writtenDomain({ focus: "short" }), "short");
+  assertEquals(writtenDomain({ focus: "medium · build, sustained threshold · mixed_modal_conditioning", target_minutes: 16 }), "medium");
+  assertEquals(writtenDomain({ focus: " Long" }), "long");
+  // Nothing stated: nothing is made up; the save then reads the block's text.
+  for (const none of [null, undefined, {}, { focus: null }, { focus: "" }, { focus: "sprint" }, { focus: "shortish" }]) assertEquals(writtenDomain(none), null);
 });
 
 Deno.test("the day page and its logger work none of this out", () => {
@@ -198,7 +148,7 @@ Deno.test("the day page and its logger work none of this out", () => {
   assert(page.includes("'day-log'") && page.includes("'save-workout-block'"), "the page reads the day's log and saves through the server");
   assertEquals(repoFile("src/lib/dayProgress.ts"), null, "the browser's own day-progress working is gone");
   const save = repoFile("supabase/functions/save-workout-block/index.ts") ?? "";
-  assert(save.includes("scoreLoggedMetcon") && save.includes("typedTimeSeconds") && save.includes("rowBlockRxAndEffort") && save.includes("cappedRepsOf") && save.includes("dayLogState"), "the save works them out");
+  assert(save.includes("writtenDomain") && save.includes("typedTimeSeconds") && save.includes("rowBlockRxAndEffort") && save.includes("cappedRepsOf") && save.includes("dayLogState"), "the save works them out");
   assert(!/block\.time_domain\s*&&/.test(save), "a time domain sent by a page is not used");
 });
 

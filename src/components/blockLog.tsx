@@ -36,7 +36,7 @@
 //    what was tapped) and sends back what the member tapped and typed. The
 //    save (save-workout-block) builds the sets from the written block: an Rx
 //    tap saves the written sets, Modify the typed ones. It also works out a
-//    metcon's percentile, a capped result's score and total reps, the time
+//    capped result's score and total reps, the time
 //    domain, a typed work time in seconds, and a row block's Rx flag and
 //    effort; it answers with the saved blocks, their forms and where the day
 //    stands, which is what the page then shows.

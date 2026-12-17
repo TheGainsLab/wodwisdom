@@ -21,7 +21,7 @@
  */
 import { countsTowardDay } from "./day-block-count.ts";
 import { blockHasWork } from "./day-trained-rule.ts";
-import { loggedOneLine, ordinal, type SavedBlockSnapshot } from "./logged-block-summary.ts";
+import { loggedOneLine, type SavedBlockSnapshot } from "./logged-block-summary.ts";
 import { type BlockForm, blockForm, type FormMovement, type FormSchemeFormat, loggedMovementIds } from "./log-form.ts";
 
 const LABEL: Record<string, string> = {
@@ -84,8 +84,7 @@ export function dayLogAnswer(input: {
     const label = LABEL[b.block_type as string] ?? (b.block_type as string);
     const s = savedAt.get(b.sort_order);
     if (s && savedBlockLogged(s)) {
-      const pct = s.percentile != null ? `${ordinal(s.percentile)} percentile` : "";
-      logged.push({ sort_order: b.sort_order, label, line: [loggedOneLine(s, input.units), pct].filter(Boolean).join(" · ") });
+      logged.push({ sort_order: b.sort_order, label, line: loggedOneLine(s, input.units) });
     } else {
       left.push({ sort_order: b.sort_order, label });
     }
@@ -159,9 +158,6 @@ export function dayLogState(input: {
     score: b.score ?? null,
     capped: b.capped === true,
     entries: b.entries,
-    percentile: b.percentile ?? null,
-    median_benchmark: b.median_benchmark ?? null,
-    excellent_benchmark: b.excellent_benchmark ?? null,
   }));
   const blocks: Record<number, SavedBlockSnapshot> = {};
   for (const { sort_order, block_type: _type, ...snapshot } of saved) blocks[sort_order] = snapshot;

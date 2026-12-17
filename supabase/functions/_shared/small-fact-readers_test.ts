@@ -85,17 +85,12 @@ Deno.test("after a change: the profile the caller already read is used, and not 
   assertEquals(errors.filter((e) => e.includes("profile_read_failed")).length, 0);
 });
 
-Deno.test("after a change: with no profile handed in, it is read once from the member record", async () => {
-  const f = fake({ gender: "female" });
-  await run(f);
-  assertEquals(f.reads.filter((t) => t === "athlete_profiles").length, 1);
-});
-
-Deno.test("after a change: a failed profile read is logged and no prediction is written", async () => {
+Deno.test("after a change: the profile is not read at all, and no expected score is written (owner, 2026-12-17)", async () => {
   for (const handed of [undefined, { status: "failed", data: null, error: "connection reset" }]) {
     const f = fake("fails");
     const errors = await run(f, handed);
-    assertEquals(errors.filter((e) => e.includes('"tag":"profile_read_failed"') && e.includes("finish-time prediction not refreshed")).length, 1);
+    assertEquals(f.reads.filter((t) => t === "athlete_profiles").length, 0);
+    assertEquals(errors.filter((e) => e.includes("profile_read_failed")).length, 0);
     assertEquals(f.updates.filter((u) => u.table === "program_blocks_v2").length, 0);
   }
 });

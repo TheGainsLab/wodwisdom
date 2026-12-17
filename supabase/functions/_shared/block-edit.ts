@@ -19,8 +19,8 @@
  *     Sept '26 asking for Echo Bike / KB Row swaps).
  *     An illegal proposal bounces back to the model, never to the athlete.
  *   - Apply is server-side (apply-block-edit fn): write rows, mark the
- *     ai_edit_log row accepted, and for metcons null-then-recompute the
- *     expected_benchmark (the stale-benchmark gap the old button left).
+ *     ai_edit_log row accepted, and for metcons empty the stored
+ *     expected_benchmark (emptied only since 2026-12-17: none is worked out).
  *   - ai_edit_log rows form a proposal CHAIN (each row snapshots the block it
  *     replaced; outcome: null=pending, accepted, refused). No per-block lock.
  */
@@ -31,7 +31,6 @@ import {
   type MovementPrescription,
 } from "./v2-output-schema.ts";
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
-import { computeBlockBenchmark } from "./compute-block-benchmark.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
 import { normalizeGender } from "./metcon-workcalc.ts";
 import { isArchived } from "./program-archive.ts";
@@ -582,8 +581,9 @@ export async function applyBlockProposal(
     time_cap_seconds: proposal.time_cap_seconds ?? null,
     block_notes: proposal.block_notes ?? null,
     cardio_modality: proposal.cardio_modality ?? null,
-    // Truthfulness: the old prediction describes a workout that no longer
-    // exists. Null immediately; refreshMetconBenchmark refills best-effort.
+    // An expected score stored by an older version describes a workout that
+    // no longer exists. Emptied; none is worked out any more (owner,
+    // 2026-12-17: benchmarks are the competition service's job).
     expected_benchmark: null,
     // The old purpose line described the old workout: replaced by the coach's
     // reason for the change (it used to stay on the edited block).
@@ -635,27 +635,5 @@ export async function applyBlockProposal(
       ({ error: iErr } = await supa.from("program_movements_v2").insert(without));
     }
     if (iErr) throw new Error(`movement insert failed: ${iErr.message}`);
-  }
-}
-
-/** Best-effort benchmark recompute for an edited metcon. Never throws; a
- *  failure leaves the (correctly) nulled benchmark in place. */
-export async function refreshMetconBenchmark(
-  supa: SupabaseClient,
-  blockId: string,
-  proposal: BlockPrescription,
-  gender: string | null,
-  units: string | null,
-): Promise<void> {
-  if (proposal.block_type !== "metcon") return;
-  try {
-    // The member's own edit: kilo weights are converted, and no gender on
-    // file means no benchmark.
-    const benchmark = await computeBlockBenchmark(proposal, normalizeGender(gender), { units: units === "kg" ? "kg" : units === "lbs" ? "lbs" : null });
-    if (benchmark) {
-      await supa.from("program_blocks_v2").update({ expected_benchmark: benchmark }).eq("id", blockId);
-    }
-  } catch (e) {
-    console.warn(`[block-edit] benchmark refresh failed (benchmark stays null): ${(e as Error).message}`);
   }
 }

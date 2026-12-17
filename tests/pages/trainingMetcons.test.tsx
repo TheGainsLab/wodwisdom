@@ -42,7 +42,7 @@ const open = async (functions?: Record<string, unknown>) =>
 const tab = (page: Awaited<ReturnType<typeof open>>, name: string) => page.queryByText(name, { selector: 'button.tl-tab' });
 
 describe('Training Log Metcons tab', () => {
-  it('shows the server\'s count, Rx count, stored watts per kilo, and a heat map that counts each metcon once', async () => {
+  it('shows the server\'s count, Rx count, stored watts per kilo and every score; no percentile, grid or heat map', async () => {
     const page = await open();
     fireEvent.click(await waitFor(() => tab(page, 'Metcons') as HTMLElement));
     await waitFor(() => expect(page.container.textContent).toMatch(/MetCons completed/), { timeout: 8000 });
@@ -51,15 +51,14 @@ describe('Training Log Metcons tab', () => {
     expect(text()).toMatch(/MetCons completed2/);
     expect(text()).toMatch(/1 Rx/);
     expect(text()).toMatch(/3\.00 W\/kg/);
-    expect(text()).toMatch(/2 scored/);
+    // Percentiles stored by an older version are not shown (owner, 2026-12-17).
+    expect(text()).not.toMatch(/scored|[Pp]ercentile|Performance Grid|Heatmap/);
+    expect(text()).toMatch(/7:30/);
     // History: newest first, with the stored figure; the empty one is not listed.
     expect(text().indexOf('text of m2')).toBeGreaterThan(-1);
     expect(text().indexOf('text of m2')).toBeLessThan(text().indexOf('text of m1'));
     expect(text()).not.toMatch(/text of m3/);
     expect(text()).toMatch(/2\.50 W\/kg/);
-    // Heat map: Thruster was written twice in one metcon and is counted once for it.
-    fireEvent.click(page.getByText('Heatmap (Movement × Time Domain)'));
-    await waitFor(() => expect(text()).toMatch(/Thruster552x/));
     expectNoCrash(page);
   });
 

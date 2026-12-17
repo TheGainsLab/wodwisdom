@@ -164,8 +164,6 @@ export interface CompetitionPayload {
 export interface PerformanceGridPayload {
   /** Cohort percentile across the athlete's competition events. */
   competition: { grid: GridRowData[]; skill_cost: SkillCostRow[]; scored: number } | null;
-  /** Open-field percentile across scored logged program metcons. */
-  training: { grid: GridRowData[]; skill_cost: SkillCostRow[]; scored: number } | null;
 }
 
 export interface WriterPayload {
@@ -681,7 +679,6 @@ export function writerPayloadFromRecord(
   // did not answer.
   let competition: CompetitionPayload | null = null;
   let gridCompetition: PerformanceGridPayload["competition"] = null;
-  let gridTraining: PerformanceGridPayload["training"] = null;
   {
     // all_results is always read: the performance grid computes from raw
     // events. Whether the RAW events ride into the payload is still gated on
@@ -720,37 +717,8 @@ export function writerPayloadFromRecord(
   // CoachState, the generator read them the same way imported results are read.
   const loggedResults = loggedCompetitionResultsFromRows(sections.competition_logged.data);
 
-  // 2c. Training performance grid — scored logged program metcon blocks,
-  // entry movements matched by block_id with the legacy block_label
-  // fallback (same matching the Training Log page uses). Soft-fails.
-  try {
-    const { blocks, entries } = sections.scored_metcons.data;
-    if (blocks.length > 0 || entries.length > 0) {
-      type BlockRow = { id: string; log_id: string; block_label: string | null; time_domain: string | null; percentile: number | string };
-      type EntryRow = { log_id: string; block_id: string | null; block_label: string | null; movement: string | null };
-      const trainRows: GridSourceRow[] = ((blocks ?? []) as BlockRow[]).map((bRow): GridSourceRow => {
-        const movements = ((entries ?? []) as EntryRow[])
-          .filter((e) => e.log_id === bRow.log_id &&
-            (e.block_id ? e.block_id === bRow.id : e.block_label === bRow.block_label))
-          .map((e) => String(e.movement ?? ""))
-          .filter((m) => m.length > 0);
-        const bucket = bRow.time_domain;
-        return {
-          timeDomain: bucket === "short" || bucket === "medium" || bucket === "long" ? bucket : null,
-          percentile: Number(bRow.percentile),
-          hasBarbell: hasBarbellMovementNames(movements),
-          skills: skillsInMovementNames(movements),
-          label: String(bRow.block_label ?? ""),
-        };
-      }).filter((r) => Number.isFinite(r.percentile));
-      const scored = trainRows.filter((r) => r.timeDomain !== null).length;
-      if (scored > 0) {
-        gridTraining = { grid: computeGrid(trainRows), skill_cost: computeSkillCost(trainRows), scored };
-      }
-    }
-  } catch (err) {
-    console.warn(`[build-writer-payload] training performance grid failed for ${userId}:`, err);
-  }
+  // (No training performance grid: a program metcon is given no percentile
+  // since 2026-12-17. Benchmarks are the competition service's job.)
 
   // 3. Vocabulary — display_name list.
   const vocabulary = vocabularyFromRows(sections.movement_list.data);
@@ -896,9 +864,7 @@ export function writerPayloadFromRecord(
     },
     athlete_model,
     competition,
-    performance_grid: gridCompetition || gridTraining
-      ? { competition: gridCompetition, training: gridTraining }
-      : null,
+    performance_grid: gridCompetition ? { competition: gridCompetition } : null,
     engine_active,
     signature_profile,
     vocabulary,

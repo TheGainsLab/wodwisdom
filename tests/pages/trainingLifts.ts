@@ -27,16 +27,14 @@ export function trainingLifts(tables: Record<string, Row[]>, userId: string) {
       const mine = (tables.workout_logs ?? []).filter(own);
       const ids = new Set(mine.map((l) => l.id));
       const blocks = (tables.workout_log_blocks ?? []).filter((b) => ids.has(b.log_id) && b.block_type === 'metcon').map((b) => ({
-        block_label: null, block_text: null, score: null, rx: null, rpe: null, capped: null, percentile: null, time_domain: null, avg_power_watts: null,
+        block_label: null, block_text: null, score: null, rx: null, rpe: null, capped: null, time_domain: null, avg_power_watts: null,
         avg_w_per_kg: null, joules: null, work_seconds: null, notes: null, performed_date: null, sort_order: null, ...b,
       }));
       const blockIds = new Set(blocks.map((b) => b.id));
-      const catalog: Record<string, string> = {};
-      for (const m of tables.movements ?? []) catalog[String(m.canonical_name)] = String(m.display_name);
       const bw = Number(((tables.athlete_profiles ?? []).find(own) ?? {}).bodyweight);
       return JSON.parse(JSON.stringify({
         ...metconsAnswer({
-          logs: mine as never, blocks: blocks as never, catalog,
+          logs: mine as never, blocks: blocks as never,
           lines: (tables.workout_log_entries ?? []).filter((e) => blockIds.has(e.block_id) && e.completed !== false)
             .map((e) => ({ faults_observed: null, sort_order: null, ...e })) as never,
         }),

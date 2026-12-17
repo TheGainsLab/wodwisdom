@@ -55,7 +55,7 @@ export interface MovementRow {
 export const MOVEMENT_COLUMNS =
   "block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, counts_toward, sort_order";
 export const BLOCK_COLUMNS =
-  "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, stimulus_note, block_intent, block_notes, cardio_modality, expected_benchmark, sort_order";
+  "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, stimulus_note, block_intent, block_notes, cardio_modality, sort_order";
 
 /** Varying scheme → "21-15-9"; uniform → "3×250"; null when unusable. */
 function schemeLabel(scheme: number[] | null | undefined): string | null {
@@ -141,8 +141,6 @@ export interface BlockRow {
   block_notes?: string | null;
   /** The machine a cardio block is done on, when one was set. */
   cardio_modality?: string | null;
-  /** The expected results worked out for a metcon, as saved. */
-  expected_benchmark?: unknown;
 }
 
 /** A saved value as plain words: every key that holds something, in the
@@ -208,7 +206,6 @@ export function formatBlock(b: BlockRow, movements: MovementRow[]): string {
   // written once, above.
   const note = (b.block_notes ?? "").trim();
   if (note && note !== purpose) lines.push(`Writer's working note (not shown to the athlete): ${note}`);
-  if (b.expected_benchmark != null) lines.push(`Expected results worked out for this metcon: ${plainWords(b.expected_benchmark)}`);
   for (const m of movements) lines.push(formatMovement(m));
   return lines.join("\n");
 }

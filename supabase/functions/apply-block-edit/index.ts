@@ -2,8 +2,8 @@
  * apply-block-edit: resolve a chat-coach block proposal (ai_edit_log row).
  *
  *   { ai_edit_log_id, action: "apply" }   → write the proposal into the block,
- *       mark the log row accepted, and (metcons) null-then-recompute the
- *       expected_benchmark in the background.
+ *       mark the log row accepted, and (metcons) empty any stored
+ *       expected score.
  *   { ai_edit_log_id, action: "decline" } → mark the log row refused.
  *   { ai_edit_log_ids: [...], decline_ids?: [...], action } → the same for a
  *       card with several blocks (2026-11-28). Every block is checked before

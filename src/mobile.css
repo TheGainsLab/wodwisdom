@@ -50,9 +50,6 @@
   /* ── AdminPage ─────────────────────────────────────────── */
   .admin-table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
 
-  /* ── MetconHeatmap ─────────────────────────────────────── */
-  .heatmap-container{overflow-x:auto;-webkit-overflow-scrolling:touch}
-
   /* ── Program Analysis / Compare ────────────────────────── */
   .analysis-grid{grid-template-columns:1fr}
   .compare-columns{flex-direction:column}

@@ -74,7 +74,6 @@ import {
   callSkeletonWriter,
   callWeekFill,
   resolveGender,
-  recomputeBenchmarks,
 } from "../_shared/engine/pipeline.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
@@ -658,14 +657,11 @@ async function stageBenchmarkAudit(
 ): Promise<StageOutcome> {
   const payload = rs.payload!;
   const skeleton = rs.skeleton!;
-  const gender = resolveGender(payload);
   const output: WriterOutput = { month_plan: skeleton.month_plan, weeks: rs.weeks ?? [] };
 
-  // Finish-time estimates for every metcon (the rate-limit-prone pass), in
-  // its own run of a stage.
-  // A member's weeks: kilo weights are converted, and no gender on file
-  // means no benchmark (owner, 2026-12-17).
-  await recomputeBenchmarks(output, gender, [], PACK, undefined, { units: payload.basics.units });
+  // No expected score is worked out for a member's metcon: benchmarks are
+  // the competition service's job, and a program metcon is measured by the
+  // member's own score and power (owner, 2026-12-17).
 
   // The one thing code changes in what was written: a weight above the
   // member's own max for that lift is a fact error, and is lowered to the

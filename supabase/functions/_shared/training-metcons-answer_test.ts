@@ -3,16 +3,15 @@
  * Run: deno test --no-check --no-lock --allow-env --allow-read supabase/functions/_shared/training-metcons-answer_test.ts
  */
 import { assertEquals } from "jsr:@std/assert";
-import { heatMovementName, type MetconBlock, type MetconLine, type MetconLog, metconsAnswer } from "./training-metcons-answer.ts";
+import { type MetconBlock, type MetconLine, type MetconLog, metconsAnswer } from "./training-metcons-answer.ts";
 
 const log = (id: string, date: string, status = "completed"): MetconLog => ({ id, workout_date: date, status });
 const block = (id: string, log_id: string, p: Partial<MetconBlock> = {}): MetconBlock => ({
-  id, log_id, block_label: "Metcon", block_text: "21-15-9", score: "5:00", rx: false, rpe: null, capped: false, percentile: null, time_domain: "short",
+  id, log_id, block_label: "Metcon", block_text: "21-15-9", score: "5:00", rx: false, rpe: null, capped: false, time_domain: "short",
   avg_power_watts: null, avg_w_per_kg: null, joules: null, work_seconds: null, notes: null, performed_date: null, sort_order: 1, ...p,
 });
 let n = 0;
 const line = (block_id: string, movement: string, p: Partial<MetconLine> = {}): MetconLine => ({ id: `e${String(++n).padStart(3, "0")}`, block_id, movement, faults_observed: null, sort_order: n, ...p });
-const CATALOG = { thruster: "Thruster", pull_up: "Pull Up" };
 
 Deno.test("a metcon counts when something was done in it; scaled and capped stay in, with the Rx count", () => {
   const a = metconsAnswer({
@@ -24,7 +23,7 @@ Deno.test("a metcon counts when something was done in it; scaled and capped stay
       block("b4", "l2", { score: "8:00", capped: true }),
       block("b5", "l3"), // not a trained session
     ],
-    lines: [], catalog: {},
+    lines: [],
   });
   assertEquals([a.completed, a.rx], [3, 1]);
   // Newest first; the same date: the later block first.
@@ -40,7 +39,7 @@ Deno.test("a metcon is dated by its block; watts per kilo is the stored figure a
       block("b2", "l1", { avg_power_watts: 300, avg_w_per_kg: 3.5, joules: 90000, work_seconds: 240, time_domain: "medium" }),
       block("b3", "l1", { time_domain: "medium" }),
     ],
-    lines: [], catalog: {},
+    lines: [],
   });
   assertEquals(a.history[0].date, "2026-12-04");
   assertEquals([a.with_power, a.avg_wkg], [2, 3]);
@@ -56,50 +55,21 @@ Deno.test("a metcon is dated by its block; watts per kilo is the stored figure a
   ]);
 });
 
-Deno.test("the heat map counts each metcon once per movement, by the catalog's name", () => {
+Deno.test("the history holds every score and its faults; no percentile, grid or heat map is in the answer (owner, 2026-12-17)", () => {
   const a = metconsAnswer({
     logs: [log("l1", "2026-12-01"), log("l2", "2026-12-05")],
     blocks: [
-      block("b1", "l1", { percentile: 40 }),
-      block("b2", "l2", { percentile: "71" }),
-      block("b3", "l2", { sort_order: 2 }), // done, no percentile
-      block("b4", "l2", { score: null, sort_order: 3 }), // nothing done
-    ],
-    lines: [
-      line("b1", "Thrusters"), line("b1", "thruster"), // written twice in one metcon
-      line("b2", "Thruster"), line("b2", "Pull-ups"),
-      line("b3", "Sled Push"),
-      line("b4", "Thruster"),
-    ],
-    catalog: CATALOG,
-  });
-  assertEquals(a.heat.movements, ["Pull Up", "Sled Push", "Thruster"]);
-  assertEquals(a.heat.cells, [
-    { movement: "Pull Up", time_domain: "short", avg_percentile: 71, count: 1, scored: ["b2"] },
-    { movement: "Sled Push", time_domain: "short", avg_percentile: null, count: 1, scored: [] },
-    { movement: "Thruster", time_domain: "short", avg_percentile: 56, count: 2, scored: ["b2", "b1"] },
-  ]);
-  assertEquals(heatMovementName(" Pull-Ups ", CATALOG), "Pull Up");
-  assertEquals(heatMovementName("Sled Push", CATALOG), "Sled Push");
-});
-
-Deno.test("the grid and skill cost come from scored metcons, with the results behind each skill", () => {
-  const a = metconsAnswer({
-    logs: [log("l1", "2026-12-01"), log("l2", "2026-12-05")],
-    blocks: [
-      block("b1", "l1", { percentile: 30, block_label: "A" }),
-      block("b2", "l2", { percentile: 70, time_domain: "long", block_label: null }),
-      block("b3", "l2", { percentile: 90, time_domain: "sprint", sort_order: 2 }), // not one of the three: off the grid
+      // A percentile stored by an older version is in the row; it is not read.
+      { ...block("b1", "l1", { block_label: "A", score: "6:40" }), percentile: 30 } as MetconBlock,
+      block("b2", "l2", { time_domain: "long", score: "5+7" }),
     ],
     lines: [
       line("b1", "Power Clean"), line("b1", "Double Unders", { faults_observed: ["tripping"] }),
       line("b2", "Row"),
     ],
-    catalog: {},
   });
-  assertEquals(a.scored, 2);
-  const cell = (row: number, col: number) => a.grid[row].cells[col];
-  assertEquals([cell(0, 3), cell(1, 0), cell(2, 2)], [{ pct: 50, n: 2 }, { pct: 30, n: 1 }, { pct: 70, n: 1 }]);
-  assertEquals(a.skills, [{ skill: "Double-unders", pct: 30, n: 1, delta: -20, events: [{ label: "2026-12-01 · A", pct: 30 }] }]);
+  assertEquals(a.history.map((h) => [h.id, h.score]), [["b2", "5+7"], ["b1", "6:40"]]);
   assertEquals(a.history.find((h) => h.id === "b1")?.faults, [{ movement: "Double Unders", faults: ["tripping"] }]);
+  for (const gone of ["scored", "grid", "skills", "heat"]) assertEquals(gone in a, false, gone);
+  assertEquals(a.history.some((h) => "percentile" in h), false);
 });

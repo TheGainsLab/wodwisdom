@@ -53,7 +53,8 @@ describe('program day: a logged block shows what was logged', () => {
     const metcons = page.getAllByRole('button', { name: /Show logged .* block/i });
     fireEvent.click(metcons[metcons.length - 1]);
     await waitFor(() => expect(page.getByText('Score: 6+4 · Rx · RPE 9')).toBeTruthy());
-    expect(page.getByText('61st percentile · median 5+10 · excellent 7+0')).toBeTruthy();
+    // A percentile stored by an older version is not shown (owner, 2026-12-17).
+    expect(page.container.textContent).not.toMatch(/percentile/);
     // A distance is shown with the unit it was saved with.
     fireEvent.click(page.getAllByRole('button', { name: /Show logged .* block/i })[0]);
     await waitFor(() => expect(page.getByText('Run: 400 m')).toBeTruthy());

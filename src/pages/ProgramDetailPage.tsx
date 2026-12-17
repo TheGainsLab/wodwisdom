@@ -14,7 +14,7 @@ import { BlockCoachingBody, coachingForBlockType, CHEVRON_DOWN, type ReviewBlock
 import { useWorkoutReview } from '../lib/useWorkoutReview';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
 import { noteReadBy } from '../../supabase/functions/_shared/note-readers.ts';
-import { loggedHead, loggedLines, benchmarkLine, loggedOneLine } from '../lib/loggedBlockSummary';
+import { loggedHead, loggedLines, loggedOneLine } from '../lib/loggedBlockSummary';
 import BlockLog, { type DayLogController, type SavedBlockSnapshot, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
 import { formatMovementName } from '../lib/movementName';
@@ -120,7 +120,6 @@ export interface ProgramBlockV2 {
   block_intent?: { day_intent?: string | null } | null;
   sort_order: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  expected_benchmark: any | null;
   movements: ProgramMovementV2[];
 }
 
@@ -641,7 +640,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
         workoutIds,
         (batch) => supabase
           .from('program_blocks_v2')
-          .select('id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, sort_order, expected_benchmark, block_intent')
+          .select('id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, sort_order, block_intent')
           .in('program_workout_id', batch)
           .order('sort_order'),
       ) : Promise.resolve([]),
@@ -1974,13 +1973,11 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
 function LoggedResultSummary({ snap, units }: { snap: SavedBlockSnapshot; units: 'lbs' | 'kg' }) {
   const head = loggedHead(snap);
   const lines = loggedLines(snap, units);
-  const bench = benchmarkLine(snap);
-  if (!head && lines.length === 0 && !snap.notes && !bench) return null;
+  if (!head && lines.length === 0 && !snap.notes) return null;
   return (
     <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--text-dim)', lineHeight: 1.55 }}>
       <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.5, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 4 }}>What you logged</div>
       {head && <div style={{ color: 'var(--text)' }}>{head}</div>}
-      {bench && <div>{bench}</div>}
       {lines.map((l, i) => <div key={i}>{l}</div>)}
       {snap.notes && <div style={{ fontStyle: 'italic', marginTop: 4 }}>{snap.notes}</div>}
     </div>
