@@ -42,7 +42,7 @@ const change = (over: Record<string, unknown>) => ({
 Deno.test("1. a change in force: when, which block, what they asked, and the block as it was before", () => {
   const text = coachChangesText([change({})], DAYS, BLOCKS, "America/New_York");
   const lines = text.split("\n");
-  assertEquals(lines[0], `- 2026-12-10, Month 1 Week 1 Day 3 Metcon. They asked: "ok. can we change that Air Bike to rowing? My bike is broken". In force. Before this change the block was:`);
+  assertEquals(lines[0], `- 2026-12-10, Week 1 Day 3 Metcon. They asked: "ok. can we change that Air Bike to rowing? My bike is broken". In force. Before this change the block was:`);
   assert(text.includes("EMOM 12"), text);
   for (const m of ["Power Clean", "135lbs", "Burpee", "Air Bike", "12 cal"]) assert(text.includes(m), `${m} missing:\n${text}`);
   // What the block holds now is in THEIR PROGRAM: it is not written here.
@@ -56,7 +56,7 @@ Deno.test("1b. the date is the member's own: a change late in the evening is not
 
 Deno.test("2. a change the member undid is written as undone, with the day, and nothing more", () => {
   const text = coachChangesText([change({ outcome: "undone", resolved_at: "2026-12-11T16:00:00Z" })], DAYS, BLOCKS, "America/New_York");
-  assertEquals(text, `- 2026-12-10, Month 1 Week 1 Day 3 Metcon. They asked: "ok. can we change that Air Bike to rowing? My bike is broken". They tapped Undo on 2026-12-11: the block was put back as it was before this change.`);
+  assertEquals(text, `- 2026-12-10, Week 1 Day 3 Metcon. They asked: "ok. can we change that Air Bike to rowing? My bike is broken". They tapped Undo on 2026-12-11: the block was put back as it was before this change.`);
 });
 
 Deno.test("3. a change that never applied, or whose block the text does not hold, is not written", () => {

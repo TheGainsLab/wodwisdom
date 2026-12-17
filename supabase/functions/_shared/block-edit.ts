@@ -32,10 +32,10 @@ import {
 } from "./v2-output-schema.ts";
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
 import { composeBlockScheme } from "./compose-block-scheme.ts";
-import { normalizeGender } from "./metcon-workcalc.ts";
 import { isArchived } from "./program-archive.ts";
 import { storedCountsToward } from "./counts-toward.ts";
 import { trainedDayLogs } from "./day-trained.ts";
+import { daysLeftBehind, nextDayOf, runningWeek, weekLabel } from "./program-position-answer.ts";
 import { type MemberRecord, pullDayBlocks } from "./member-record.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
@@ -48,6 +48,8 @@ export interface ChangeDay {
   id: string;
   week_num: number;
   day_num: number;
+  /** The month the day is stored under. */
+  month_number?: number | null;
   /** True for the day the athlete has open in the day chat. */
   open_now?: boolean;
 }
@@ -74,12 +76,12 @@ export function keptAs(keep: KeepFor): "next_week" | "this_month" | "until_remov
 
 export interface OpenDayRow { id: string; week_num: number; day_num: number; status?: string | null; month_number?: number | null }
 
-/** Pure: the days of the current month that are written and not trained.
- *  The current month is the newest one with any row, the same month the
- *  coach is shown in full (training-program.ts). */
-export function openDays(rows: OpenDayRow[], trainedIds: Iterable<string>): OpenDayRow[] {
+/** Pure: the days of one month that are written and not trained. The month
+ *  is the one the reader was given the program for (the month the member is
+ *  in, for the coach: owner, 2026-12-17); not given, the newest with any row. */
+export function openDays(rows: OpenDayRow[], trainedIds: Iterable<string>, inMonth?: number | null): OpenDayRow[] {
   if (rows.length === 0) return [];
-  const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
+  const month = inMonth ?? Math.max(1, ...rows.map((r) => r.month_number ?? 1));
   const trained = new Set(trainedIds);
   return rows
     .filter((r) => (r.month_number ?? 1) === month && r.status !== "outline" && !trained.has(r.id))
@@ -120,11 +122,19 @@ function logDate(date: string | null | undefined): string {
 }
 
 /**
- * Pure: THE FACTS about where a member is in their program (founder,
- * 2026-12-03): every written day of the current month, and whether it is
- * trained (and on what date, from the member's own log); then the weeks not
- * written yet. A day is trained once it has a log with at least one saved
- * block (day-trained.ts). Nothing here says which day they are "on".
+ * Pure: THE FACTS about where a member is in their program: every written
+ * day of one month, and whether it is trained (and on what date, from the
+ * member's own log); the weeks of that month not written yet; what is next;
+ * and the whole program week by week. A day is trained once it has a log with
+ * work in it (day-trained-rule.ts).
+ *
+ * The month is the one the reader was given the program for. For the coach
+ * that is the month the member is in; not given, the newest month.
+ *
+ * What is next is the pages' own answer (program-position-answer.ts
+ * nextDayOf; owner, 2026-12-16 and 2026-12-17): the first day not trained in
+ * the week the member is in, then the first not trained after it. Home and
+ * the coach name the same day. Weeks carry the number the pages show.
  *
  * ONE writer of this text: the coach's chat, the member's file and the dry
  * run all read it from here. "" when there is no program.
@@ -134,17 +144,22 @@ export function programDaysFacts(
   trained: Map<string, { workout_date?: string | null }>,
   openWorkoutId?: string | null,
   /** The member's local date today (YYYY-MM-DD). With it the facts also say
-   *  what comes after the furthest day trained, and which day was trained today. */
+   *  what is next, and which day was trained today. */
   today?: string | null,
+  ofMonth?: number | null,
 ): string {
   if (rows.length === 0) return "";
-  const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
-  const inMonth = rows.filter((r) => (r.month_number ?? 1) === month);
+  const monthOf = (r: OpenDayRow) => r.month_number ?? 1;
+  const newest = Math.max(1, ...rows.map(monthOf));
+  const month = ofMonth ?? newest;
+  const inMonth = rows.filter((r) => monthOf(r) === month);
   const written = inMonth.filter((r) => r.status !== "outline").sort((a, b) => a.week_num - b.week_num || a.day_num - b.day_num);
   const writtenWeeks = [...new Set(written.map((r) => r.week_num))];
   const unwritten = [...new Set(inMonth.filter((r) => r.status === "outline").map((r) => r.week_num))]
     .filter((w) => !writtenWeeks.includes(w)).sort((a, b) => a - b);
-  const lines: string[] = [`THEIR PROGRAM DAYS, MONTH ${month}`];
+  const trainedIds = new Set(trained.keys());
+  const name = (r: OpenDayRow) => `${weekLabel(monthOf(r), r.week_num)} Day ${r.day_num}`;
+  const lines: string[] = [`THEIR PROGRAM DAYS, MONTH ${month}${month !== newest ? " (the month they are in)" : ""}`];
   for (const week of writtenWeeks) {
     const parts: string[] = [];
     let run: number[] = [];
@@ -163,36 +178,48 @@ export function programDaysFacts(
       parts.push(`Day ${d.day_num} ${log ? `trained${when ? ` ${when}` : ""}` : "not trained"}${open ? " (the day open on their screen now)" : ""}`);
     }
     flush();
-    lines.push(`Week ${week}: ${parts.join(" · ")}`);
+    lines.push(`${weekLabel(month, week)}: ${parts.join(" · ")}`);
   }
-  if (unwritten.length) lines.push(`Week${unwritten.length === 1 ? "" : "s"} ${unwritten.join(", ")}: not written yet`);
+  if (unwritten.length) lines.push(`${unwritten.map((w) => weekLabel(month, w)).join("; ")}: not written yet`);
   // Counted here so the coach never does the arithmetic.
   const trainedCount = written.filter((r) => trained.has(r.id)).length;
-  lines.push(`Trained: ${trainedCount} of ${written.length} written days.`);
+  lines.push(`Trained: ${trainedCount} of ${written.length} written days of Month ${month}.`);
   if (today) {
-    // What comes after the furthest day they have trained, by position: a
-    // day they skipped is not gone back to (founder, 2026-12-10: "next should
-    // be the next day not done, rather than a look back at incomplete days").
-    // Counted here so the coach never works out an order.
-    const name = (r: OpenDayRow) => `Week ${r.week_num} Day ${r.day_num}`;
-    let furthest = -1;
-    written.forEach((r, i) => { if (trained.has(r.id)) furthest = i; });
-    const after = written.slice(furthest + 1, furthest + 3).map(name);
-    if (after.length < 2) {
-      const lastWeek = written.length ? written[written.length - 1].week_num : 0;
-      const nextUnwritten = unwritten.find((w) => w > lastWeek);
-      after.push(nextUnwritten != null ? `Week ${nextUnwritten}, which is not written yet` : `nothing more in Month ${month}`);
-    }
-    lines.push(furthest < 0
-      ? `No day of Month ${month} trained yet. In order from the start: ${after.join(", then ")}.`
-      : `Furthest day trained: ${name(written[furthest])}. In order after it: ${after.join(", then ")}.`);
-    const todays = written.filter((r) => trained.get(r.id)?.workout_date?.slice(0, 10) === today).map(name);
+    // The pages' next day and the one after it, so the coach never works out
+    // an order.
+    const next = nextDayOf(rows, trainedIds);
+    const after = next ? nextDayOf(rows, new Set([...trainedIds, next.id])) : null;
+    const firstUnwritten = rows.filter((r) => r.status === "outline")
+      .sort((a, b) => monthOf(a) - monthOf(b) || a.week_num - b.week_num)[0];
+    const noMore = firstUnwritten ? `${weekLabel(monthOf(firstUnwritten), firstUnwritten.week_num)}, which is not written yet` : "nothing more is built";
+    lines.push(next
+      ? `Next up: ${name(next)}. After it: ${after ? name(after) : noMore}.`
+      : `Next up: no written day is left to train. After that: ${noMore}.`);
+    const behind = daysLeftBehind(rows, trainedIds);
+    if (behind > 0) lines.push(`Written days not trained in weeks before the one they are in: ${behind}. These are not next; they are still there to train if they ask.`);
+    const todays = rows.filter((r) => r.status !== "outline" && trained.get(r.id)?.workout_date?.slice(0, 10) === today)
+      .sort((a, b) => monthOf(a) - monthOf(b) || a.week_num - b.week_num || a.day_num - b.day_num).map(name);
     lines.push(`Program day trained today (${today}): ${todays.length ? todays.join(", ") : "none"}.`);
   }
-  const openDay = openWorkoutId ? written.find((r) => r.id === openWorkoutId) : undefined;
+  const openDay = openWorkoutId ? rows.find((r) => r.id === openWorkoutId && r.status !== "outline") : undefined;
   if (openDay) {
-    const left = written.filter((r) => r.week_num === openDay.week_num && (!trained.has(r.id) || r.id === openDay.id)).map((r) => r.day_num);
-    lines.push(`This chat is open on Week ${openDay.week_num} Day ${openDay.day_num}. 'This week' here means Week ${openDay.week_num}: Day${left.length === 1 ? "" : "s"} ${left.join(", ")}.`);
+    const left = rows.filter((r) => r.status !== "outline" && monthOf(r) === monthOf(openDay) && r.week_num === openDay.week_num && (!trained.has(r.id) || r.id === openDay.id))
+      .sort((a, b) => a.day_num - b.day_num).map((r) => r.day_num);
+    const wk = weekLabel(monthOf(openDay), openDay.week_num);
+    lines.push(`This chat is open on ${wk} Day ${openDay.day_num}. 'This week' here means ${wk}: Day${left.length === 1 ? "" : "s"} ${left.join(", ")}.`);
+  }
+  // The whole program, a line a week: only when there is more than this month.
+  const months = [...new Set(rows.map(monthOf))].sort((a, b) => a - b);
+  if (months.length > 1) {
+    lines.push("THE WHOLE PROGRAM, week by week (only the month above is given in full below):");
+    for (const m of months) {
+      const ofM = rows.filter((r) => monthOf(r) === m);
+      for (const w of [...new Set(ofM.map((r) => r.week_num))].sort((a, b) => a - b)) {
+        const wr = ofM.filter((r) => r.week_num === w && r.status !== "outline");
+        const done = wr.filter((r) => trained.has(r.id)).length;
+        lines.push(`${weekLabel(m, w)}: ${wr.length === 0 ? "not written yet" : `${done} of ${wr.length} trained`}`);
+      }
+    }
   }
   return lines.join("\n");
 }
@@ -210,16 +237,20 @@ export function editViewFromRows(
   trained: Map<string, { workout_date?: string | null }>,
   openWorkoutId?: string | null,
   today?: string | null,
+  /** The month the reader was given the program for; not given, the newest. */
+  ofMonth?: number | null,
 ): { days: ChangeDay[]; position: ProgramPosition | null; facts: string } {
   if (!programId) return { days: [], position: null, facts: "" };
+  // The position stays the newest month: it says where the weeks still to be
+  // written are, which is where a kept request applies.
   const position = programPosition(programId, all);
-  const open = openDays(all, trained.keys());
+  const open = openDays(all, trained.keys(), ofMonth);
   const openDay = openWorkoutId ? all.find((r) => r.id === openWorkoutId) : undefined;
   if (openDay && !open.some((d) => d.id === openDay.id)) open.push(openDay);
   const days = open
     .sort((x, y) => x.week_num - y.week_num || x.day_num - y.day_num)
-    .map((d) => ({ id: d.id, week_num: d.week_num, day_num: d.day_num, ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}) }));
-  return { days, position, facts: programDaysFacts(all, trained, openWorkoutId, today) };
+    .map((d) => ({ id: d.id, week_num: d.week_num, day_num: d.day_num, month_number: d.month_number ?? 1, ...(openWorkoutId && d.id === openWorkoutId ? { open_now: true } : {}) }));
+  return { days, position, facts: programDaysFacts(all, trained, openWorkoutId, today, ofMonth) };
 }
 
 /** Pure: the same, from the member record. `openWorkoutId` is the day open
@@ -231,6 +262,8 @@ export function editViewFromRecord(record: MemberRecord, openWorkoutId?: string 
     r.program.data.days as OpenDayRow[],
     trainedDayLogs(r.trained.data.logs, r.trained.data.savedBlocks),
     openWorkoutId,
+    undefined,
+    record.month ?? null,
   );
 }
 
@@ -250,7 +283,10 @@ export function namedDays(reachable: ChangeDay[], raw: unknown): { days: ChangeD
     const week = Number((item as { week?: unknown } | null)?.week);
     const day = Number((item as { day?: unknown } | null)?.day);
     if (!Number.isInteger(week) || !Number.isInteger(day)) continue;
-    const found = reachable.find((d) => d.week_num === week && d.day_num === day);
+    // The number the pages show for the week first (the coach is told to use
+    // it), then the week as stored in its month (the coach is given both).
+    const found = reachable.find((d) => runningWeek(d) === week && d.day_num === day)
+      ?? reachable.find((d) => d.week_num === week && d.day_num === day);
     if (!found) { if (!refused.includes(`Week ${week} Day ${day}`)) refused.push(`Week ${week} Day ${day}`); continue; }
     if (!days.some((d) => d.id === found.id)) days.push(found);
   }
@@ -259,7 +295,7 @@ export function namedDays(reachable: ChangeDay[], raw: unknown): { days: ChangeD
 
 /** Pure: the days as one line, for the coach. */
 export function dayList(days: ChangeDay[]): string {
-  return days.map((d) => `Week ${d.week_num} Day ${d.day_num}${d.open_now ? " (the day open now)" : ""}`).join(", ");
+  return days.map((d) => `${weekLabel(d.month_number ?? 1, d.week_num)} Day ${d.day_num}${d.open_now ? " (the day open now)" : ""}`).join(", ");
 }
 
 // ---------------------------------------------------------------------------
@@ -441,7 +477,7 @@ export function buildChangeBlocksTool() {
           description: "A few plain words: what changed.",
         },
         days: {
-          description: "The written days to change, from THEIR PROGRAM DAYS: either the word \"all\" (every written day that is not trained) or a list of the exact days, each { week, day }. Only a day marked not trained can be named, plus the day open on their screen. Leave it out when no written day is involved (a request only about weeks not written yet).",
+          description: "The written days to change, from THEIR PROGRAM DAYS: either the word \"all\" (every written day that is not trained) or a list of the exact days, each { week, day }, with week as THEIR PROGRAM DAYS numbers it (for 'Week 6 (Month 2, Week 2)', week is 6). Only a day marked not trained can be named, plus the day open on their screen. Leave it out when no written day is involved (a request only about weeks not written yet).",
           anyOf: [
             { type: "string", enum: ["all"] },
             {

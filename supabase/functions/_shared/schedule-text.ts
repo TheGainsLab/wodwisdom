@@ -10,6 +10,7 @@
  * Facts only: the date and the day they put on it, from today on.
  */
 import type { EngineProgramRows } from "./member-record.ts";
+import { weekLabel } from "./program-position-answer.ts";
 
 type Row = Record<string, unknown>;
 
@@ -33,7 +34,7 @@ export function scheduleText(
     const date = String(r.scheduled_date).slice(0, 10);
     // A program day: one of the days of the program they are on.
     const day = typeof r.program_workout_id === "string" ? dayOf.get(r.program_workout_id) : undefined;
-    if (day) { out.push(`- ${date}: Month ${day.month_number ?? 1} Week ${day.week_num} Day ${day.day_num}`); continue; }
+    if (day) { out.push(`- ${date}: ${weekLabel(day.month_number ?? 1, day.week_num)} Day ${day.day_num}`); continue; }
     // An Engine day: the calendar holds the catalog day; their program gives
     // its day number (the first day of their program that serves it, which is
     // the day the calendar's Open link goes to).

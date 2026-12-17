@@ -161,6 +161,29 @@ export function nextDayOf<T extends PositionDay>(days: readonly T[], trained: Re
   return written.find((d) => !trained.has(d.id) && weekOf(d) >= from) ?? null;
 }
 
+/**
+ * The month the member is in (owner, 2026-12-17): the month of their next
+ * day. With nothing left to train from the week they are in, the month of the
+ * furthest day they have trained. With no written day at all, the newest
+ * month. It comes from their logs only: no date and no schedule.
+ */
+export function memberMonthOf(days: readonly PositionDay[], trained: ReadonlySet<string>): number {
+  const next = nextDayOf(days, trained);
+  if (next) return monthOf(next);
+  let furthest: PositionDay | null = null;
+  for (const d of days.filter((x) => !isOutline(x)).sort((a, b) => order(a) - order(b))) if (trained.has(d.id)) furthest = d;
+  if (furthest) return monthOf(furthest);
+  return Math.max(1, ...days.map(monthOf));
+}
+
+/** A week as the AI is told it: the pages' running number, and for a week
+ *  after the first month the month and week it is stored under, which is
+ *  what a change names ("Week 6 (Month 2, Week 2)"; in Month 1, "Week 2"). */
+export function weekLabel(month: number, weekInMonth: number): string {
+  const running = (month - 1) * 4 + (weekInMonth || 1);
+  return month > 1 ? `Week ${running} (Month ${month}, Week ${weekInMonth})` : `Week ${running}`;
+}
+
 /** Written days not trained that sit before the week the member is in. */
 export function daysLeftBehind(days: readonly PositionDay[], trained: ReadonlySet<string>): number {
   const written = days.filter((d) => !isOutline(d));

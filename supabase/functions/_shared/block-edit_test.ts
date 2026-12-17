@@ -82,7 +82,9 @@ Deno.test("the days a change covers are the days the coach named; the server wor
   const src = Deno.readTextFileSync(new URL("./block-edit.ts", import.meta.url));
   const fn = src.slice(src.indexOf("export function namedDays("), src.indexOf("export function dayList("));
   assert(!/movement/i.test(fn));
-  for (const gone of ["daysInScope", "trainingWeek", "nextDay", "positionLine", "EDIT_SCOPES", "scopeOf"]) assert(!src.includes(gone), `${gone} is back`);
+  for (const gone of ["daysInScope", "trainingWeek", "positionLine", "EDIT_SCOPES", "scopeOf"]) assert(!src.includes(gone), `${gone} is back`);
+  // The next day is the pages' own (nextDayOf); no second rule for it here.
+  assert(!/nextDay(?!Of\b)/.test(src), "a next-day rule of its own is back");
 });
 
 Deno.test("no block type is shut out of a change, and there is no limit on how many blocks one change covers", () => {
@@ -152,21 +154,27 @@ Deno.test("their program days: facts only (trained with its date, or not trained
   ]);
   assertEquals(programDaysFacts(rows, trained), [
     "THEIR PROGRAM DAYS, MONTH 4",
-    "Week 1: Day 1 trained Mon Nov 23 · Day 2 trained Tue Nov 24 · Day 3 not trained · Day 4 trained Fri Nov 27 · Day 5 not trained",
-    "Week 2: Day 1 trained Tue Dec 1 · Days 2, 3, 4, 5 not trained",
-    "Weeks 3, 4: not written yet",
-    "Trained: 4 of 10 written days.",
+    "Week 13 (Month 4, Week 1): Day 1 trained Mon Nov 23 · Day 2 trained Tue Nov 24 · Day 3 not trained · Day 4 trained Fri Nov 27 · Day 5 not trained",
+    "Week 14 (Month 4, Week 2): Day 1 trained Tue Dec 1 · Days 2, 3, 4, 5 not trained",
+    "Week 15 (Month 4, Week 3); Week 16 (Month 4, Week 4): not written yet",
+    "Trained: 4 of 10 written days of Month 4.",
+    "THE WHOLE PROGRAM, week by week (only the month above is given in full below):",
+    "Week 12 (Month 3, Week 4): 0 of 1 trained",
+    "Week 13 (Month 4, Week 1): 3 of 5 trained",
+    "Week 14 (Month 4, Week 2): 1 of 5 trained",
+    "Week 15 (Month 4, Week 3): not written yet",
+    "Week 16 (Month 4, Week 4): not written yet",
   ].join("\n"));
   // The day open in a day chat is said on its own, trained or not.
   const open = programDaysFacts(rows, trained, "h");
-  assert(open.includes("Week 2: Day 1 trained Tue Dec 1 · Day 2 not trained · Day 3 not trained (the day open on their screen now) · Days 4, 5 not trained"));
+  assert(open.includes("Week 14 (Month 4, Week 2): Day 1 trained Tue Dec 1 · Day 2 not trained · Day 3 not trained (the day open on their screen now) · Days 4, 5 not trained"));
   assert(programDaysFacts(rows, trained, "a").includes("Day 1 trained Mon Nov 23 (the day open on their screen now)"));
   // In a day chat the code says what 'this week' is; in the Chat tab it does not.
-  assert(open.endsWith("This chat is open on Week 2 Day 3. 'This week' here means Week 2: Days 2, 3, 4, 5."));
+  assert(open.includes("This chat is open on Week 14 (Month 4, Week 2) Day 3. 'This week' here means Week 14 (Month 4, Week 2): Days 2, 3, 4, 5.\n"));
   assert(!programDaysFacts(rows, trained).includes("This chat"));
   // A log with no date is still trained; nothing trained at all; no program.
-  assert(programDaysFacts(rows, new Map([["a", {}]])).includes("Week 1: Day 1 trained · Days 2, 3, 4, 5 not trained"));
-  assert(programDaysFacts(rows, new Map()).includes("Week 1: Days 1, 2, 3, 4, 5 not trained"));
+  assert(programDaysFacts(rows, new Map([["a", {}]])).includes("Week 13 (Month 4, Week 1): Day 1 trained · Days 2, 3, 4, 5 not trained"));
+  assert(programDaysFacts(rows, new Map()).includes("Week 13 (Month 4, Week 1): Days 1, 2, 3, 4, 5 not trained"));
   assertEquals(programDaysFacts([], new Map()), "");
   // The position is the program, the month and its weeks: no training week, no next session.
   assertEquals(programPosition("p1", rows), { programId: "p1", month: 4, writtenWeeks: [1, 2], unwrittenWeeks: [3, 4] });

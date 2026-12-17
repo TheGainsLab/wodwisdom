@@ -235,7 +235,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   const anchor = localDateAnchor(r.recent_training.data?.timezone || "UTC");
   const view = r.program.status === "failed" || r.trained.status === "failed"
     ? null
-    : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null, anchor.todayIso);
+    : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null, anchor.todayIso, record.month ?? null);
   const position = view?.position ?? null;
 
   const at = position ? { programId: position.programId, month: position.month } : null;
@@ -244,7 +244,9 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
 
   const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");
 
-  const month = currentMonthOf(days);
+  // The month the record was read for: the newest, or for the coach the
+  // month the member is in.
+  const month = record.month ?? currentMonthOf(days);
   const planOf = (m: number) => r.month_plans.data.find((p) => p.month_number === m) ?? null;
   const programText = from("their program", [r.program, r.month_plans, r.day_blocks], () => {
     // One plan is written: the newest month's. It is the current month's
@@ -259,6 +261,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
       skeleton: hasDays && newest!.month_number === month ? newest!.skeleton : null,
       blocks: r.day_blocks.data.blocks as BlockRow[],
       movements: r.day_blocks.data.movements as MovementRow[],
+      month,
       openDayId: input.programDay?.trim() ? input.openWorkoutId ?? null : null,
     });
     const planned = newest != null && !hasDays ? monthPlanText(newest.month_number, newest.skeleton) : "";

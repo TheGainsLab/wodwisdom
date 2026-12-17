@@ -39,6 +39,8 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { ActivityRow, BenchmarkRow } from "./athlete-activities.ts";
 import type { CoachNote } from "./coach-notes.ts";
 import type { DayLog, SavedBlock } from "./day-trained.ts";
+import { trainedDayLogs } from "./day-trained-rule.ts";
+import { memberMonthOf } from "./program-position-answer.ts";
 import type { EngineSessionRow, WorkoutLogBlockRow, WorkoutLogEntryRow, WorkoutLogRow } from "./training-history.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
@@ -143,6 +145,9 @@ export async function pullProgram(supa: SupabaseClient, userId: string): Promise
       .from("programs")
       .select("id, name, program_version, committed")
       .eq("user_id", userId)
+      // The program the pages show (pullPositionProgram): never one that was
+      // brought in and not yet accepted.
+      .neq("committed", false)
       .is("archived_at", null)
       .order("created_at", { ascending: false })
       .limit(1)
@@ -1368,10 +1373,10 @@ export function programmingCadenceOf(account: AccountRows): string | null {
 /** One program day by its id, only when it is in a program the member owns.
  *  null when there is no such day or it is someone else's. `archived_at` is
  *  the owning program's: the reader decides what an archived day means. */
-export interface OwnedProgramDay { id: string; week_num: number; day_num: number; workout_text: string | null; program_id: string; archived_at: string | null }
+export interface OwnedProgramDay { id: string; week_num: number; day_num: number; month_number?: number | null; workout_text: string | null; program_id: string; archived_at: string | null }
 export async function pullProgramDay(supa: SupabaseClient, userId: string, workoutId: string): Promise<OwnedProgramDay | null> {
   const day = must(
-    await supa.from("program_workouts").select("id, week_num, day_num, workout_text, program_id").eq("id", workoutId).maybeSingle(),
+    await supa.from("program_workouts").select("id, week_num, day_num, month_number, workout_text, program_id").eq("id", workoutId).maybeSingle(),
     "program_workouts",
   ) as Omit<OwnedProgramDay, "archived_at"> | null;
   if (!day) return null;
@@ -1505,10 +1510,19 @@ export interface MemberRecordSettings {
    *  this file imports nothing that reads through it. */
   blockColumns: string;
   movementColumns: string;
+  /** Which month the record is read for. "newest" (the default): the newest
+   *  month built, which is where the weeks still to be written are: the
+   *  program writer reads this. "member": the month the member is in
+   *  (program-position-answer.ts memberMonthOf): the Coach reads this. */
+  month?: "newest" | "member";
 }
 
 export interface MemberRecord {
   userId: string;
+  /** The month the plans, written blocks and logged detail were read for
+   *  (and the month before it). Absent on a record stored before 2026-12-17:
+   *  the newest month then. */
+  month?: number;
   /** When it was read. */
   readAt: string;
   sections: {
@@ -1650,16 +1664,26 @@ export async function loadMemberRecord(
   // and the written blocks of this month and last.
   const { program: header, days } = program.data;
   const written = days.filter((d) => d.status !== "outline");
-  const month = currentMonthOf(days);
+  // Which days are trained comes first: the month the member is in is
+  // worked out from it. The logged detail is read after, for that month.
+  const trainedDays = await section<TrainedRows>({ logs: [], savedBlocks: [], blocks: [], entries: [] }, (v) => v.logs.length === 0, () =>
+    program.status === "failed"
+      ? Promise.reject(new Error("the program could not be read"))
+      : pullTrainedRows(supa, userId, written.map((d) => d.id)));
+  const month = settings.month === "member" && trainedDays.status !== "failed"
+    ? memberMonthOf(days, new Set(trainedDayLogs(trainedDays.data.logs, trainedDays.data.savedBlocks).keys()))
+    : currentMonthOf(days);
   const inTwoMonths = written.filter((d) => {
     const m = d.month_number ?? 1;
     return m === month || m === month - 1;
   });
+  const detailDays = new Set(inTwoMonths.map((d) => d.id));
   const [trained, month_plans, day_blocks] = await Promise.all([
-    section<TrainedRows>({ logs: [], savedBlocks: [], blocks: [], entries: [] }, (v) => v.logs.length === 0, () =>
-      program.status === "failed"
-        ? Promise.reject(new Error("the program could not be read"))
-        : pullTrainedRows(supa, userId, written.map((d) => d.id), inTwoMonths.map((d) => d.id))),
+    trainedDays.status === "failed" || trainedDays.data.logs.length === 0
+      ? Promise.resolve(trainedDays)
+      : pullLogDetail(supa, trainedDays.data.logs.filter((l) => detailDays.has(l.source_id as string)).map((l) => l.id))
+        .then((detail): Section<TrainedRows> => ({ ...trainedDays, data: { ...trainedDays.data, ...detail } }),
+          (e): Section<TrainedRows> => ({ ...trainedDays, status: "failed", error: e instanceof Error ? e.message : String(e) })),
     section<MonthPlanRow[]>([], (v) => v.length === 0, () =>
       program.status === "failed"
         ? Promise.reject(new Error("the program could not be read"))
@@ -1674,6 +1698,7 @@ export async function loadMemberRecord(
   return {
     userId,
     readAt,
+    month,
     sections: {
       profile, saved_requests, program, trained, month_plans, day_blocks, recent_training, outside_training,
       competition_linked, competition_logged, logged_sets, movement_list, evaluations, engine, signature,
