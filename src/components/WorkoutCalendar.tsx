@@ -16,6 +16,8 @@ interface WorkoutCalendarProps {
    * Omit for the original count-only behavior (existing callers unaffected).
    */
   dayStatus?: Record<string, DayStatus>;
+  /** Dates with an outside activity: marked on their own, not as trained. */
+  outsideDates?: Set<string>;
   /** Allow navigating into future months (scheduled days live in the future). */
   allowFuture?: boolean;
 }
@@ -37,7 +39,7 @@ function getIntensity(count: number): number {
   return 3;
 }
 
-export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClick, dayStatus, allowFuture }: WorkoutCalendarProps) {
+export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClick, dayStatus, outsideDates, allowFuture }: WorkoutCalendarProps) {
   const today = new Date();
   const [year, setYear] = useState(today.getFullYear());
   const [month, setMonth] = useState(today.getMonth());
@@ -93,7 +95,8 @@ export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClic
           const isToday = isCurrentMonth && day === today.getDate();
           const isSelected = selectedDate === key;
           const status = dayStatus?.[key];
-          const hasContent = count > 0 || !!status;
+          const outside = !!outsideDates?.has(key);
+          const hasContent = count > 0 || !!status || outside;
           // Trained = the prominent state (solid fill + check). Driven by status
           // when provided, else by count for plain heat-map callers.
           const isTrained = status ? (status === 'trained' || status === 'both') : count > 0;
@@ -101,10 +104,11 @@ export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClic
           // dates are also tappable so the parent can open an "Add" panel.
           const addable = !!allowFuture && key >= todayKey;
           const clickable = hasContent || addable;
-          const statusClass = status ? ` wc-cell--${status}` : '';
+          const statusClass = status ? ` wc-cell--${status}` : outside ? ' wc-cell--outside' : '';
           const title = status === 'scheduled' ? 'Scheduled'
             : status === 'both' ? 'Scheduled + trained'
             : status === 'trained' ? 'Trained'
+            : outside ? 'Outside activity'
             : count ? `${count} workout${count > 1 ? 's' : ''}` : addable ? 'Add training' : 'Rest day';
           return (
             <div
@@ -116,6 +120,10 @@ export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClic
               <span className="wc-cell-num">{day}</span>
               {isTrained ? (
                 <svg className="wc-cell-check" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              ) : outside ? (
+                <svg className="wc-cell-check wc-cell-check--outside" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
               ) : isToday && addable ? (
