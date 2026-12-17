@@ -7,6 +7,7 @@ import { ordinal } from '../lib/ordinal';
 import type { CalendarAnswer } from '../../supabase/functions/_shared/training-calendar-answer.ts';
 import type { OverviewAnswer, PoolAnswer } from '../../supabase/functions/_shared/training-overview-answer.ts';
 import type { LedgerSet, StrengthAnswer } from '../../supabase/functions/_shared/training-strength-answer.ts';
+import type { AccessoryAnswer, AccessoryCard } from '../../supabase/functions/_shared/training-accessory-answer.ts';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -276,9 +277,6 @@ function SectionDivider({ label }: { label: string }) {
     </div>
   );
 }
-const LB_PER_KG = 2.20462;
-const toLbs = (weight: number, unit: string): number =>
-  unit === 'kg' ? weight * LB_PER_KG : weight;
 
 // Render a YYYY-MM-DD workout date. Anchored at local noon — new Date('YYYY-MM-DD')
 // parses as UTC midnight, which renders a day early anywhere west of Greenwich.
@@ -615,6 +613,22 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   useEffect(() => {
     if (view === 'analytics' && tab === 'strength') void fetchStrength(statsWindow);
   }, [view, tab, statsWindow, fetchStrength]);
+  // ── Accessory tab: the same, from the same function.
+  const [accessory, setAccessory] = useState<AccessoryAnswer | null>(null);
+  const [accessoryFailed, setAccessoryFailed] = useState(false);
+  const fetchAccessory = useCallback(async (window: StatsWindow) => {
+    setAccessoryFailed(false);
+    const { data, error } = await supabase.functions.invoke('training-lifts', { body: { want: 'accessory', window } });
+    if (error || !data || (data as { error?: string }).error) { setAccessoryFailed(true); return; }
+    setAccessory(data as AccessoryAnswer);
+  }, []);
+  useEffect(() => {
+    if (view === 'analytics' && tab === 'accessory') void fetchAccessory(statsWindow);
+  }, [view, tab, statsWindow, fetchAccessory]);
+  // After a set is changed or removed from a ledger: ask again for the tab on screen.
+  const refetchLedgerTab = useCallback(() => {
+    if (tab === 'accessory') void fetchAccessory(statsWindow); else void fetchStrength(statsWindow);
+  }, [tab, statsWindow, fetchAccessory, fetchStrength]);
 
   // ── Overview tab data (count-based redesign, Sep '26) ──
   // Positive counts only, no denominators, no prescription math (founder
@@ -696,7 +710,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       if (data?.error) throw new Error(data.error);
 
       const updated = data.entry;
-      void fetchStrength(statsWindow); // the Strength tab's figures are the server's
+      refetchLedgerTab(); // the Strength and Accessory figures are the server's
       setAllEntries(prev => prev.map(e => e.id === entryId ? { ...e, ...updated } : e));
       setEntriesByLog(prev => {
         const next = { ...prev };
@@ -733,7 +747,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         return next;
       });
       setEditingEntryId(null);
-      void fetchStrength(statsWindow);
+      refetchLedgerTab();
       void fetchCalendar(); // a removed set can leave its block with no work
     } catch {
       window.alert("We couldn't delete that entry. Please try again.");
@@ -1182,82 +1196,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     }
     return out;
   }, [logs, blocksByLog, entriesByLog]);
-
-  // ── Accessory data: group entries by movement within the stats window
-  // (mirrors strength, but tolerant of weightless entries like band or
-  // bodyweight work). PR badge applies only to weighted PRs; bestLbs = 0
-  // means no "Best" in the summary line. ──
-  const accessoryByMovement = useMemo(() => {
-    type Row = WorkoutLogEntry & { workout_date: string; isPR?: boolean };
-    interface AccessoryData {
-      entries: Row[];
-      best: number; bestUnit: string; bestLbs: number; bestReps: number | null;
-      trainingDays: number; totalSets: number; totalReps: number; lastDate: string;
-      // Heaviest weight per training day, for the collapsed-card sparkline.
-      perSessionTopLbs: number[];
-    }
-    const cutoff = new Date();
-    cutoff.setHours(0, 0, 0, 0);
-    cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = localDateString(cutoff);
-
-    const map = new Map<string, AccessoryData>();
-    for (const e of allEntries) {
-      if (!e.block_id || blockTypeMap.get(e.block_id) !== 'accessory') continue;
-      if (e.workout_date < cutoffStr) continue;
-      const lbs = e.weight != null && e.weight > 0 ? toLbs(e.weight, e.weight_unit ?? '') : 0;
-      let d = map.get(e.movement);
-      if (!d) {
-        d = {
-          entries: [], best: 0, bestUnit: '', bestLbs: 0, bestReps: null,
-          trainingDays: 0, totalSets: 0, totalReps: 0, lastDate: '', perSessionTopLbs: [],
-        };
-        map.set(e.movement, d);
-      }
-      d.entries.push(e);
-      if (lbs > d.bestLbs) {
-        d.bestLbs = lbs;
-        d.best = e.weight ?? 0;
-        d.bestUnit = e.weight_unit ?? '';
-        d.bestReps = e.reps_completed ?? e.reps ?? null;
-      }
-    }
-    for (const data of map.values()) {
-      const chrono = [...data.entries].sort((a, b) =>
-        a.workout_date !== b.workout_date
-          ? a.workout_date.localeCompare(b.workout_date)
-          : (a.sort_order ?? 0) - (b.sort_order ?? 0)
-      );
-      let runMax = 0;
-      const prIds = new Set<string>();
-      const days = new Set<string>();
-      const perDayTop = new Map<string, number>();
-      let totalSets = 0;
-      let totalReps = 0;
-      for (const e of chrono) {
-        days.add(e.workout_date);
-        // A row can carry several sets ("3 sets 155lbs x8").
-        const setCount = e.sets != null && e.sets > 0 ? e.sets : 1;
-        totalSets += setCount;
-        totalReps += setCount * ((e.reps_completed ?? e.reps) ?? 0);
-        if (e.weight == null || e.weight <= 0) continue;
-        const lbs = toLbs(e.weight, e.weight_unit ?? '');
-        if (lbs > (perDayTop.get(e.workout_date) ?? 0)) perDayTop.set(e.workout_date, lbs);
-        // A PR must beat something: the first weighted entry sets the baseline
-        // without a badge, otherwise sparse movements are wall-to-wall "PR".
-        if (lbs > runMax) { if (runMax > 0) prIds.add(e.id); runMax = lbs; }
-      }
-      data.entries = data.entries.map(e => ({ ...e, isPR: prIds.has(e.id) }));
-      data.trainingDays = days.size;
-      data.totalSets = totalSets;
-      data.totalReps = totalReps;
-      data.lastDate = chrono.length > 0 ? chrono[chrono.length - 1].workout_date : '';
-      data.perSessionTopLbs = [...perDayTop.entries()]
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([, lbs]) => lbs);
-    }
-    return map;
-  }, [allEntries, blockTypeMap, statsWindow]);
 
   // ── Cardio data: group blocks by modality (row/run/bike/...). Each cardio
   // block is one session; aggregated power metrics live on the block, not
@@ -2969,15 +2907,20 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                   <button className={`tl-sort-btn${accessorySort === 'date' ? ' active' : ''}`} onClick={() => setAccessorySort('date')}>By Date</button>
                   <button className={`tl-sort-btn${accessorySort === 'weight' ? ' active' : ''}`} onClick={() => setAccessorySort('weight')}>By Weight</button>
                 </div>
-                {(() => {
+                {accessoryFailed ? (
+                  <div className="auth-error" role="alert" style={{ display: 'block', marginTop: 12 }}>
+                    Your accessory work could not be loaded. Close this tab and open it again.
+                  </div>
+                ) : accessory?.window !== statsWindow ? (
+                  <div className="tl-empty"><div className="tl-empty-desc">Loading your accessory work...</div></div>
+                ) : (() => {
                   const q = accessorySearch.toLowerCase();
-                  const movements = [...accessoryByMovement.entries()]
-                    .filter(([m]) => !q || formatMovementName(m).toLowerCase().includes(q));
-                  if (accessorySort === 'weight') {
-                    movements.sort((a, b) => b[1].bestLbs - a[1].bestLbs);
-                  } else {
-                    movements.sort((a, b) => b[1].lastDate.localeCompare(a[1].lastDate));
-                  }
+                  const cardOf = new Map(accessory.cards.map(c => [c.movement, c]));
+                  // Both orders are the server's: last trained first, or heaviest best set first.
+                  const ordered = accessorySort === 'weight'
+                    ? accessory.by_weight.map(m => cardOf.get(m)).filter((c): c is AccessoryCard => c != null)
+                    : accessory.cards;
+                  const movements = ordered.filter(c => !q || formatMovementName(c.movement).toLowerCase().includes(q));
                   if (movements.length === 0) {
                     return (
                       <div className="tl-empty">
@@ -2987,51 +2930,49 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                       </div>
                     );
                   }
+                  const renderSetRow = (e: LedgerSet) => {
+                    if (editingEntryId === e.id) {
+                      return (
+                        <div key={e.id} className="tl-set-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                          <input type="number" value={editFields.weight} onChange={ev => setEditFields(f => ({ ...f, weight: ev.target.value }))} placeholder="Weight" style={{ width: 70, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
+                          <input type="number" value={editFields.reps} onChange={ev => setEditFields(f => ({ ...f, reps: ev.target.value }))} placeholder="Reps" style={{ width: 50, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
+                          <input type="number" value={editFields.rpe} onChange={ev => setEditFields(f => ({ ...f, rpe: ev.target.value }))} placeholder="RPE" style={{ width: 45, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
+                          <button onClick={() => saveEdit(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer' }}>{editSaving ? '...' : 'Save'}</button>
+                          <button onClick={cancelEdit} style={{ padding: '2px 8px', fontSize: 11, background: 'var(--surface2)', color: 'var(--text-dim)', border: 'none', borderRadius: 4, cursor: 'pointer' }}>Cancel</button>
+                          <button onClick={() => deleteEntry(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'transparent', color: 'var(--danger, #e74c3c)', border: 'none', cursor: 'pointer' }}>Delete</button>
+                        </div>
+                      );
+                    }
+                    const rowSets = e.sets != null && e.sets > 0 ? e.sets : null;
+                    const rowReps = e.reps_completed ?? e.reps;
+                    return (
+                      <div key={e.id} className="tl-set-row">
+                        <span className="tl-set-date">{fmtShortDate(e.date)}</span>
+                        <span className="tl-set-value">
+                          {rowSets != null && `${rowSets} set${rowSets !== 1 ? 's' : ''}`}
+                          {e.weight != null && e.weight > 0 && ` ${e.weight}${e.weight_unit}`}
+                          {rowReps != null && ` x${rowReps}`}
+                          {e.hold_seconds != null && ` ${e.hold_seconds}s`}
+                        </span>
+                        {e.rpe != null && <span className="tl-set-detail">RPE {e.rpe}</span>}
+                        {e.pr && (
+                          <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.5, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 3 }}>PR</span>
+                        )}
+                        <button hidden={isViewOnlyLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ marginLeft: 'auto', padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                        </button>
+                      </div>
+                    );
+                  };
                   // Same card shape as Strength and Skills: collapsed summary,
                   // expanding to one line per training day, each expanding to
                   // its individual (editable) set rows.
-                  return movements.map(([movement, data]) => {
+                  return movements.map(card => {
+                    const movement = card.movement;
                     const expanded = expandedAccessory.has(movement);
-                    const trendValues = data.perSessionTopLbs.length >= 2 ? data.perSessionTopLbs : null;
-                    const sessionsDesc = [...data.entries].sort((a, b) =>
-                      b.workout_date !== a.workout_date
-                        ? b.workout_date.localeCompare(a.workout_date)
-                        : (b.sort_order ?? 0) - (a.sort_order ?? 0)
-                    );
-                    const renderEntryRow = (e: typeof sessionsDesc[number], i: number) => {
-                      if (editingEntryId === e.id) {
-                        return (
-                          <div key={i} className="tl-set-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                            <input type="number" value={editFields.weight} onChange={ev => setEditFields(f => ({ ...f, weight: ev.target.value }))} placeholder="Weight" style={{ width: 70, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
-                            <input type="number" value={editFields.reps} onChange={ev => setEditFields(f => ({ ...f, reps: ev.target.value }))} placeholder="Reps" style={{ width: 50, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
-                            <input type="number" value={editFields.rpe} onChange={ev => setEditFields(f => ({ ...f, rpe: ev.target.value }))} placeholder="RPE" style={{ width: 45, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
-                            <button onClick={() => saveEdit(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer' }}>{editSaving ? '...' : 'Save'}</button>
-                            <button onClick={cancelEdit} style={{ padding: '2px 8px', fontSize: 11, background: 'var(--surface2)', color: 'var(--text-dim)', border: 'none', borderRadius: 4, cursor: 'pointer' }}>Cancel</button>
-                            <button onClick={() => deleteEntry(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'transparent', color: 'var(--danger, #e74c3c)', border: 'none', cursor: 'pointer' }}>Delete</button>
-                          </div>
-                        );
-                      }
-                      const rowSets = e.sets != null && e.sets > 0 ? e.sets : null;
-                      const rowReps = e.reps_completed ?? e.reps;
-                      return (
-                        <div key={i} className="tl-set-row">
-                          <span className="tl-set-date">{fmtShortDate(e.workout_date)}</span>
-                          <span className="tl-set-value">
-                            {rowSets != null && `${rowSets} set${rowSets !== 1 ? 's' : ''}`}
-                            {e.weight != null && e.weight > 0 && ` ${e.weight}${e.weight_unit}`}
-                            {rowReps != null && ` x${rowReps}`}
-                            {e.hold_seconds != null && ` ${e.hold_seconds}s`}
-                          </span>
-                          {e.rpe != null && <span className="tl-set-detail">RPE {e.rpe}</span>}
-                          {e.isPR && (
-                            <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.5, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 3 }}>PR</span>
-                          )}
-                          <button hidden={isViewOnlyLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ marginLeft: 'auto', padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
-                          </button>
-                        </div>
-                      );
-                    };
+                    const showKey = `acc|${movement}`;
+                    const showAll = showAllSkillSessions.has(showKey);
+                    const visibleLines = showAll ? card.ledger : card.ledger.slice(0, 20);
                     return (
                       <div key={movement} className="tl-movement-card" style={{ padding: 0 }}>
                         <button
@@ -3044,101 +2985,62 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                             <span style={{ fontWeight: 600, fontSize: 15 }}>{formatMovementName(movement)}</span>
-                            <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{data.trainingDays} day{data.trainingDays !== 1 ? 's' : ''}</span>
-                            {trendValues && (
+                            <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{card.days} day{card.days !== 1 ? 's' : ''}</span>
+                            {card.trend && (
                               <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
-                                <Sparkline values={trendValues} width={72} height={22} />
+                                <Sparkline values={card.trend} width={72} height={22} />
                               </span>
                             )}
-                            <span style={{ marginLeft: trendValues ? 0 : 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{expanded ? '▲' : '▼'}</span>
+                            <span style={{ marginLeft: card.trend ? 0 : 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{expanded ? '▲' : '▼'}</span>
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
-                            {data.totalSets} set{data.totalSets !== 1 ? 's' : ''}
-                            {data.totalReps > 0 && <> · {data.totalReps} reps</>}
-                            {data.bestLbs > 0 && (
-                              <> · Best ({WINDOW_SHORT[statsWindow]}) {data.best}{data.bestUnit}
-                                {data.bestReps != null && <> x{data.bestReps}</>}
+                            {card.sets} set{card.sets !== 1 ? 's' : ''}
+                            {card.reps > 0 && <> · {card.reps} reps</>}
+                            {card.best && (
+                              <> · Best ({WINDOW_SHORT[statsWindow]}) {card.best.weight}{card.best.unit}
+                                {card.best.reps != null && <> x{card.best.reps}</>}
                               </>
                             )}
-                            {data.lastDate && <> · Last {fmtShortDate(data.lastDate)}</>}
+                            {card.last_date && <> · Last {fmtShortDate(card.last_date)}</>}
                           </div>
                         </button>
                         {expanded && (
                           <div style={{ padding: '0 12px 12px' }}>
-                            {(() => {
-                              const groups: Array<{ date: string; entries: typeof sessionsDesc }> = [];
-                              for (const e of sessionsDesc) {
-                                const lastG = groups[groups.length - 1];
-                                if (lastG && lastG.date === e.workout_date) lastG.entries.push(e);
-                                else groups.push({ date: e.workout_date, entries: [e] });
-                              }
-                              const showKey = `acc|${movement}`;
-                              const showAll = showAllSkillSessions.has(showKey);
-                              const visibleGroups = showAll ? groups : groups.slice(0, 20);
+                            {visibleLines.map(g => {
+                              const gkey = `acc|${movement}|${g.date}`;
+                              const gExpanded = expandedSkillSessions.has(gkey) || g.sets.some(e => e.id === editingEntryId);
                               return (
-                                <>
-                                  {visibleGroups.map(g => {
-                                    const gkey = `acc|${movement}|${g.date}`;
-                                    const gExpanded = expandedSkillSessions.has(gkey) || g.entries.some(e => e.id === editingEntryId);
-                                    const setCounts = g.entries.map(e => (e.sets != null && e.sets > 0 ? e.sets : 1));
-                                    const totSets = setCounts.reduce((a2, b2) => a2 + b2, 0);
-                                    const effVals = g.entries.map(e => e.reps_completed ?? e.reps);
-                                    const totReps = g.entries.reduce((sum, e, i2) => sum + setCounts[i2] * ((e.reps_completed ?? e.reps) ?? 0), 0);
-                                    const totHold = g.entries.reduce((sum, e, i2) => sum + setCounts[i2] * (e.hold_seconds ?? 0), 0);
-                                    const uniformReps = totReps > 0 && effVals.every(v => v != null && v === effVals[0]) ? effVals[0] : null;
-                                    const weights = g.entries.filter(e => e.weight != null && e.weight > 0);
-                                    const topWeight = weights.reduce<typeof weights[number] | null>(
-                                      (best, e) => (best == null || toLbs(e.weight!, e.weight_unit ?? '') > toLbs(best.weight!, best.weight_unit ?? '') ? e : best),
-                                      null,
-                                    );
-                                    const uniformWeight = weights.length === g.entries.length && weights.length > 0 &&
-                                      weights.every(e => e.weight === weights[0].weight && e.weight_unit === weights[0].weight_unit);
-                                    const weightPart = topWeight
-                                      ? ` · ${uniformWeight ? '' : 'top '}${topWeight.weight}${topWeight.weight_unit}`
-                                      : '';
-                                    const rpeMax = g.entries.reduce((m, e) => (e.rpe != null && e.rpe > m ? e.rpe : m), 0);
-                                    const volume = totReps > 0
-                                      ? (totSets === 1 ? `1 set · ${totReps} reps`
-                                        : uniformReps != null ? `${totSets}×${uniformReps} · ${totReps} reps`
-                                        : `${totSets} sets · ${totReps} reps`)
-                                      : totHold > 0
-                                        ? (totSets === 1 ? `${totHold}s hold` : `${totSets} sets · ${totHold}s total`)
-                                        : `${totSets} set${totSets !== 1 ? 's' : ''}`;
-                                    return (
-                                      <div key={gkey}>
-                                        <div
-                                          className="tl-set-row"
-                                          style={{ cursor: 'pointer' }}
-                                          onClick={() => setExpandedSkillSessions(prev => {
-                                            const next = new Set(prev);
-                                            if (next.has(gkey)) next.delete(gkey); else next.add(gkey);
-                                            return next;
-                                          })}
-                                        >
-                                          <span className="tl-set-date">{fmtShortDate(g.date)}</span>
-                                          <span className="tl-set-value" style={{ flex: 1 }}>{volume}{weightPart}</span>
-                                          {rpeMax > 0 && <span className="tl-set-detail">RPE {rpeMax}</span>}
-                                          <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{gExpanded ? '▲' : '▼'}</span>
-                                        </div>
-                                        {gExpanded && (
-                                          <div style={{ paddingLeft: 10, borderLeft: '2px solid var(--border)', marginLeft: 4 }}>
-                                            {g.entries.map((e, i2) => renderEntryRow(e, i2))}
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                  {groups.length > 20 && !showAll && (
-                                    <button
-                                      onClick={() => setShowAllSkillSessions(prev => new Set(prev).add(showKey))}
-                                      style={{ width: '100%', marginTop: 8, padding: '8px 0', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-dim)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
-                                    >
-                                      Show all ({groups.length} sessions)
-                                    </button>
+                                <div key={gkey}>
+                                  <div
+                                    className="tl-set-row"
+                                    style={{ cursor: 'pointer' }}
+                                    onClick={() => setExpandedSkillSessions(prev => {
+                                      const next = new Set(prev);
+                                      if (next.has(gkey)) next.delete(gkey); else next.add(gkey);
+                                      return next;
+                                    })}
+                                  >
+                                    <span className="tl-set-date">{fmtShortDate(g.date)}</span>
+                                    <span className="tl-set-value" style={{ flex: 1 }}>{g.summary}</span>
+                                    {g.effort != null && <span className="tl-set-detail">RPE {g.effort}</span>}
+                                    <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{gExpanded ? '▲' : '▼'}</span>
+                                  </div>
+                                  {gExpanded && (
+                                    <div style={{ paddingLeft: 10, borderLeft: '2px solid var(--border)', marginLeft: 4 }}>
+                                      {g.sets.map(renderSetRow)}
+                                    </div>
                                   )}
-                                </>
+                                </div>
                               );
-                            })()}
+                            })}
+                            {card.ledger.length > 20 && !showAll && (
+                              <button
+                                onClick={() => setShowAllSkillSessions(prev => new Set(prev).add(showKey))}
+                                style={{ width: '100%', marginTop: 8, padding: '8px 0', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-dim)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                              >
+                                Show all ({card.ledger.length} sessions)
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
