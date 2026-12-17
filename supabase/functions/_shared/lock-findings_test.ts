@@ -37,7 +37,7 @@ const FINDINGS: Finding[] = JSON.parse(Deno.readTextFileSync(new URL("./lock-fin
 /** Where the list started (2026-12-15, main 77198d4): 1,145 found, 4 accepted by the owner. */
 const STARTED_AT = 1141;
 /** Open findings today. Lower it each time entries are deleted. It never goes up. */
-const OPEN = 870;
+const OPEN = 854;
 
 const where = (f: Finding) => `${f.file}:${f.line}  ${f.text.trim().slice(0, 70)}`;
 

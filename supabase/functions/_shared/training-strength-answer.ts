@@ -96,6 +96,9 @@ export interface LiftSet {
   faults_observed: string[] | null;
   sort_order: number | null;
   counts_toward: string | null;
+  /** Shown on the Skills ledger. */
+  variation?: string | null;
+  scaling_note?: string | null;
 }
 
 /** One set in the ledger: what the page shows and what its edit box needs. */
