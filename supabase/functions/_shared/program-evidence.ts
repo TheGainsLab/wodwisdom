@@ -11,6 +11,7 @@
  * where this pays off.
  */
 
+import { weekLabel } from "./program-position-answer.ts";
 import { trainedDayLogs } from "./day-trained.ts";
 import type { MemberRecord } from "./member-record.ts";
 
@@ -40,6 +41,8 @@ export interface EvidenceBlock {
 }
 
 export interface EvidenceDay {
+  /** The month the week is in. Not given: the first. */
+  month?: number;
   week: number;
   day: number;
   status: "logged" | "not_done";
@@ -78,13 +81,16 @@ export function evidenceDayParts(d: EvidenceDay): string {
 /** One line per logged day, one line per not-done day, then the layoff. */
 export function summarizeEvidence(days: EvidenceDay[], now: Date = new Date()): string {
   if (days.length === 0) return "";
-  const ordered = [...days].sort((a, b) => a.week - b.week || a.day - b.day);
+  const ordered = [...days].sort((a, b) => (a.month ?? 1) - (b.month ?? 1) || a.week - b.week || a.day - b.day);
   const lines: string[] = [];
   let lastDate: string | null = null;
   for (const d of ordered) {
-    if (d.status === "not_done") { lines.push(`  W${d.week}D${d.day}: NOT DONE`); continue; }
+    // A day is named as every reader is given it (weekLabel): the same
+    // label in two months made the coach answer for the wrong day (2026-12-17).
+    const name = `${weekLabel(d.month ?? 1, d.week)} Day ${d.day}`;
+    if (d.status === "not_done") { lines.push(`  ${name}: NOT DONE`); continue; }
     if (d.date && (!lastDate || d.date > lastDate)) lastDate = d.date;
-    lines.push(`  W${d.week}D${d.day} (${d.date ?? "?"}): ${evidenceDayParts(d)}`);
+    lines.push(`  ${name} (${d.date ?? "?"}): ${evidenceDayParts(d)}`);
   }
   const notDone = ordered.filter((d) => d.status === "not_done").length;
   const layoff = lastDate ? Math.floor((now.getTime() - new Date(lastDate).getTime()) / 864e5) : null;
@@ -122,7 +128,7 @@ export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, month
   const out: EvidenceDay[] = [];
   for (const d of days) {
     const log = logByDay.get(d.id);
-    if (!log) { out.push({ week: d.week_num, day: d.day_num, status: "not_done", date: null, blocks: [] }); continue; }
+    if (!log) { out.push({ month: monthNumber, week: d.week_num, day: d.day_num, status: "not_done", date: null, blocks: [] }); continue; }
     const bs = ((blocks ?? []) as B[]).filter((b) => b.log_id === log.id);
     const es = ((entries ?? []) as E[]).filter((e) => e.log_id === log.id);
     const evBlocks: EvidenceBlock[] = bs.map((b) => {
@@ -161,7 +167,7 @@ export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, month
         movements,
       };
     });
-    out.push({ week: d.week_num, day: d.day_num, status: "logged", date: log.workout_date, blocks: evBlocks });
+    out.push({ month: monthNumber, week: d.week_num, day: d.day_num, status: "logged", date: log.workout_date, blocks: evBlocks });
   }
   return out;
 }

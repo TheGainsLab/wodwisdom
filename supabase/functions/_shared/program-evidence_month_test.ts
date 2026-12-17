@@ -24,7 +24,7 @@ Deno.test("progress evidence is read from the CURRENT month only", () => {
 
 Deno.test("the member's file is given the written days of ONE month, and nothing when none is logged", () => {
   const e = writtenDaysEvidence(RECORD, 2);
-  assert(e.text.includes("W1D1 (2026-11-20)"), e.text);
+  assert(e.text.includes("Week 5 (Month 2, Week 1) Day 1 (2026-11-20)"), e.text);
   assertEquals(e.text.includes("2026-10-20"), false);
   assertEquals(e.text.includes("WHAT THE ATHLETE ACTUALLY DID"), false); // the heading is the section's title
   assert(e.dayIds.length > 0);
