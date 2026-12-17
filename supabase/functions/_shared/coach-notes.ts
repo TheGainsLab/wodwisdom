@@ -15,7 +15,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { runningWeek } from "./program-position-answer.ts";
+import { runningWeek, weekLabel } from "./program-position-answer.ts";
 
 export const NOTE_TTL_DAYS = 21;
 /** A this-month request's backstop: its month's last week is written within
@@ -141,12 +141,12 @@ export function activeNotes(
 export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean } = {}): string {
   const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
   // For the coach, which is shown a request after a week was written with it.
-  // The week is named both ways: its month and week, and the running week
-  // number the member's pages show.
+  // The week is named as every reader is given it: the number the member's
+  // pages show, with its place in the month after the first month.
   const used = (n: CoachNote) => {
     if (!opts.markUsed || n.horizon !== "next_week" || !n.consumed_programming_at) return "";
     const w = usedForWeek(n);
-    return w ? `; used to write Month ${w.month}, Week ${w.week} (shown to the member as Week ${w.running_week})` : "; used in a written week";
+    return w ? `; used to write ${weekLabel(w.month, w.week)}` : "; used in a written week";
   };
   return notes
     .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)}${used(n)})`)

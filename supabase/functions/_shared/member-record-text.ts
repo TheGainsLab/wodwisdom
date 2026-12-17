@@ -49,6 +49,7 @@ import { trainedDayLogs } from "./day-trained.ts";
 import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
+import { weekLabel } from "./program-position-answer.ts";
 import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { engineSectionText } from "./engine-section.ts";
@@ -193,7 +194,7 @@ export function writtenMetconsFromRows(days: DayRow[], month: number, blocks: Bl
     .map((b) => {
       const d = dayOf.get(b.program_workout_id!)!;
       const moves = [...(movesOf.get(b.id) ?? [])].sort((x, y) => x.sort_order - y.sort_order).map((m) => m.movement).join(", ");
-      return `- Week ${d.week_num} Day ${d.day_num}: ${b.block_scheme ? `${b.block_scheme} — ` : ""}${moves}`;
+      return `- ${weekLabel(month, d.week_num)} Day ${d.day_num}: ${b.block_scheme ? `${b.block_scheme} — ` : ""}${moves}`;
     })
     .join("\n");
 }

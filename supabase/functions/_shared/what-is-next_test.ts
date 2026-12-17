@@ -23,6 +23,7 @@
 //      session" is gone from the chat.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { editViewFromRows, namedDays, programDaysFacts } from "./block-edit.ts";
+import { buildDayWriterMessage } from "./day-writer.ts";
 import { memberMonthOf, nextDayOf, weekLabel } from "./program-position-answer.ts";
 import { BUILDER_SECTIONS, COACH_SECTIONS } from "./member-record-text.ts";
 import { SCHEDULE_TITLE, scheduleText } from "./schedule-text.ts";
@@ -193,4 +194,15 @@ Deno.test("6. the program text says which month it is and that later months are 
   // The text holds no instruction: what to do is the chat's rule.
   const src = read("./training-program.ts");
   assert(!/say you can see|tell them/.test(src));
+});
+
+Deno.test("7. a week has one name in every text an AI reads: the day writer's heading, a used request, last month's metcons", () => {
+  const msg = buildDayWriterMessage({ payload: { training_context: {} } as never, memberFile: "", memberWords: [], request: "swap", period: "today only", articles: "", examples: "", weekNum: 2, monthNum: 2, days: [{ dayNum: 1, blocks: [] }] } as never);
+  assert(msg.includes("Week 6 (Month 2, Week 2), Day 1") && msg.includes("===== WEEK 6 (MONTH 2, WEEK 2) DAY 1 ====="), msg.slice(0, 400));
+  for (const [file, line] of [
+    ["./coach-notes.ts", "`; used to write ${weekLabel(w.month, w.week)}`"],
+    ["./member-record-text.ts", "return `- ${weekLabel(month, d.week_num)} Day ${d.day_num}:"],
+    ["./schedule-text.ts", "${weekLabel(day.month_number ?? 1, day.week_num)} Day ${day.day_num}"],
+    ["./coach-changes-text.ts", "${weekLabel(day.month_number ?? 1, day.week_num)} Day ${day.day_num}"],
+  ]) assert(read(file).includes(line), `${file} names a week its own way`);
 });

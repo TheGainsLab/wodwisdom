@@ -1537,7 +1537,7 @@ Deno.serve(async (req) => {
                     const weekDays = days.filter((d) => d.week_num === weekNum).map((d) => ({ d, dayBlocks: blocksOf(d) }));
                     const shown = weekDays.filter((w) => w.dayBlocks.length > 0);
                     if (shown.length === 0) return weekDays.map((w) => ({ ...w, out: null }));
-                    const weekInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, articles, examples, weekNum, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };
+                    const weekInput = { payload, memberFile: memberFile.text, memberWords, request: change, period, articles, examples, weekNum, monthNum: shown[0].d.month_number ?? 1, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };
                     let out = await writeDayChange(weekInput);
                     // A malformed block sends the week back to the writer once, with what is wrong.
                     const dayOfBlock = (id: string) => shown.find((w) => w.dayBlocks.some((b) => b.id === id))?.d.day_num;

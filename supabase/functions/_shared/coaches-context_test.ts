@@ -399,7 +399,7 @@ Deno.test("the coach decides what and names the days; the server checks them; th
   // call per week. No call is made per day.
   assert(handler.includes("loadDaysBlocks(supa, days.map((d) => d.id)),"));
   assert(handler.includes("const weekDays = days.filter((d) => d.week_num === weekNum).map((d) => ({ d, dayBlocks: blocksOf(d) }));"));
-  assert(handler.includes("weekNum, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };"));
+  assert(handler.includes("weekNum, monthNum: shown[0].d.month_number ?? 1, days: shown.map((w) => ({ dayNum: w.d.day_num, blocks: w.dayBlocks })) };"));
   assert(handler.includes("let out = await writeDayChange(weekInput);"));
   assert(handler.includes("const weekNums = [...new Set(days.map((d) => d.week_num))];"));
   assert(handler.includes("(await Promise.all(weekNums.map(writeWeek))).flat()"));
