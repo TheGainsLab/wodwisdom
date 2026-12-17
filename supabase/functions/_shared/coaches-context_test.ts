@@ -101,7 +101,9 @@ Deno.test("the coach reads every written day of the month in full, then the plan
   // reads it here and is sent no other copy.
   const outline = monthPlanText(3, skeleton);
   assert(outline.startsWith("THE MONTH'S PLAN — month 3"));
-  assert(outline.includes("Week 1 (build):") && outline.includes("Week 2 (build):"));
+  // A week is named as the member's pages number it, with its place in the month.
+  assert(outline.includes("Week 9 (Month 3, Week 1) (build):") && outline.includes("Week 10 (Month 3, Week 2) (build):"));
+  assert(monthPlanText(1, skeleton).includes("Week 1 (build):") && monthPlanText(1, skeleton).includes("Week 2 (build):"));
   for (const line of ["  Day 1", "    Strength: Bench Press, 4x4 @80%", "    Skills: Muscle-Ups", "    Skill focus: linked sets", "    Accessory: Bench Press — triceps", "    Metcon time domain: medium", "    Strength: Snatch, 6x2 @75%", "    Skill focus: L-sit holds", "    Metcon time domain: long"]) assert(outline.split("\n").includes(line), line);
   // An older plan's metcon line is written as it stands.
   const older = monthPlanText(1, { weeks: [{ week_num: 2, days: [{ day_num: 1, primary_lift: "Deadlift", metcon_focus: "short · build, high-output · anaerobic_capacity" }] }] });

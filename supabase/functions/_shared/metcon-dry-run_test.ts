@@ -68,7 +68,7 @@ Deno.test("the write step runs the real writer and none of what changes a week a
   // The real writer, with the member's file as a build sends it.
   // The plan it writes from is put in the record, so the text shows it.
   assert(src.includes("const writerFile = memberTextFromRecord(recordWithMonthPlan(await loadRecordForText(supa, userId), build.monthNumber, skeleton)).text;"));
-  assert(src.includes("const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, writerFile);"));
+  assert(src.includes("const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, writerFile, build.monthNumber);"));
   // A send-back can be exercised exactly as a build makes one: the same text, from the same function.
   assert(src.includes("formSendBack(sb.problems, withoutComposedMetcons(sb.as_written, composedDaysForSendBack))"));
   // The composer's metcons are put in as written, and the form check is the build's.
