@@ -1264,12 +1264,12 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
                                               Coach
                                             </button>
                                           )}
-                                          {!done && (
+                                          {/* Logging is on the day page. An older-kind program has no
+                                              day page; every one of those is archived. */}
+                                          {!done && isV3 && (
                                             <button
                                               className="auth-btn"
-                                              onClick={() => isV3
-                                                ? navigate(`/day/${w.id}`)
-                                                : navigate('/workout/start', { state: reviewState })}
+                                              onClick={() => navigate(`/day/${w.id}`)}
                                               style={{ padding: '8px 14px', fontSize: 13 }}
                                             >
                                               {ip ? 'Resume' : 'Start'}
@@ -1374,8 +1374,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
 // ============================================================
 // v3BlocksToProse — bridge helper that converts v3 structured
 // blocks + movements into a v1-style prose representation for the
-// existing /workout-review (Coach) and /workout/start (logging)
-// pages. Lets v3 days use those flows immediately; future iteration
+// existing /workout-review (Coach) page. Lets v3 days use those flows immediately; future iteration
 // (step 8b) builds a v3-native log form that pre-fills typed fields.
 /**
  * Render the rep prescription for a v3 movement. If rep_scheme has more

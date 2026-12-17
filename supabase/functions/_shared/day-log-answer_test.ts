@@ -11,7 +11,6 @@ import { clockText, typedTimeSeconds } from "./typed-time.ts";
 import { cappedRepsOf, roundSizeOf } from "./capped-progress.ts";
 import { memberDay } from "./account-status.ts";
 import { repoFile } from "./lock-files.ts";
-import { getPerformanceTier, scoreMetcon } from "../../../src/lib/metconScoring.ts";
 
 const set = (movement: string, o: Record<string, unknown> = {}) => ({
   movement, set_number: 1, reps: 5, hold_seconds: null, distance: null, distance_unit: null, weight: 100, rpe: null,
@@ -139,18 +138,24 @@ Deno.test("what cannot be scored is not scored, and nothing is put in its place"
   assertEquals([scoreKindOf("for_time"), scoreKindOf("rft"), scoreKindOf("amrap"), scoreKindOf("emom"), scoreKindOf(undefined)], ["for_time", "for_time", "amrap", null, null]);
 });
 
-Deno.test("until the older logging page is moved (4b-2), the server's scorer and the page's give the same answer", () => {
+Deno.test("the scorer's answers, held as they were when the older page's own scorer was retired (2026-12-17)", () => {
   const amrap = { median_score: "6+0", excellent_score: "9+0", cohort_anchors: [{ p: 10, score: "3+0" }, { p: 50, score: "6+0" }, { p: 90, score: "9+0" }, { p: 99, score: "11+5" }] };
-  const cases: Array<[string, "for_time" | "amrap", typeof BENCH]> = [
-    ["4:10", "for_time", BENCH], ["5:00", "for_time", BENCH], ["6:30", "for_time", BENCH], ["7:59", "for_time", BENCH], ["9:15", "for_time", BENCH], ["13:00", "for_time", BENCH], ["1:02:03", "for_time", BENCH], ["12", "for_time", BENCH],
-    ["2+4", "amrap", amrap], ["6+0", "amrap", amrap], ["7+12", "amrap", amrap], ["12+0", "amrap", amrap], ["5 + 3", "amrap", amrap],
+  // Each of these was the same from the page's scorer and the server's.
+  const cases: Array<[string, "for_time" | "amrap", typeof BENCH, number | null, string | null]> = [
+    ["4:10", "for_time", BENCH, 99, "Elite"], ["5:00", "for_time", BENCH, 99, "Elite"], ["6:30", "for_time", BENCH, 83, "Advanced"],
+    ["7:59", "for_time", BENCH, 50, "Average"], ["9:15", "for_time", BENCH, 34, "Below Average"], ["13:00", "for_time", BENCH, 10, "Needs Improvement"],
+    ["1:02:03", "for_time", BENCH, 10, "Needs Improvement"], ["12", "for_time", BENCH, null, null],
+    ["2+4", "amrap", amrap, 10, "Needs Improvement"], ["6+0", "amrap", amrap, 50, "Average"], ["7+12", "amrap", amrap, 63, "Good"],
+    ["12+0", "amrap", amrap, 99, "Elite"], ["5 + 3", "amrap", amrap, 37, "Below Average"],
   ];
-  for (const [result, kind, bench] of cases) {
-    const page = scoreMetcon(result, kind, { medianScore: bench.median_score, excellentScore: bench.excellent_score, cohortAnchors: bench.cohort_anchors as never });
+  for (const [result, kind, bench, percentile, tier] of cases) {
     const server = scoreLoggedMetcon({ result, capped: false, format: kind, benchmark: bench });
-    assertEquals([server.percentile, server.performance_tier], [page?.percentile ?? null, page?.performanceTier ?? null], `${kind} ${result}`);
+    assertEquals([server.percentile, server.performance_tier], [percentile, tier], `${kind} ${result}`);
   }
-  for (const p of [1, 24, 25, 39, 40, 59, 60, 74, 75, 89, 90, 99]) assertEquals(performanceTier(p), getPerformanceTier(p), `tier at ${p}`);
+  assertEquals([1, 24, 25, 39, 40, 59, 60, 74, 75, 89, 90, 99].map((p) => performanceTier(p)),
+    ["Needs Improvement", "Needs Improvement", "Below Average", "Below Average", "Average", "Average", "Good", "Good", "Advanced", "Advanced", "Elite", "Elite"]);
+  assertEquals(repoFile("src/pages/StartWorkoutPage.tsx"), null, "the older logging page is gone");
+  assertEquals(repoFile("src/lib/metconScoring.ts"), null, "and its scorer with it");
 });
 
 Deno.test("a typed time: minutes:seconds as written, and a bare number is minutes", () => {

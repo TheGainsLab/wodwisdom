@@ -47,7 +47,6 @@ const AdminSignaturesPage = lazy(() => import('./pages/AdminSignaturesPage'));
 const AthletePage = lazy(() => import('./pages/AthletePage'));
 const AthleteDataPage = lazy(() => import('./pages/AthleteDataPage'));
 const WorkoutReviewPage = lazy(() => import('./pages/WorkoutReviewPage'));
-const StartWorkoutPage = lazy(() => import('./pages/StartWorkoutPage'));
 const DayPage = lazy(() => import('./pages/DayPage'));
 const TrainingLogPage = lazy(() => import('./pages/TrainingLogPage'));
 const LogActivityPage = lazy(() => import('./pages/LogActivityPage'));
@@ -241,7 +240,7 @@ export default function App() {
   );
 }
 
-const HIDE_TAB_BAR_ROUTES = ['/workout/start', '/checkout', '/checkout/complete', '/welcome'];
+const HIDE_TAB_BAR_ROUTES = ['/checkout', '/checkout/complete', '/welcome'];
 
 function AuthenticatedApp({ session }: { session: Session }) {
   const location = useLocation();
@@ -333,7 +332,8 @@ function AuthenticatedApp({ session }: { session: Session }) {
             <Route path="/stay" element={<StayPage />} />
             <Route path="/chat" element={<ChatPage session={session} />} />
             <Route path="/workout-review" element={<WorkoutReviewPage session={session} />} />
-            <Route path="/workout/start" element={<StartWorkoutPage session={session} />} />
+            {/* The older logging page is retired (2026-12-17): logging is on the day page. An old link lands on the Training Log. */}
+            <Route path="/workout/start" element={<Navigate to="/training-log" replace />} />
             <Route path="/day/:workoutId" element={<DayPage session={session} />} />
             <Route path="/training-log" element={<TrainingLogPage session={session} />} />
             <Route path="/log-activity" element={<LogActivityPage session={session} />} />

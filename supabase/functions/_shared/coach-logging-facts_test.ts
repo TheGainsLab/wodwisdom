@@ -19,7 +19,9 @@ Deno.test("the edit paths the coach names exist in the app", async () => {
   assertMatch(await read("../../../src/pages/ProgramDetailPage.tsx"), /fullyLogged \? 'Edit log' : 'Log'/);
   const log = await read("../../../src/pages/TrainingLogPage.tsx");
   // "Edit" on a session in the Training Log, and deleting one entry.
-  assertMatch(log, /navigate\('\/workout\/start', \{ state: \{ edit_log_id: log\.id \} \}\)/);
+  // It opens the day page for that session's day (2026-12-17; the older
+  // logging page it used to open is retired).
+  assertMatch(log, /navigate\(`\/day\/\$\{editDayOf\(log\)\}`\)/);
   assertMatch(log, /body: \{ entry_id: entryId, delete: true \}/);
   // The Engine RPE correction.
   assertMatch(log, /update\(\{ perceived_exertion: rpeDraft \}\)/);
