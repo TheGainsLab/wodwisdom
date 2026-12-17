@@ -63,7 +63,7 @@ describe('Training Log Strength tab', () => {
     const asked: string[] = [];
     const t = tables();
     const real = trainingLifts(t as never, USER);
-    const { page } = await open({ 'training-lifts': (sent: unknown) => { asked.push((sent as { window: string }).window); return real(sent); } });
+    const { page } = await open({ 'training-lifts': (sent: unknown) => { const b = sent as { want: string; window: string }; if (b.want === 'strength') asked.push(b.window); return real(sent); } });
     await waitFor(() => expect(page.container.querySelector('.tl-movement-card')?.textContent).toMatch(/^Back Squat2 days/), { timeout: 8000 });
     fireEvent.click(page.getByRole('button', { name: 'All' }));
     await waitFor(() => expect(page.container.querySelector('.tl-movement-card')?.textContent).toMatch(/^Back Squat3 days/));

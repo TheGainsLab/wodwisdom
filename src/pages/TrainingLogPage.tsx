@@ -8,6 +8,7 @@ import type { CalendarAnswer } from '../../supabase/functions/_shared/training-c
 import type { OverviewAnswer, PoolAnswer } from '../../supabase/functions/_shared/training-overview-answer.ts';
 import type { LedgerSet, StrengthAnswer } from '../../supabase/functions/_shared/training-strength-answer.ts';
 import type { AccessoryAnswer, AccessoryCard } from '../../supabase/functions/_shared/training-accessory-answer.ts';
+import type { CardioAnswer, SkillSet, SkillsAnswer } from '../../supabase/functions/_shared/training-skills-answer.ts';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -17,7 +18,6 @@ import { loadUserProgress, getWorkoutsForProgram, getProgramMapping, getProgramR
 import { listActivities, deleteActivity, activityImageUrl, type AthleteActivity } from '../lib/activitiesService';
 import { scheduleProgramDay, scheduleEngineDay, unschedule } from '../lib/trainingSchedule';
 import { localDateString } from '../lib/localDate';
-import { skillCardFor } from '../lib/trainingLogCards';
 import { formatMovementName } from '../lib/movementName';
 
 
@@ -217,10 +217,6 @@ interface WorkoutLogEntry {
   sort_order: number;
   /** false = a set marked not done (skipped); it is not logged work. */
   completed?: boolean | null;
-  /** What the AI said this movement counts toward (see counts-toward.ts);
-   *  absent on entries nobody has labelled. Loaded separately, so the page
-   *  works whether or not the column exists yet. */
-  counts_toward?: string | null;
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -256,13 +252,10 @@ const BLOCK_TYPE_LABELS: Record<string, string> = {
 };
 
 // Look-back windows for the Strength/Skills/Accessory stats: the last 30,
-// 90 or 180 days, or everything. 90 is the default coaching frame. Cutoffs
-// apply client-side over the loaded logs (currently the latest 200), so
-// "All" is bounded by that fetch. The Strength tab is the exception: the
-// server works its window out, from every session (training-lifts).
+// 90 or 180 days, or everything. 90 is the default coaching frame. The
+// server works each window out, from every session (training-lifts).
 type StatsWindow = 'd30' | 'd90' | 'd180' | 'all';
 const STATS_WINDOWS: readonly StatsWindow[] = ['d30', 'd90', 'd180', 'all'];
-const WINDOW_DAYS: Record<StatsWindow, number> = { d30: 30, d90: 90, d180: 180, all: 36500 };
 const WINDOW_BUTTON: Record<StatsWindow, string> = { d30: '30', d90: '90', d180: '180', all: 'All' };
 const WINDOW_LABELS: Record<StatsWindow, string> = { d30: '30 days', d90: '90 days', d180: '180 days', all: 'all time' };
 const WINDOW_SHORT: Record<StatsWindow, string> = { d30: '30d', d90: '90d', d180: '180d', all: 'all time' };
@@ -282,86 +275,6 @@ function SectionDivider({ label }: { label: string }) {
 // parses as UTC midnight, which renders a day early anywhere west of Greenwich.
 const fmtShortDate = (d: string) =>
   new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-
-/** Skill families for the Skills tab cards.
- *  - `metric` drives the in-card chart and the collapsed "best" stat:
- *    'reps' = max reps_completed in a set; 'seconds' = longest hold;
- *    'none' = no chart (Other Skills bucket — mixed-axis movements).
- *  - `variants` lists canonical profile.skills keys belonging to this family
- *    plus a short display label for each. Used in the expanded card's
- *    self-rating section (none/beginner/intermediate/advanced). */
-interface SkillFamilyConfig {
-  key: string;
-  displayName: string;
-  metric: 'reps' | 'seconds' | 'none';
-  variants: Array<{ profileKey: string; label: string }>;
-}
-
-const SKILL_FAMILIES: SkillFamilyConfig[] = [
-  { key: 'strict_pull_up', displayName: 'Strict Pull-Up', metric: 'reps',
-    variants: [{ profileKey: 'strict_pull_ups', label: 'Strict' }] },
-  { key: 'pull_up', displayName: 'Pull-Up', metric: 'reps',
-    variants: [
-      { profileKey: 'kipping_pull_ups', label: 'Kipping' },
-      { profileKey: 'butterfly_pull_ups', label: 'Butterfly' },
-      { profileKey: 'chest_to_bar_pull_ups', label: 'Chest-to-Bar' },
-    ] },
-  { key: 'muscle_up', displayName: 'Muscle-Up', metric: 'reps',
-    variants: [
-      { profileKey: 'bar_muscle_ups', label: 'Bar' },
-      { profileKey: 'muscle_ups', label: 'Ring (kipping)' },
-      { profileKey: 'strict_ring_muscle_ups', label: 'Ring (strict)' },
-    ] },
-  { key: 'hspu', displayName: 'HSPU', metric: 'reps',
-    variants: [
-      { profileKey: 'wall_facing_hspu', label: 'Wall-facing' },
-      { profileKey: 'hspu', label: 'Kipping' },
-      { profileKey: 'strict_hspu', label: 'Strict' },
-      { profileKey: 'deficit_hspu', label: 'Deficit' },
-    ] },
-  { key: 'handstand', displayName: 'Handstand Hold/Walk', metric: 'seconds',
-    variants: [{ profileKey: 'handstand_walk', label: 'Handstand walk' }] },
-  { key: 'toes_to_bar', displayName: 'Toes-to-Bar', metric: 'reps',
-    variants: [{ profileKey: 'toes_to_bar', label: 'Toes-to-Bar' }] },
-  { key: 'double_under', displayName: 'Double Under', metric: 'reps',
-    variants: [{ profileKey: 'double_unders', label: 'Double Unders' }] },
-  { key: 'rope_climb', displayName: 'Rope Climb', metric: 'reps',
-    variants: [
-      { profileKey: 'rope_climbs', label: 'Rope Climb' },
-      { profileKey: 'legless_rope_climbs', label: 'Legless' },
-    ] },
-  { key: 'ring_dip', displayName: 'Ring Dip', metric: 'reps',
-    variants: [{ profileKey: 'ring_dips', label: 'Ring Dips' }] },
-  { key: 'l_sit', displayName: 'L-Sit', metric: 'seconds',
-    variants: [{ profileKey: 'l_sit', label: 'L-Sit' }] },
-  { key: 'pistol', displayName: 'Pistol Squat', metric: 'reps',
-    variants: [{ profileKey: 'pistols', label: 'Pistol Squats' }] },
-  { key: 'box_jump', displayName: 'Box Jump', metric: 'reps', variants: [] },
-  { key: 'other_skills', displayName: 'Other Skills', metric: 'none', variants: [] },
-];
-
-/** Bucket a logged movement name into a SKILL_FAMILIES key. Order matters —
- *  specific before generic: muscle-up before pull-up so "strict ring muscle
- *  up" doesn't fall into Strict Pull-Up; hspu before handstand so
- *  "wall-facing hspu" doesn't fall into Handstand Walk. */
-function classifySkill(movement: string): string {
-  const m = movement.toLowerCase().replace(/_/g, ' ').trim();
-  if (m.includes('muscle up') || m.includes('muscle-up')) return 'muscle_up';
-  if (m.includes('hspu') || m.includes('handstand push')) return 'hspu';
-  if (m.includes('handstand') || m.includes('hand stand') || m.includes('wall walk')) return 'handstand';
-  if (m.includes('strict pull')) return 'strict_pull_up';
-  if (m.includes('pull up') || m.includes('pull-up') || m.includes('c2b') ||
-      m.includes('chest to bar') || m.includes('chest-to-bar')) return 'pull_up';
-  if (m.includes('toes to bar') || m.includes('toes-to-bar') || m.includes('t2b') ||
-      m.includes('knees to elbow') || m.includes('k2e') || m.includes('hanging leg raise')) return 'toes_to_bar';
-  if (m.includes('double under') || m.includes('triple under') || m.includes('dub ')) return 'double_under';
-  if (m.includes('rope climb')) return 'rope_climb';
-  if (m.includes('l sit') || m.includes('l-sit') || m.includes('lsit')) return 'l_sit';
-  if (m.includes('ring dip')) return 'ring_dip';
-  if (m.includes('pistol')) return 'pistol';
-  if (m.includes('box jump') || m.includes('step up') || m.includes('step-up')) return 'box_jump';
-  return 'other_skills';
-}
 
 
 function getMetconTypeLabel(text: string): string {
@@ -583,7 +496,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   }, [entLoading, loading, showAnalytics, view]);
   const [strengthSearch, setStrengthSearch] = useState('');
   const [expandedLiftGroups, setExpandedLiftGroups] = useState<Set<string>>(new Set());
-  const [skillRatings, setSkillRatings] = useState<Record<string, string>>({});
   const [bodyweightKg, setBodyweightKg] = useState<number | null>(null);
   const [skillsSearch, setSkillsSearch] = useState('');
   const [statsWindow, setStatsWindow] = useState<StatsWindow>('d90');
@@ -596,8 +508,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const [accessorySort, setAccessorySort] = useState<'weight' | 'date'>('date');
   const [expandedAccessory, setExpandedAccessory] = useState<Set<string>>(new Set());
 
-  const [allEntries, setAllEntries] = useState<(WorkoutLogEntry & { workout_date: string })[]>([]);
-  const [blockTypeMap, setBlockTypeMap] = useState<Map<string, string>>(new Map());
 
   // ── Strength tab: the server's answer for the chosen window (training-lifts).
   // Shown only when it is the answer for the window on screen; an answer that
@@ -625,10 +535,36 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   useEffect(() => {
     if (view === 'analytics' && tab === 'accessory') void fetchAccessory(statsWindow);
   }, [view, tab, statsWindow, fetchAccessory]);
+  // ── Skills tab: the same, from the same function.
+  const [skills, setSkills] = useState<SkillsAnswer | null>(null);
+  const [skillsFailed, setSkillsFailed] = useState(false);
+  const fetchSkills = useCallback(async (window: StatsWindow) => {
+    setSkillsFailed(false);
+    const { data, error } = await supabase.functions.invoke('training-lifts', { body: { want: 'skills', window } });
+    if (error || !data || (data as { error?: string }).error) { setSkillsFailed(true); return; }
+    setSkills(data as SkillsAnswer);
+  }, []);
+  useEffect(() => {
+    if (view === 'analytics' && tab === 'skills') void fetchSkills(statsWindow);
+  }, [view, tab, statsWindow, fetchSkills]);
+  // ── Cardio: asked once when Analytics opens, because the tab is offered
+  // only to a member with saved cardio blocks. With no answer it is not offered.
+  const [cardio, setCardio] = useState<CardioAnswer | null>(null);
+  useEffect(() => {
+    if (view !== 'analytics' || cardio != null) return;
+    (async () => {
+      const { data, error } = await supabase.functions.invoke('training-lifts', { body: { want: 'cardio' } });
+      if (error || !data || (data as { error?: string }).error) return;
+      setCardio(data as CardioAnswer);
+    })();
+  }, [view, cardio]);
+  const hasCardio = (cardio?.cards.length ?? 0) > 0;
   // After a set is changed or removed from a ledger: ask again for the tab on screen.
   const refetchLedgerTab = useCallback(() => {
-    if (tab === 'accessory') void fetchAccessory(statsWindow); else void fetchStrength(statsWindow);
-  }, [tab, statsWindow, fetchAccessory, fetchStrength]);
+    if (tab === 'accessory') void fetchAccessory(statsWindow);
+    else if (tab === 'skills') void fetchSkills(statsWindow);
+    else void fetchStrength(statsWindow);
+  }, [tab, statsWindow, fetchAccessory, fetchSkills, fetchStrength]);
 
   // ── Overview tab data (count-based redesign, Sep '26) ──
   // Positive counts only, no denominators, no prescription math (founder
@@ -710,8 +646,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       if (data?.error) throw new Error(data.error);
 
       const updated = data.entry;
-      refetchLedgerTab(); // the Strength and Accessory figures are the server's
-      setAllEntries(prev => prev.map(e => e.id === entryId ? { ...e, ...updated } : e));
+      refetchLedgerTab(); // the Strength, Accessory and Skills figures are the server's
       setEntriesByLog(prev => {
         const next = { ...prev };
         for (const logId of Object.keys(next)) {
@@ -738,7 +673,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
 
-      setAllEntries(prev => prev.filter(e => e.id !== entryId));
       setEntriesByLog(prev => {
         const next = { ...prev };
         for (const logId of Object.keys(next)) {
@@ -958,39 +892,15 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         }
         setBlocksByLog(grouped);
 
-        const btMap = new Map<string, string>();
-        for (const b of (blocks as WorkoutLogBlock[]) || []) {
-          btMap.set(b.id, b.block_type);
-        }
-        setBlockTypeMap(btMap);
-
         const groupedEntries: Record<string, WorkoutLogEntry[]> = {};
-        const dateMap = new Map(logRows.map(l => [l.id, l.workout_date]));
-        const flatEntries: (WorkoutLogEntry & { workout_date: string })[] = [];
-        // What each entry counts toward, read on its own: if the column is not
-        // there yet this returns an error and every entry is simply unlabelled.
-        const labelById = new Map<string, string>();
-        try {
-          const { data: labelRows } = await supabase
-            .from('workout_log_entries')
-            .select('id, counts_toward')
-            .in('log_id', logIds)
-            .not('counts_toward', 'is', null);
-          for (const r of (labelRows as Array<{ id: string; counts_toward: string | null }> | null) ?? []) {
-            if (r.counts_toward) labelById.set(r.id, r.counts_toward);
-          }
-        } catch { /* unlabelled */ }
         for (const e of (entries as WorkoutLogEntry[]) || []) {
-          e.counts_toward = labelById.get(e.id) ?? null;
           if (!groupedEntries[e.log_id]) groupedEntries[e.log_id] = [];
           groupedEntries[e.log_id].push(e);
-          flatEntries.push({ ...e, workout_date: dateMap.get(e.log_id) || '' });
         }
         for (const logId of Object.keys(groupedEntries)) {
           groupedEntries[logId].sort((a, b) => a.sort_order - b.sort_order);
         }
         setEntriesByLog(groupedEntries);
-        setAllEntries(flatEntries);
       }
 
       setLoading(false);
@@ -1002,22 +912,14 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     (async () => {
       const { data } = await supabase
         .from('athlete_profiles')
-        .select('skills, units, bodyweight')
+        .select('units, bodyweight')
         .eq('user_id', session.user.id)
         .maybeSingle();
       if (!data) return;
       const row = data as {
-        skills: Record<string, unknown> | null;
         units: string | null;
         bodyweight: number | string | null;
       };
-      const ratings: Record<string, string> = {};
-      if (row.skills) {
-        for (const [k, v] of Object.entries(row.skills)) {
-          if (typeof v === 'string' && v.length > 0) ratings[k] = v;
-        }
-      }
-      setSkillRatings(ratings);
       const unit = row.units === 'kg' ? 'kg' : 'lb';
       // Bodyweight: convert lbs → kg if profile is in lbs. Profile values are
       // numeric or numeric-string; null/zero treated as "no bodyweight on file."
@@ -1197,154 +1099,16 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     return out;
   }, [logs, blocksByLog, entriesByLog]);
 
-  // ── Cardio data: group blocks by modality (row/run/bike/...). Each cardio
-  // block is one session; aggregated power metrics live on the block, not
-  // the entries, so the unit of analysis here is the block. ──
-  const cardioByModality = useMemo(() => {
-    type CardioRow = WorkoutLogBlock & { workout_date: string };
-    const map = new Map<string, { blocks: CardioRow[]; bestWatts: number }>();
-    for (const log of logs) {
-      for (const b of blocksByLog[log.id] || []) {
-        if (b.block_type !== 'cardio') continue;
-        const modality = b.cardio_modality || 'unknown';
-        const watts = b.avg_power_watts != null ? Number(b.avg_power_watts) : 0;
-        const row: CardioRow = { ...b, workout_date: log.workout_date };
-        const existing = map.get(modality);
-        if (existing) {
-          existing.blocks.push(row);
-          if (watts > existing.bestWatts) existing.bestWatts = watts;
-        } else {
-          map.set(modality, { blocks: [row], bestWatts: watts });
-        }
-      }
-    }
-    return map;
-  }, [logs, blocksByLog]);
-
   // The Cardio tab only renders for users with completed cardio blocks —
   // everyone else would read it as their Engine sessions and find it empty.
   // If the view somehow lands there without data, fall back to Overview.
   useEffect(() => {
-    if (tab === 'cardio' && !loading && cardioByModality.size === 0) setTab('overview');
-  }, [tab, loading, cardioByModality]);
+    if (tab === 'cardio' && !loading && !hasCardio) setTab('overview');
+  }, [tab, loading, hasCardio]);
 
   // ── Sessions insights ──
   // Recent workouts lists the same logs: those with work in them.
   const trainedLogs = useMemo(() => logs.filter(l => trainedLogIds.has(l.id)), [logs, trainedLogIds]);
-
-  // ── Skills data: bucket entries into SKILL_FAMILIES over the cycle window.
-  // Per-family "best" depends on metric: reps families track max reps_completed
-  // in a single set; seconds families track longest hold. ──
-  const skillsByFamily = useMemo(() => {
-    type Row = WorkoutLogEntry & { workout_date: string };
-    interface SkillFamilyData {
-      config: SkillFamilyConfig;
-      entries: Row[];
-      trainingDays: number;
-      totalSets: number;
-      totalReps: number;
-      totalHoldSeconds: number;
-      bestReps: number;
-      bestHoldSeconds: number;
-      perSessionBest: Array<{ date: string; value: number }>;
-    }
-
-    const cutoff = new Date();
-    cutoff.setHours(0, 0, 0, 0);
-    cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = localDateString(cutoff);
-
-    const map = new Map<string, SkillFamilyData>();
-    for (const cfg of SKILL_FAMILIES) {
-      map.set(cfg.key, {
-        config: cfg, entries: [], trainingDays: 0, totalSets: 0,
-        totalReps: 0, totalHoldSeconds: 0,
-        bestReps: 0, bestHoldSeconds: 0, perSessionBest: [],
-      });
-    }
-
-    for (const e of allEntries) {
-      if (!e.block_id || blockTypeMap.get(e.block_id) !== 'skills') continue;
-      if (e.workout_date < cutoffStr) continue;
-      const key = skillCardFor(e, classifySkill);
-      map.get(key)!.entries.push(e);
-    }
-
-    for (const data of map.values()) {
-      const days = new Set<string>();
-      let totalSets = 0;
-      let totalReps = 0;
-      let totalHold = 0;
-      let bestReps = 0;
-      let bestHold = 0;
-      const perDay = new Map<string, number>();
-      for (const e of data.entries) {
-        days.add(e.workout_date);
-        // One row can carry several sets ("3s x9" = 3 sets of 9), so a raw
-        // entry count undercounts — sets and volume multiply through.
-        // Reps: the block logger writes per-set `reps` (Rx copies the
-        // prescription); the older flow wrote `reps_completed`. Read both.
-        const sets = e.sets != null && e.sets > 0 ? e.sets : 1;
-        const reps = e.reps_completed ?? e.reps ?? 0;
-        const hold = e.hold_seconds ?? 0;
-        totalSets += sets;
-        totalReps += sets * reps;
-        totalHold += sets * hold;
-        if (reps > bestReps) bestReps = reps;
-        if (hold > bestHold) bestHold = hold;
-        // Session TOTAL volume (all sets that day), not best set — for
-        // skills, accumulated quality practice is the trend that matters.
-        const sessionVal = data.config.metric === 'seconds' ? sets * hold : sets * reps;
-        if (sessionVal > 0) {
-          perDay.set(e.workout_date, (perDay.get(e.workout_date) ?? 0) + sessionVal);
-        }
-      }
-      data.trainingDays = days.size;
-      data.totalSets = totalSets;
-      data.totalReps = totalReps;
-      data.totalHoldSeconds = totalHold;
-      data.bestReps = bestReps;
-      data.bestHoldSeconds = bestHold;
-      data.perSessionBest = [...perDay.entries()]
-        .map(([date, value]) => ({ date, value }))
-        .sort((a, b) => a.date.localeCompare(b.date));
-    }
-
-    return map;
-  }, [allEntries, blockTypeMap, statsWindow]);
-
-  // Volume per family (total sets in cycle) for the overview chart at top.
-  // No top-set-equivalent chart — reps vs seconds across families aren't
-  // comparable on a single axis.
-  const skillsOverview = useMemo(() => {
-    // Reps and seconds can't share an axis honestly (4×3 vs 4×12 looked
-    // identical when this charted sets — founder call, 2026-10-01), so the
-    // overview splits: rep families by total reps, hold families by total
-    // time. Families with sets but no recorded quantity fall back to a
-    // sets label so old sparse logs stay visible.
-    const reps: Array<{ key: string; displayName: string; value: number; label: string }> = [];
-    const holds: Array<{ key: string; displayName: string; value: number; label: string }> = [];
-    for (const cfg of SKILL_FAMILIES) {
-      const data = skillsByFamily.get(cfg.key)!;
-      if (data.totalSets === 0) continue;
-      if (cfg.metric === 'seconds') {
-        holds.push({
-          key: cfg.key, displayName: cfg.displayName,
-          value: data.totalHoldSeconds,
-          label: data.totalHoldSeconds > 0 ? `${data.totalHoldSeconds}s` : `${data.totalSets} sets`,
-        });
-      } else {
-        reps.push({
-          key: cfg.key, displayName: cfg.displayName,
-          value: data.totalReps,
-          label: data.totalReps > 0 ? String(data.totalReps) : `${data.totalSets} sets`,
-        });
-      }
-    }
-    reps.sort((a, b) => b.value - a.value);
-    holds.sort((a, b) => b.value - a.value);
-    return { reps, holds };
-  }, [skillsByFamily]);
 
   // ── Helpers ──
 
@@ -1402,7 +1166,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
             {showAnalytics && view === 'analytics' && (
               <div className="tl-tabs">
                 {([['overview', 'Overview'], ['strength', 'Strength'], ['skills', 'Skills'], ['accessory', 'Accessory'], ['cardio', 'Cardio'], ['metcons', 'Metcons']] as const)
-                  .filter(([id]) => id !== 'cardio' || cardioByModality.size > 0)
+                  .filter(([id]) => id !== 'cardio' || hasCardio)
                   .map(([id, label]) => (
                   <button
                     key={id}
@@ -2588,10 +2352,18 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                   ))}
                 </div>
 
+                {skillsFailed ? (
+                  <div className="auth-error" role="alert" style={{ display: 'block', marginTop: 12 }}>
+                    Your skills could not be loaded. Close this tab and open it again.
+                  </div>
+                ) : skills?.window !== statsWindow ? (
+                  <div className="tl-empty"><div className="tl-empty-desc">Loading your skills...</div></div>
+                ) : (
+                <>
                 {/* Overview: reps and holds charted separately — different
                     units never share an axis. */}
                 {(() => {
-                  const { reps, holds } = skillsOverview;
+                  const { reps, holds } = skills;
                   if (reps.length === 0 && holds.length === 0) return null;
                   const section: React.CSSProperties = { marginBottom: 12, padding: 12, background: 'var(--surface2)', borderRadius: 8 };
                   const title: React.CSSProperties = { fontSize: 11, fontWeight: 700, letterSpacing: 0.5, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 };
@@ -2601,15 +2373,14 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                   const value: React.CSSProperties = { width: 60, textAlign: 'right', color: 'var(--text-dim)', fontFamily: 'JetBrains Mono', flexShrink: 0 };
                   const chart = (heading: string, items: typeof reps) => {
                     if (items.length === 0) return null;
-                    const max = items.reduce((m, v) => Math.max(m, v.value), 0);
                     return (
                       <div style={section}>
                         <div style={title}>{heading}</div>
                         {items.map(v => (
                           <div key={v.key} style={row}>
-                            <span style={name}>{v.displayName}</span>
+                            <span style={name}>{v.name}</span>
                             <div style={track}>
-                              <div style={{ height: '100%', width: `${max > 0 ? (v.value / max) * 100 : 0}%`, background: 'var(--accent)' }} />
+                              <div style={{ height: '100%', width: `${v.share}%`, background: 'var(--accent)' }} />
                             </div>
                             <span style={value}>{v.label}</span>
                           </div>
@@ -2626,15 +2397,10 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                   );
                 })()}
 
-                {/* Per-family collapsible cards. */}
+                {/* Per-skill collapsible cards. */}
                 {(() => {
                   const q = skillsSearch.toLowerCase();
-                  const visible = SKILL_FAMILIES.filter(cfg => {
-                    const data = skillsByFamily.get(cfg.key)!;
-                    if (data.entries.length === 0) return false;
-                    if (!q) return true;
-                    return cfg.displayName.toLowerCase().includes(q);
-                  });
+                  const visible = skills.cards.filter(card => !q || card.name.toLowerCase().includes(q));
                   if (visible.length === 0) {
                     return (
                       <div className="tl-empty">
@@ -2644,239 +2410,161 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                       </div>
                     );
                   }
-                  return visible.map(cfg => {
-                    const data = skillsByFamily.get(cfg.key)!;
-                    const expanded = expandedSkillFamilies.has(cfg.key);
-                    const bestLabel =
-                      cfg.metric === 'reps' && data.bestReps > 0
-                        ? <>Best set <span style={{ color: 'var(--accent)', fontWeight: 700 }}>{data.bestReps}</span> reps</>
-                      : cfg.metric === 'seconds' && data.bestHoldSeconds > 0
-                        ? <>Longest hold <span style={{ color: 'var(--accent)', fontWeight: 700 }}>{data.bestHoldSeconds}s</span></>
-                      : null;
-                    const sessionsDesc = [...data.entries].sort((a, b) =>
-                      b.workout_date !== a.workout_date
-                        ? b.workout_date.localeCompare(a.workout_date)
-                        : (b.sort_order ?? 0) - (a.sort_order ?? 0)
-                    );
-                    const lastTrained = sessionsDesc.length > 0 ? sessionsDesc[0].workout_date : null;
-                    const volumeLabel =
-                      cfg.metric === 'reps' && data.totalReps > 0 ? `${data.totalReps} reps`
-                      : cfg.metric === 'seconds' && data.totalHoldSeconds > 0 ? `${data.totalHoldSeconds}s total`
-                      : null;
-                    const trendValues = cfg.metric !== 'none' && data.perSessionBest.length >= 2
-                      ? data.perSessionBest.map(s => s.value)
-                      : null;
+                  const fmtAxis = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                  const renderSetRow = (e: SkillSet) => (
+                    editingEntryId === e.id ? (
+                      <div key={e.id} className="tl-set-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                        <input type="number" value={editFields.sets} onChange={ev => setEditFields(f => ({ ...f, sets: ev.target.value }))} placeholder="Sets" style={{ width: 50, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
+                        <input type="number" value={editFields.reps_completed} onChange={ev => setEditFields(f => ({ ...f, reps_completed: ev.target.value }))} placeholder="Reps" style={{ width: 50, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
+                        <input type="number" value={editFields.hold_seconds} onChange={ev => setEditFields(f => ({ ...f, hold_seconds: ev.target.value }))} placeholder="Hold(s)" style={{ width: 55, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
+                        <input type="number" value={editFields.rpe} onChange={ev => setEditFields(f => ({ ...f, rpe: ev.target.value }))} placeholder="RPE" style={{ width: 45, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
+                        <select value={editFields.quality} onChange={ev => setEditFields(f => ({ ...f, quality: ev.target.value }))} style={{ padding: '3px 4px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }}>
+                          <option value="">—</option>
+                          <option value="A">A</option>
+                          <option value="B">B</option>
+                          <option value="C">C</option>
+                          <option value="D">D</option>
+                        </select>
+                        <button onClick={() => saveEdit(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer' }}>{editSaving ? '...' : 'Save'}</button>
+                        <button onClick={cancelEdit} style={{ padding: '2px 8px', fontSize: 11, background: 'var(--surface2)', color: 'var(--text-dim)', border: 'none', borderRadius: 4, cursor: 'pointer' }}>Cancel</button>
+                        <button onClick={() => deleteEntry(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'transparent', color: 'var(--danger, #e74c3c)', border: 'none', cursor: 'pointer' }}>Delete</button>
+                      </div>
+                    ) : (
+                      <div key={e.id} className="tl-set-row">
+                        <span className="tl-set-date">{fmtShortDate(e.date)}</span>
+                        <span style={{ fontSize: 12, color: 'var(--text-dim)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatMovementName(e.movement)}</span>
+                        <span className="tl-set-value">
+                          {e.text ?? <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Practiced</span>}
+                        </span>
+                        {e.rpe != null && <span className="tl-set-detail">RPE {e.rpe}</span>}
+                        {e.quality && <span className="tl-set-detail">{e.quality}</span>}
+                        {e.variation && <span className="tl-set-detail" style={{ fontStyle: 'italic' }}>{e.variation}</span>}
+                        {e.scaling_note && <span className="tl-set-detail" style={{ fontStyle: 'italic' }}>{e.scaling_note}</span>}
+                        {e.faults.length > 0 && (
+                          <span className="tl-set-detail" style={{ color: 'var(--danger, #e74c3c)', fontSize: 11 }}>{e.faults.join(', ')}</span>
+                        )}
+                        <button hidden={isViewOnlyLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                        </button>
+                      </div>
+                    )
+                  );
+                  return visible.map(card => {
+                    const expanded = expandedSkillFamilies.has(card.key);
+                    const showAll = showAllSkillSessions.has(card.key);
+                    const visibleLines = showAll ? card.ledger : card.ledger.slice(0, 20);
                     return (
-                      <div key={cfg.key} className="tl-movement-card" style={{ padding: 0 }}>
+                      <div key={card.key} className="tl-movement-card" style={{ padding: 0 }}>
                         <button
                           onClick={() => setExpandedSkillFamilies(prev => {
                             const next = new Set(prev);
-                            if (next.has(cfg.key)) next.delete(cfg.key); else next.add(cfg.key);
+                            if (next.has(card.key)) next.delete(card.key); else next.add(card.key);
                             return next;
                           })}
                           style={{ width: '100%', background: 'transparent', border: 'none', color: 'var(--text)', cursor: 'pointer', padding: 12, textAlign: 'left', fontFamily: 'inherit' }}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                            <span style={{ fontWeight: 600, fontSize: 15 }}>{cfg.displayName}</span>
-                            <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{data.trainingDays} day{data.trainingDays !== 1 ? 's' : ''}</span>
-                            {trendValues && (
+                            <span style={{ fontWeight: 600, fontSize: 15 }}>{card.name}</span>
+                            <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{card.days} day{card.days !== 1 ? 's' : ''}</span>
+                            {card.trend && (
                               <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
-                                <Sparkline values={trendValues} width={72} height={22} />
+                                <Sparkline values={card.trend} width={72} height={22} />
                               </span>
                             )}
-                            <span style={{ marginLeft: trendValues ? 0 : 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{expanded ? '▲' : '▼'}</span>
+                            <span style={{ marginLeft: card.trend ? 0 : 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{expanded ? '▲' : '▼'}</span>
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
-                            {data.totalSets} set{data.totalSets !== 1 ? 's' : ''}
-                            {volumeLabel && <> · {volumeLabel}</>}
-                            {bestLabel && <> · {bestLabel}</>}
-                            {lastTrained && <> · Last {fmtShortDate(lastTrained)}</>}
+                            {card.sets} set{card.sets !== 1 ? 's' : ''}
+                            {card.volume && <> · {card.volume}</>}
+                            {card.best?.kind === 'reps' && <> · Best set <span style={{ color: 'var(--accent)', fontWeight: 700 }}>{card.best.value}</span> reps</>}
+                            {card.best?.kind === 'hold' && <> · Longest hold <span style={{ color: 'var(--accent)', fontWeight: 700 }}>{card.best.value}s</span></>}
+                            {card.last_trained && <> · Last {fmtShortDate(card.last_trained)}</>}
                           </div>
                         </button>
                         {expanded && (
                           <div style={{ padding: '0 12px 12px' }}>
-                            {/* Self-rating section (skips families with no profile variants). */}
-                            {cfg.variants.length > 0 && (() => {
-                              const rated = cfg.variants
-                                .map(v => ({ ...v, level: skillRatings[v.profileKey] }))
-                                .filter(v => v.level && v.level.length > 0);
-                              if (rated.length === 0) return null;
-                              return (
-                                <div style={{ padding: 10, background: 'var(--surface2)', borderRadius: 6, marginBottom: 8 }}>
-                                  <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>
-                                    Self-rating
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                                    {rated.map(v => (
-                                      <div key={v.profileKey} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                                        <span style={{ color: 'var(--text-dim)' }}>{v.label}</span>
-                                        <span style={{ color: 'var(--text)', textTransform: 'capitalize' }}>{v.level}</span>
-                                      </div>
-                                    ))}
-                                  </div>
+                            {/* The member's own ratings from the profile. */}
+                            {card.ratings.length > 0 && (
+                              <div style={{ padding: 10, background: 'var(--surface2)', borderRadius: 6, marginBottom: 8 }}>
+                                <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>
+                                  Self-rating
                                 </div>
-                              );
-                            })()}
-
-                            {/* Per-session best chart (reps or seconds depending on family). */}
-                            {cfg.metric !== 'none' && data.perSessionBest.length >= 2 && (() => {
-                              const maxVal = data.perSessionBest.reduce((m, s) => Math.max(m, s.value), 0);
-                              const unit = cfg.metric === 'seconds' ? 's' : ' reps';
-                              const fmtAxis = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                              const first = data.perSessionBest[0];
-                              const last = data.perSessionBest[data.perSessionBest.length - 1];
-                              return (
-                                <div style={{ padding: 10, background: 'var(--surface2)', borderRadius: 6 }}>
-                                  <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 }}>
-                                    {cfg.metric === 'seconds' ? 'Hold time per session' : 'Reps per session'}
-                                  </div>
-                                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 80 }}>
-                                    {data.perSessionBest.map((s, i) => (
-                                      <div
-                                        key={i}
-                                        title={`${s.date}: ${s.value}${unit}`}
-                                        style={{
-                                          flex: 1, minWidth: 4, maxWidth: 40,
-                                          height: `${maxVal > 0 ? Math.max((s.value / maxVal) * 100, 4) : 4}%`,
-                                          background: 'var(--accent)', borderRadius: 2,
-                                        }}
-                                      />
-                                    ))}
-                                  </div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10, color: 'var(--text-muted)' }}>
-                                    <span>{fmtAxis(first.date)}</span>
-                                    <span>{fmtAxis(last.date)}</span>
-                                  </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                  {card.ratings.map(v => (
+                                    <div key={v.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                                      <span style={{ color: 'var(--text-dim)' }}>{v.label}</span>
+                                      <span style={{ color: 'var(--text)', textTransform: 'capitalize' }}>{v.level}</span>
+                                    </div>
+                                  ))}
                                 </div>
-                              );
-                            })()}
+                              </div>
+                            )}
 
-                            {/* Session ledger (newest first): one line per day+movement
-                                — "4×4 · 16 reps" — expanding to the raw set rows (with
-                                editing) on tap. Latest 20 lines, then Show all. */}
+                            {/* Volume per day (reps or seconds). */}
+                            {card.chart && (
+                              <div style={{ padding: 10, background: 'var(--surface2)', borderRadius: 6 }}>
+                                <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 }}>
+                                  {card.chart.title}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 80 }}>
+                                  {card.chart.points.map(s => (
+                                    <div
+                                      key={s.date}
+                                      title={`${s.date}: ${s.label}`}
+                                      style={{ flex: 1, minWidth: 4, maxWidth: 40, height: `${s.bar}%`, background: 'var(--accent)', borderRadius: 2 }}
+                                    />
+                                  ))}
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10, color: 'var(--text-muted)' }}>
+                                  <span>{fmtAxis(card.chart.points[0].date)}</span>
+                                  <span>{fmtAxis(card.chart.points[card.chart.points.length - 1].date)}</span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Ledger (newest first): one line per date and movement,
+                                expanding to its set rows (with editing) on tap.
+                                Latest 20 lines, then Show all. */}
                             <div style={{ marginTop: 8 }}>
-                              {(() => {
-                                type SessionGroup = { date: string; movement: string; entries: typeof sessionsDesc };
-                                const groups: SessionGroup[] = [];
-                                for (const e of sessionsDesc) {
-                                  const lastG = groups[groups.length - 1];
-                                  if (lastG && lastG.date === e.workout_date && lastG.movement === e.movement) lastG.entries.push(e);
-                                  else groups.push({ date: e.workout_date, movement: e.movement, entries: [e] });
-                                }
-                                const showAll = showAllSkillSessions.has(cfg.key);
-                                const visibleGroups = showAll ? groups : groups.slice(0, 20);
-                                const renderEntryRow = (e: typeof sessionsDesc[number], i: number) => (
-                                editingEntryId === e.id ? (
-                                  <div key={i} className="tl-set-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                                    <input type="number" value={editFields.sets} onChange={ev => setEditFields(f => ({ ...f, sets: ev.target.value }))} placeholder="Sets" style={{ width: 50, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
-                                    <input type="number" value={editFields.reps_completed} onChange={ev => setEditFields(f => ({ ...f, reps_completed: ev.target.value }))} placeholder="Reps" style={{ width: 50, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
-                                    <input type="number" value={editFields.hold_seconds} onChange={ev => setEditFields(f => ({ ...f, hold_seconds: ev.target.value }))} placeholder="Hold(s)" style={{ width: 55, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
-                                    <input type="number" value={editFields.rpe} onChange={ev => setEditFields(f => ({ ...f, rpe: ev.target.value }))} placeholder="RPE" style={{ width: 45, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
-                                    <select value={editFields.quality} onChange={ev => setEditFields(f => ({ ...f, quality: ev.target.value }))} style={{ padding: '3px 4px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }}>
-                                      <option value="">—</option>
-                                      <option value="A">A</option>
-                                      <option value="B">B</option>
-                                      <option value="C">C</option>
-                                      <option value="D">D</option>
-                                    </select>
-                                    <button onClick={() => saveEdit(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer' }}>{editSaving ? '...' : 'Save'}</button>
-                                    <button onClick={cancelEdit} style={{ padding: '2px 8px', fontSize: 11, background: 'var(--surface2)', color: 'var(--text-dim)', border: 'none', borderRadius: 4, cursor: 'pointer' }}>Cancel</button>
-                                    <button onClick={() => deleteEntry(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'transparent', color: 'var(--danger, #e74c3c)', border: 'none', cursor: 'pointer' }}>Delete</button>
-                                  </div>
-                                ) : (
-                                  <div key={i} className="tl-set-row">
-                                    <span className="tl-set-date">{fmtShortDate(e.workout_date)}</span>
-                                    <span style={{ fontSize: 12, color: 'var(--text-dim)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatMovementName(e.movement)}</span>
-                                    <span className="tl-set-value">
-                                      {(() => {
-                                        const effReps = e.reps_completed ?? e.reps;
-                                        const nSets = e.sets != null && e.sets > 0 ? e.sets : null;
-                                        if (effReps != null && effReps > 0) {
-                                          return nSets != null && nSets > 1
-                                            ? `${nSets}×${effReps} · ${nSets * effReps} reps`
-                                            : `${effReps} reps`;
-                                        }
-                                        if (e.hold_seconds != null && e.hold_seconds > 0) {
-                                          return nSets != null && nSets > 1
-                                            ? `${nSets}×${e.hold_seconds}s · ${nSets * e.hold_seconds}s total`
-                                            : `${e.hold_seconds}s hold`;
-                                        }
-                                        if (nSets != null) return `${nSets} set${nSets !== 1 ? 's' : ''}`;
-                                        return <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Practiced</span>;
-                                      })()}
-                                    </span>
-                                    {e.rpe != null && <span className="tl-set-detail">RPE {e.rpe}</span>}
-                                    {e.quality && <span className="tl-set-detail">{e.quality}</span>}
-                                    {e.variation && <span className="tl-set-detail" style={{ fontStyle: 'italic' }}>{e.variation}</span>}
-                                    {e.scaling_note && <span className="tl-set-detail" style={{ fontStyle: 'italic' }}>{e.scaling_note}</span>}
-                                    {e.faults_observed && e.faults_observed.length > 0 && (
-                                      <span className="tl-set-detail" style={{ color: 'var(--danger, #e74c3c)', fontSize: 11 }}>{e.faults_observed.join(', ')}</span>
-                                    )}
-                                    <button hidden={isViewOnlyLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
-                                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
-                                    </button>
-                                  </div>
-                                )
-                              );
+                              {visibleLines.map((g) => {
+                                const gkey = `${card.key}|${g.date}|${g.movement}`;
+                                const gExpanded = expandedSkillSessions.has(gkey) || g.sets.some(e => e.id === editingEntryId);
                                 return (
-                                  <>
-                                    {visibleGroups.map((g) => {
-                                      const gkey = `${cfg.key}|${g.date}|${g.movement}`;
-                                      const gExpanded = expandedSkillSessions.has(gkey) || g.entries.some(e => e.id === editingEntryId);
-                                      const effVals = g.entries.map(e => e.reps_completed ?? e.reps);
-                                      const setCounts = g.entries.map(e => (e.sets != null && e.sets > 0 ? e.sets : 1));
-                                      const totSets = setCounts.reduce((a2, b2) => a2 + b2, 0);
-                                      const totReps = g.entries.reduce((sum, e, i2) => sum + setCounts[i2] * ((e.reps_completed ?? e.reps) ?? 0), 0);
-                                      const totHold = g.entries.reduce((sum, e, i2) => sum + setCounts[i2] * (e.hold_seconds ?? 0), 0);
-                                      const uniformReps = totReps > 0 && effVals.every(v => v != null && v === effVals[0]) ? effVals[0] : null;
-                                      const rpeMax = g.entries.reduce((m, e) => (e.rpe != null && e.rpe > m ? e.rpe : m), 0);
-                                      const faults = [...new Set(g.entries.flatMap(e => e.faults_observed ?? []))];
-                                      const summary = totReps > 0
-                                        ? (totSets === 1 ? `${totReps} reps`
-                                          : uniformReps != null ? `${totSets}×${uniformReps} · ${totReps} reps`
-                                          : `${totSets} sets · ${totReps} reps`)
-                                        : totHold > 0
-                                          ? (totSets === 1 ? `${totHold}s hold` : `${totSets} sets · ${totHold}s total`)
-                                          : `${totSets} set${totSets !== 1 ? 's' : ''}`;
-                                      return (
-                                        <div key={gkey}>
-                                          <div
-                                            className="tl-set-row"
-                                            style={{ cursor: 'pointer' }}
-                                            onClick={() => setExpandedSkillSessions(prev => {
-                                              const next = new Set(prev);
-                                              if (next.has(gkey)) next.delete(gkey); else next.add(gkey);
-                                              return next;
-                                            })}
-                                          >
-                                            <span className="tl-set-date">{fmtShortDate(g.date)}</span>
-                                            <span style={{ fontSize: 12, color: 'var(--text-dim)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatMovementName(g.movement)}</span>
-                                            <span className="tl-set-value">{summary}</span>
-                                            {rpeMax > 0 && <span className="tl-set-detail">RPE {rpeMax}</span>}
-                                            {faults.length > 0 && (
-                                              <span className="tl-set-detail" style={{ color: 'var(--danger, #e74c3c)', fontSize: 11 }}>{faults.join(', ')}</span>
-                                            )}
-                                            <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{gExpanded ? '▲' : '▼'}</span>
-                                          </div>
-                                          {gExpanded && (
-                                            <div style={{ paddingLeft: 10, borderLeft: '2px solid var(--border)', marginLeft: 4 }}>
-                                              {g.entries.map((e, i2) => renderEntryRow(e, i2))}
-                                            </div>
-                                          )}
-                                        </div>
-                                      );
-                                    })}
-                                    {groups.length > 20 && !showAll && (
-                                      <button
-                                        onClick={() => setShowAllSkillSessions(prev => new Set(prev).add(cfg.key))}
-                                        style={{ width: '100%', marginTop: 8, padding: '8px 0', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-dim)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
-                                      >
-                                        Show all ({groups.length} sessions)
-                                      </button>
+                                  <div key={gkey}>
+                                    <div
+                                      className="tl-set-row"
+                                      style={{ cursor: 'pointer' }}
+                                      onClick={() => setExpandedSkillSessions(prev => {
+                                        const next = new Set(prev);
+                                        if (next.has(gkey)) next.delete(gkey); else next.add(gkey);
+                                        return next;
+                                      })}
+                                    >
+                                      <span className="tl-set-date">{fmtShortDate(g.date)}</span>
+                                      <span style={{ fontSize: 12, color: 'var(--text-dim)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatMovementName(g.movement)}</span>
+                                      <span className="tl-set-value">{g.summary}</span>
+                                      {g.effort != null && <span className="tl-set-detail">RPE {g.effort}</span>}
+                                      {g.faults.length > 0 && (
+                                        <span className="tl-set-detail" style={{ color: 'var(--danger, #e74c3c)', fontSize: 11 }}>{g.faults.join(', ')}</span>
+                                      )}
+                                      <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{gExpanded ? '▲' : '▼'}</span>
+                                    </div>
+                                    {gExpanded && (
+                                      <div style={{ paddingLeft: 10, borderLeft: '2px solid var(--border)', marginLeft: 4 }}>
+                                        {g.sets.map(renderSetRow)}
+                                      </div>
                                     )}
-                                  </>
+                                  </div>
                                 );
-                              })()}
+                              })}
+                              {card.ledger.length > 20 && !showAll && (
+                                <button
+                                  onClick={() => setShowAllSkillSessions(prev => new Set(prev).add(card.key))}
+                                  style={{ width: '100%', marginTop: 8, padding: '8px 0', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-dim)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                                >
+                                  Show all ({card.ledger.length} sessions)
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
@@ -2884,6 +2572,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                     );
                   });
                 })()}
+                </>
+                )}
               </div>
             ) : tab === 'accessory' ? (
               /* ── Accessory Tab ── */
@@ -3051,65 +2741,33 @@ export default function TrainingLogPage({ session }: { session: Session }) {
             ) : (
               /* ── Cardio Tab (only reachable when it has data) ── */
               <div>
-                {(() => {
-                  if (cardioByModality.size === 0) {
-                    return (
-                      <div className="tl-empty">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
-                        <div className="tl-empty-title">No Cardio Data</div>
-                        <div className="tl-empty-desc">Log a workout with cardio blocks to see your sessions here.</div>
-                      </div>
-                    );
-                  }
-                  const sorted = [...cardioByModality.entries()].sort((a, b) => b[1].bestWatts - a[1].bestWatts);
-                  return sorted.map(([modality, data]) => {
-                    const modalityLabel = modality === 'unknown' ? 'Cardio' : formatMovementName(modality);
-                    const blocks = [...data.blocks].sort((a, b) => b.workout_date.localeCompare(a.workout_date));
-                    const recent = blocks.slice(0, 8);
-                    return (
-                      <div key={modality} className="tl-movement-card">
-                        <div className="tl-movement-header">
-                          <span className="tl-movement-name">{modalityLabel}</span>
-                          {data.bestWatts > 0 && (
-                            <span className="tl-pr-badge">BEST: {Math.round(data.bestWatts)} W</span>
-                          )}
+                {(cardio?.cards ?? []).map(card => (
+                  <div key={card.modality} className="tl-movement-card">
+                    <div className="tl-movement-header">
+                      <span className="tl-movement-name">{card.modality === 'unknown' ? 'Cardio' : formatMovementName(card.modality)}</span>
+                      {card.best_watts != null && (
+                        <span className="tl-pr-badge">BEST: {card.best_watts} W</span>
+                      )}
+                    </div>
+                    <div className="tl-session-count">{card.sessions} session{card.sessions !== 1 ? 's' : ''}</div>
+                    <div style={{ marginTop: 8 }}>
+                      {card.rows.map((b, i) => (
+                        <div key={i} className="tl-set-row">
+                          <span className="tl-set-date">{fmtShortDate(b.date)}</span>
+                          <span className="tl-set-value">{b.power}</span>
+                          {b.duration && <span className="tl-set-detail">{b.duration}</span>}
+                          {b.time_domain && <span className="tl-set-detail">{b.time_domain}</span>}
+                          {b.work && <span className="tl-set-detail" style={{ color: 'var(--text-muted)' }}>{b.work}</span>}
                         </div>
-                        <div className="tl-session-count">{data.blocks.length} session{data.blocks.length !== 1 ? 's' : ''}</div>
-                        <div style={{ marginTop: 8 }}>
-                          {recent.map((b, i) => {
-                            const w = b.avg_power_watts != null ? Number(b.avg_power_watts) : null;
-                            const wkg = b.avg_w_per_kg != null ? Number(b.avg_w_per_kg) : null;
-                            const j = b.joules != null ? Number(b.joules) : null;
-                            const dur = b.work_seconds != null ? Number(b.work_seconds) : null;
-                            return (
-                              <div key={i} className="tl-set-row">
-                                <span className="tl-set-date">{fmtShortDate(b.workout_date)}</span>
-                                <span className="tl-set-value">
-                                  {w != null && Number.isFinite(w) ? `${Math.round(w)} W` : '—'}
-                                  {wkg != null && Number.isFinite(wkg) ? ` · ${wkg.toFixed(2)} W/kg` : ''}
-                                </span>
-                                {dur != null && Number.isFinite(dur) && (
-                                  <span className="tl-set-detail">{formatDuration(dur)}</span>
-                                )}
-                                {b.time_domain && (
-                                  <span className="tl-set-detail">{b.time_domain}</span>
-                                )}
-                                {j != null && Number.isFinite(j) && (
-                                  <span className="tl-set-detail" style={{ color: 'var(--text-muted)' }}>{formatJoules(j)}</span>
-                                )}
-                              </div>
-                            );
-                          })}
-                          {blocks.length > 8 && (
-                            <div style={{ fontSize: 12, color: 'var(--text-muted)', paddingTop: 6 }}>
-                              +{blocks.length - 8} more
-                            </div>
-                          )}
+                      ))}
+                      {card.more > 0 && (
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', paddingTop: 6 }}>
+                          +{card.more} more
                         </div>
-                      </div>
-                    );
-                  });
-                })()}
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 

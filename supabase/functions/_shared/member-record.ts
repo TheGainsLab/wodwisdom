@@ -363,6 +363,7 @@ export interface LiftRows {
     id: string; log_id: string; block_id: string | null; movement: string; sets: number | null; reps: number | null;
     weight: number | null; weight_unit: string | null; rpe: number | null; set_number: number | null; reps_completed: number | null;
     hold_seconds: number | null; quality: string | null; faults_observed: string[] | null; sort_order: number | null; counts_toward: string | null;
+    variation: string | null; scaling_note: string | null;
   }>;
 }
 
@@ -378,9 +379,28 @@ export async function pullLiftRows(supa: SupabaseClient, userId: string, blockTy
   const setReads = await Promise.all(inGroupsOf(blocks.map((b) => b.id), 50).map((ids) =>
     everyRow<LiftRows["sets"][number]>("workout_log_entries", (from, to) =>
       supa.from("workout_log_entries")
-        .select("id, log_id, block_id, movement, sets, reps, weight, weight_unit, rpe, set_number, reps_completed, hold_seconds, quality, faults_observed, sort_order, counts_toward")
+        .select("id, log_id, block_id, movement, sets, reps, weight, weight_unit, rpe, set_number, reps_completed, hold_seconds, quality, faults_observed, sort_order, counts_toward, variation, scaling_note")
         .in("block_id", ids).or("completed.is.null,completed.eq.true").order("id").range(from, to))));
   return { logs, blocks, sets: setReads.flat() };
+}
+
+export interface CardioRows {
+  logs: LiftRows["logs"];
+  blocks: Array<{
+    id: string; log_id: string; performed_date: string | null; cardio_modality: string | null; avg_power_watts: number | string | null;
+    avg_w_per_kg: number | string | null; joules: number | string | null; work_seconds: number | string | null; time_domain: string | null;
+  }>;
+}
+
+/** Every session of the member and its saved cardio blocks. */
+export async function pullCardioRows(supa: SupabaseClient, userId: string): Promise<CardioRows> {
+  const logs = await everyRow<CardioRows["logs"][number]>("workout_logs", (from, to) =>
+    supa.from("workout_logs").select("id, workout_date, status").eq("user_id", userId).order("id").range(from, to));
+  const reads = await Promise.all(inGroupsOf(logs.map((l) => l.id), 50).map((ids) =>
+    everyRow<CardioRows["blocks"][number]>("workout_log_blocks", (from, to) =>
+      supa.from("workout_log_blocks").select("id, log_id, performed_date, cardio_modality, avg_power_watts, avg_w_per_kg, joules, work_seconds, time_domain")
+        .eq("block_type", "cardio").in("log_id", ids).order("id").range(from, to))));
+  return { logs, blocks: reads.flat() };
 }
 
 export interface PoolRows {
