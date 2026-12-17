@@ -5,6 +5,7 @@ import { Calendar, Plus, X, ChevronDown } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { ordinal } from '../lib/ordinal';
 import type { CalendarAnswer } from '../../supabase/functions/_shared/training-calendar-answer.ts';
+import type { OverviewAnswer, PoolAnswer } from '../../supabase/functions/_shared/training-overview-answer.ts';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -660,20 +661,19 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     total: number; last30: number;
     program: { total: number; last30: number }; engine: { total: number; last30: number };
   } | null>(null);
+  // The last 7 days: sessions, blocks by kind and the heaviest strength set,
+  // from the member's own date (the server's answer).
+  const [last7, setLast7] = useState<OverviewAnswer['last7'] | null>(null);
   useEffect(() => {
     if (view !== 'analytics' || overviewCounts != null) return;
     (async () => {
-      const counts = await supabase.rpc('my_training_counts');
-      const c = counts.data as {
-        days_trained_total?: number; days_trained_30d?: number; programs?: OverviewProgram[];
-        program_days_total?: number; program_days_30d?: number; engine_days_total?: number; engine_days_30d?: number;
-      } | null;
-      setOverviewPrograms(c?.programs ?? []);
-      setOverviewCounts({
-        total: c?.days_trained_total ?? 0, last30: c?.days_trained_30d ?? 0,
-        program: { total: c?.program_days_total ?? 0, last30: c?.program_days_30d ?? 0 },
-        engine: { total: c?.engine_days_total ?? 0, last30: c?.engine_days_30d ?? 0 },
-      });
+      const { data, error } = await supabase.functions.invoke('training-overview', { body: { want: 'overview' } });
+      // An answer that could not be read shows nothing, not zeros.
+      if (error || !data || (data as { error?: string }).error) return;
+      const o = data as OverviewAnswer;
+      setOverviewPrograms(o.programs);
+      setOverviewCounts(o.counts);
+      setLast7(o.last7);
     })();
   }, [view, overviewCounts]);
 
@@ -837,121 +837,37 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const loadPools = useCallback(async () => {
     setPoolLoading(true);
     try {
+      // Which program days can still be put on the calendar, how many times
+      // each Engine day has been done and which are already on the calendar
+      // are the server's answer (training-overview).
+      const { data, error } = await supabase.functions.invoke('training-overview', { body: { want: 'pool' } });
+      if (error || !data || (data as { error?: string }).error) throw new Error('pool');
+      const answer = data as PoolAnswer;
       if (hasProgramming) {
-        const { data: progs } = await supabase
-          .from('programs')
-          .select('id, name')
-          .eq('user_id', session.user.id)
-          .is('archived_at', null) // an archived program's days cannot be scheduled
-          .order('created_at', { ascending: false });
-        const programList = ((progs as { id: string; name: string }[]) || []);
-        if (programList.length) {
-          // Written days only: weekly Programming's outline rows (the
-          // unwritten weeks) are not days that can be put on the calendar.
-          const { data: wks } = await supabase
-            .from('program_workouts')
-            .select('id, program_id, week_num, day_num')
-            .in('program_id', programList.map((p) => p.id))
-            .neq('status', 'outline')
-            .order('sort_order');
-          const wkRows = ((wks as { id: string; program_id: string; week_num: number; day_num: number }[]) || []);
-          const ids = wkRows.map((w) => w.id);
-          // Completed (once-and-done) + already-scheduled program days drop out.
-          const completed = new Set<string>();
-          const scheduledWorkoutIds = new Set<string>();
-          for (let i = 0; i < ids.length; i += 100) {
-            const batch = ids.slice(i, i + 100);
-            const [{ data: ls }, { data: sc }] = await Promise.all([
-              supabase.from('workout_logs').select('source_id, status').eq('user_id', session.user.id).in('source_id', batch),
-              supabase.from('training_schedule').select('program_workout_id').eq('user_id', session.user.id).in('program_workout_id', batch),
-            ]);
-            for (const l of ((ls as { source_id: string | null; status: string }[]) || [])) {
-              if (l.source_id && l.status === 'completed') completed.add(l.source_id);
-            }
-            for (const s of ((sc as { program_workout_id: string | null }[]) || [])) {
-              if (s.program_workout_id) scheduledWorkoutIds.add(s.program_workout_id);
-            }
-          }
-          const nameById = new Map(programList.map((p) => [p.id, p.name]));
-          const pool: ProgramPoolDay[] = wkRows
-            .filter((w) => !completed.has(w.id) && !scheduledWorkoutIds.has(w.id))
-            .map((w) => ({ id: w.id, program_id: w.program_id, program_name: nameById.get(w.program_id) ?? 'Program', week_num: w.week_num, day_num: w.day_num }));
-
-          // Preview line per schedulable day: strength lift · metcon. Pull blocks
-          // (+ first movement) for just the pool days and fold into a summary so
-          // the picker shows what's being added, not only "Wk 1 Day 1".
-          const poolIds = pool.map((d) => d.id);
-          if (poolIds.length) {
-            type BlockRow = {
-              program_workout_id: string;
-              block_type: string;
-              block_label: string | null;
-              block_scheme: string | null;
-              sort_order: number;
-              program_movements_v2: { movement: string; sort_order: number }[] | null;
-            };
-            const blockRows: BlockRow[] = [];
-            for (let i = 0; i < poolIds.length; i += 100) {
-              const { data: bl } = await supabase
-                .from('program_blocks_v2')
-                .select('program_workout_id, block_type, block_label, block_scheme, sort_order, program_movements_v2(movement, sort_order)')
-                .in('program_workout_id', poolIds.slice(i, i + 100));
-              blockRows.push(...((bl as BlockRow[]) || []));
-            }
-            const byWorkout = new Map<string, BlockRow[]>();
-            for (const b of blockRows) {
-              const arr = byWorkout.get(b.program_workout_id) ?? [];
-              arr.push(b);
-              byWorkout.set(b.program_workout_id, arr);
-            }
-            const firstOfType = (blocks: BlockRow[], t: string) =>
-              blocks.filter((b) => b.block_type === t).sort((a, b) => a.sort_order - b.sort_order)[0];
-            for (const d of pool) {
-              const blocks = byWorkout.get(d.id) ?? [];
-              const strength = firstOfType(blocks, 'strength');
-              const metcon = firstOfType(blocks, 'metcon');
-              const parts: string[] = [];
-              const lift = strength?.program_movements_v2
-                ?.slice()
-                .sort((a, b) => a.sort_order - b.sort_order)[0]?.movement
-                ?? strength?.block_label ?? undefined;
-              if (lift) parts.push(lift);
-              const mLabel = metcon?.block_label || metcon?.block_scheme || undefined;
-              if (mLabel) parts.push(mLabel);
-              d.summary = parts.join(' · ');
-            }
-          }
-          setProgramPool(pool);
-          setSelProgramId((prev) => prev ?? programList[0].id);
-        }
+        setProgramPool(answer.program_days);
+        if (answer.programs.length) setSelProgramId((prev) => prev ?? answer.programs[0].id);
       }
       if (hasEngineAccess) {
         const p = await loadUserProgress();
         if (p?.engine_program_version) {
           const wk = await getWorkoutsForProgram(p.engine_program_version);
           const unlocked = p.engine_months_unlocked ?? 1;
-          const doneCount = new Map<number, number>();
-          for (const s of engineSessions) {
-            if (s.program_day_number != null) doneCount.set(s.program_day_number, (doneCount.get(s.program_day_number) || 0) + 1);
-          }
-          // Once-and-done: an engine day already on the calendar drops from the pool.
-          const { data: engSched } = await supabase
-            .from('training_schedule')
-            .select('engine_workout_id')
-            .eq('user_id', session.user.id)
-            .not('engine_workout_id', 'is', null);
-          const scheduledEngineIds = new Set(((engSched as { engine_workout_id: string | null }[]) || []).map((s) => s.engine_workout_id));
+          const scheduledEngineIds = new Set(answer.engine_scheduled_ids);
           const pool: EnginePoolDay[] = wk
             .filter((w) => (w.month ?? 1) <= unlocked && !scheduledEngineIds.has(w.id))
-            .map((w) => ({ id: w.id, day_number: w.day_number, month: w.month ?? 1, day_type: w.day_type, doneCount: doneCount.get(w.day_number) || 0 }));
+            .map((w) => ({ id: w.id, day_number: w.day_number, month: w.month ?? 1, day_type: w.day_type, doneCount: answer.engine_done[String(w.day_number)] ?? 0 }));
           setEnginePool(pool);
         }
       }
+      setPoolLoaded(true);
+    } catch {
+      // Not loaded: say so, and let the next open try again. An empty list
+      // would read as "nothing left to schedule".
+      setScheduleError('The list of days could not be loaded. Close this and try again.');
     } finally {
       setPoolLoading(false);
-      setPoolLoaded(true);
     }
-  }, [hasProgramming, hasEngineAccess, isAdmin, session.user.id, engineSessions]);
+  }, [hasProgramming, hasEngineAccess]);
 
   const openAddPanel = useCallback(() => {
     setScheduleError(null);
@@ -1179,7 +1095,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // Which session and which of its blocks belong to each date, which
   // sessions have work in them and which blocks, are the server's answer
   // (training-calendar). The page only matches them to the rows it shows.
-  const { logBlocksByDate, trainedLogIds, workedBlockIds } = useMemo(() => {
+  const { logBlocksByDate, trainedLogIds } = useMemo(() => {
     const byDate = new Map<string, Map<string, WorkoutLogBlock[]>>();
     const blockById = new Map<string, WorkoutLogBlock>();
     for (const list of Object.values(blocksByLog)) for (const b of list) blockById.set(b.id, b);
@@ -1192,7 +1108,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       }
     }
     const trainedLogs = new Set(Object.entries(calendar?.sessions ?? {}).filter(([, v]) => v.trained).map(([id]) => id));
-    return { logBlocksByDate: byDate, trainedLogIds: trainedLogs, workedBlockIds: new Set(calendar?.worked_block_ids ?? []) };
+    return { logBlocksByDate: byDate, trainedLogIds: trainedLogs };
   }, [calendar, logs, blocksByLog]);
 
   // source_id (program_workout_id) → its scheduled entry, for day-detail labels.
@@ -1535,50 +1451,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   }, [tab, loading, cardioByModality]);
 
   // ── Sessions insights ──
-  // Last-7-days descriptive rollup: workout count + per-block-type breakdown.
-  // Reports only what was logged; never flags absence (the AI Programmer
-  // owns "what to train" — the log doesn't second-guess it). Only workouts
-  // and blocks with work in them count, by the day-trained rule, so a log
-  // opened or finished with nothing done is left out, as on the calendar
-  // (founder, 2026-12-13).
-  const last7dStats = useMemo(() => {
-    const cutoff = new Date();
-    cutoff.setHours(0, 0, 0, 0);
-    cutoff.setDate(cutoff.getDate() - 7);
-    const cutoffStr = localDateString(cutoff);
-    const recentLogs = logs.filter(l => l.workout_date >= cutoffStr && trainedLogIds.has(l.id));
-    const blockTypeCounts: Record<string, number> = {};
-    for (const log of recentLogs) {
-      for (const b of blocksByLog[log.id] || []) {
-        if (!workedBlockIds.has(b.id)) continue;
-        if (b.block_type === 'warm-up' || b.block_type === 'mobility' || b.block_type === 'cool-down') continue;
-        blockTypeCounts[b.block_type] = (blockTypeCounts[b.block_type] || 0) + 1;
-      }
-    }
-    return { workoutCount: recentLogs.length, blockTypeCounts };
-  }, [logs, blocksByLog, trainedLogIds, workedBlockIds]);
   // Recent workouts lists the same logs: those with work in them.
   const trainedLogs = useMemo(() => logs.filter(l => trainedLogIds.has(l.id)), [logs, trainedLogIds]);
-
-  // Heaviest strength set in the last 7 days. Compared in lbs for ordering;
-  // displayed in the user's original unit.
-  const topSet7d = useMemo(() => {
-    const cutoff = new Date();
-    cutoff.setHours(0, 0, 0, 0);
-    cutoff.setDate(cutoff.getDate() - 7);
-    const cutoffStr = localDateString(cutoff);
-    let best: { movement: string; weight: number; unit: string; date: string; lbs: number } | null = null;
-    for (const e of allEntries) {
-      if (!e.block_id || blockTypeMap.get(e.block_id) !== 'strength') continue;
-      if (e.weight == null || e.weight <= 0) continue;
-      if (e.workout_date < cutoffStr) continue;
-      const lbs = e.weight_unit === 'kg' ? e.weight * 2.20462 : e.weight;
-      if (!best || lbs > best.lbs) {
-        best = { movement: e.movement, weight: e.weight, unit: e.weight_unit, date: e.workout_date, lbs };
-      }
-    }
-    return best;
-  }, [allEntries, blockTypeMap]);
 
   // ── Skills data: bucket entries into SKILL_FAMILIES over the cycle window.
   // Per-family "best" depends on metric: reps families track max reps_completed
@@ -2181,7 +2055,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                               {scheduleError && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>{scheduleError}</div>}
                               {poolLoading ? (
                                 <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>Loading…</div>
-                              ) : (
+                              ) : !poolLoaded ? null : (
                                 <>
                                   {hasProgramming && !programTaken && (
                                     <div style={{ marginBottom: 12 }}>
@@ -2262,7 +2136,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 {overviewCounts && (
                   <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 12 }}>
                     {[
-                      { label: 'Total days trained', value: overviewCounts.total, program: overviewCounts.program.total, engine: overviewCounts.engine.total },
+                      { label: 'Total sessions', value: overviewCounts.total, program: overviewCounts.program.total, engine: overviewCounts.engine.total },
                       { label: 'Last 30 days', value: overviewCounts.last30, program: overviewCounts.program.last30, engine: overviewCounts.engine.last30 },
                     ].map(s => (
                       <div key={s.label} style={{ flex: 1, minWidth: 120, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px' }}>
@@ -2350,8 +2224,9 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                     rollup, then logged workouts newest first, 10 at a time. */}
                 <h3 id="tl-recent-workouts" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginTop: 24, marginBottom: 12, scrollMarginTop: 72 }}>Recent workouts</h3>
                 {/* Last-7d rollup — descriptive only; never flags gaps. */}
-                {last7dStats.workoutCount > 0 && (() => {
-                  const segments = Object.entries(last7dStats.blockTypeCounts).sort((a, b) => b[1] - a[1]);
+                {last7 && last7.sessions > 0 && (() => {
+                  const segments = last7.block_types;
+                  const topSet7d = last7.top_set;
                   return (
                     <div style={{
                       marginBottom: 16,
@@ -2368,11 +2243,11 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'baseline' }}>
                         <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                          {last7dStats.workoutCount} workout{last7dStats.workoutCount === 1 ? '' : 's'}
+                          {last7.sessions} workout{last7.sessions === 1 ? '' : 's'}
                         </span>
                         {segments.length > 0 && (
                           <span style={{ fontSize: 13, color: 'var(--text-dim)' }}>
-                            · {segments.map(([t, n]) => `${n} ${BLOCK_TYPE_LABELS[t] ?? t}`).join(' · ')}
+                            · {segments.map((g) => `${g.count} ${BLOCK_TYPE_LABELS[g.kind] ?? g.kind}`).join(' · ')}
                           </span>
                         )}
                       </div>
