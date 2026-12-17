@@ -26,7 +26,7 @@ import { formatReaches } from "./engine-continuum-reaches.ts";
 import { otherTrainingLoadFromRecord } from "./athlete-activities.ts";
 import { upcomingProgrammingWeekFromRecord } from "./programming-week.ts";
 import { markNotesConsumed, SAVED_REQUESTS_RULES_ENGINE, savedRequestsBlock } from "./coach-notes.ts";
-import { goalForPrompt } from "./goal-text.ts";
+import { goalLines } from "./profile-on-file.ts";
 import { restartAtFor, sinceRestart } from "./engine-restart.ts";
 import { formatDayTypeCatalogue, loadDayTypeCatalogue } from "./engine-catalogue.ts";
 import { parseProposal, type ProposedDay, validateProposal } from "./engine-sequence.ts";
@@ -44,9 +44,9 @@ const SYSTEM_PROMPT =
   `(2) the day-type catalogue with each type's parameter envelope — it contains exactly the day-types ` +
   `available at this point in the athlete's program, (3) how many days to generate, (4) when present, ` +
   `ATHLETE CONTEXT — their age (factor recovery capacity into intensity placement and the hard/easy mix; ` +
-  `weigh it against the actual signals, never as a rulebook) and their stated goal (weigh day-type selection ` +
-  `and intensity placement toward this goal where the signals permit; the program's intent ` +
-  `is the frame and the goal refines within it — where they conflict, honor the program), and (5) when present, ` +
+  `weigh it against the actual signals, never as a rulebook) and their stated goals (weigh day-type selection ` +
+  `and intensity placement toward them where the signals permit; the program's intent ` +
+  `is the frame and the goals refine within it — where they conflict, honor the program), and (5) when present, ` +
   `their OTHER TRAINING LOAD — ` +
   `real recent training Engine did not prescribe (program strength days, self-logged activities). ` +
   `That load draws on the same recovery budget: factor it into intensity and day-type placement ` +
@@ -171,12 +171,6 @@ export async function runResequence(
   // Progress counts from the athlete's last restart of THIS program.
   const restartAt = restartAtFor(prof?.engine_restarts, version);
   const athleteAge = typeof prof?.age === "number" && prof.age > 0 ? prof.age : null;
-  const athleteGoal = typeof prof?.engine_goal === "string" && prof.engine_goal.trim() !== ""
-    // The WHOLE goal (2026-11-23): this read the first 500 characters, and the
-    // coach's additions are appended at the end, so the newest text was the
-    // part the sequencer never saw. goalForPrompt keeps the end if it must cut.
-    ? goalForPrompt(prof.engine_goal)
-    : null;
   const { data: program } = await supa
     .from("engine_programs").select("days_per_week, name, description").eq("id", version).maybeSingle();
   const maxDays = (program?.days_per_week as number) ?? 5;
@@ -343,16 +337,16 @@ export async function runResequence(
     ? `PROGRAM: ${program.name}${program.description ? ` — ${program.description}` : ""}\n`
     : "";
 
-  // Athlete context — pure enrichment. Either line absent leaves the prompt
-  // byte-identical to the pre-feature prompt; the sequencer owes a goal-less,
-  // age-less athlete exactly its old behavior. Goal text is athlete-authored
+  // Athlete context — pure enrichment. Goal text is athlete-authored
   // free text: it steers judgment only — day-types, envelopes, cadence, and
   // validation are unchanged fences around whatever it says.
   const athleteContextLines: string[] = [];
   if (athleteAge != null) athleteContextLines.push(`ATHLETE: age ${athleteAge}`);
-  if (athleteGoal) {
-    athleteContextLines.push(`ATHLETE'S STATED GOAL: "${athleteGoal}"`);
-  }
+  // Both of the member's goals, in the words every reader is given them
+  // (goalLines, 2026-12-17). The sequencer used to be handed the Engine goal
+  // alone, which the profile page overwrote with the profile's goal on every
+  // save; the two are now separate goals and nothing copies between them.
+  athleteContextLines.push("ATHLETE'S GOALS:", ...goalLines(prof ?? {}).map((l) => `- ${l}`));
   const athleteContext = athleteContextLines.length > 0 ? athleteContextLines.join("\n") + "\n" : "";
   // Day-types are keyed by CATALOG day; walk the {seq, day} pairs.
   const prescribedSlots = aiPairs

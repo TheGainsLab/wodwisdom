@@ -109,7 +109,7 @@ Deno.test("7. the kinds of day come from the day-types table: the search has no 
 Deno.test("8. the sequencer is not told to weigh modality", () => {
   const seq = read("./run-resequence.ts");
   assert(!seq.includes("modality emphasis"));
-  has(seq, "(weigh day-type selection ` +", "`and intensity placement toward this goal where the signals permit");
+  has(seq, "(weigh day-type selection ` +", "`and intensity placement toward them where the signals permit");
 });
 
 Deno.test("9. setup starts with the choice of a track or the Engine building the days, and the coach is told so", () => {

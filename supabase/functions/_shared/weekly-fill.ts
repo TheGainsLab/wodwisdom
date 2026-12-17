@@ -64,7 +64,10 @@ export function profileDrift(built: BuiltFrom | null | undefined, now: BuiltFrom
     out.push(`session length changed from ${built.session_length_minutes ?? "unset"} to ${now.session_length_minutes ?? "unset"} minutes`);
   }
   // Compared only when the month recorded them (see BuiltFrom).
-  if (built.injuries !== undefined && now.injuries !== undefined && (built.injuries ?? "") !== (now.injuries ?? "")) {
+  // An empty injury box was stored as the word "None" until 2026-12-17 and is
+  // stored empty since: the two are the same answer, not a change to re-plan for.
+  const box = (v: string | null | undefined) => ((v ?? "").trim() === "None" ? "" : (v ?? "").trim());
+  if (built.injuries !== undefined && now.injuries !== undefined && box(built.injuries) !== box(now.injuries)) {
     out.push(`what they wrote under injuries changed from "${built.injuries ?? "nothing"}" to "${now.injuries ?? "nothing"}"`);
   }
   if (built.equipment_lacking !== undefined && now.equipment_lacking !== undefined &&

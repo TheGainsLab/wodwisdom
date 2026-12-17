@@ -358,10 +358,10 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
                             // A blank save CLEARS the Engine goal (2026-11-23):
                             // the line above says "Leave blank any time", and a
                             // blank save used to be skipped while this screen
-                            // showed the goal gone. For a member with AI
-                            // Programming the profile goal is kept (their
-                            // program needs one) — see goalWriteFor.
-                            await saveEngineGoal(goalDraft, { allowClear: true, hasProgramming: hasFeature('programming') });
+                            // showed the goal gone. Only the Engine's goal
+                            // is cleared: the profile's goal is a separate
+                            // goal (2026-12-17) and is not touched from here.
+                            await saveEngineGoal(goalDraft, { allowClear: true });
                             setProgress(p => (p ? { ...p, goal: goalDraft.trim() || null } : p));
                             setGoalEditing(false);
                           } catch {

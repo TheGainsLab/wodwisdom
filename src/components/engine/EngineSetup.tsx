@@ -27,9 +27,9 @@ import { GOAL_BOX_MAX_CHARS } from '../../lib/profileFormRules';
  *  2a. A track: the list of every track (ProgramSelection). No goal is
  *     asked: a track does not read it. The pick turns the sequencer off.
  *  2b. The Engine builds the days: days per week (3 / 4 / 5 → the main_*
- *     program of that cadence) and ONE free-text goal, shared with AI
- *     Programming (saveEngineGoal writes both columns; pre-filled for an
- *     All Access athlete who set it there first). Start Day 1 saves the
+ *     program of that cadence) and the Engine's own free-text goal
+ *     (saved by the server; it is separate from the profile's goal since
+ *     2026-12-17 and neither is copied into the other). Start Day 1 saves the
  *     program (position 1), turns the sequencer on and saves the goal.
  */
 

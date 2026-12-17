@@ -17,8 +17,11 @@ Deno.test("over the cap, the START is cut and the newest text survives", () => {
   assert(read.length <= GOAL_MAX_CHARS + 1);
 });
 
-Deno.test("the Engine sequencer reads the goal through goalForPrompt, not a 500-character slice", () => {
+Deno.test("the Engine sequencer reads the goals through goalForPrompt, not a 500-character slice", () => {
   const src = Deno.readTextFileSync(new URL("./run-resequence.ts", import.meta.url));
-  assert(src.includes("goalForPrompt(prof.engine_goal)"));
+  // It is handed both goals in the words every reader gets (goalLines, 2026-12-17), which read through goalForPrompt.
+  assert(src.includes("...goalLines(prof ?? {})"));
+  const lines = Deno.readTextFileSync(new URL("./profile-on-file.ts", import.meta.url));
+  assert(lines.includes("const goal = goalForPrompt(p.goal);") && lines.includes("const engineGoal = goalForPrompt(p.engine_goal);"));
   assert(!/engine_goal\.trim\(\)\.slice\(0,/.test(src));
 });

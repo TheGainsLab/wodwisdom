@@ -6,7 +6,6 @@
 import { supabase } from './supabase';
 import { translateSwitchPosition, type SwitchMappingRow } from '../../supabase/functions/_shared/engine-switch.ts';
 export { isCurrentPassSession } from '../../supabase/functions/_shared/engine-restart.ts';
-import { goalWriteFor } from './engineGoalRules';
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -726,51 +725,31 @@ export async function loadUserProgress(): Promise<EngineUserProgress | null> {
   return data;
 }
 
-/** Save the athlete's goal. ONE GOAL (founder decision 2026-11-10): the text
- *  is shared by the Engine sequencer and AI Programming, so this writes both
- *  `engine_goal` and the profile `goal`; the Athlete page writes both too, and
- *  the latest edit anywhere prevails. Upsert so an engine-only athlete with no
- *  profile row yet still gets one.
- *  BLANK IS A NO-OP (review fix 2026-11-11): the Engine setup and the program
- *  switcher pre-fill this field from the profile; a failed load or an untouched
- *  field must never null a goal the athlete typed elsewhere.
- *  CLEARING ON PURPOSE (2026-11-23): the Engine dashboard tells the member
- *  "Leave blank any time", but its blank save was skipped too, so the goal
- *  looked cleared and stayed stored. The dashboard now passes `allowClear`;
- *  what a clear writes is decided in goalWriteFor (engineGoalRules.ts). */
-export async function saveEngineGoal(
-  goal: string,
-  opts: { allowClear?: boolean; hasProgramming?: boolean } = {},
-): Promise<void> {
-  const write = goalWriteFor(goal, opts);
-  if (!write) return;
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  // A clear only ever touches an existing row; there is nothing to clear
-  // without one, and an upsert would create a profile row to hold nulls.
-  const { error } = write.engine_goal === null
-    ? await supabase.from('athlete_profiles').update(write).eq('user_id', user.id)
-    : await supabase
-      .from('athlete_profiles')
-      .upsert(
-        { user_id: user.id, ...write },
-        { onConflict: 'user_id' }
-      );
-
-  if (error) throw error;
+/** Save the Engine's own goal. It is saved by the server (profile-save), and
+ *  it is the Engine's goal only: since 2026-12-17 it is no longer copied into
+ *  the profile's goal, and the profile's goal is no longer copied into it
+ *  (owner: the two are separate goals).
+ *  BLANK DOES NOTHING unless the screen asks to clear it (`allowClear`, the
+ *  Engine dashboard): the Engine setup and the program switcher pre-fill the
+ *  box, and an untouched or failed-to-load box must never erase a goal. */
+export async function saveEngineGoal(goal: string, opts: { allowClear?: boolean } = {}): Promise<void> {
+  const { data, error } = await supabase.functions.invoke('profile-save', {
+    body: { action: 'engine_goal', engine_goal: goal, allow_clear: opts.allowClear === true },
+  });
+  const said = (data as { ok?: boolean; error?: string } | null);
+  if (error || !said?.ok) throw new Error(said?.error || error?.message || 'Your goal could not be saved.');
 }
 
-/** The shared goal text for pre-filling the Engine setup: the Engine goal if
- *  set, else the AI Programming profile goal (an All Access athlete who set
- *  up Programming first). */
+/** The Engine goal on file, for pre-filling the Engine setup. Only the
+ *  Engine's own goal: it used to fall back to the profile's goal, which the
+ *  setup then saved as the Engine goal, copying one goal into the other
+ *  (the two are separate goals since 2026-12-17). */
 export async function loadSharedGoal(): Promise<string> {
   const { data } = await supabase
     .from('athlete_profiles')
-    .select('engine_goal, goal')
+    .select('engine_goal')
     .maybeSingle();
-  return (data?.engine_goal as string | null) || (data?.goal as string | null) || '';
+  return (data?.engine_goal as string | null) || '';
 }
 
 /** Turn the AI sequencer on. Called ONLY by the Engine setup, when a new
