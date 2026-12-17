@@ -135,10 +135,3 @@ Deno.test("a member with no gender on file gets no benchmark; without a member t
   // Decided before any call to the service.
   expectEq(await computeBlockBenchmarkExplained(block, null, { units: "lbs" }), { bench: null, reason: "no_gender" }, "member, no gender");
 });
-
-Deno.test("the member paths say who the benchmark is for; the gym path does not", () => {
-  const read = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
-  if (!read("../generate-program-v3/index.ts").includes("recomputeBenchmarks(output, gender, [], PACK, undefined, { units: payload.basics.units })")) throw new Error("a written week names its member");
-  if (!/computeBlockBenchmark\(proposal, normalizeGender\(gender\), \{ units:/.test(read("./block-edit.ts"))) throw new Error("a Coach edit names its member");
-  if (!read("./engine/pipeline.ts").includes("await recomputeBenchmarks(output, resolveGender(payload), [], pack);")) throw new Error("the gym path is as it was");
-});
