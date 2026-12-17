@@ -83,7 +83,7 @@ Deno.test("an in-progress day is reported to the writer as done, with the blocks
   assertEquals(day2.blocks[0].movements[0].movement, "Back Squat");
   const text = summarizeEvidence(days, NOW);
   assertEquals(text.includes("NOT DONE"), false);
-  assertEquals(text.includes("W1D2 (2026-11-18): Strength: Back Squat 1×5 @ 100 kg"), true);
+  assertEquals(text.includes("Week 1 Day 2 (2026-11-18): Strength: Back Squat 1×5 @ 100 kg"), true);
 });
 
 Deno.test("opening a week and reading what was trained agree: the days that open week 2 are exactly the days the writer is told were done", async () => {

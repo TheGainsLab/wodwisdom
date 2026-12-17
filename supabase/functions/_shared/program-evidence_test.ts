@@ -22,7 +22,7 @@ Deno.test("lifted vs prescribed, RPE, metcon result, skipped block with reason, 
   assertEquals(s.includes("Back Squat 5×3 @ 115 kg (prescribed 110) RPE 8"), true);
   assertEquals(s.includes("result 12:40 (medium)"), true);
   assertEquals(s.includes("Accessory SKIPPED (no time)"), true);
-  assertEquals(s.includes("W1D2: NOT DONE"), true);
+  assertEquals(s.includes("Week 1 Day 2: NOT DONE"), true);
   assertEquals(s.includes("1 day not done."), true);
   assertEquals(s.includes("Last logged"), false); // 3 days ago: no layoff line
 });
