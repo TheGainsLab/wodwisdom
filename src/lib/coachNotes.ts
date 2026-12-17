@@ -6,82 +6,55 @@ import { supabase } from './supabase';
  * Written per week on the program page or saved from a Coach card; read by
  * the Engine sequencer, AI Programming generation and the Coach.
  *
- * Horizon: 'next_week' (default) is spent by the next generation of each
- * product and expires after 21 days regardless; 'until_removed' stays until
- * deleted. A standing preference belongs in the profile goal.
+ * The pages show and collect (2026-12-17). Every read and every change goes
+ * through the coach-notes function, which answers with the member's notes as
+ * they are to be shown: each with its chip ("next week", "until removed",
+ * "used for Week 6"). How long a note lasts, and which week it was used for,
+ * are the server's.
  */
 
 export type NoteHorizon = 'next_week' | 'this_month' | 'until_removed';
 
+/** One note as the server says to show it (coach-notes.ts NoteView). */
 export interface CoachNote {
   id: string;
   text: string;
   horizon: NoteHorizon;
   program_id: string | null;
+  /** The week it was typed under on the program page; null otherwise. */
   week_num: number | null;
-  source: 'program_page' | 'coach';
   created_at: string;
-  expires_at: string | null;
-  consumed_engine_at: string | null;
-  consumed_programming_at: string | null;
+  /** The chip beside the note. */
+  label: string;
+  /** Shown after the date under a finished week; "" when not used. */
+  used_line: string;
 }
 
-const TTL_DAYS = 21;
+async function call(body: Record<string, unknown>): Promise<CoachNote[]> {
+  const { data, error } = await supabase.functions.invoke('coach-notes', { body });
+  if (error) throw error;
+  if (!data || data.error || !Array.isArray(data.notes)) throw new Error(data?.error || 'Could not save');
+  return data.notes as CoachNote[];
+}
 
 /** Every unexpired note, newest first. */
-export async function loadCoachNotes(): Promise<CoachNote[]> {
-  const { data, error } = await supabase
-    .from('coach_notes')
-    .select('id, text, horizon, program_id, week_num, source, created_at, expires_at, consumed_engine_at, consumed_programming_at')
-    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-    .order('created_at', { ascending: false });
-  if (error) throw error;
-  return (data ?? []) as CoachNote[];
-}
+export const loadCoachNotes = (): Promise<CoachNote[]> => call({ action: 'list' });
 
-export async function addCoachNote(input: {
+/** Saves a note; resolves with the member's notes as they now stand. */
+export function addCoachNote(input: {
   text: string;
   horizon?: NoteHorizon;
   programId?: string | null;
   weekNum?: number | null;
   source?: 'program_page' | 'coach';
-}): Promise<CoachNote> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-  const text = input.text.trim().slice(0, 500);
-  if (!text) throw new Error('Empty note');
-  const horizon = input.horizon ?? 'next_week';
-  const row = {
-    user_id: user.id,
-    text,
-    horizon,
-    program_id: input.programId ?? null,
-    week_num: input.weekNum ?? null,
-    source: input.source ?? 'program_page',
-    expires_at: horizon === 'next_week' ? new Date(Date.now() + TTL_DAYS * 864e5).toISOString() : null,
-  };
-  const { data, error } = await supabase.from('coach_notes').insert(row).select().single();
-  if (error) throw error;
-  return data as CoachNote;
+}): Promise<CoachNote[]> {
+  if (!input.text.trim()) return Promise.reject(new Error('Empty note'));
+  return call({
+    action: 'add', text: input.text, horizon: input.horizon ?? 'next_week',
+    program_id: input.programId ?? null, week_num: input.weekNum ?? null, source: input.source ?? 'program_page',
+  });
 }
 
-export async function setCoachNoteHorizon(id: string, horizon: NoteHorizon): Promise<void> {
-  const { error } = await supabase
-    .from('coach_notes')
-    .update({ horizon, expires_at: horizon === 'next_week' ? new Date(Date.now() + TTL_DAYS * 864e5).toISOString() : null })
-    .eq('id', id);
-  if (error) throw error;
-}
+export const setCoachNoteHorizon = (id: string, horizon: NoteHorizon): Promise<CoachNote[]> => call({ action: 'set_length', id, horizon });
 
-export async function deleteCoachNote(id: string): Promise<void> {
-  const { error } = await supabase.from('coach_notes').delete().eq('id', id);
-  if (error) throw error;
-}
-
-/** "next week" / "until removed" / "used by the Engine", for the list. */
-export function describeNote(n: CoachNote): string {
-  if (n.horizon === 'until_removed') return 'until removed';
-  if (n.horizon === 'this_month') return 'this month';
-  const spent = [n.consumed_engine_at && 'Engine', n.consumed_programming_at && 'Programming'].filter(Boolean);
-  return spent.length ? `read by ${spent.join(' and ')}` : 'next week';
-}
+export const deleteCoachNote = (id: string): Promise<CoachNote[]> => call({ action: 'remove', id });

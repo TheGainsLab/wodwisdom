@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/coach-notes_test.ts --no-check
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { activeNotes, recurringNotes, SAVED_REQUESTS_HEADING, SAVED_REQUESTS_RULES_COACH, SAVED_REQUESTS_RULES_ENGINE, savedRequestsText, type CoachNote } from "./coach-notes.ts";
+import { activeNotes, markNotesConsumed, noteExpiry, noteViews, recurringNotes, SAVED_REQUESTS_HEADING, SAVED_REQUESTS_RULES_COACH, SAVED_REQUESTS_RULES_ENGINE, savedRequestsText, usedForWeek, type CoachNote } from "./coach-notes.ts";
 
 const note = (o: Partial<CoachNote> & { id: string; text: string }): CoachNote => ({
   horizon: "next_week", created_at: "2026-11-12T10:00:00Z", expires_at: null, week_num: null,
@@ -58,7 +58,7 @@ Deno.test("a note written three times on different days is recurring; the same d
 });
 
 // ── (2026-11-23) notes are marked used only when read; days are the profile's ──
-import { COACH_NOTE_PROMPT, markNotesConsumed, noteIdsForTexts } from "./coach-notes.ts";
+import { COACH_NOTE_PROMPT, noteIdsForTexts } from "./coach-notes.ts";
 import { memorySupa } from "./fixtures/memory-supa.ts";
 
 Deno.test("the ids kept for a job are the active Programming notes whose text its payload carried — not a note written afterwards", () => {
@@ -127,4 +127,73 @@ Deno.test("the generator says which program and month it is writing when it read
   assert(payload.includes('activeNotes(sections.saved_requests.data, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber })'));
   const gen = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
   assert(gen.includes("programId: rs.continuation.programId ?? null,"));
+});
+
+Deno.test("a used request says which week it was used for, from what the writer stored (2026-12-17)", () => {
+  const used = (o: Partial<CoachNote>) => note({ id: "u", text: "easy shoulders", consumed_programming_at: "2026-11-20T00:00:00Z", ...o });
+  // The coach is told the week both ways: its month and week, and the number the pages show.
+  assert(savedRequestsText([used({ used_month_number: 2, used_week_num: 2 })], { markUsed: true })
+    .endsWith("(for the next week written; asked 2026-11-12; used to write Month 2, Week 2 (shown to the member as Week 6))"));
+  assert(savedRequestsText([used({ used_month_number: 1, used_week_num: 3 })], { markUsed: true }).includes("Month 1, Week 3 (shown to the member as Week 3)"));
+  // Used before the week was stored: said as before, no week made up.
+  assert(savedRequestsText([used({})], { markUsed: true }).endsWith("; used in a written week)"));
+  assertEquals(usedForWeek({ used_month_number: 2, used_week_num: 1 }), { month: 2, week: 1, running_week: 5 });
+  assertEquals(usedForWeek({ used_month_number: null, used_week_num: 2 }), null);
+});
+
+Deno.test("the notes as the pages show them: the chip and the used line are the server's", () => {
+  const now = new Date("2026-12-17T12:00:00Z");
+  const views = noteViews([
+    note({ id: "old", text: "expired", created_at: "2026-11-01T00:00:00Z", expires_at: "2026-11-22T00:00:00Z" }),
+    note({ id: "a", text: "more pull-ups", created_at: "2026-12-10T00:00:00Z", expires_at: "2026-12-31T00:00:00Z", week_num: 5 }),
+    note({ id: "b", text: "no squats", created_at: "2026-12-07T00:00:00Z", expires_at: "2026-12-28T00:00:00Z", week_num: 5, consumed_programming_at: "2026-12-07T04:00:00Z", used_month_number: 2, used_week_num: 2 }),
+    note({ id: "c", text: "older, used", created_at: "2026-12-06T00:00:00Z", expires_at: "2026-12-27T00:00:00Z", week_num: 2, consumed_programming_at: "2026-12-06T04:00:00Z" }),
+    note({ id: "d", text: "run 3 days", created_at: "2026-12-05T00:00:00Z", horizon: "until_removed", expires_at: null }),
+    note({ id: "e", text: "deload", created_at: "2026-12-04T00:00:00Z", horizon: "this_month", expires_at: "2027-01-08T00:00:00Z" }),
+    note({ id: "f", text: "engine", created_at: "2026-12-03T00:00:00Z", expires_at: "2026-12-24T00:00:00Z", consumed_engine_at: "2026-12-03T05:00:00Z" }),
+  ], now);
+  // Unexpired only, newest first.
+  assertEquals(views.map((v) => v.id), ["a", "b", "c", "d", "e", "f"]);
+  assertEquals(views.map((v) => v.label), ["next week", "used for Week 6", "read by Programming", "until removed", "this month", "read by Engine"]);
+  // The line under a finished week: the stored week, never the week it was typed under plus one.
+  assertEquals(views.map((v) => v.used_line), ["", " · used for Week 6", " · used, week not recorded", "", "", ""]);
+  assertEquals(views[1], { id: "b", text: "no squats", horizon: "next_week", program_id: null, week_num: 5, created_at: "2026-12-07T00:00:00Z", label: "used for Week 6", used_line: " · used for Week 6" });
+});
+
+Deno.test("how long a request lasts is set by the server: 21 days, 35 days, or until removed", () => {
+  const now = new Date("2026-12-01T00:00:00Z");
+  assertEquals(noteExpiry("next_week", now), "2026-12-22T00:00:00.000Z");
+  assertEquals(noteExpiry("this_month", now), "2027-01-05T00:00:00.000Z");
+  assertEquals(noteExpiry("until_removed", now), null);
+  const read = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
+  // The pages write no note themselves and work out no expiry and no week.
+  const lib = read("../../../src/lib/coachNotes.ts");
+  const box = read("../../../src/components/CoachNotesBox.tsx");
+  for (const gone of ["from('coach_notes')", "expires_at", "864e5", "TTL_DAYS", "consumed_"]) assert(!lib.includes(gone) && !box.includes(gone), gone);
+  assert(!box.includes("weekNum ?? 0") && box.includes("{n.used_line}") && box.includes("{n.label}"));
+  assert(lib.includes("functions.invoke('coach-notes'"));
+  const fn = read("../coach-notes/index.ts");
+  assert(fn.includes("expires_at: noteExpiry(horizon)") && fn.includes(".eq(\"user_id\", user.id)") && fn.includes("noteViews(await pullCoachNotes("));
+  // A page cannot make a this-month request, and cannot send the used-for-week record.
+  assert(!fn.includes("used_month_number") && !fn.includes("used_week_num") && fn.includes('const PAGE_HORIZONS = ["next_week", "until_removed"]'));
+});
+
+Deno.test("marking a request used stores the week just written; before the columns exist it is still marked", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const supa = (failOn: RegExp | null) => ({
+    from: () => ({ update: (row: Record<string, unknown>) => ({ in: () => ({ eq: () => { calls.push(row); return Promise.resolve({ error: failOn && Object.keys(row).some((k) => failOn.test(k)) ? { message: 'column "used_month_number" does not exist' } : null }); } }) }) }),
+  });
+  await markNotesConsumed(supa(null) as never, ["n1"], "programming", { month: 2, week: 3 });
+  assertEquals([calls[0].used_month_number, calls[0].used_week_num, typeof calls[0].consumed_programming_at], [2, 3, "string"]);
+  calls.length = 0;
+  await markNotesConsumed(supa(/used_/) as never, ["n1"], "programming", { month: 2, week: 3 });
+  assertEquals(calls.length, 2);
+  assertEquals(Object.keys(calls[1]), ["consumed_programming_at"]);
+  // The Engine stores no week: it writes none.
+  calls.length = 0;
+  await markNotesConsumed(supa(null) as never, ["n1"], "engine");
+  assertEquals(Object.keys(calls[0]), ["consumed_engine_at"]);
+  calls.length = 0;
+  await markNotesConsumed(supa(null) as never, [], "programming", { month: 1, week: 1 });
+  assertEquals(calls.length, 0);
 });

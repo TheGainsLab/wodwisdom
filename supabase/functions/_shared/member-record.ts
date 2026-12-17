@@ -105,11 +105,13 @@ export async function pullProfileRow(supa: SupabaseClient, userId: string): Prom
 /** Every saved request the member has, newest first. The reader decides which
  *  are in force (coach-notes.ts activeNotes). */
 export async function pullCoachNotes(supa: SupabaseClient, userId: string, limit = 60): Promise<CoachNote[]> {
-  const cols = "id, text, horizon, created_at, expires_at, week_num, consumed_engine_at, consumed_programming_at, program_id";
+  const cols = "id, text, horizon, created_at, expires_at, week_num, consumed_engine_at, consumed_programming_at, program_id, source";
   const read = (c: string) => supa.from("coach_notes").select(c).eq("user_id", userId).order("created_at", { ascending: false }).limit(limit);
   // deno-lint-ignore no-explicit-any
-  let { data, error }: { data: any; error: any } = await read(`${cols}, month_number`);
-  // Before the month_number column exists, read without it.
+  let { data, error }: { data: any; error: any } = await read(`${cols}, month_number, used_month_number, used_week_num`);
+  // Before the used-for-week columns exist, read without them; and before
+  // month_number exists, without that.
+  if (error && /used_(month_number|week_num)/.test(error.message ?? "")) ({ data, error } = await read(`${cols}, month_number`));
   if (error && /month_number/.test(error.message ?? "")) ({ data, error } = await read(cols));
   if (error) throw new Error(`coach_notes: ${error.message ?? "read failed"}`);
   return (data ?? []) as CoachNote[];

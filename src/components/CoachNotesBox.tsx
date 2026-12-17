@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { addCoachNote, deleteCoachNote, describeNote, setCoachNoteHorizon, type CoachNote } from '../lib/coachNotes';
+import { addCoachNote, deleteCoachNote, setCoachNoteHorizon, type CoachNote } from '../lib/coachNotes';
 
 /**
  * "Tell your coach" — the box under a week's days on the program page
@@ -32,8 +32,9 @@ export default function CoachNotesBox({ notes, programId, weekNum, onChange, com
     if (!text.trim() || busy) return;
     setBusy(true); setErr('');
     try {
-      const n = await addCoachNote({ text, programId, weekNum, source: 'program_page' });
-      onChange([n, ...notes]);
+      // The answer is the member's notes as they now stand, each with the
+      // chip the server gives it.
+      onChange(await addCoachNote({ text, programId, weekNum, source: 'program_page' }));
       setText('');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not save');
@@ -42,12 +43,13 @@ export default function CoachNotesBox({ notes, programId, weekNum, onChange, com
   };
   const remove = async (id: string) => {
     onChange(notes.filter((n) => n.id !== id));
-    await deleteCoachNote(id).catch(() => {});
+    await deleteCoachNote(id).then(onChange, () => {});
   };
   const toggleHorizon = async (n: CoachNote) => {
+    // Which of the two lengths was tapped to; the chip's new wording comes
+    // back from the server.
     const horizon = n.horizon === 'next_week' ? 'until_removed' : 'next_week';
-    onChange(notes.map((x) => (x.id === n.id ? { ...x, horizon } : x)));
-    await setCoachNoteHorizon(n.id, horizon).catch(() => {});
+    await setCoachNoteHorizon(n.id, horizon).then(onChange, () => {});
   };
 
   const list = notes.length > 0 && (
@@ -57,7 +59,7 @@ export default function CoachNotesBox({ notes, programId, weekNum, onChange, com
           <span style={{ flex: 1 }}>{n.text}</span>
           <button type="button" onClick={() => toggleHorizon(n)} title="Change how long this applies"
             style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 999, padding: '1px 8px', fontFamily: 'inherit', fontSize: 11, color: 'var(--text-muted)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-            {describeNote(n)}
+            {n.label}
           </button>
           <button type="button" onClick={() => remove(n.id)} aria-label="Remove note"
             style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 15, lineHeight: 1, padding: '0 2px' }}>✕</button>
@@ -79,7 +81,7 @@ export default function CoachNotesBox({ notes, programId, weekNum, onChange, com
             <li key={n.id} style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 13, color: 'var(--text)' }}>
               <span style={{ flex: 1 }}>{n.text}</span>
               <span style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                {when(n.created_at)}{n.consumed_programming_at ? ` · read for week ${(weekNum ?? 0) + 1}` : ''}
+                {when(n.created_at)}{n.used_line}
               </span>
             </li>
           ))}
