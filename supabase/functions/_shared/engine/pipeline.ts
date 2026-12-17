@@ -24,7 +24,7 @@ import { MONTH_PLAN_TITLE } from "../training-program.ts";
 import type { SkeletonAuditResult } from "../v3-skeleton-audits.ts";
 import { weekFormProblems } from "../form-check.ts";
 import { pieceAsText } from "../place-metcons.ts";
-import type { BlockLocation } from "../compute-block-benchmark.ts";
+import type { BenchmarkMember, BlockLocation } from "../compute-block-benchmark.ts";
 import type { Gender } from "../compute-benchmarks.ts";
 import type { DomainPack } from "../domain-packs/types.ts";
 import type { ComposedMetcon } from "../metcon-composer.ts";
@@ -593,6 +593,8 @@ export async function recomputeBenchmarks(
   pendingFailures: BlockLocation[],
   pack: DomainPack,
   changedLocations?: BlockLocation[],
+  /** The member the weeks are written for (not given for a gym class). */
+  member?: BenchmarkMember,
 ): Promise<BlockLocation[]> {
   let targetLocations: BlockLocation[] | undefined;
   if (changedLocations !== undefined) {
@@ -609,7 +611,7 @@ export async function recomputeBenchmarks(
       return pendingFailures;
     }
   }
-  const stats = await pack.recovery.attachBenchmarks(output.weeks ?? [], gender, targetLocations);
+  const stats = await pack.recovery.attachBenchmarks(output.weeks ?? [], gender, targetLocations, member);
   const mode = targetLocations ? `targeted(n=${targetLocations.length})` : "full";
   console.log(
     `[engine] benchmarks ${mode}: computed=${stats.computed} skipped=${stats.skipped} failed=${stats.failed}`,

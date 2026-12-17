@@ -24,6 +24,7 @@
  * path (still wired for resilience) when expected_benchmark is null.
  */
 
+import { LB_PER_KG } from "./units.ts";
 import type { BlockPrescription, MovementPrescription } from "./v2-output-schema.ts";
 import {
   computeBenchmarks,
@@ -94,6 +95,12 @@ function extractRounds(scheme: string | undefined): number {
   return 1;
 }
 
+/** The member a benchmark is worked out for, on the member paths (a written
+ *  week, a Coach edit). With it, a member with no gender on file gets no
+ *  benchmark (it used to be worked out as a man's), and weights follow the
+ *  member's unit. */
+export interface BenchmarkMember { units: "lbs" | "kg" | null }
+
 /**
  * Translate one MovementPrescription (writer's emitted shape) into the
  * WorkCalcMovement shape upstream expects. Returns null when no volume
@@ -107,6 +114,11 @@ function extractRounds(scheme: string | undefined): number {
 export function toWorkCalcMovement(
   m: MovementPrescription,
   workoutType: "for_time" | "amrap",
+  /** The member the block is written for. Given, a weight written in kilos
+   *  is converted to pounds, and a weight with no unit is read in the
+   *  member's own. Not given (a gym class, a library workout): the weight is
+   *  taken as pounds, as before. */
+  member?: BenchmarkMember,
 ): WorkCalcMovement | null {
   const name = (m.movement ?? "").trim();
   if (!name) return null;
@@ -174,9 +186,13 @@ export function toWorkCalcMovement(
   // (audit run 2's women's-ladder family: the women's field was being
   // modeled at men's loads — 11.6 W predicted 28 reps vs observed 73).
   if (typeof m.weight === "number" && m.weight > 0) {
-    out.load_lbs_men = m.weight;
+    // The service takes pounds. A member's weight written in kilos used to
+    // be sent as it stood: 25 kg scored as 25 lb (owner, 2026-12-17).
+    const unit = member ? ((m as { weight_unit?: string | null }).weight_unit ?? member.units) : null;
+    const lbs = (w: number) => (unit === "kg" ? w * LB_PER_KG : w);
+    out.load_lbs_men = lbs(m.weight);
     const ww = (m as { weight_women?: number }).weight_women;
-    out.load_lbs_women = typeof ww === "number" && ww > 0 ? ww : m.weight;
+    out.load_lbs_women = typeof ww === "number" && ww > 0 ? lbs(ww) : lbs(m.weight);
   }
 
   return out;
@@ -288,8 +304,11 @@ export interface BlockBenchmarkExplained {
 export async function computeBlockBenchmarkExplained(
   block: BlockPrescription,
   gender: Gender | null,
+  member?: BenchmarkMember,
 ): Promise<BlockBenchmarkExplained> {
   if (block.block_type !== "metcon") return { bench: null, reason: "non_metcon_block" };
+  // A member with no gender on file is not scored as a man: no benchmark.
+  if (member && gender === null) return { bench: null, reason: "no_gender" };
 
   let workoutType = inferWorkoutType(block.block_scheme);
   // Ladder reclassification: a varying-rep ladder under an AMRAP clock is
@@ -315,7 +334,7 @@ export async function computeBlockBenchmarkExplained(
   const movements: WorkCalcMovement[] = [];
   let totalReps = 0;
   for (const mv of block.movements ?? []) {
-    const wcm = toWorkCalcMovement(mv, workoutType);
+    const wcm = toWorkCalcMovement(mv, workoutType, member);
     if (wcm === null) {
       // Partial-block compute would mislead — bail entirely.
       console.warn(
@@ -400,8 +419,9 @@ export async function computeBlockBenchmarkExplained(
 export async function computeBlockBenchmark(
   block: BlockPrescription,
   gender: Gender | null,
+  member?: BenchmarkMember,
 ): Promise<ExpectedBenchmark | null> {
-  return (await computeBlockBenchmarkExplained(block, gender)).bench;
+  return (await computeBlockBenchmarkExplained(block, gender, member)).bench;
 }
 
 /** A specific block's location within a WriterOutput. Used by the targeted
@@ -450,6 +470,7 @@ export async function attachBenchmarksToWriterOutput(
   weeks: any[],
   gender: Gender | null,
   onlyLocations?: BlockLocation[],
+  member?: BenchmarkMember,
 ): Promise<BenchmarkStats> {
   // Collect every metcon block + its location so we know what to retry on
   // failure. Skip non-metcon blocks here so they don't enter the worker pool.
@@ -498,7 +519,7 @@ export async function attachBenchmarksToWriterOutput(
       // go only to the function log, so nobody could tell a name the service
       // could not resolve from a format this file cannot work out. It rides on
       // the block in memory and is logged at save; it is not a stored column.
-      const { bench: benchmark, reason } = await computeBlockBenchmarkExplained(block, gender);
+      const { bench: benchmark, reason } = await computeBlockBenchmarkExplained(block, gender, member);
       block.expected_benchmark = benchmark;
       block.expected_benchmark_reason = benchmark ? null : (reason ?? "unknown");
       if (benchmark) {
