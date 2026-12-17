@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase';
 import { ordinal } from '../lib/ordinal';
 import type { CalendarAnswer } from '../../supabase/functions/_shared/training-calendar-answer.ts';
 import type { OverviewAnswer, PoolAnswer } from '../../supabase/functions/_shared/training-overview-answer.ts';
+import type { LedgerSet, StrengthAnswer } from '../../supabase/functions/_shared/training-strength-answer.ts';
 import Nav from '../components/Nav';
 import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
@@ -15,7 +16,7 @@ import { loadUserProgress, getWorkoutsForProgram, getProgramMapping, getProgramR
 import { listActivities, deleteActivity, activityImageUrl, type AthleteActivity } from '../lib/activitiesService';
 import { scheduleProgramDay, scheduleEngineDay, unschedule } from '../lib/trainingSchedule';
 import { localDateString } from '../lib/localDate';
-import { liftCardFor, skillCardFor } from '../lib/trainingLogCards';
+import { skillCardFor } from '../lib/trainingLogCards';
 import { formatMovementName } from '../lib/movementName';
 
 
@@ -253,49 +254,11 @@ const BLOCK_TYPE_LABELS: Record<string, string> = {
   accessory: 'Accessory',
 };
 
-/** Strength lift groups for the cards-by-lift Strength tab.
- *  Order = display order. `profileKey` maps to `athlete_profiles.lifts` (null
- *  for groups with no single 1RM concept, e.g. Other). */
-interface LiftGroupConfig {
-  key: string;
-  displayName: string;
-  profileKey: string | null;
-}
-
-const LIFT_GROUPS: LiftGroupConfig[] = [
-  { key: 'back_squat',     displayName: 'Back Squat',      profileKey: 'back_squat' },
-  { key: 'deadlift',       displayName: 'Deadlift',        profileKey: 'deadlift' },
-  { key: 'bench_press',    displayName: 'Bench Press',     profileKey: 'bench_press' },
-  { key: 'press',          displayName: 'Press',           profileKey: 'press' },
-  { key: 'front_squat',    displayName: 'Front Squat',     profileKey: 'front_squat' },
-  { key: 'overhead_squat', displayName: 'Overhead Squat',  profileKey: 'overhead_squat' },
-  { key: 'push_press',     displayName: 'Push Press',      profileKey: 'push_press' },
-  { key: 'snatch',         displayName: 'Snatch',          profileKey: 'snatch' },
-  { key: 'clean_and_jerk', displayName: 'Clean & Jerk',    profileKey: 'clean_and_jerk' },
-  { key: 'other',          displayName: 'Other Strength',  profileKey: null },
-];
-
-/** Bucket a logged movement name into one of LIFT_GROUPS. Order of checks
- *  matters — more specific patterns first (overhead squat before back squat
- *  before generic; bench press before push press before plain press). */
-function classifyLift(movement: string): string {
-  const m = movement.toLowerCase().replace(/_/g, ' ').trim();
-  if (m.includes('snatch')) return 'snatch';
-  if (m.includes('clean') || m.includes('jerk')) return 'clean_and_jerk';
-  if (m.includes('overhead squat')) return 'overhead_squat';
-  if (m.includes('back squat')) return 'back_squat';
-  if (m.includes('front squat')) return 'front_squat';
-  if (m.includes('deadlift')) return 'deadlift';
-  if (m.includes('bench press') || m === 'bench') return 'bench_press';
-  if (m.includes('push press')) return 'push_press';
-  if (m === 'press' || m === 'strict press' || m === 'shoulder press' || m === 'overhead press') return 'press';
-  return 'other';
-}
-
 // Look-back windows for the Strength/Skills/Accessory stats: the last 30,
 // 90 or 180 days, or everything. 90 is the default coaching frame. Cutoffs
 // apply client-side over the loaded logs (currently the latest 200), so
-// "All" is bounded by that fetch.
+// "All" is bounded by that fetch. The Strength tab is the exception: the
+// server works its window out, from every session (training-lifts).
 type StatsWindow = 'd30' | 'd90' | 'd180' | 'all';
 const STATS_WINDOWS: readonly StatsWindow[] = ['d30', 'd90', 'd180', 'all'];
 const WINDOW_DAYS: Record<StatsWindow, number> = { d30: 30, d90: 90, d180: 180, all: 36500 };
@@ -622,9 +585,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   }, [entLoading, loading, showAnalytics, view]);
   const [strengthSearch, setStrengthSearch] = useState('');
   const [expandedLiftGroups, setExpandedLiftGroups] = useState<Set<string>>(new Set());
-  const [oneRMs, setOneRMs] = useState<Record<string, number>>({});
   const [skillRatings, setSkillRatings] = useState<Record<string, string>>({});
-  const [profileUnits, setProfileUnits] = useState<string>('lb');
   const [bodyweightKg, setBodyweightKg] = useState<number | null>(null);
   const [skillsSearch, setSkillsSearch] = useState('');
   const [statsWindow, setStatsWindow] = useState<StatsWindow>('d90');
@@ -639,6 +600,21 @@ export default function TrainingLogPage({ session }: { session: Session }) {
 
   const [allEntries, setAllEntries] = useState<(WorkoutLogEntry & { workout_date: string })[]>([]);
   const [blockTypeMap, setBlockTypeMap] = useState<Map<string, string>>(new Map());
+
+  // ── Strength tab: the server's answer for the chosen window (training-lifts).
+  // Shown only when it is the answer for the window on screen; an answer that
+  // could not be read shows a message, never an empty tab.
+  const [strength, setStrength] = useState<StrengthAnswer | null>(null);
+  const [strengthFailed, setStrengthFailed] = useState(false);
+  const fetchStrength = useCallback(async (window: StatsWindow) => {
+    setStrengthFailed(false);
+    const { data, error } = await supabase.functions.invoke('training-lifts', { body: { want: 'strength', window } });
+    if (error || !data || (data as { error?: string }).error) { setStrengthFailed(true); return; }
+    setStrength(data as StrengthAnswer);
+  }, []);
+  useEffect(() => {
+    if (view === 'analytics' && tab === 'strength') void fetchStrength(statsWindow);
+  }, [view, tab, statsWindow, fetchStrength]);
 
   // ── Overview tab data (count-based redesign, Sep '26) ──
   // Positive counts only, no denominators, no prescription math (founder
@@ -682,7 +658,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const [editFields, setEditFields] = useState<Record<string, string>>({});
   const [editSaving, setEditSaving] = useState(false);
 
-  const startEdit = (entry: WorkoutLogEntry) => {
+  const startEdit = (entry: Pick<WorkoutLogEntry, 'id' | 'log_id' | 'weight' | 'reps' | 'rpe' | 'sets' | 'reps_completed' | 'hold_seconds' | 'quality'>) => {
     if (isViewOnlyLog(entry.log_id)) return; // archived sessions, and ones whose day is gone, are view only
     setEditingEntryId(entry.id);
     setEditFields({
@@ -720,7 +696,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       if (data?.error) throw new Error(data.error);
 
       const updated = data.entry;
-      // Update local state so top set badges recalculate
+      void fetchStrength(statsWindow); // the Strength tab's figures are the server's
       setAllEntries(prev => prev.map(e => e.id === entryId ? { ...e, ...updated } : e));
       setEntriesByLog(prev => {
         const next = { ...prev };
@@ -757,6 +733,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         return next;
       });
       setEditingEntryId(null);
+      void fetchStrength(statsWindow);
       void fetchCalendar(); // a removed set can leave its block with no work
     } catch {
       window.alert("We couldn't delete that entry. Please try again.");
@@ -1011,24 +988,15 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     (async () => {
       const { data } = await supabase
         .from('athlete_profiles')
-        .select('lifts, skills, units, bodyweight')
+        .select('skills, units, bodyweight')
         .eq('user_id', session.user.id)
         .maybeSingle();
       if (!data) return;
       const row = data as {
-        lifts: Record<string, unknown> | null;
         skills: Record<string, unknown> | null;
         units: string | null;
         bodyweight: number | string | null;
       };
-      const numeric: Record<string, number> = {};
-      if (row.lifts) {
-        for (const [k, v] of Object.entries(row.lifts)) {
-          const n = typeof v === 'number' ? v : parseFloat(String(v));
-          if (Number.isFinite(n) && n > 0) numeric[k] = n;
-        }
-      }
-      setOneRMs(numeric);
       const ratings: Record<string, string> = {};
       if (row.skills) {
         for (const [k, v] of Object.entries(row.skills)) {
@@ -1037,7 +1005,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       }
       setSkillRatings(ratings);
       const unit = row.units === 'kg' ? 'kg' : 'lb';
-      setProfileUnits(unit);
       // Bodyweight: convert lbs → kg if profile is in lbs. Profile values are
       // numeric or numeric-string; null/zero treated as "no bodyweight on file."
       const bwRaw = typeof row.bodyweight === 'number' ? row.bodyweight : parseFloat(String(row.bodyweight ?? ''));
@@ -1175,108 +1142,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     return () => { document.body.style.overflow = prevOverflow; document.removeEventListener('keydown', onKey); };
   }, [view, selectedDate]);
 
-  // ── Strength data: bucket entries into LIFT_GROUPS over the cycle window ──
-  // PR-at-the-time is computed within each group (snatch PR across all snatch
-  // variants; clean&jerk PR across all clean/jerk variants). lbs is the
-  // comparison currency so mixed-unit logs rank correctly; display preserves
-  // each row's original unit.
-  const strengthByGroup = useMemo(() => {
-    type Row = WorkoutLogEntry & { workout_date: string; isPR?: boolean };
-    interface LiftGroupData {
-      config: LiftGroupConfig;
-      entries: Row[];
-      trainingDays: number;
-      totalSets: number;
-      totalReps: number;
-      perSessionE1rm: Array<{ date: string; lbs: number }>;
-      cycleBest: { weight: number; unit: string; lbs: number; reps: number | null; date: string } | null;
-      totalTonnageLbs: number;
-      // One bar per training day for the within-card chart: top set that day.
-      perSessionTopSet: Array<{ date: string; weight: number; unit: string; lbs: number }>;
-    }
-
-    const cutoff = new Date();
-    cutoff.setHours(0, 0, 0, 0);
-    cutoff.setDate(cutoff.getDate() - WINDOW_DAYS[statsWindow]);
-    const cutoffStr = localDateString(cutoff);
-
-    const map = new Map<string, LiftGroupData>();
-    for (const cfg of LIFT_GROUPS) {
-      map.set(cfg.key, {
-        config: cfg,
-        entries: [],
-        trainingDays: 0,
-        totalSets: 0, totalReps: 0, perSessionE1rm: [],
-        cycleBest: null,
-        totalTonnageLbs: 0,
-        perSessionTopSet: [],
-      });
-    }
-
-    for (const e of allEntries) {
-      if (!e.block_id || blockTypeMap.get(e.block_id) !== 'strength') continue;
-      if (e.workout_date < cutoffStr) continue;
-      const key = liftCardFor(e, classifyLift);
-      map.get(key)!.entries.push(e);
-    }
-
-    for (const data of map.values()) {
-      const days = new Set<string>();
-      let totalSets = 0;
-      let totalReps = 0;
-      let bestLbs = 0;
-      let best: { weight: number; unit: string; lbs: number; reps: number | null; date: string } | null = null;
-      let tonnage = 0;
-      const perDay = new Map<string, { weight: number; unit: string; lbs: number }>();
-
-      const chrono = [...data.entries].sort((a, b) =>
-        a.workout_date !== b.workout_date
-          ? a.workout_date.localeCompare(b.workout_date)
-          : (a.sort_order ?? 0) - (b.sort_order ?? 0)
-      );
-
-      let runMax = 0;
-      const prIds = new Set<string>();
-      const perDayE1 = new Map<string, number>();
-      for (const e of chrono) {
-        days.add(e.workout_date);
-        if (e.weight == null || e.weight <= 0) continue;
-        // A row can stand for several sets ("5x3" saved once). The loggers save
-        // one row per set (sets = 1), but count `sets` like the ledger below,
-        // Accessory and Skills do, so the header and ledger agree on any row.
-        const nSets = e.sets != null && e.sets > 0 ? e.sets : 1;
-        totalSets += nSets;
-        const lbs = toLbs(e.weight, e.weight_unit);
-        if (lbs > bestLbs) { bestLbs = lbs; best = { weight: e.weight, unit: e.weight_unit, lbs, reps: e.reps ?? null, date: e.workout_date }; }
-        if (lbs > runMax) { runMax = lbs; prIds.add(e.id); }
-        if (e.reps != null && e.reps > 0) { tonnage += lbs * e.reps * nSets; totalReps += e.reps * nSets; }
-        // Estimated 1RM (Epley), the motion metric: 195x5 is ~227.
-        // Reps capped at 15 — the formula degrades into fiction above that.
-        const e1 = e.reps != null && e.reps > 1 ? lbs * (1 + Math.min(e.reps, 15) / 30) : lbs;
-        if (e1 > (perDayE1.get(e.workout_date) ?? 0)) perDayE1.set(e.workout_date, e1);
-        const existing = perDay.get(e.workout_date);
-        if (!existing || lbs > existing.lbs) {
-          perDay.set(e.workout_date, { weight: e.weight, unit: e.weight_unit, lbs });
-        }
-      }
-
-      data.entries = data.entries.map(e => ({ ...e, isPR: prIds.has(e.id) }));
-      data.trainingDays = days.size;
-      data.totalSets = totalSets;
-      data.totalReps = totalReps;
-      data.cycleBest = best;
-      data.totalTonnageLbs = tonnage;
-      data.perSessionTopSet = [...perDay.entries()]
-        .map(([date, v]) => ({ date, ...v }))
-        .sort((a, b) => a.date.localeCompare(b.date));
-      data.perSessionE1rm = [...perDayE1.entries()]
-        .map(([date, lbs]) => ({ date, lbs }))
-        .sort((a, b) => a.date.localeCompare(b.date));
-    }
-
-    return map;
-  }, [allEntries, blockTypeMap, statsWindow]);
-
   // Metcon blocks flattened with their workout_date — fed into the new
   // MetconsTab for stats, charts, heatmap, and history list.
   const metconBlocks = useMemo(() => {
@@ -1317,31 +1182,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     }
     return out;
   }, [logs, blocksByLog, entriesByLog]);
-
-  // Cross-lift summary charts (top of Strength tab). Sorted by value desc so
-  // the biggest contributors land at the top.
-  const strengthOverview = useMemo(() => {
-    const volume: Array<{ key: string; displayName: string; tonnageLbs: number }> = [];
-    const topSet: Array<{ key: string; displayName: string; weight: number; unit: string; lbs: number }> = [];
-    for (const cfg of LIFT_GROUPS) {
-      const data = strengthByGroup.get(cfg.key)!;
-      if (data.totalTonnageLbs > 0) {
-        volume.push({ key: cfg.key, displayName: cfg.displayName, tonnageLbs: data.totalTonnageLbs });
-      }
-      if (data.cycleBest) {
-        topSet.push({
-          key: cfg.key,
-          displayName: cfg.displayName,
-          weight: data.cycleBest.weight,
-          unit: data.cycleBest.unit,
-          lbs: data.cycleBest.lbs,
-        });
-      }
-    }
-    volume.sort((a, b) => b.tonnageLbs - a.tonnageLbs);
-    topSet.sort((a, b) => b.lbs - a.lbs);
-    return { volume, topSet };
-  }, [strengthByGroup]);
 
   // ── Accessory data: group entries by movement within the stats window
   // (mirrors strength, but tolerant of weightless entries like band or
@@ -2536,12 +2376,18 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                   ))}
                 </div>
 
-                {/* Overview: tonnage + top-set bars across all lift groups (90 days). */}
+                {strengthFailed ? (
+                  <div className="auth-error" role="alert" style={{ display: 'block', marginTop: 12 }}>
+                    Your lifts could not be loaded. Close this tab and open it again.
+                  </div>
+                ) : strength?.window !== statsWindow ? (
+                  <div className="tl-empty"><div className="tl-empty-desc">Loading your lifts...</div></div>
+                ) : (
+                <>
+                {/* Overview: tonnage + top-set bars across all lift cards. */}
                 {(() => {
-                  const { volume, topSet } = strengthOverview;
+                  const { volume, top_set: topSet } = strength;
                   if (volume.length === 0 && topSet.length === 0) return null;
-                  const maxVol = volume.reduce((m, v) => Math.max(m, v.tonnageLbs), 0);
-                  const maxTop = topSet.reduce((m, v) => Math.max(m, v.lbs), 0);
                   const section: React.CSSProperties = { marginBottom: 12, padding: 12, background: 'var(--surface2)', borderRadius: 8 };
                   const title: React.CSSProperties = { fontSize: 11, fontWeight: 700, letterSpacing: 0.5, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 };
                   const row: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, fontSize: 12 };
@@ -2555,12 +2401,11 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                           <div style={title}>Volume — {WINDOW_LABELS[statsWindow]} (tonnage)</div>
                           {volume.map(v => (
                             <div key={v.key} style={row}>
-                              <span style={name}>{v.displayName}</span>
+                              <span style={name}>{v.name}</span>
                               <div style={track}>
-                                <div style={{ height: '100%', width: `${(v.tonnageLbs / maxVol) * 100}%`, background: 'var(--accent)' }} />
+                                <div style={{ height: '100%', width: `${v.share}%`, background: 'var(--accent)' }} />
                               </div>
-                              {/* Shown in the athlete's profile unit, like the e1RM chart; was always "lb". */}
-                              <span style={value}>{Math.round(profileUnits === 'kg' ? v.tonnageLbs / LB_PER_KG : v.tonnageLbs).toLocaleString()} {profileUnits === 'kg' ? 'kg' : 'lb'}</span>
+                              <span style={value}>{v.value.toLocaleString()} {v.unit}</span>
                             </div>
                           ))}
                         </div>
@@ -2570,9 +2415,9 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                           <div style={title}>Top Set — {WINDOW_LABELS[statsWindow]}</div>
                           {topSet.map(t => (
                             <div key={t.key} style={row}>
-                              <span style={name}>{t.displayName}</span>
+                              <span style={name}>{t.name}</span>
                               <div style={track}>
-                                <div style={{ height: '100%', width: `${(t.lbs / maxTop) * 100}%`, background: 'var(--accent)' }} />
+                                <div style={{ height: '100%', width: `${t.share}%`, background: 'var(--accent)' }} />
                               </div>
                               <span style={value}>{t.weight}{t.unit}</span>
                             </div>
@@ -2584,15 +2429,10 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                   );
                 })()}
 
-                {/* Per-lift-group collapsible cards. */}
+                {/* Per-lift collapsible cards. */}
                 {(() => {
                   const q = strengthSearch.toLowerCase();
-                  const visible = LIFT_GROUPS.filter(cfg => {
-                    const data = strengthByGroup.get(cfg.key)!;
-                    if (data.entries.length === 0) return false;
-                    if (!q) return true;
-                    return cfg.displayName.toLowerCase().includes(q);
-                  });
+                  const visible = strength.cards.filter(card => !q || card.name.toLowerCase().includes(q));
                   if (visible.length === 0) {
                     return (
                       <div className="tl-empty">
@@ -2602,155 +2442,108 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                       </div>
                     );
                   }
-                  return visible.map(cfg => {
-                    const data = strengthByGroup.get(cfg.key)!;
-                    const expanded = expandedLiftGroups.has(cfg.key);
-                    const oneRM = cfg.profileKey ? oneRMs[cfg.profileKey] : null;
-                    const oneRMLabel =
-                      cfg.key === 'snatch' ? 'Snatch 1RM'
-                      : cfg.key === 'clean_and_jerk' ? 'Clean & Jerk 1RM'
-                      : '1RM';
-                    const sessionsDesc = [...data.entries].sort((a, b) =>
-                      b.workout_date !== a.workout_date
-                        ? b.workout_date.localeCompare(a.workout_date)
-                        : (b.sort_order ?? 0) - (a.sort_order ?? 0)
-                    );
-                    // Collapsed-card extras: last-trained recency, cycle best as
-                    // % of the profile 1RM (lbs is the comparison currency), and
-                    // a top-set trend sparkline (skipped for Other Strength —
-                    // mixed movements don't share an axis).
-                    const lastTrained = sessionsDesc.length > 0 ? sessionsDesc[0].workout_date : null;
-                    const oneRMLbs = oneRM != null ? toLbs(oneRM, profileUnits) : 0;
-                    const pctOfOneRM = data.cycleBest && oneRMLbs > 0
-                      ? Math.round((data.cycleBest.lbs / oneRMLbs) * 100)
-                      : null;
-                    const trendValues = cfg.key !== 'other' && data.perSessionE1rm.length >= 2
-                      ? data.perSessionE1rm.map(s => s.lbs)
-                      : null;
+                  const fmtAxis = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                  return visible.map(card => {
+                    const expanded = expandedLiftGroups.has(card.key);
                     return (
-                      <div key={cfg.key} className="tl-movement-card" style={{ padding: 0 }}>
+                      <div key={card.key} className="tl-movement-card" style={{ padding: 0 }}>
                         <button
                           onClick={() => setExpandedLiftGroups(prev => {
                             const next = new Set(prev);
-                            if (next.has(cfg.key)) next.delete(cfg.key); else next.add(cfg.key);
+                            if (next.has(card.key)) next.delete(card.key); else next.add(card.key);
                             return next;
                           })}
                           style={{ width: '100%', background: 'transparent', border: 'none', color: 'var(--text)', cursor: 'pointer', padding: 12, textAlign: 'left', fontFamily: 'inherit' }}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                            <span style={{ fontWeight: 600, fontSize: 15 }}>{cfg.displayName}</span>
-                            <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{data.trainingDays} day{data.trainingDays !== 1 ? 's' : ''}</span>
-                            {trendValues && (
+                            <span style={{ fontWeight: 600, fontSize: 15 }}>{card.name}</span>
+                            <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{card.days} day{card.days !== 1 ? 's' : ''}</span>
+                            {card.trend && (
                               <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
-                                <Sparkline values={trendValues} width={72} height={22} />
+                                <Sparkline values={card.trend} width={72} height={22} />
                               </span>
                             )}
-                            <span style={{ marginLeft: trendValues ? 0 : 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{expanded ? '▲' : '▼'}</span>
+                            <span style={{ marginLeft: card.trend ? 0 : 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{expanded ? '▲' : '▼'}</span>
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
-                            {data.totalSets} set{data.totalSets !== 1 ? 's' : ''}
-                            {data.totalReps > 0 && <> · {data.totalReps} reps</>}
-                            {oneRM != null && <> · {oneRMLabel} {oneRM}{profileUnits}</>}
-                            {data.cycleBest && (
-                              <> · Best ({WINDOW_SHORT[statsWindow]}) {data.cycleBest.weight}{data.cycleBest.unit}
-                                {data.cycleBest.reps != null && <> x{data.cycleBest.reps}</>}
-                                {pctOfOneRM != null && <> ({pctOfOneRM}% of 1RM)</>}
+                            {card.sets} set{card.sets !== 1 ? 's' : ''}
+                            {card.reps > 0 && <> · {card.reps} reps</>}
+                            {card.one_rm && <> · {card.one_rm.label} {card.one_rm.value}{card.one_rm.unit}</>}
+                            {card.best && (
+                              <> · Best ({WINDOW_SHORT[statsWindow]}) {card.best.weight}{card.best.unit}
+                                {card.best.reps != null && <> x{card.best.reps}</>}
+                                {card.best.pct_of_one_rm != null && <> ({card.best.pct_of_one_rm}% of 1RM)</>}
                               </>
                             )}
-                            {lastTrained && <> · Last {fmtShortDate(lastTrained)}</>}
+                            {card.last_trained && <> · Last {fmtShortDate(card.last_trained)}</>}
                           </div>
                         </button>
                         {expanded && (
                           <div style={{ padding: '0 12px 12px' }}>
-                            {/* Per-session top-set chart. Skipped for Other Strength (mixed-axis movements). */}
-                            {cfg.key !== 'other' && data.perSessionTopSet.length >= 2 && (() => {
-                              const maxLbs = data.perSessionTopSet.reduce((m, s) => Math.max(m, s.lbs), 0);
-                              const first = data.perSessionTopSet[0];
-                              const last = data.perSessionTopSet[data.perSessionTopSet.length - 1];
-                              const fmtAxis = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                              return (
-                                <div style={{ padding: 10, background: 'var(--surface2)', borderRadius: 6 }}>
-                                  <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 }}>
-                                    Top set per session
+                            {/* Top set of each day. Not on Other Strength (mixed movements). */}
+                            {card.top_sets && (
+                              <div style={{ padding: 10, background: 'var(--surface2)', borderRadius: 6 }}>
+                                <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 }}>
+                                  Top set per session
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 80 }}>
+                                  {card.top_sets.map(s => (
+                                    <div
+                                      key={s.date}
+                                      title={`${s.date}: ${s.weight}${s.unit}`}
+                                      style={{ flex: 1, minWidth: 4, maxWidth: 40, height: `${s.bar}%`, background: 'var(--accent)', borderRadius: 2 }}
+                                    />
+                                  ))}
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10, color: 'var(--text-muted)' }}>
+                                  <span>{fmtAxis(card.top_sets[0].date)}</span>
+                                  <span>{fmtAxis(card.top_sets[card.top_sets.length - 1].date)}</span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Estimated one-rep max of each day: the server's one rule. */}
+                            {card.est_one_rm && (
+                              <div style={{ padding: 10, background: 'var(--surface2)', borderRadius: 6, marginTop: 8 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
+                                  <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                                    Estimated 1RM per session
                                   </div>
-                                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 80 }}>
-                                    {data.perSessionTopSet.map((s, i) => (
-                                      <div
-                                        key={i}
-                                        title={`${s.date}: ${s.weight}${s.unit}`}
-                                        style={{
-                                          flex: 1, minWidth: 4, maxWidth: 40,
-                                          height: `${maxLbs > 0 ? Math.max((s.lbs / maxLbs) * 100, 4) : 4}%`,
-                                          background: 'var(--accent)', borderRadius: 2,
-                                        }}
-                                      />
-                                    ))}
-                                  </div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10, color: 'var(--text-muted)' }}>
-                                    <span>{fmtAxis(first.date)}</span>
-                                    <span>{fmtAxis(last.date)}</span>
+                                  <div style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono' }}>
+                                    best {card.est_one_rm.best}{card.est_one_rm.unit} · latest {card.est_one_rm.latest}{card.est_one_rm.unit}
                                   </div>
                                 </div>
-                              );
-                            })()}
-
-                            {/* Estimated-1RM trend (Epley from each session's best set) —
-                                the motion metric; needs two sessions to be a trend. */}
-                            {cfg.key !== 'other' && data.perSessionE1rm.length >= 2 && (() => {
-                              const pts = data.perSessionE1rm;
-                              const maxE1 = pts.reduce((m, s) => Math.max(m, s.lbs), 0);
-                              const toDisplay = (lbs: number) => Math.round(profileUnits === 'kg' ? lbs / 2.20462 : lbs);
-                              const fmtAxis = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                              const latest = pts[pts.length - 1];
-                              return (
-                                <div style={{ padding: 10, background: 'var(--surface2)', borderRadius: 6, marginTop: 8 }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
-                                    <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                                      Estimated 1RM per session
-                                    </div>
-                                    <div style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono' }}>
-                                      best {toDisplay(maxE1)}{profileUnits} · latest {toDisplay(latest.lbs)}{profileUnits}
-                                    </div>
-                                  </div>
-                                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 80 }}>
-                                    {pts.map((s, i) => (
-                                      <div
-                                        key={i}
-                                        title={`${s.date}: ~${toDisplay(s.lbs)}${profileUnits}`}
-                                        style={{
-                                          flex: 1, minWidth: 4, maxWidth: 40,
-                                          height: `${maxE1 > 0 ? Math.max((s.lbs / maxE1) * 100, 4) : 4}%`,
-                                          background: s.lbs >= maxE1 ? 'var(--accent)' : 'var(--accent-glow, rgba(255,58,58,.45))',
-                                          borderRadius: 2,
-                                        }}
-                                      />
-                                    ))}
-                                  </div>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10, color: 'var(--text-muted)' }}>
-                                    <span>{fmtAxis(pts[0].date)}</span>
-                                    <span>{fmtAxis(latest.date)}</span>
-                                  </div>
+                                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 80 }}>
+                                  {card.est_one_rm.points.map(s => (
+                                    <div
+                                      key={s.date}
+                                      title={`${s.date}: ~${s.value}${card.est_one_rm?.unit}`}
+                                      style={{
+                                        flex: 1, minWidth: 4, maxWidth: 40,
+                                        height: `${s.bar}%`,
+                                        background: s.is_best ? 'var(--accent)' : 'var(--accent-glow, rgba(255,58,58,.45))',
+                                        borderRadius: 2,
+                                      }}
+                                    />
+                                  ))}
                                 </div>
-                              );
-                            })()}
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10, color: 'var(--text-muted)' }}>
+                                  <span>{fmtAxis(card.est_one_rm.points[0].date)}</span>
+                                  <span>{fmtAxis(card.est_one_rm.points[card.est_one_rm.points.length - 1].date)}</span>
+                                </div>
+                              </div>
+                            )}
 
-                            {/* Session ledger (newest first): one line per day+movement
-                                — "4×4 · 16 reps" — expanding to the raw set rows (with
+                            {/* Ledger (newest first): one line per date and movement
+                                — "4×4 · 16 reps" — expanding to its set rows (with
                                 editing) on tap. Latest 20 lines, then Show all. */}
                             <div style={{ marginTop: 8 }}>
                               {(() => {
-                                type SessionGroup = { date: string; movement: string; entries: typeof sessionsDesc };
-                                const groups: SessionGroup[] = [];
-                                for (const e of sessionsDesc) {
-                                  const lastG = groups[groups.length - 1];
-                                  if (lastG && lastG.date === e.workout_date && lastG.movement === e.movement) lastG.entries.push(e);
-                                  else groups.push({ date: e.workout_date, movement: e.movement, entries: [e] });
-                                }
-                                const showAll = showAllSkillSessions.has(cfg.key);
-                                const visibleGroups = showAll ? groups : groups.slice(0, 20);
-                                const renderEntryRow = (e: typeof sessionsDesc[number], i: number) => (
+                                const showAll = showAllSkillSessions.has(card.key);
+                                const visibleLines = showAll ? card.ledger : card.ledger.slice(0, 20);
+                                const renderSetRow = (e: LedgerSet) => (
                                 editingEntryId === e.id ? (
-                                  <div key={i} className="tl-set-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                                  <div key={e.id} className="tl-set-row" style={{ flexWrap: 'wrap', gap: 6 }}>
                                     <input type="number" value={editFields.weight} onChange={ev => setEditFields(f => ({ ...f, weight: ev.target.value }))} placeholder="Weight" style={{ width: 70, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
                                     <input type="number" value={editFields.reps} onChange={ev => setEditFields(f => ({ ...f, reps: ev.target.value }))} placeholder="Reps" style={{ width: 50, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
                                     <input type="number" value={editFields.rpe} onChange={ev => setEditFields(f => ({ ...f, rpe: ev.target.value }))} placeholder="RPE" style={{ width: 45, padding: '3px 6px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text)' }} />
@@ -2759,8 +2552,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                     <button onClick={() => deleteEntry(e.id)} disabled={editSaving} style={{ padding: '2px 8px', fontSize: 11, background: 'transparent', color: 'var(--danger, #e74c3c)', border: 'none', cursor: 'pointer' }}>Delete</button>
                                   </div>
                                 ) : (
-                                  <div key={i} className="tl-set-row">
-                                    <span className="tl-set-date">{fmtShortDate(e.workout_date)}</span>
+                                  <div key={e.id} className="tl-set-row">
+                                    <span className="tl-set-date">{fmtShortDate(e.date)}</span>
                                     <span style={{ fontSize: 12, color: 'var(--text-dim)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatMovementName(e.movement)}</span>
                                     <span className="tl-set-value">
                                       {e.weight != null ? `${e.weight}${e.weight_unit}` : '—'}
@@ -2768,7 +2561,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                     </span>
                                     {e.set_number != null && <span className="tl-set-detail">Set {e.set_number}</span>}
                                     {e.rpe != null && <span className="tl-set-detail">RPE {e.rpe}</span>}
-                                    {e.isPR && (
+                                    {e.pr && (
                                       <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.5, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 3 }}>PR</span>
                                     )}
                                     <button hidden={isViewOnlyLog(e.log_id)} onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} style={{ padding: '1px 6px', fontSize: 11, background: 'transparent', color: 'var(--text-muted)', border: 'none', cursor: 'pointer', opacity: 0.6 }} title="Edit">
@@ -2779,24 +2572,9 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                               );
                                 return (
                                   <>
-                                    {visibleGroups.map((g) => {
-                                      const gkey = `${cfg.key}|${g.date}|${g.movement}`;
-                                      const gExpanded = expandedSkillSessions.has(gkey) || g.entries.some(e => e.id === editingEntryId);
-                                      const effVals = g.entries.map(e => e.reps_completed ?? e.reps);
-                                      const setCounts = g.entries.map(e => (e.sets != null && e.sets > 0 ? e.sets : 1));
-                                      const totSets = setCounts.reduce((a2, b2) => a2 + b2, 0);
-                                      const totReps = g.entries.reduce((sum, e, i2) => sum + setCounts[i2] * ((e.reps_completed ?? e.reps) ?? 0), 0);
-                                      const totHold = g.entries.reduce((sum, e, i2) => sum + setCounts[i2] * (e.hold_seconds ?? 0), 0);
-                                      const uniformReps = totReps > 0 && effVals.every(v => v != null && v === effVals[0]) ? effVals[0] : null;
-                                      const rpeMax = g.entries.reduce((m, e) => (e.rpe != null && e.rpe > m ? e.rpe : m), 0);
-                                      const faults = [...new Set(g.entries.flatMap(e => e.faults_observed ?? []))];
-                                      const summary = totReps > 0
-                                        ? (totSets === 1 ? `${totReps} reps`
-                                          : uniformReps != null ? `${totSets}×${uniformReps} · ${totReps} reps`
-                                          : `${totSets} sets · ${totReps} reps`)
-                                        : totHold > 0
-                                          ? (totSets === 1 ? `${totHold}s hold` : `${totSets} sets · ${totHold}s total`)
-                                          : `${totSets} set${totSets !== 1 ? 's' : ''}`;
+                                    {visibleLines.map((g) => {
+                                      const gkey = `${card.key}|${g.date}|${g.movement}`;
+                                      const gExpanded = expandedSkillSessions.has(gkey) || g.sets.some(e => e.id === editingEntryId);
                                       return (
                                         <div key={gkey}>
                                           <div
@@ -2810,27 +2588,27 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                           >
                                             <span className="tl-set-date">{fmtShortDate(g.date)}</span>
                                             <span style={{ fontSize: 12, color: 'var(--text-dim)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatMovementName(g.movement)}</span>
-                                            <span className="tl-set-value">{summary}</span>
-                                            {rpeMax > 0 && <span className="tl-set-detail">RPE {rpeMax}</span>}
-                                            {faults.length > 0 && (
-                                              <span className="tl-set-detail" style={{ color: 'var(--danger, #e74c3c)', fontSize: 11 }}>{faults.join(', ')}</span>
+                                            <span className="tl-set-value">{g.summary}</span>
+                                            {g.effort != null && <span className="tl-set-detail">RPE {g.effort}</span>}
+                                            {g.faults.length > 0 && (
+                                              <span className="tl-set-detail" style={{ color: 'var(--danger, #e74c3c)', fontSize: 11 }}>{g.faults.join(', ')}</span>
                                             )}
                                             <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{gExpanded ? '▲' : '▼'}</span>
                                           </div>
                                           {gExpanded && (
                                             <div style={{ paddingLeft: 10, borderLeft: '2px solid var(--border)', marginLeft: 4 }}>
-                                              {g.entries.map((e, i2) => renderEntryRow(e, i2))}
+                                              {g.sets.map(renderSetRow)}
                                             </div>
                                           )}
                                         </div>
                                       );
                                     })}
-                                    {groups.length > 20 && !showAll && (
+                                    {card.ledger.length > 20 && !showAll && (
                                       <button
-                                        onClick={() => setShowAllSkillSessions(prev => new Set(prev).add(cfg.key))}
+                                        onClick={() => setShowAllSkillSessions(prev => new Set(prev).add(card.key))}
                                         style={{ width: '100%', marginTop: 8, padding: '8px 0', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-dim)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
                                       >
-                                        Show all ({groups.length} sessions)
+                                        Show all ({card.ledger.length} sessions)
                                       </button>
                                     )}
                                   </>
@@ -2843,6 +2621,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                     );
                   });
                 })()}
+                </>
+                )}
               </div>
             ) : tab === 'metcons' ? (
               /* ── Metcons Tab ── */

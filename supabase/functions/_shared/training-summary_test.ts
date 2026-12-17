@@ -17,8 +17,13 @@ Deno.test("estimateOneRepMax: Epley + reps-in-reserve", () => {
   assertEquals(estimateOneRepMax(200, 5, 8), 247);
   // no RPE → no RIR bonus, plain Epley
   assertEquals(estimateOneRepMax(200, 5, null), 233);
-  // a true single @ RPE10 ≈ the weight
-  assertEquals(estimateOneRepMax(300, 1, 10), 310);
+  // a single with nothing in reserve is the weight itself
+  assertEquals(estimateOneRepMax(300, 1, 10), 300);
+  assertEquals(estimateOneRepMax(400, 1, null), 400);
+  // a single with two in reserve is a three-rep capacity
+  assertEquals(estimateOneRepMax(300, 1, 8), 330);
+  // effective reps are capped at 12
+  assertEquals(estimateOneRepMax(100, 20, null), 140);
 });
 
 const ASOF = "2026-06-28";

@@ -425,7 +425,7 @@
   "src/pages/ProgramsListPage.tsx": 6,
   "src/pages/SettingsPage.tsx": 1,
   "src/pages/StayPage.tsx": 1,
-  "src/pages/TrainingLogPage.tsx": 89,
+  "src/pages/TrainingLogPage.tsx": 64,
   "src/pages/WorkoutReviewPage.tsx": 4,
   "src/pages/features/AICoachingFeaturePage.tsx": 13,
   "src/pages/features/EngineFeaturePage.tsx": 4,

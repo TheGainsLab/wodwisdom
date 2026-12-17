@@ -1,0 +1,74 @@
+/**
+ * training-lifts — the Training Log's Strength tab, worked out on the server
+ * (stage 4c-3).
+ *
+ * Body: { want: "strength", window: "d30" | "d90" | "d180" | "all" }
+ *
+ * Returns StrengthAnswer (training-strength-answer.ts): the volume and
+ * top-set bars across the lift cards, and each card's days, sets, reps, best
+ * set, charts and ledger, for the window counted back from the member's own
+ * date.
+ *
+ * The page used to work this out in the browser from the newest 200 logs,
+ * with its own estimated one-rep max formula.
+ *
+ * Reads only; writes nothing.
+ *
+ * Deploy: supabase functions deploy training-lifts --no-verify-jwt
+ */
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { getCorsHeaders } from "../_shared/cors.ts";
+import { loadMemberProfile, pullLiftRows, pullMemberTimezone } from "../_shared/member-record.ts";
+import { memberDay } from "../_shared/account-status.ts";
+import { LIFT_WINDOWS, type LiftWindow, strengthAnswer } from "../_shared/training-strength-answer.ts";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+Deno.serve(async (req) => {
+  const cors = getCorsHeaders(req);
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+  try {
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader) return json({ error: "Unauthorized" }, 401);
+    const supa = createClient(SUPABASE_URL, SERVICE_KEY);
+    const { data: { user }, error: authErr } = await supa.auth.getUser(authHeader.replace(/^Bearer\s+/i, ""));
+    if (authErr || !user) return json({ error: "Unauthorized" }, 401);
+
+    const body = await req.json().catch(() => ({})) as { want?: unknown; window?: unknown };
+    if (body.want !== "strength") return json({ error: "Missing want" }, 400);
+    if (!LIFT_WINDOWS.includes(body.window as LiftWindow)) return json({ error: "Missing window" }, 400);
+
+    const [rows, profile, zone] = await Promise.all([
+      pullLiftRows(supa, user.id, "strength"),
+      loadMemberProfile(supa, user.id),
+      pullMemberTimezone(supa, user.id),
+    ]);
+    // A profile or a zone that cannot be read is a failed answer: not a card
+    // without its one-rep max, and not another zone's date.
+    if (profile.status === "failed") throw new Error("profile could not be read");
+    if (!zone.ok) throw new Error(`timezone: ${zone.error}`);
+
+    const lifts: Record<string, number> = {};
+    const stored = profile.data?.lifts;
+    if (stored && typeof stored === "object") {
+      for (const [k, v] of Object.entries(stored as Record<string, unknown>)) {
+        const n = typeof v === "number" ? v : parseFloat(String(v));
+        if (Number.isFinite(n) && n > 0) lifts[k] = n;
+      }
+    }
+    return json(strengthAnswer({
+      ...rows,
+      lifts,
+      unit: profile.data?.units === "kg" ? "kg" : "lb",
+      window: body.window as LiftWindow,
+      today: memberDay(zone.timezone).date,
+    }));
+  } catch (e) {
+    console.error("training-lifts error:", e);
+    return json({ error: (e as Error).message }, 500);
+  }
+});

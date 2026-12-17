@@ -1,7 +1,8 @@
 /**
  * Training Log, Strength and Skills tabs: a logged entry lands on the card the
  * AI said its movement counts toward, not the card its spelling suggests.
- * An entry nobody labelled is sorted by name, as before.
+ * On Skills, an entry nobody labelled is sorted by name, as before; on
+ * Strength (worked out on the server) it is Other Strength.
  */
 import { describe, it, expect } from 'vitest';
 import { fireEvent, waitFor } from '@testing-library/react';
@@ -55,9 +56,9 @@ describe('Training Log cards', () => {
     expectNoCrash(page);
   });
 
-  it('strength: an entry nobody labelled is sorted by name, as before', async () => {
+  it('strength: an entry nobody labelled is Other Strength; its name is not read', async () => {
     const page = await open([entry('e1', 'blk-strength', 'Back Squat', null), entry('e2', 'blk-strength', 'Military Press', null)], 'Strength');
-    expect(card(page, 'Back Squat')).toMatch(/^Back Squat1 day/);
+    expect(card(page, 'Back Squat')).toBeNull();
     expect(card(page, 'Other Strength')).toMatch(/^Other Strength1 day/);
   });
 
