@@ -2,6 +2,8 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { programEdit } from '../lib/programEdit';
+import { rescheduleRow, scheduleProgramDay, unschedule } from '../lib/trainingSchedule';
 import type { Arrival, PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { useMovementVocab, matchMovements } from '../lib/movementVocab';
@@ -400,10 +402,10 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
       }
       return next;
     });
-    const { error } = await supabase.from('program_movements_v2').update(patch).eq('id', movementId);
-    if (error && previous) {
+    try { await programEdit({ action: 'movement_update', movement_id: movementId, patch }); }
+    catch (e) {
       const restore = previous;
-      setV3BlocksByWorkout(prev => {
+      if (restore) setV3BlocksByWorkout(prev => {
         const next = new Map(prev);
         for (const [wid, blocks] of next) {
           next.set(wid, blocks.map(b => ({
@@ -413,7 +415,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
         }
         return next;
       });
-      throw error;
+      throw e;
     }
   }, []);
 
@@ -432,36 +434,26 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
       }
       return next;
     });
-    const { error } = await supabase.from('program_blocks_v2').update(patch).eq('id', blockId);
-    if (error && previous) {
+    try { await programEdit({ action: 'block_update', block_id: blockId, patch }); }
+    catch (e) {
       const restore = previous;
-      setV3BlocksByWorkout(prev => {
+      if (restore) setV3BlocksByWorkout(prev => {
         const next = new Map(prev);
         for (const [wid, blocks] of next) {
           next.set(wid, blocks.map(b => b.id === blockId ? restore : b));
         }
         return next;
       });
-      throw error;
+      throw e;
     }
   }, []);
 
   // v3 add a task to a block. Block structure stays locked; only the movement
   // list grows. New row gets a placeholder name the user overwrites.
-  const MOVEMENT_SELECT = 'id, block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, sort_order';
+  // The server adds it at the end of the block and sends the row back.
   const addMovementToBlock = useCallback(async (blockId: string) => {
-    let maxSort = -1;
-    for (const blocks of v3BlocksByWorkout.values()) {
-      const b = blocks.find(bl => bl.id === blockId);
-      if (b) { for (const m of b.movements) maxSort = Math.max(maxSort, m.sort_order); break; }
-    }
-    const { data, error } = await supabase
-      .from('program_movements_v2')
-      .insert({ block_id: blockId, movement: 'New movement', sort_order: maxSort + 1 })
-      .select(MOVEMENT_SELECT)
-      .single();
-    if (error || !data) return;
-    const newMovement = data as ProgramMovementV2;
+    const said = await programEdit({ action: 'movement_add', block_id: blockId });
+    const newMovement = said.movement as ProgramMovementV2;
     setV3BlocksByWorkout(prev => {
       const next = new Map(prev);
       for (const [wid, blocks] of next) {
@@ -473,12 +465,11 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
       }
       return next;
     });
-  }, [v3BlocksByWorkout]);
+  }, []);
 
   // v3 remove a task from a block. Empty blocks are allowed (the user may re-add).
   const removeMovementFromBlock = useCallback(async (movementId: string) => {
-    const { error } = await supabase.from('program_movements_v2').delete().eq('id', movementId);
-    if (error) return;
+    await programEdit({ action: 'movement_remove', movement_id: movementId });
     setV3BlocksByWorkout(prev => {
       const next = new Map(prev);
       for (const [wid, blocks] of next) {
@@ -488,46 +479,25 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     });
   }, []);
 
-  // Calendar: assign / reschedule a program day to a date. One program day per
-  // date per user (DB partial unique index) — a collision surfaces as 23505.
+  // Calendar: put a program day on a date, or move it. The server saves it
+  // and owns the rule (one program day per date) and the words for a refusal.
   const scheduleDay = useCallback(async (workoutId: string, dateStr: string) => {
     setScheduleError(null);
     const existing = scheduleByWorkout.get(workoutId);
-    if (existing) {
-      const { error } = await supabase
-        .from('training_schedule')
-        .update({ scheduled_date: dateStr })
-        .eq('id', existing.id);
-      if (error) {
-        setScheduleError(error.code === '23505'
-          ? 'That date already has a training day scheduled.'
-          : (error.message || 'Could not reschedule.'));
-        return;
-      }
-      setScheduleByWorkout(prev => new Map(prev).set(workoutId, { ...existing, scheduled_date: dateStr }));
-    } else {
-      const { data, error } = await supabase
-        .from('training_schedule')
-        .insert({ user_id: session.user.id, program_workout_id: workoutId, scheduled_date: dateStr })
-        .select('id, scheduled_date')
-        .single();
-      if (error || !data) {
-        setScheduleError(error?.code === '23505'
-          ? 'That date already has a training day scheduled.'
-          : (error?.message || 'Could not add to calendar.'));
-        return;
-      }
-      const row = data as { id: string; scheduled_date: string };
-      setScheduleByWorkout(prev => new Map(prev).set(workoutId, { id: row.id, scheduled_date: row.scheduled_date }));
-    }
-  }, [scheduleByWorkout, session.user.id]);
+    const res = existing
+      ? await rescheduleRow(existing.id, dateStr, 'program')
+      : await scheduleProgramDay(workoutId, dateStr);
+    if (res.error || !res.id || !res.scheduled_date) { setScheduleError(res.error ?? 'Your calendar could not be changed. Try again.'); return; }
+    const row = { id: res.id, scheduled_date: res.scheduled_date };
+    setScheduleByWorkout(prev => new Map(prev).set(workoutId, { ...existing, ...row }));
+  }, [scheduleByWorkout]);
 
   const unscheduleDay = useCallback(async (workoutId: string) => {
     setScheduleError(null);
     const existing = scheduleByWorkout.get(workoutId);
     if (!existing) return;
-    const { error } = await supabase.from('training_schedule').delete().eq('id', existing.id);
-    if (error) { setScheduleError(error.message || 'Could not remove.'); return; }
+    const res = await unschedule(existing.id);
+    if (res.error) { setScheduleError(res.error); return; }
     setScheduleByWorkout(prev => {
       const next = new Map(prev);
       next.delete(workoutId);
@@ -705,10 +675,11 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   };
 
   const handleNameChange = async (newName: string) => {
-    const trimmed = newName.trim() || 'Untitled Program';
-    if (!id || !program || archived || trimmed === program.name) return;
-    const { error } = await supabase.from('programs').update({ name: trimmed }).eq('id', id).eq('user_id', session.user.id);
-    if (!error) setProgram(p => p ? { ...p, name: trimmed } : null);
+    if (!id || !program || archived || newName.trim() === program.name) return;
+    // The server saves the name (and names a blank one) and sends back what it saved.
+    const said = await programEdit({ action: 'rename', program_id: id, name: newName }).catch(() => null);
+    const saved = said?.name;
+    if (typeof saved === 'string') setProgram(p => p ? { ...p, name: saved } : null);
   };
 
   const workouts = monthFilter
@@ -1690,7 +1661,7 @@ export function V3DayView({ blocks, sourceId, workoutText, logging, readOnly, on
   );
 }
 
-function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, onRemoveMovement, canCoach, coaching, coachingLoading, coachingError, onEnsureCoaching, logging, readOnly }: {
+function V3BlockCard({ block, onUpdateMovement: saveMovement, onUpdateBlock: saveBlock, onAddMovement: addMovement, onRemoveMovement: removeMovement, canCoach, coaching, coachingLoading, coachingError, onEnsureCoaching, logging, readOnly }: {
   block: ProgramBlockV2;
   onUpdateMovement?: (movementId: string, patch: Partial<ProgramMovementV2>) => Promise<void>;
   onUpdateBlock?: (blockId: string, patch: Partial<ProgramBlockV2>) => Promise<void>;
@@ -1727,6 +1698,26 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
   // Warm-up / cool-down / mobility / active-recovery are instructions, not
   // logged work — nobody edits them, so no action row at all (AI Edit and
   // Coach already exclude them below).
+  // A hand edit the server refuses (the day is already logged, say) is put
+  // back as it was, and the server's words are shown under the block's title.
+  const [editError, setEditError] = useState<string | null>(null);
+  const refused = (e: unknown) => setEditError(e instanceof Error && e.message ? e.message : 'Your change could not be saved. Try again.');
+  const onUpdateMovement = saveMovement && (async (movementId: string, patch: Partial<ProgramMovementV2>) => {
+    setEditError(null);
+    try { await saveMovement(movementId, patch); } catch (e) { refused(e); throw e; }
+  });
+  const onUpdateBlock = saveBlock && (async (blockId: string, patch: Partial<ProgramBlockV2>) => {
+    setEditError(null);
+    try { await saveBlock(blockId, patch); } catch (e) { refused(e); throw e; }
+  });
+  const onAddMovement = addMovement && (async (blockId: string) => {
+    setEditError(null);
+    try { await addMovement(blockId); } catch (e) { refused(e); }
+  });
+  const onRemoveMovement = removeMovement && (async (movementId: string) => {
+    setEditError(null);
+    try { await removeMovement(movementId); } catch (e) { refused(e); }
+  });
   const NON_EDITABLE_TYPES = ['warm-up', 'cool-down', 'mobility', 'active-recovery'];
   const canEdit = !readOnly && !!onUpdateMovement && !NON_EDITABLE_TYPES.includes(block.block_type);
 
@@ -1909,6 +1900,9 @@ function V3BlockCard({ block, onUpdateMovement, onUpdateBlock, onAddMovement, on
         )}
       </div>
       <div style={dimStyle}>
+      {editing && editError && (
+        <div role="alert" style={{ fontSize: 13, color: 'var(--danger, #e5484d)', margin: '4px 0 8px' }}>{editError}</div>
+      )}
       {editing && onUpdateBlock ? (
         <input
           type="text"

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { programEdit } from '../lib/programEdit';
 import Nav from '../components/Nav';
 import CoachChat from '../components/CoachChat';
 import {
@@ -250,11 +251,11 @@ export default function DayPage(_props: { session: Session }) {
       previous = b.movements[idx];
       return { ...b, movements: b.movements.map((m, i) => i === idx ? { ...m, ...patch } : m) };
     }));
-    const { error } = await supabase.from('program_movements_v2').update(patch).eq('id', movementId);
-    if (error && previous) {
+    try { await programEdit({ action: 'movement_update', movement_id: movementId, patch }); }
+    catch (e) {
       const restore = previous;
-      setBlocks(prev => prev.map(b => ({ ...b, movements: b.movements.map(m => m.id === movementId ? restore : m) })));
-      throw error;
+      if (restore) setBlocks(prev => prev.map(b => ({ ...b, movements: b.movements.map(m => m.id === movementId ? restore : m) })));
+      throw e;
     }
   };
 
@@ -265,30 +266,23 @@ export default function DayPage(_props: { session: Session }) {
       previous = b;
       return { ...b, ...patch };
     }));
-    const { error } = await supabase.from('program_blocks_v2').update(patch).eq('id', blockId);
-    if (error && previous) {
+    try { await programEdit({ action: 'block_update', block_id: blockId, patch }); }
+    catch (e) {
       const restore = previous;
-      setBlocks(prev => prev.map(b => b.id === blockId ? restore : b));
-      throw error;
+      if (restore) setBlocks(prev => prev.map(b => b.id === blockId ? restore : b));
+      throw e;
     }
   };
 
+  // The server adds the movement at the end of the block and sends the row back.
   const addMovementToBlock = async (blockId: string) => {
-    const blk = blocks.find(b => b.id === blockId);
-    const maxSort = blk ? blk.movements.reduce((mx, m) => Math.max(mx, m.sort_order), -1) : -1;
-    const { data, error } = await supabase
-      .from('program_movements_v2')
-      .insert({ block_id: blockId, movement: 'New movement', sort_order: maxSort + 1 })
-      .select(MOVEMENT_SELECT)
-      .single();
-    if (error || !data) return;
-    const nm = data as ProgramMovementV2;
+    const said = await programEdit({ action: 'movement_add', block_id: blockId });
+    const nm = said.movement as ProgramMovementV2;
     setBlocks(prev => prev.map(b => b.id === blockId ? { ...b, movements: [...b.movements, nm] } : b));
   };
 
   const removeMovementFromBlock = async (movementId: string) => {
-    const { error } = await supabase.from('program_movements_v2').delete().eq('id', movementId);
-    if (error) return;
+    await programEdit({ action: 'movement_remove', movement_id: movementId });
     setBlocks(prev => prev.map(b => ({ ...b, movements: b.movements.filter(m => m.id !== movementId) })));
   };
 

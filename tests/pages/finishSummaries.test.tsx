@@ -93,15 +93,17 @@ describe('program day: a weight edited by hand', () => {
   it('drops the percentage that belonged to the old weight', async () => {
     const tables = programTables({ weeks: [[1, 1, 'written'], [1, 2, 'outline']] }, ['programming', 'ai_chat']);
     (tables.program_movements_v2 as Array<Record<string, unknown>>).find((m) => m.id === 'm1w1d1-m1')!.target_pct_1rm = 72;
-    const page = await openPage({ data: { userId: USER, tables }, path: '/day/m1w1d1', route: '/day/:workoutId', element: (s) => <DayPage session={s} /> });
+    // The server saves a hand edit (program-edit); the page writes nothing itself.
+    const sent: Array<{ action: string; patch?: unknown }> = [];
+    const functions = { 'program-edit': (body: unknown) => { sent.push(body as { action: string; patch?: unknown }); return { ok: true }; } };
+    const page = await openPage({ data: { userId: USER, tables, functions }, path: '/day/m1w1d1', route: '/day/:workoutId', element: (s) => <DayPage session={s} /> });
     await waitFor(() => expect(page.container.textContent).toMatch(/\(72%\)/));
     fireEvent.click(page.getAllByRole('button', { name: 'Edit block' })[0]);
     const weight = await waitFor(() => page.getByDisplayValue('100')) as HTMLInputElement;
     fireEvent.change(weight, { target: { value: '90' } });
     fireEvent.blur(weight);
     await waitFor(() => {
-      const w = page.fake.writes.find((x) => x.table === 'program_movements_v2' && x.op === 'update');
-      expect(w?.payload).toEqual({ weight: 90, target_pct_1rm: null });
+      expect(sent.find((x) => x.action === 'movement_update')?.patch).toEqual({ weight: 90, target_pct_1rm: null });
     });
     fireEvent.click(page.getByRole('button', { name: 'Done editing block' }));
     await waitFor(() => expect(page.container.textContent).not.toMatch(/\(72%\)/));

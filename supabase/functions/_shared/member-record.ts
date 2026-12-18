@@ -1433,6 +1433,38 @@ export async function pullProgramDay(supa: SupabaseClient, userId: string, worko
   return { ...day, archived_at: owner.archived_at ?? null };
 }
 
+// ── What a hand edit of a written program needs (program-edit) ─────────────
+
+/** The day and kind of one written block. null when there is no such block. */
+export interface WrittenBlockPlace { id: string; program_workout_id: string; block_type: string | null }
+export async function pullBlockPlace(supa: SupabaseClient, blockId: string): Promise<WrittenBlockPlace | null> {
+  return must(
+    await supa.from("program_blocks_v2").select("id, program_workout_id, block_type").eq("id", blockId).maybeSingle(),
+    "program_blocks_v2",
+  ) as WrittenBlockPlace | null;
+}
+/** The block one written movement is in. null when there is no such movement. */
+export async function pullMovementBlockId(supa: SupabaseClient, movementId: string): Promise<string | null> {
+  const row = must(
+    await supa.from("program_movements_v2").select("block_id").eq("id", movementId).maybeSingle(),
+    "program_movements_v2",
+  ) as { block_id: string } | null;
+  return row?.block_id ?? null;
+}
+/** The page positions already used in one written block. */
+export async function pullBlockMovementOrders(supa: SupabaseClient, blockId: string): Promise<number[]> {
+  const rows = (must(
+    await supa.from("program_movements_v2").select("sort_order").eq("block_id", blockId),
+    "program_movements_v2",
+  ) ?? []) as Array<{ sort_order: number }>;
+  return rows.map((r) => r.sort_order);
+}
+/** Is this account an admin? A read that fails throws, it never reads as no. */
+export async function pullIsAdmin(supa: SupabaseClient, userId: string): Promise<boolean> {
+  const row = must(await supa.from("profiles").select("role").eq("id", userId).maybeSingle(), "profiles") as { role: string | null } | null;
+  return row?.role === "admin";
+}
+
 // ── A program day's log (day-log, save-workout-block) ───────────────────────
 
 /** One written block of a day, with what a save scores a result against. */

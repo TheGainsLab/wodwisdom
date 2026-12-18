@@ -11,6 +11,7 @@
  * the bucket's owner-prefix RLS applies.
  */
 
+import { askServer } from './serverSave';
 import { supabase, getAuthHeaders, PARSE_ACTIVITY_ENDPOINT } from './supabase';
 
 export const WORKOUT_TYPES = ['conditioning', 'metcon', 'strength', 'skills', 'other'] as const;
@@ -127,14 +128,11 @@ export async function saveActivity(
   // benchmark are checked and saved by the server (activity-save).
   const imagePath = image ? await uploadActivityImage(user.id, image) : null;
 
-  const { data, error } = await supabase.functions.invoke('activity-save', {
-    body: { action: 'save', date, raw_text: rawText, activity: parsed, image_path: imagePath },
-  });
-  const said = data as { ok?: boolean; error?: string; activity?: AthleteActivity } | null;
-  if (error || !said?.ok || !said.activity) {
-    throw new Error(said?.error || 'Your activity could not be saved. Try again.');
-  }
-  return said.activity;
+  const said = await askServer('activity-save',
+    { action: 'save', date, raw_text: rawText, activity: parsed, image_path: imagePath },
+    'Your activity could not be saved. Try again.');
+  if (!said.activity) throw new Error('Your activity could not be saved. Try again.');
+  return said.activity as AthleteActivity;
 }
 
 /** A blank card for the manual-entry path (skip the parse entirely). */
@@ -173,9 +171,7 @@ export async function listActivities(limit = 200): Promise<AthleteActivity[]> {
 }
 
 export async function deleteActivity(id: string): Promise<void> {
-  const { data, error } = await supabase.functions.invoke('activity-save', { body: { action: 'delete', id } });
-  const said = data as { ok?: boolean; error?: string } | null;
-  if (error || !said?.ok) throw new Error(said?.error || 'That activity could not be removed. Try again.');
+  await askServer('activity-save', { action: 'delete', id }, 'That activity could not be removed. Try again.');
 }
 
 export async function listBenchmarks(): Promise<AthleteBenchmark[]> {
