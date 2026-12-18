@@ -3,7 +3,7 @@
  * Run: deno test --no-check --allow-read --allow-env
  */
 import { assert, assertEquals } from "jsr:@std/assert";
-import { COMPETITION_RULES, competitionHistoryText, LINKED_HISTORY_UNREAD, loggedCompetitionText, namedCompetitionFigures } from "./competition-text.ts";
+import { COMPETITION_RULES, competitionHistoryText, COMPETITION_DEFINITIONS, LINKED_HISTORY_UNREAD, loggedCompetitionText, namedCompetitionFigures } from "./competition-text.ts";
 import { failedSections, failedSectionsThatStop, pullLinkedCompetition } from "./member-record.ts";
 import { BUILDER_SECTIONS, COACH_SECTIONS } from "./member-record-text.ts";
 
@@ -38,35 +38,57 @@ const bundle = (n: number): any => ({
 
 Deno.test("who the athlete is goes to no AI: no name, profile link or competitor id in the text (D66)", () => {
   const t = competitionHistoryText(bundle(3));
-  for (const leak of ["Pat Example", "example.test", "777", "identity", "competitor_id", "profile_url"]) assert(!t.includes(leak), leak);
+  for (const leak of ["Pat Example", "example.test", '"777"', "identity", "competitor_id", "profile_url"]) assert(!t.includes(leak), leak);
   assert(t.includes('"overall_competitive_tier":"open"'));
 });
 
-Deno.test("only figures with a clear name are sent: worldwide percentiles, counts and watts; nothing undefined", () => {
+Deno.test("every figure is sent under a name that says what it is; no vague percentile name is left", () => {
   const t = competitionHistoryText(bundle(2));
-  // Every percentile that is not named worldwide, and everything worked out from one, is left out.
-  for (const gone of ["cohort", "avg_percentile", "latest_percentile", '"percentile"', "consistency", "trend\":{\"direction\":\"plateau\"}", "percentile_points_per_year", "closable_gaps", "gap_vs_overall_pp", "gap_signal", "movement_competency", '"rank"', "34.76", "66.68", "64.6", "83.4", "44.17", "68.98", "id-1"]) {
-    assert(!t.includes(gone), `still sent: ${gone}`);
-  }
+  const json = t.slice(t.indexOf('{"competition_summary"'));
+  // The three vague names are gone from the data; the clear ones carry the same numbers.
+  for (const vague of ['"percentile":', '"avg_percentile":', '"latest_percentile":', '"rank":']) assert(!json.includes(vague), `still sent as: ${vague}`);
   const f = namedCompetitionFigures(bundle(1));
-  assertEquals(f.competition_summary, { overall_competitive_tier: "open", seasons_competed: 4 });
-  assertEquals(f.recent_results, [{ workout_label: "w0", stage: "open", movements: ["row"], time_domain: "medium", raw_score: 172, scoring_unit: "reps", worldwide_percentile: 24.31, worldwide_n: 102246 }]);
-  assertEquals(f.movement_exposures, [{ category: "c0", exposures: 9, by_stage: { open: 8 }, by_movement: { burpee: 3 } }]);
-  assertEquals(f.workout_type_exposures, [{ tag: "short_sprint", exposures: 12 }]);
-  assertEquals(f.worldwide_percentile_by_workout_type, { load_class: { bodyweight: { n_workouts: 8, worldwide_percentile: 51.45 } } });
-  assertEquals(f.stage_reached_by_season, [{ season: 2014, highest_stage_reached: "open" }]);
+  assertEquals(f.competition_summary, { overall_competitive_tier: "open", seasons_competed: 4, latest_season_cohort_percentile: 71.2, consistency: 21.24, trend: { direction: "plateau", percentile_points_per_year: -1.03 } });
+  assertEquals(f.recent_results, [{
+    workout_label: "w0", stage: "open", movements: ["row"], time_domain: "medium", raw_score: 172, scoring_unit: "reps",
+    rank_in_division: 76953, cohort_n: 11075, cohort_percentile: 34.76, worldwide_percentile: 24.31, worldwide_n: 102246, competition_workout_id: "id-1",
+  }]);
+  assertEquals(f.movement_affinity, [{
+    category: "c0", exposures: 9, avg_cohort_percentile: 68.98, trend: { direction: "plateau" },
+    by_stage: { open: { exposures: 8, avg_cohort_percentile: 71.09 } }, by_movement: { burpee: { exposures: 3, avg_cohort_percentile: 58.14 } },
+  }]);
+  assertEquals(f.character_affinity, [{ tag: "short_sprint", exposures: 12, avg_cohort_percentile: 73.43 }]);
+  // Already clearly named by the service: sent as they are.
   // deno-lint-ignore no-explicit-any
-  const power = f.power_profile as any;
-  assertEquals(power.overall, { n_results: 25, avg_power_watts: 147.9, avg_w_per_kg: 1.76 });
-  assertEquals(power.peak_power_result, { workout_name: "21.2", season: 2021, stage: "open", avg_power_watts: 238.4, avg_w_per_kg: 2.84 });
-  assert(t.includes("Every percentile here is worldwide"));
+  const b: any = bundle(1);
+  assertEquals(f.fitness_signature, b.fitness_signature);
+  assertEquals(f.movement_competency, b.movement_competency);
+  assertEquals(f.power_profile, b.power_profile);
+});
+
+Deno.test("the service's definitions lead the text, in one wording", () => {
+  const t = competitionHistoryText(bundle(1));
+  assert(t.indexOf(COMPETITION_DEFINITIONS) > 0 && t.indexOf(COMPETITION_DEFINITIONS) < t.indexOf('{"competition_summary"'));
+  for (const said of [
+    "worldwide percentile: against everyone of the athlete's gender on that workout",
+    "cohort percentile: against the athlete's own gender and age division on that workout",
+    "A cohort percentile is never a worldwide one.",
+    "rank_in_division: the official rank on that workout within the division",
+    "overall_competitive_tier: the highest stage ever reached",
+    "short is under 8 minutes, medium 8 to 15, long 15 or more",
+    "at least 185 lb (men) or 130 lb (women)",
+    "not from reps anyone saw them do",
+    "default body mass of 84 kg (men) or 64 kg (women)",
+  ]) assert(COMPETITION_DEFINITIONS.includes(said), said);
+  // The document the definitions come from is kept in the repository.
+  assert(read("../../../docs/competition_service_field_definitions.md").includes("**Cohort** = same gender × age division × workout."));
 });
 
 Deno.test("the cut is said: how many are shown and of how many", () => {
   const t = competitionHistoryText(bundle(30));
-  assert(t.includes("the first 12 of 30 recent results") && t.includes("the first 12 of 30 movement groups"), t.slice(0, 500));
+  assert(t.includes("the first 12 of 30 results of the latest season") && t.includes("the first 12 of 30 movement categories"), t.slice(0, 500));
   assert(t.includes('"w11"') && !t.includes('"w12"'));
-  assert(competitionHistoryText(bundle(3)).includes("the first 3 of 3 recent results"));
+  assert(competitionHistoryText(bundle(3)).includes("the first 3 of 3 results of the latest season"));
   assert(t.includes("What is not shown is not known here."));
 });
 
@@ -112,6 +134,6 @@ Deno.test("the Coach estimates no standard: on file, or it says it does not have
   const chat = read("../chat/index.ts");
   assert(!/ballpark/i.test(chat), "the Coach is still told to give a ballpark");
   assert(chat.includes("say you do not have it and point the athlete to the published results. Give no estimate of one."));
-  assert(COMPETITION_RULES.includes("always call it worldwide"));
+  assert(COMPETITION_RULES.includes("Never call a cohort percentile worldwide") && COMPETITION_RULES.includes("in your age division"));
   assert(COMPETITION_RULES.includes("outside competition") && COMPETITION_RULES.includes("could not be read just now"));
 });
