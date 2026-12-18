@@ -353,3 +353,9 @@ verify_jwt = false
 # The member's calendar (a program or Engine day on a date), saved by the server.
 # Auth is verified in-function.
 verify_jwt = false
+
+[functions.account-settings]
+# The small things an account remembers (time zone, name, leaderboard
+# setting, intro stamps, bookmarks, chat ratings), saved by the server.
+# Auth is verified in-function.
+verify_jwt = false

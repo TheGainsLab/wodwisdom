@@ -1433,6 +1433,19 @@ export async function pullProgramDay(supa: SupabaseClient, userId: string, worko
   return { ...day, archived_at: owner.archived_at ?? null };
 }
 
+// ── What the small account saves need (account-settings) ───────────────────
+
+/** Is this chat answer one of the member's own? */
+export async function pullMessageIsMine(supa: SupabaseClient, userId: string, messageId: string): Promise<boolean> {
+  const row = must(await supa.from("chat_messages").select("id").eq("id", messageId).eq("user_id", userId).maybeSingle(), "chat_messages");
+  return row != null;
+}
+/** The member's bookmarks on one chat answer (none, or one). */
+export async function pullBookmarkIds(supa: SupabaseClient, userId: string, messageId: string): Promise<string[]> {
+  const rows = (must(await supa.from("bookmarks").select("id").eq("user_id", userId).eq("message_id", messageId), "bookmarks") ?? []) as Array<{ id: string }>;
+  return rows.map((r) => r.id);
+}
+
 // ── What a hand edit of a written program needs (program-edit) ─────────────
 
 /** The day and kind of one written block. null when there is no such block. */

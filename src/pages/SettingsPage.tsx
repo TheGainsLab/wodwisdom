@@ -1,3 +1,4 @@
+import { accountSetting } from '../lib/accountSettings';
 import { saveAiSequencing } from '../lib/engineService';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -115,9 +116,8 @@ export default function SettingsPage({ session }: { session: Session }) {
 
   const saveProfile = async () => {
     setSaving(true); setError(''); setSuccess('');
-    const { error: err } = await supabase.from('profiles').update({ full_name: profile.full_name }).eq('id', session.user.id);
-    if (err) setError(err.message);
-    else setSuccess('Profile updated');
+    try { await accountSetting({ action: 'display_name', full_name: profile.full_name }); setSuccess('Profile updated'); }
+    catch (e) { setError((e as Error).message); }
     setSaving(false);
     setTimeout(() => setSuccess(''), 3000);
   };
@@ -262,7 +262,9 @@ export default function SettingsPage({ session }: { session: Session }) {
                       onChange={async (e) => {
                         const v = e.target.checked;
                         setProfile({ ...profile, leaderboard_anonymous: v });
-                        await supabase.from('profiles').update({ leaderboard_anonymous: v }).eq('id', session.user.id);
+                        // Not saved: the switch goes back to what is on the account.
+                        try { await accountSetting({ action: 'leaderboard_anonymous', on: v }); }
+                        catch { setProfile((p) => ({ ...p, leaderboard_anonymous: !v })); }
                       }}
                     />
                   </div>

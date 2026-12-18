@@ -1,3 +1,4 @@
+import { accountSetting } from './lib/accountSettings';
 import { useEffect, useRef, useState, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
@@ -142,12 +143,11 @@ export default function App() {
     // metadata). Runs every load; first touch wins inside.
     captureAcquisition();
 
-    const syncTimezone = (userId: string) => {
+    // The time zone follows the device; the server saves it.
+    const syncTimezone = () => {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (!tz) return;
-      supabase.from('profiles').update({ timezone: tz })
-        .eq('id', userId).neq('timezone', tz)
-        .then(() => {}, () => {});
+      accountSetting({ action: 'timezone', timezone: tz }).then(() => {}, () => {});
     };
 
     // Once-per-session side effects for a logged-in user. Safe to call from
@@ -159,7 +159,7 @@ export default function App() {
       // email. No-op if nothing to claim. Backs up the
       // claim_pending_subscription trigger.
       supabase.rpc('claim_my_pending_subscription').then(() => {}, () => {});
-      syncTimezone(session.user.id);
+      syncTimezone();
       // PWA install stamp: standalone display-mode means the app is
       // running from the home screen (covers iOS manual installs, where
       // no appinstalled event exists). Idempotent — first install wins.

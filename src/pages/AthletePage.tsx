@@ -1,3 +1,4 @@
+import { accountSetting } from '../lib/accountSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { planOf, usePlanList } from '../hooks/useAccountStatus';
 import { track } from '../lib/appEvents';
@@ -1671,9 +1672,7 @@ export default function AthletePage({ session }: { session: Session }) {
   const markT3IntroSeen = async () => {
     const nowIso = new Date().toISOString();
     setT3IntroSeenAt(nowIso);
-    await supabase
-      .from('athlete_profiles')
-      .upsert({ user_id: session.user.id, t3_intro_seen_at: nowIso }, { onConflict: 'user_id' });
+    await accountSetting({ action: 'tier3_intro_seen' }).catch(() => {});
   };
 
   // The priorities card's correction path: open Step 3 + the coaching box,

@@ -1,3 +1,4 @@
+import { accountSetting } from '../lib/accountSettings';
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
@@ -327,11 +328,9 @@ export default function ChatPage({ session }: { session: Session }) {
   const toggleBookmark = async (msgId: string, idx: number) => {
     const msg = messages[idx];
     if (!msg || !msgId) return;
-    if (msg.bookmarked) {
-      await supabase.from('bookmarks').delete().eq('user_id', session.user.id).eq('message_id', msgId);
-    } else {
-      await supabase.from('bookmarks').insert({ user_id: session.user.id, message_id: msgId });
-    }
+    // Not saved: the bookmark stays as it was.
+    try { await accountSetting({ action: 'bookmark', message_id: msgId, on: !msg.bookmarked }); }
+    catch { return; }
     setMessages(prev => prev.map((m, i) => i === idx ? { ...m, bookmarked: !m.bookmarked } : m));
   };
 
@@ -342,18 +341,7 @@ export default function ChatPage({ session }: { session: Session }) {
     const next = previous === value ? null : value;
     setMessages(prev => prev.map((m, i) => i === idx ? { ...m, rating: next } : m));
     try {
-      if (next === null) {
-        await supabase.from('chat_message_ratings')
-          .delete()
-          .eq('user_id', session.user.id)
-          .eq('message_id', msgId);
-      } else {
-        await supabase.from('chat_message_ratings')
-          .upsert(
-            { user_id: session.user.id, message_id: msgId, rating: next },
-            { onConflict: 'message_id,user_id' }
-          );
-      }
+      await accountSetting({ action: 'rate_message', message_id: msgId, rating: next });
     } catch {
       setMessages(prev => prev.map((m, i) => i === idx ? { ...m, rating: previous } : m));
     }
