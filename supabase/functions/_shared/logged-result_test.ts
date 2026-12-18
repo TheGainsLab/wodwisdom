@@ -93,7 +93,9 @@ Deno.test("the browser makes one call, writes nothing, and works out no date, ag
   assert(!form.includes("standards_met"), "the form still sends standards met");
   const list = read("../../../src/components/competitionHistory/CompetitionExplorer.tsx");
   assert(!list.includes("ageBandFor") && !list.includes("athleteDivision"), "the list still works out the age band or the field");
-  assert(list.includes("data.member_division"), "the list does not use the server's field");
+  // Since stage 6d-2 the server picks the rows for the member's field itself.
+  assert(list.includes("library.workouts") && !list.includes("member_division"), "the list does not use the server's rows");
+  assert(read("../competition-workouts/index.ts").includes("divisionOfField(fieldOfGender("), "the workouts answer does not use the member's field");
   let gone = false;
   try { Deno.statSync(new URL("../competition-placement/index.ts", import.meta.url)); } catch { gone = true; }
   assert(gone, "the separate placement function is still there");

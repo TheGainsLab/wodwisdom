@@ -826,6 +826,10 @@ export interface LoggedCompetitionResult {
   /** The result as the member entered it, and what it measures. */
   score_value?: number | null;
   score_type?: string | null;
+  /** Their place in their age division, where the service had one. */
+  cohort_percentile?: number | null;
+  cohort_size?: number | null;
+  joules?: number | null;
 }
 
 /** Every competition workout the member logged by hand. No limit: the
@@ -833,7 +837,7 @@ export interface LoggedCompetitionResult {
 export async function pullLoggedCompetitionResults(supa: SupabaseClient, userId: string): Promise<LoggedCompetitionResult[]> {
   const res = await supa
     .from("competition_workout_results")
-    .select("competition_workout_id, worldwide_percentile, worldwide_rank, field_size, avg_power_watts, avg_w_per_kg, performed_at, score_value, score_type")
+    .select("competition_workout_id, worldwide_percentile, worldwide_rank, field_size, avg_power_watts, avg_w_per_kg, performed_at, score_value, score_type, cohort_percentile, cohort_size, joules")
     .eq("user_id", userId);
   return (must(res, "competition_workout_results") ?? []) as LoggedCompetitionResult[];
 }

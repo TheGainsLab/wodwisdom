@@ -8,15 +8,16 @@
  * movement dropdown here is alphabetical.)
  */
 
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import { supabase } from '../../lib/supabase';
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import type {
   NormalizedCompetitionHistory,
+  AllResultsEntry,
   CompetitionWorkoutEntry,
   NormalizedCatalog,
   CatalogWorkoutSummary,
 } from '../../lib/competitionHistory';
-import { movementExposure, normalizeCatalog, normalizeTimeDomain, prettyMovementName } from '../../lib/competitionHistory';
+import { normalizeCatalog, prettyMovementName } from '../../lib/competitionHistory';
+import type { WorkoutsAnswer } from '../../../supabase/functions/_shared/competition-workouts-answer.ts';
 import CompetitionGrid from './CompetitionGrid';
 import CompetitionMap from './CompetitionMap';
 import WorkoutDetail from './WorkoutDetail';
@@ -31,6 +32,9 @@ const STAGE_LABEL: Record<string, string> = {
 export type TimeDomain = 'short' | 'medium' | 'long';
 export type Scope = 'mine' | 'all';
 
+/** What competition-workouts sends: the member's results and the library. */
+export type MemberWorkouts = WorkoutsAnswer<AllResultsEntry, CatalogWorkoutSummary>;
+
 export interface Filter {
   movement?: string;
   timeDomain?: TimeDomain;
@@ -39,9 +43,8 @@ export interface Filter {
 
 const TIME_DOMAINS: TimeDomain[] = ['short', 'medium', 'long'];
 
-// Bundle time_domain.bucket values are short/medium/long — upstream normalized
-// away the legacy 'mid' literal in bundle 1.9.0. The filter chips show a
-// compact label ('mid') while filtering on the real value ('medium').
+// The competition service labels every workout short, medium or long; the
+// filter matches on the label as sent.
 const TIME_DOMAIN_LABEL: Record<TimeDomain, string> = {
   short: 'Short',
   medium: 'Medium',
@@ -50,6 +53,8 @@ const TIME_DOMAIN_LABEL: Record<TimeDomain, string> = {
 
 export default function CompetitionExplorer({
   history,
+  workouts,
+  workoutsError,
   athleteName,
   canLog,
   onThrowbackLogged,
@@ -59,6 +64,11 @@ export default function CompetitionExplorer({
   setFilter,
 }: {
   history: NormalizedCompetitionHistory;
+  /** The server's answer: counts, season lines, movement counts and the
+   *  library. null while it loads or when it could not be read. */
+  workouts: MemberWorkouts | null;
+  /** The server's words when the answer could not be read. */
+  workoutsError: string | null;
   athleteName?: string | null;
   canLog: boolean;
   /** Called after a throwback is logged + its form closed, so the parent can
@@ -112,61 +122,36 @@ export default function CompetitionExplorer({
     setSelectedWorkout(null);
   };
 
-  // Catalog (the full list of competition workouts) — fetched lazily the
-  // first time the "all" scope is opened; the raw rows are cached for the
-  // component's life and re-normalized (dedup keyed by the athlete's ids)
-  // whenever filledIds changes.
-  const [catalogRaw, setCatalogRaw] = useState<CatalogWorkoutSummary[] | null>(null);
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-
-  const movements = useMemo(() => movementExposure(history), [history]);
-  // Alphabetical for the filter dropdown (movementExposure returns by-frequency).
+  // Alphabetical for the filter dropdown; the counts are the server's.
   const movementsByName = useMemo(
-    () => movements.slice().sort((a, b) => a.name.localeCompare(b.name)),
-    [movements],
+    () => (workouts?.movements ?? []).slice().sort((a, b) => a.name.localeCompare(b.name)),
+    [workouts],
   );
   const filledIds = useMemo(() => new Set(Object.keys(history.byId)), [history]);
-  // Filled = real competition results (from the bundle) + throwbacks logged this session.
+  // Filled = workouts with a result + ones logged this session, so a cell
+  // fills at once; the counts follow when the server is read again.
   const effectiveFilledIds = useMemo(() => {
     if (loggedIds.size === 0) return filledIds;
     const s = new Set(filledIds);
     for (const id of loggedIds) s.add(id);
     return s;
   }, [filledIds, loggedIds]);
-  // The member's field (1 = Men, 2 = Women), as the server gives it with the
-  // catalog, from the gender on their profile. The page does not work it out.
-  const [memberDivision, setMemberDivision] = useState<number | undefined>(undefined);
+  // The library: one row per workout, already picked for this member by the
+  // server. The page only arranges it by season and level.
+  const library = workouts?.library ?? null;
   const catalog: NormalizedCatalog | null = useMemo(
-    () => (catalogRaw ? normalizeCatalog(catalogRaw, filledIds, memberDivision) : null),
-    [catalogRaw, filledIds, memberDivision],
+    () => (library ? normalizeCatalog(library.workouts) : null),
+    [library],
   );
-
-  // Lazy-load the catalog the first time the "all" scope is opened. Deps are
-  // [scope, catalogRaw] only — NOT catalogLoading: a loading-flag dep would
-  // make setCatalogLoading(true) re-run this effect, whose cleanup would
-  // cancel its own in-flight fetch (→ stuck on "Loading…" forever).
-  useEffect(() => {
-    if (scope !== 'all' || catalogRaw) return;
-    let cancelled = false;
-    setCatalogLoading(true);
-    setCatalogError(null);
-    (async () => {
-      const { data, error } = await supabase.functions.invoke<{ workouts?: CatalogWorkoutSummary[]; member_division?: number | null; error?: string }>(
-        'competition-catalog',
-        { body: {} },
-      );
-      setCatalogLoading(false);
-      if (cancelled) return;
-      if (error || data?.error || !Array.isArray(data?.workouts)) {
-        setCatalogError('Could not load the workout catalog.');
-        return;
-      }
-      setMemberDivision(data.member_division ?? undefined);
-      setCatalogRaw(data.workouts);
-    })();
-    return () => { cancelled = true; };
-  }, [scope, catalogRaw]);
+  const mySummaries = useMemo(
+    () => Object.fromEntries((workouts?.seasons ?? []).map((s) => [s.year, s.summary])) as Record<number, string>,
+    [workouts],
+  );
+  const librarySummaries = useMemo(
+    () => Object.fromEntries((library?.seasons ?? []).map((s) => [s.year, s.summary])) as Record<number, string>,
+    [library],
+  );
+  const total = workouts?.total ?? history.total;
 
   const isFiltered = !!(filter.movement || filter.timeDomain || filter.year != null);
 
@@ -174,7 +159,7 @@ export default function CompetitionExplorer({
     if (!isFiltered) return undefined;
     return (e: CompetitionWorkoutEntry): boolean => {
       if (filter.year != null && e.year !== filter.year) return false;
-      if (filter.timeDomain && normalizeTimeDomain(e.workout.time_domain?.bucket) !== filter.timeDomain) return false;
+      if (filter.timeDomain && e.workout.time_domain?.bucket !== filter.timeDomain) return false;
       if (filter.movement && !e.workout.movements.some((m) => m.name === filter.movement)) return false;
       return true;
     };
@@ -184,20 +169,20 @@ export default function CompetitionExplorer({
     if (!isFiltered) return undefined;
     return (w: CatalogWorkoutSummary): boolean => {
       if (filter.year != null && w.season !== filter.year) return false;
-      if (filter.timeDomain && normalizeTimeDomain(w.time_domain?.bucket) !== filter.timeDomain) return false;
+      if (filter.timeDomain && w.time_domain?.bucket !== filter.timeDomain) return false;
       if (filter.movement && !w.movements.includes(filter.movement)) return false;
       return true;
     };
   }, [isFiltered, filter.year, filter.timeDomain, filter.movement]);
 
-  const matchedCount = useMemo(() => {
-    if (!matchEntry) return history.total;
-    // Count UNIQUE matching workouts (a workout done twice would otherwise be
-    // double-counted, making "showing X of N" exceed N).
+  // The filters only hide rows; this counts the workouts left showing (owner,
+  // D87). A workout with two results showing counts once.
+  const shownCount = useMemo(() => {
+    if (!matchEntry) return total;
     const ids = new Set<string>();
     for (const s of history.seasons) for (const st of s.stages) for (const e of st.entries) if (matchEntry(e)) ids.add(e.competition_workout_id);
     return ids.size;
-  }, [matchEntry, history]);
+  }, [matchEntry, history, total]);
 
   const scopeBtn = (s: Scope, label: string) => {
     const active = scope === s;
@@ -260,7 +245,7 @@ export default function CompetitionExplorer({
         >
           <option value="">All movements</option>
           {movementsByName.map((m) => (
-            <option key={m.name} value={m.name}>{prettyMovementName(m.name)} ({m.workoutCount})</option>
+            <option key={m.name} value={m.name}>{prettyMovementName(m.name)} ({m.workouts})</option>
           ))}
         </select>
 
@@ -276,9 +261,9 @@ export default function CompetitionExplorer({
           ))}
         </select>
 
-        {scope === 'mine' && (
+        {scope === 'mine' && workouts && (
           <span style={{ fontSize: 12, color: 'var(--text-dim)', marginLeft: 'auto' }}>
-            {isFiltered ? `showing ${matchedCount} of ${history.total}` : `${history.total} workouts`}
+            {isFiltered ? `showing ${shownCount} of ${total}` : `${total} workouts`}
           </span>
         )}
       </div>
@@ -286,7 +271,7 @@ export default function CompetitionExplorer({
       {/* Discoverability nudge — a sparse history (0–2 workouts) gives no hint
           that the full catalog is one toggle away and that any workout, at any
           level, can be logged as a throwback. Surface that bridge here. */}
-      {scope === 'mine' && !isFiltered && history.total <= 2 && (
+      {scope === 'mine' && workouts && !isFiltered && history.total <= 2 && (
         <div
           style={{
             marginBottom: 12,
@@ -326,17 +311,20 @@ export default function CompetitionExplorer({
       )}
 
       {/* The grid / map */}
-      {scope === 'mine' ? (
-        <CompetitionGrid history={history} onSelectWorkout={setSelectedWorkout} matchEntry={matchEntry} />
-      ) : catalogLoading ? (
-        <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>Loading the workout catalog…</div>
-      ) : catalogError ? (
-        <div style={{ fontSize: 13, color: 'var(--danger, #d33)' }}>{catalogError}</div>
-      ) : catalog ? (
+      {workoutsError ? (
+        <div style={{ fontSize: 13, color: 'var(--danger, #d33)' }}>{workoutsError}</div>
+      ) : !workouts ? (
+        <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>Loading your workouts…</div>
+      ) : scope === 'mine' ? (
+        <CompetitionGrid history={history} summaries={mySummaries} onSelectWorkout={setSelectedWorkout} matchEntry={matchEntry} />
+      ) : !catalog ? (
+        <div style={{ fontSize: 13, color: 'var(--danger, #d33)' }}>Could not load the workout catalog.</div>
+      ) : (
         <CompetitionMap
           catalog={catalog}
           filledIds={effectiveFilledIds}
-          entryById={history.byId}
+          summaries={librarySummaries}
+          doneLine={library?.done_line ?? null}
           onSelectFilled={(id) => {
             const e = history.byId[id];
             if (e) setSelectedWorkout(e);
@@ -345,7 +333,7 @@ export default function CompetitionExplorer({
           onSelectUnfilled={setSelectedCatalogWorkout}
           matchWorkout={matchWorkout}
         />
-      ) : null}
+      )}
 
       {selectedWorkout && (
         <WorkoutDetail

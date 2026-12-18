@@ -8,8 +8,8 @@
  *
  * Seasons collapse: each year header is a ▾/▸ toggle; collapsed seasons show a
  * one-line, per-stage summary (`2020 · Open 5 · 99 · QF 3 · 88 · Games 8 · 31`
- * — count + avg cohort pct within each stage; percentiles aren't averaged
- * across stages since the fields aren't comparable). Every season starts
+ * — count + average worldwide percentile within each stage), worked out by the
+ * server and shown as sent. Every season starts
  * collapsed; tapping a year header expands it, and an "Expand all / Collapse
  * all" link is offered. While a filter is active the collapse machinery steps
  * aside and every matching season renders open.
@@ -23,9 +23,8 @@ import { useState } from 'react';
 import type {
   NormalizedCompetitionHistory,
   CompetitionWorkoutEntry,
-  SeasonGroup,
 } from '../../lib/competitionHistory';
-import { avgCohortPercentile, initialCollapsedSeasons, STAGE_ABBR } from '../../lib/competitionHistory';
+import { initialCollapsedSeasons } from '../../lib/competitionHistory';
 
 const STAGE_LABEL: Record<string, string> = {
   open: 'Open',
@@ -74,21 +73,6 @@ function Cell({ entry, onClick }: { entry: CompetitionWorkoutEntry; onClick: () 
   );
 }
 
-// Per-stage breakout: `Open 5 · 99 · QF 3 · 88 · Games 8 · 31`. (The "Mine"
-// grid only carries stages the athlete has entries in — no 0-count stages to
-// skip; and no /total since the catalog isn't loaded here.) Averaging the
-// cohort percentile *across* stages would be meaningless — an Open workout's
-// field is ~300k, a Games event's is ~40 — so each stage gets its own number.
-function seasonSummary(season: SeasonGroup): string {
-  return season.stages
-    .map((st) => {
-      const label = STAGE_ABBR[st.stage] ?? st.stage;
-      const avg = avgCohortPercentile(st.entries);
-      return `${label} ${st.entries.length}${avg != null ? ` · ${Math.round(avg)}` : ''}`;
-    })
-    .join(' · ');
-}
-
 function SeasonHeader({
   year,
   collapsed,
@@ -123,10 +107,13 @@ function SeasonHeader({
 
 export default function CompetitionGrid({
   history,
+  summaries,
   onSelectWorkout,
   matchEntry,
 }: {
   history: NormalizedCompetitionHistory;
+  /** The server's one-line summary for each season, by year. */
+  summaries: Record<number, string>;
   onSelectWorkout: (entry: CompetitionWorkoutEntry) => void;
   /** When provided, only entries that pass are rendered; empty stages/seasons are dropped. */
   matchEntry?: (entry: CompetitionWorkoutEntry) => boolean;
@@ -183,7 +170,7 @@ export default function CompetitionGrid({
               year={season.year}
               collapsed={isCollapsed}
               collapsible={collapsible}
-              summary={seasonSummary(season)}
+              summary={summaries[season.year] ?? ''}
               onToggle={() => setCollapsed((prev) => {
                 const next = new Set(prev);
                 if (next.has(season.year)) next.delete(season.year);
@@ -211,9 +198,9 @@ export default function CompetitionGrid({
                       {STAGE_LABEL[stage.stage] ?? stage.stage}
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {stage.entries.map((entry) => (
+                      {stage.entries.map((entry, i) => (
                         <Cell
-                          key={entry.competition_workout_id}
+                          key={`${entry.competition_workout_id}:${i}`}
                           entry={entry}
                           onClick={() => onSelectWorkout(entry)}
                         />
