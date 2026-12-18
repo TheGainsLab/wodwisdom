@@ -86,7 +86,7 @@ Deno.test("the evaluation is given text: tiers 1 and 2 of the profile text and o
   const whole = memberProfileText(ROW as Any);
   assertEquals(profile.trim(), `${ev.EVALUATION_PROFILE_HEADING}\n${whole.slice(0, whole.indexOf("\nTIER 3"))}`);
   assert(profile.includes("back squat 300 lbs") && /Skills at advanced \(\d+\): [^\n]*strict pull ups/.test(profile) && profile.includes("2k row: 7:30"));
-  assert(profile.includes('Skills marked "none" (3): butterfly pull ups, bar muscle ups, strict hspu'));
+  assert(profile.includes('Skills marked "none" (17): butterfly pull ups, bar muscle ups, strict hspu,'));
   // The comparisons: the figure, its bar, how far off, and the lift value at the bar.
   assert(standings.includes("- back squat ÷ bodyweight: 1.50 against a standard of 1.90 (reached at about 380 lbs) — 21% under the standard"));
   assert(standings.includes("- row 2k ÷ 5k retention: 0.92 against a standard of 0.95 — 4% under the standard"));

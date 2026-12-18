@@ -161,7 +161,6 @@ export const SKILL_RATINGS_PROMPT = [
   `  - beginner: ${SKILL_RATING_MEANINGS.beginner}. Program it in small sets, metcons included; build volume gradually across the weeks and do not add harder variations while the base is being built.`,
   `  - intermediate: ${SKILL_RATING_MEANINGS.intermediate}. Program it normally in workouts, with moderate volume and progression.`,
   `  - advanced: ${SKILL_RATING_MEANINGS.advanced}. Full volume and progression.`,
-  "  - not rated: use your judgment from the rest of the athlete's data.",
   "A LOW rating means the skill is worth developing — program it often with quality reps — not that it gets the most volume.",
 ].join("\n");
 

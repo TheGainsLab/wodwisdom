@@ -574,17 +574,18 @@ Deno.test("buildWriterPayload: skill level lowercases + validates against allowe
         ...FIXTURE_BEGINNER_FITNESS.profileRow,
         skills: {
           strict_pull_ups: "ADVANCED", // mixed case → lowercases
-          kipping_pull_ups: "garbage", // invalid → null
+          kipping_pull_ups: "garbage", // not a rating (a save refuses it) → none
           muscle_ups: "none", // valid
-          // remaining keys absent → null
+          // remaining keys absent → none: every skill has a rating
         },
       },
     });
     const payload = await buildWriterPayload(supa, "u");
     assertEquals(payload.skills["Strict Pull-Ups"], "advanced");
-    assertEquals(payload.skills["Kipping Pull-Ups"], null);
+    assertEquals(payload.skills["Kipping Pull-Ups"], "none");
     assertEquals(payload.skills["Muscle-Ups"], "none");
-    assertEquals(payload.skills["Toes-to-Bar"], null);
+    assertEquals(payload.skills["Toes-to-Bar"], "none");
+    assertEquals(Object.values(payload.skills).filter((v) => v == null), []);
   } finally {
     restoreFetch();
   }

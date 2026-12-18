@@ -763,7 +763,9 @@ export function writerPayloadFromRecord(
   // canonical keys and apply its own name transforms).
   const skillsBySnakeKey: Record<string, SkillLevel | null> = {};
   for (const k of ALL_SKILL_KEYS) {
-    skillsBySnakeKey[k] = asSkillLevel((profile.skills ?? {})[k]);
+    // Every skill has a rating: one with nothing stored is "none", as the
+    // profile page shows it (owner, 2026-12-18).
+    skillsBySnakeKey[k] = asSkillLevel((profile.skills ?? {})[k]) ?? "none";
   }
 
   // Display-name-keyed map for the writer payload — the LLM reads
@@ -825,7 +827,8 @@ export function writerPayloadFromRecord(
     asOf: asString(profile.updated_at),
     trainingSummary,
     loggedCompetitionResults: loggedResults,
-    coachingIntake: profile.coaching_intake ?? null,
+    // The notes an AI once wrote from the signup answers are not passed on
+    // (D59): readers get the member's own answers, in the profile text.
     outsideTraining,
   });
   const athlete_model: AthleteModel = {
