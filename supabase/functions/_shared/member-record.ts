@@ -806,6 +806,20 @@ export async function pullLoggedCompetition(supa: SupabaseClient, userId: string
   return (must(res, "competition_workout_results") ?? []) as Array<Record<string, unknown>>;
 }
 
+/** Every competition workout the member logged by hand, with the workout it
+ *  was logged against and its worldwide percentile. No limit: the Movements
+ *  tab counts all of them. */
+export async function pullLoggedCompetitionPlacements(
+  supa: SupabaseClient,
+  userId: string,
+): Promise<Array<{ competition_workout_id: string; worldwide_percentile: number | null; performed_at: string | null }>> {
+  const res = await supa
+    .from("competition_workout_results")
+    .select("competition_workout_id, worldwide_percentile, performed_at")
+    .eq("user_id", userId);
+  return (must(res, "competition_workout_results") ?? []) as Array<{ competition_workout_id: string; worldwide_percentile: number | null; performed_at: string | null }>;
+}
+
 /** Every set the member logged since `sinceDate` (and since the archive when
  *  there is one), as the training summary reads them. */
 export async function pullLoggedSets(

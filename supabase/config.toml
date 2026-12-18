@@ -323,3 +323,8 @@ verify_jwt = false
 [functions.competition-link]
 # Saves and removes a member's competition link. Auth is verified in-function.
 verify_jwt = false
+
+[functions.competition-movements]
+# The Movements tab of a member's competition history, worked out by the
+# server. Auth is verified in-function.
+verify_jwt = false
