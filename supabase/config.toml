@@ -359,3 +359,8 @@ verify_jwt = false
 # setting, intro stamps, bookmarks, chat ratings), saved by the server.
 # Auth is verified in-function.
 verify_jwt = false
+
+[functions.competition-summary]
+# The Summary tab of a member's competition history, worked out by the server.
+# Auth is verified in-function.
+verify_jwt = false
