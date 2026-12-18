@@ -18,24 +18,15 @@ async function replayMutation(m: QueuedMutation): Promise<boolean> {
         });
         return resp.ok;
       }
-      case 'supabase-insert': {
-        const { error } = await supabase.from(m.target).insert(m.payload as Record<string, unknown>);
-        return !error;
-      }
-      case 'supabase-update': {
-        const { table, match, fields } = m.payload as { table: string; match: Record<string, unknown>; fields: Record<string, unknown> };
-        let q = supabase.from(table || m.target).update(fields);
-        for (const [k, v] of Object.entries(match)) {
-          q = q.eq(k, v as string);
-        }
-        const { error } = await q;
-        return !error;
-      }
-      case 'supabase-delete': {
-        const { id } = m.payload as { id: string };
-        const { error } = await supabase.from(m.target).delete().eq('id', id);
-        return !error;
-      }
+      // A queued write straight to a table is not replayed: the server saves
+      // a member's rows, and the database refuses a write from the browser.
+      // Nothing in the app queues one; one left by an old version of the app
+      // is dropped (true) so it cannot hold up the rest of the queue.
+      case 'supabase-insert':
+      case 'supabase-update':
+      case 'supabase-delete':
+        console.warn('[offline-sync] dropped a queued table write:', m.target);
+        return true;
       case 'supabase-rpc': {
         const { fn, params } = m.payload as { fn: string; params: Record<string, unknown> };
         const { error } = await supabase.rpc(fn, params);

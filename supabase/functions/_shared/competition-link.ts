@@ -106,6 +106,9 @@ export async function saveCompetitionLink(supa: SupabaseClient, userId: string, 
     competition_athlete_best_finish: details.best_finish,
     updated_at: now.toISOString(),
   }, { onConflict: "user_id" });
+  // The database allows one member per athlete: another member's save landed
+  // between the check above and this write.
+  if ((error as { code?: string } | null)?.code === "23505") return refuse(409, "HELD_BY_ANOTHER");
   if (error) throw new Error(`athlete_profiles: ${error.message}`);
   return { status: 200, body: { ok: true, competition_athlete_id: wantedId, label: name.trim() } };
 }
