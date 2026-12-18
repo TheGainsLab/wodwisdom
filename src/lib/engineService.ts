@@ -3,6 +3,7 @@
  * All queries use the shared supabase client with session-based auth (RLS).
  */
 
+import { askServer } from './serverSave';
 import { supabase } from './supabase';
 export { isCurrentPassSession } from '../../supabase/functions/_shared/engine-restart.ts';
 
@@ -691,11 +692,8 @@ export async function loadModalityPreference(
 
 /** The server saves every Engine setting (engine-settings); the screens only
  *  send the member's choice. */
-async function engineSetting(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data, error } = await supabase.functions.invoke('engine-settings', { body });
-  const said = data as ({ ok?: boolean; error?: string } & Record<string, unknown>) | null;
-  if (error || !said?.ok) throw new Error(said?.error || error?.message || 'That could not be saved. Try again.');
-  return said;
+function engineSetting(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return askServer('engine-settings', body, 'That could not be saved. Try again.');
 }
 
 /** Save the unit the member picked for a machine. */

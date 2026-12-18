@@ -343,3 +343,13 @@ verify_jwt = false
 # Training done outside the program (and its benchmark), saved by the server.
 # Auth is verified in-function.
 verify_jwt = false
+
+[functions.program-edit]
+# A member's hand edits to their written program, saved by the server.
+# Auth is verified in-function.
+verify_jwt = false
+
+[functions.schedule-save]
+# The member's calendar (a program or Engine day on a date), saved by the server.
+# Auth is verified in-function.
+verify_jwt = false

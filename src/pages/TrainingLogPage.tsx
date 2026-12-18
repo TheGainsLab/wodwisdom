@@ -806,21 +806,21 @@ export default function TrainingLogPage({ session }: { session: Session }) {
 
   const handleScheduleProgram = useCallback(async (workoutId: string, date: string) => {
     setScheduleError(null);
-    const res = await scheduleProgramDay(session.user.id, workoutId, date);
+    const res = await scheduleProgramDay(workoutId, date);
     if (res.error) { setScheduleError(res.error); return; }
     setProgramPool((prev) => prev.filter((d) => d.id !== workoutId)); // once-and-done
     await fetchSchedules();
     setAddOpen(false);
-  }, [session.user.id, fetchSchedules]);
+  }, [fetchSchedules]);
 
   const handleScheduleEngine = useCallback(async (engineWorkoutId: string, date: string) => {
     setScheduleError(null);
-    const res = await scheduleEngineDay(session.user.id, engineWorkoutId, date);
+    const res = await scheduleEngineDay(engineWorkoutId, date);
     if (res.error) { setScheduleError(res.error); return; }
     setEnginePool((prev) => prev.filter((d) => d.id !== engineWorkoutId)); // once-and-done
     await fetchSchedules();
     setAddOpen(false);
-  }, [session.user.id, fetchSchedules]);
+  }, [fetchSchedules]);
 
   const handleUnschedule = useCallback(async (rowId: string) => {
     setScheduleError(null);

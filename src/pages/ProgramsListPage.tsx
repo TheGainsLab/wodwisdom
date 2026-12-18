@@ -3,6 +3,7 @@ import { planOf, usePlanList } from '../hooks/useAccountStatus';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { programEdit } from '../lib/programEdit';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { Zap, Brain, Calendar } from 'lucide-react';
@@ -112,8 +113,9 @@ export default function ProgramsListPage({ session }: { session: Session }) {
   const handleDelete = async (e: React.MouseEvent, programId: string) => {
     e.stopPropagation();
     if (!window.confirm('Delete this program? This cannot be undone.')) return;
-    const { error } = await supabase.from('programs').delete().eq('id', programId).eq('user_id', session.user.id);
-    if (!error) setPrograms(prev => prev.filter(p => p.id !== programId));
+    // The server checks the account is an admin and deletes the program.
+    const said = await programEdit({ action: 'delete', program_id: programId }).catch(() => null);
+    if (said) setPrograms(prev => prev.filter(p => p.id !== programId));
   };
 
   const handleDeleteMonth = async (e: React.MouseEvent, programId: string, month: number) => {
