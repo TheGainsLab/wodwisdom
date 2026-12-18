@@ -84,7 +84,7 @@ export const MEMBER_PROFILE_COLUMNS = [
   "lifts", "skills", "conditioning", "equipment",
   "days_per_week", "session_length_minutes",
   "goal", "injuries_constraints", "self_perception_level",
-  "competition_athlete_id", "coaching_intake", "coaching_intake_raw", "updated_at",
+  "competition_athlete_id", "coaching_intake_raw", "updated_at",
   "engine_program_version", "engine_current_day", "engine_goal", "engine_ai_sequencing",
   "programs_archived_at", "programming_weekly",
   // The rest of the Engine's settings and the calorie override (2026-12-03),

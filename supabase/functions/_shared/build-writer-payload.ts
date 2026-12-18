@@ -72,7 +72,6 @@ import {
   type SignatureRows,
 } from "./member-record.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
-import type { CoachingIntake } from "./coaching-intake.ts";
 import { persistAthleteModel } from "./persist-athlete-model.ts";
 import { persistTrainingSummary } from "./persist-training-summary.ts";
 
@@ -568,7 +567,6 @@ interface AthleteProfileRow {
   injuries_constraints: string | null;
   self_perception_level: string | null;
   competition_athlete_id: string | null;
-  coaching_intake: CoachingIntake | null;
   updated_at: string | null;
   engine_program_version: string | null;
   engine_current_day: number | null;
