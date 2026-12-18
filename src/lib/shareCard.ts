@@ -3,14 +3,12 @@
  * competition score cards. Rendering is CLIENT-SIDE: a hidden, exact-pixel
  * <ShareCard> node (see ShareCard.tsx) is snapshotted to a PNG with
  * html-to-image, then handed to the Web Share API (mobile) or downloaded
- * (desktop). All result data is already on the client `entry`; the power score
- * is personalized here via personalizedPower() — the same helper the result
- * view uses — so there is no server round-trip.
+ * (desktop). The power figures and the "Top X%" line come from the server's
+ * read of the result (competition-power); nothing is worked out here.
  */
 
 import { toPng } from 'html-to-image';
 import type { CompetitionWorkoutEntry, ScoringUnit } from './competitionHistory';
-import { personalizedPower } from './competitionHistory';
 import type { EngineWorkoutSession } from './engineService';
 import { engineModalityLabel } from './engineService';
 
@@ -95,18 +93,14 @@ export type ShareCardData = CompetitionShareCardData | EngineShareCardData;
 
 export function buildShareCardData(
   entry: CompetitionWorkoutEntry,
-  userKg: number | null | undefined,
+  read: { power: { watts: number; w_per_kg: number | null } | null; share_top_percent: number | null } | null,
   athleteName: string | null | undefined,
 ): CompetitionShareCardData {
   const r = entry.result;
   const stageLabel = STAGE_LABEL[entry.stage] ?? entry.stage;
-  const power = personalizedPower(entry, userKg);
+  const power = read?.power ?? null;
 
-  // Placement: top-25% only (worldwide percentile ≥ 75). max(1, …) floors it so
-  // an elite 99.6th-pct result reads "Top 1%", never the nonsensical "Top 0%".
-  const pct = r.worldwide_percentile;
-  const placementTopX =
-    Number.isFinite(pct) && pct >= 75 ? Math.max(1, Math.round(100 - pct)) : null;
+  const placementTopX = read?.share_top_percent ?? null;
 
   return {
     kind: 'competition',
@@ -117,7 +111,7 @@ export function buildShareCardData(
     athleteName: truncateName(athleteName ?? 'Athlete'),
     brandUrl: BRAND_URL,
     placementTopX,
-    power: power ? { watts: power.watts, wPerKg: power.wPerKg } : null,
+    power: power ? { watts: power.watts, wPerKg: power.w_per_kg } : null,
   };
 }
 

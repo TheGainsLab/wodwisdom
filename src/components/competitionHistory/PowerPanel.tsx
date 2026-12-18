@@ -1,24 +1,20 @@
 /**
  * PowerPanel — the "Power" tab. Two views of every workout the athlete has a
- * power read for, under one short/medium/long time-domain filter:
- *   - Historical Power: W/kg in competition order (year, stage, workout), the
- *     year-over-year view. Moved here from the Training Log's Metcons tab,
- *     which is program training only.
- *   - A ranking by personalized W/kg, highest first.
+ * power read for, under one short/medium/long time-length filter:
+ *   - Historical Power: W/kg in competition order (year, stage, workout).
+ *   - A ranking by W/kg, highest first.
  *
- * Power is personalized client-side via personalizedPower() (rescaled to the
- * athlete's real body mass for competed results, computed at real mass for
- * logged throwbacks). Workouts whose movements have no power model are absent
- * — surfaced as a coverage line so the list never reads as complete when it
- * isn't. Tapping a row opens the same WorkoutDetail modal used everywhere else.
+ * Every figure, both orders, the average and the counts come from the server
+ * (competition-power). This panel shows them and works nothing out. Tapping a
+ * row opens the same WorkoutDetail modal used everywhere else.
  */
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { CompetitionWorkoutEntry, NormalizedCompetitionHistory } from '../../lib/competitionHistory';
-import { personalizedPower, p99WPerKg, STAGE_ORDER_LIST } from '../../lib/competitionHistory';
 import WorkoutDetail from './WorkoutDetail';
 import { BucketLegend, Stat, WkgBarChart } from '../WkgBarChart';
+import { resultKey, useCompetitionPower, type PowerRow } from '../../lib/competitionPower';
 
 const STAGE_LABEL: Record<string, string> = {
   open: 'Open',
@@ -36,62 +32,43 @@ const DOMAIN_FILTERS: { id: DomainFilter; label: string }[] = [
   { id: 'long', label: 'Long' },
 ];
 
-interface PowerRow {
-  entry: CompetitionWorkoutEntry;
-  watts: number;
-  wPerKg: number;
-  estimated: boolean;
-  /** Top-1% (p99) W/kg for this workout, same basis as wPerKg. Null when not estimable. */
-  topWPerKg: number | null;
+/** The entry behind a server row, for the detail modal. */
+function entryOf(history: NormalizedCompetitionHistory, row: PowerRow): CompetitionWorkoutEntry | null {
+  const source = row.logged ? 'logged' : 'competed';
+  for (const season of history.seasons) {
+    for (const stage of season.stages) {
+      for (const e of stage.entries) {
+        if (e.competition_workout_id === row.competition_workout_id && e.source === source) return e;
+      }
+    }
+  }
+  return null;
 }
 
 export default function PowerPanel({
   history,
-  userKg,
   onLogAgain,
 }: {
   history: NormalizedCompetitionHistory;
-  userKg?: number | null;
   onLogAgain?: (entry: CompetitionWorkoutEntry) => void;
 }) {
   const [domain, setDomain] = useState<DomainFilter>('any');
   const [selected, setSelected] = useState<CompetitionWorkoutEntry | null>(null);
+  const { state } = useCompetitionPower();
 
-  // Every workout that has a personalized W/kg, regardless of the active filter
-  // — the denominator for the coverage line.
-  const withPower = useMemo<PowerRow[]>(() => {
-    const rows: PowerRow[] = [];
-    for (const entry of Object.values(history.byId)) {
-      const p = personalizedPower(entry, userKg);
-      if (p && p.wPerKg != null) {
-        rows.push({ entry, watts: p.watts, wPerKg: p.wPerKg, estimated: p.estimated, topWPerKg: p99WPerKg(entry, p.wPerKg) });
-      }
-    }
-    return rows;
-  }, [history, userKg]);
-
-  const rows = useMemo(() => {
-    return withPower
-      .filter((r) => domain === 'any' || r.entry.workout.time_domain?.bucket === domain)
-      .sort((a, b) => b.wPerKg - a.wPerKg);
-  }, [withPower, domain]);
-
-  // Historical Power: the same rows in competition order (year, then stage,
-  // then workout number), so improvement reads left to right across years.
-  // Self-logged workouts sit at their competition year (entries carry no
-  // performed date) and are marked "logged".
-  const chronological = useMemo(() => {
-    const stageIdx = (st: string) => {
-      const i = STAGE_ORDER_LIST.indexOf(st as (typeof STAGE_ORDER_LIST)[number]);
-      return i < 0 ? 99 : i;
-    };
-    return [...rows].sort((a, b) =>
-      a.entry.year - b.entry.year
-      || stageIdx(a.entry.stage) - stageIdx(b.entry.stage)
-      || (a.entry.ordinal ?? 99) - (b.entry.ordinal ?? 99)
-      || a.entry.workout_name.localeCompare(b.entry.workout_name));
-  }, [rows]);
-  const avgWPerKg = rows.length > 0 ? rows.reduce((sum, r) => sum + r.wPerKg, 0) / rows.length : null;
+  if (state.status === 'loading') {
+    return <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>Loading power…</div>;
+  }
+  if (state.status === 'failed') {
+    return <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>{state.error}</div>;
+  }
+  const answer = state.answer;
+  const view = answer.views[domain];
+  const rowsOf = (keys: string[]) => keys.map((k) => ({ row: answer.rows[k], read: answer.results[k] }));
+  const rows = rowsOf(view.ranked);
+  const chronological = rowsOf(view.oldest_first);
+  const avgWPerKg = view.average_w_per_kg;
+  const open = (row: PowerRow) => { const e = entryOf(history, row); if (e) setSelected(e); };
 
   return (
     <div>
@@ -119,13 +96,20 @@ export default function PowerPanel({
         ))}
       </div>
 
+      {!answer.bodyweight_on_file && answer.with_power > 0 && (
+        <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 12 }}>
+          Competition power is shown at standard body mass.{' '}
+          <Link to="/profile" style={{ color: 'var(--accent)', fontWeight: 600 }}>Add your bodyweight →</Link>
+        </div>
+      )}
+
       {chronological.length > 0 && (
         <div style={{ padding: 14, marginBottom: 16, background: 'var(--surface2)', borderRadius: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 0.8, color: 'var(--text)', textTransform: 'uppercase', marginBottom: 10 }}>
             Historical Power
           </div>
           <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginBottom: 12 }}>
-            <Stat label="Workouts" value={chronological.length.toString()} />
+            <Stat label="Workouts" value={view.workouts.toString()} />
             <Stat label="Average" value={avgWPerKg != null ? `${avgWPerKg.toFixed(2)} W/kg` : '—'} />
           </div>
           <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>
@@ -134,51 +118,48 @@ export default function PowerPanel({
           <BucketLegend />
           <div style={{ height: 8 }} />
           <WkgBarChart
-            items={chronological.map((r) => ({
-              key: r.entry.competition_workout_id,
-              label: `${r.entry.year} ${STAGE_LABEL[r.entry.stage] ?? r.entry.stage} ${r.entry.workout_name}${r.entry.source === 'logged' ? ' (logged)' : ''}`,
-              value: r.wPerKg,
-              bucket: r.entry.workout.time_domain?.bucket ?? undefined,
+            items={chronological.map(({ row, read }) => ({
+              key: row.key,
+              label: `${row.year} ${STAGE_LABEL[row.stage] ?? row.stage} ${row.workout_name}${row.logged ? ' (logged)' : ''}`,
+              value: read.power?.w_per_kg ?? 0,
+              bucket: row.time_length ?? undefined,
             }))}
             referenceValue={avgWPerKg}
-            selectedKey={selected?.competition_workout_id ?? null}
-            onSelect={(k) => {
-              const hit = chronological.find((r) => r.entry.competition_workout_id === k);
-              if (hit) setSelected(hit.entry);
-            }}
+            selectedKey={selected ? resultKey(selected) : null}
+            onSelect={(k) => { const row = answer.rows[k]; if (row) open(row); }}
           />
         </div>
       )}
 
       {/* Coverage — power only exists for movements with a power model. */}
       <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 10 }}>
-        {withPower.length} of {history.total} workout{history.total === 1 ? '' : 's'} have a power read · ranked by W/kg
+        {answer.with_power} of {answer.total_workouts} workout{answer.total_workouts === 1 ? '' : 's'} have a power read · ranked by W/kg
       </div>
 
       {rows.length === 0 ? (
         <div style={{ fontSize: 13, color: 'var(--text-dim)', padding: '12px 0' }}>
-          {withPower.length === 0
+          {answer.with_power === 0
             ? (
               <>
-                No personalized power yet — power needs your gender and bodyweight.{' '}
+                No power figures yet — power needs your gender and bodyweight.{' '}
                 <Link to="/profile" style={{ color: 'var(--accent)', fontWeight: 600 }}>Complete Tier 1 of your profile →</Link>
                 {' '}(power is calculated when you log a workout, so log again after completing your profile.)
               </>
             )
-            : 'No workouts in this time domain.'}
+            : 'No workouts of this time length.'}
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {rows.map((r) => {
-            const e = r.entry;
+          {rows.map(({ row: e, read }) => {
             const stageLabel = STAGE_LABEL[e.stage] ?? e.stage;
-            const bucket = e.workout.time_domain?.bucket;
-            const atOrAbove = r.topWPerKg != null && r.wPerKg >= r.topWPerKg;
+            const bucket = e.time_length;
+            const power = read.power!;
+            const atOrAbove = read.at_or_above_top1;
             return (
               <button
-                key={e.competition_workout_id}
+                key={e.key}
                 type="button"
-                onClick={() => setSelected(e)}
+                onClick={() => open(e)}
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
@@ -200,10 +181,9 @@ export default function PowerPanel({
                     {e.year} {stageLabel} {e.workout_name}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 2 }}>
-                    {Math.round(r.watts).toLocaleString()} W
+                    {power.watts.toLocaleString()} W
                     {bucket ? ` · ${bucket} time domain` : ''}
-                    {r.estimated ? ' · est.' : ''}
-                    {e.source === 'logged' ? ' · logged' : ''}
+                    {` · ${power.basis_words}`}
                   </div>
                 </div>
                 <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
@@ -217,12 +197,12 @@ export default function PowerPanel({
                         : {}),
                     }}
                   >
-                    {r.wPerKg.toFixed(1)}
+                    {power.w_per_kg?.toFixed(1)}
                     <span style={{ fontSize: 11, fontWeight: 500, color: atOrAbove ? '#2ec486' : 'var(--text-dim)' }}> W/kg</span>
                   </div>
-                  {r.topWPerKg != null && (
+                  {read.top1_age_division_w_per_kg != null && (
                     <div style={{ fontSize: 11, color: '#e5484d', fontWeight: 600, marginTop: 4 }}>
-                      Top 1% · {r.topWPerKg.toFixed(1)}
+                      Top 1% in your age division · {read.top1_age_division_w_per_kg.toFixed(1)}
                     </div>
                   )}
                 </div>
@@ -235,7 +215,6 @@ export default function PowerPanel({
       {selected && (
         <WorkoutDetail
           entry={selected}
-          userKg={userKg}
           onClose={() => setSelected(null)}
           onLogAgain={onLogAgain}
         />

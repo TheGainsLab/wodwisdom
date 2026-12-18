@@ -328,3 +328,8 @@ verify_jwt = false
 # The Movements tab of a member's competition history, worked out by the
 # server. Auth is verified in-function.
 verify_jwt = false
+
+[functions.competition-power]
+# Power on a member's competition screens, worked out by the server. Auth is
+# verified in-function.
+verify_jwt = false

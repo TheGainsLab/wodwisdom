@@ -50,7 +50,6 @@ const TIME_DOMAIN_LABEL: Record<TimeDomain, string> = {
 
 export default function CompetitionExplorer({
   history,
-  userBodyMassKg,
   athleteName,
   canLog,
   onThrowbackLogged,
@@ -60,7 +59,6 @@ export default function CompetitionExplorer({
   setFilter,
 }: {
   history: NormalizedCompetitionHistory;
-  userBodyMassKg: number | null;
   athleteName?: string | null;
   canLog: boolean;
   /** Called after a throwback is logged + its form closed, so the parent can
@@ -352,7 +350,6 @@ export default function CompetitionExplorer({
       {selectedWorkout && (
         <WorkoutDetail
           entry={selectedWorkout}
-          userKg={userBodyMassKg}
           athleteName={athleteName}
           onClose={() => setSelectedWorkout(null)}
           onLogAgain={openLogForEntry}

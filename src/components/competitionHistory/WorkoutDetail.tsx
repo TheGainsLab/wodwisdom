@@ -14,7 +14,7 @@
 
 import { useState } from 'react';
 import type { CompetitionWorkoutEntry } from '../../lib/competitionHistory';
-import { personalizedPower } from '../../lib/competitionHistory';
+import { resultKey, useCompetitionPower } from '../../lib/competitionPower';
 import { buildShareCardData, formatScore } from '../../lib/shareCard';
 import ShareCardModal from './ShareCardModal';
 
@@ -32,13 +32,11 @@ function nf(n: number): string {
 
 export default function WorkoutDetail({
   entry,
-  userKg,
   athleteName,
   onClose,
   onLogAgain,
 }: {
   entry: CompetitionWorkoutEntry;
-  userKg?: number | null;
   athleteName?: string | null;
   onClose: () => void;
   onLogAgain?: (entry: CompetitionWorkoutEntry) => void;
@@ -50,14 +48,16 @@ export default function WorkoutDetail({
   const isLogged = entry.source === 'logged';
   const hasCohort = Number.isFinite(r.cohort_percentile);
   const hasWorldwide = Number.isFinite(r.worldwide_percentile);
-  const power = personalizedPower(entry, userKg);
+  // Power, athletes beaten and the share card's figures come from the server.
+  const { state: powerState } = useCompetitionPower();
+  const read = powerState.status === 'ready' ? powerState.answer.results[resultKey(entry)] ?? null : null;
+  const power = read?.power ?? null;
   const scoreStr = formatScore(r.scoring_unit, r.raw_score, r.raw_score_text);
   const capStatus = w.is_dual_scoring
     ? entry.finished_under_cap
       ? 'finished under the cap'
       : 'capped out'
     : null;
-  const beatCohort = Math.max(0, r.cohort_n - r.workout_rank);
   const descLines = (w.description ?? '').split('\n');
 
   return (
@@ -157,16 +157,16 @@ export default function WorkoutDetail({
             rather than silently hiding the section. */}
         <div style={{ marginTop: 16 }}>
           <div style={{ fontSize: 12, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Power{power?.estimated ? ' (est.)' : ''}
+            Power{power ? ` (${power.basis_words})` : ''}
           </div>
           {power ? (
             <div style={{ fontSize: 13, marginTop: 2 }}>
-              {Math.round(power.watts).toLocaleString()} W
-              {power.wPerKg != null && <span style={{ color: 'var(--text-dim)' }}> · {power.wPerKg.toFixed(1)} W/kg</span>}
+              {power.watts.toLocaleString()} W
+              {power.w_per_kg != null && <span style={{ color: 'var(--text-dim)' }}> · {power.w_per_kg.toFixed(1)} W/kg</span>}
             </div>
           ) : (
             <div style={{ fontSize: 13, marginTop: 2, color: 'var(--text-dim)' }}>
-              Not yet available for these movements
+              {powerState.status === 'loading' ? 'Loading…' : powerState.status === 'failed' ? powerState.error : 'Not yet available for these movements'}
             </div>
           )}
         </div>
@@ -179,18 +179,19 @@ export default function WorkoutDetail({
             Where that puts you
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 14px', fontSize: 13 }}>
-            {hasCohort && <>
-              <div style={{ color: 'var(--text-dim)' }}>vs your age group</div>
-              <div>
-                {r.cohort_percentile.toFixed(1)}th pct
-                <span style={{ color: 'var(--text-dim)' }}> · beat ~{nf(beatCohort)} of {nf(r.cohort_n)}</span>
-              </div>
-            </>}
             {hasWorldwide && <>
-              <div style={{ color: 'var(--text-dim)' }}>vs the whole field</div>
+              <div style={{ color: 'var(--text-dim)' }}>Worldwide</div>
               <div>
                 {r.worldwide_percentile.toFixed(1)}th pct
                 <span style={{ color: 'var(--text-dim)' }}> · rank {nf(r.workout_rank)} of {nf(r.worldwide_n)}</span>
+                {read?.athletes_beaten != null && <span style={{ color: 'var(--text-dim)' }}> · ahead of {nf(read.athletes_beaten)}</span>}
+              </div>
+            </>}
+            {hasCohort && <>
+              <div style={{ color: 'var(--text-dim)' }}>In your age division</div>
+              <div>
+                {r.cohort_percentile.toFixed(1)}th pct
+                <span style={{ color: 'var(--text-dim)' }}> · of {nf(r.cohort_n)}</span>
               </div>
             </>}
           </div>
@@ -221,8 +222,8 @@ export default function WorkoutDetail({
 
       {showShare && (
         <ShareCardModal
-          data={buildShareCardData(entry, userKg, athleteName)}
-          cacheId={`${entry.competition_workout_id}:${userKg ?? 'na'}`}
+          data={buildShareCardData(entry, read, athleteName)}
+          cacheId={`${resultKey(entry)}:${power?.watts ?? 'na'}:${power?.w_per_kg ?? 'na'}`}
           onClose={() => setShowShare(false)}
         />
       )}
