@@ -657,7 +657,7 @@ function CompetitionHistoryScreens({
           </div>
 
           {throwbackRows.length > 0 && tab === 'summary' && (
-            <SummaryPanel history={competitionHistory} />
+            <SummaryPanel history={competitionHistory} refreshKey={throwbackToken} />
           )}
           {throwbackRows.length > 0 && tab === 'movements' && (
             <MovementsPanel refreshKey={throwbackToken} onPick={goToMapForMovement} />
@@ -758,6 +758,7 @@ function CompetitionHistoryScreens({
                 name={linkedBundle.identity.name}
                 seasonsCompeted={cs.seasons_competed}
                 history={competitionHistory}
+                refreshKey={`${throwbackToken}:${linkedId ?? ''}`}
               />
             );
 

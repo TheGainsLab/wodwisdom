@@ -1,57 +1,20 @@
 /**
- * SummaryPanel — the "Summary" tab of Athlete Data (competition history only;
- * program training lives in Calendar & Analytics). An overview plus:
- *   - Competition performance grid: avg percentile by time domain (Short /
- *     Medium / Long / All) × barbell presence (All / Barbell / No barbell),
- *     with the workout count in every cell.
- *   - Skill cost: percentile on workouts containing each gated skill, vs the
- *     athlete's own overall — what pulls the average down.
- *   - Best results (top 3 finishes by age-cohort percentile; tap → workout
- *     detail).
+ * SummaryPanel — the "Summary" tab of a member's competition history.
  *
- * Source: official competition results plus self-logged throwbacks (the
- * normalized history), the same data the rest of Athlete Data uses. The grid
- * and skill cost are the same components the training side uses.
+ * Every figure here comes from the server (competition-summary): the count
+ * of workouts, the grid of average worldwide percentiles by time length and
+ * barbell, the skill cost table and the three best results. This panel shows
+ * them and works nothing out. Tap a best result → its workout detail.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { supabase } from '../../lib/supabase';
 import type { NormalizedCompetitionHistory, CompetitionWorkoutEntry } from '../../lib/competitionHistory';
-import { PerformanceGrid, SkillCostTable } from '../PerformanceGrid';
-import {
-  computeGrid, computeSkillCost, hasBarbellEquipment, hasBarbellMovementNames,
-  skillsInMovementNames, type GridSourceRow,
-} from '../../lib/performanceGrid';
+import type { SummaryAnswer } from '../../../supabase/functions/_shared/competition-summary-answer.ts';
 import WorkoutDetail from './WorkoutDetail';
 
-const STAGE_LABEL: Record<string, string> = {
-  open: 'Open', quarterfinals: 'Quarterfinals', semifinals: 'Semifinals', regional: 'Regionals', games: 'Games',
-};
-
-function ordinal(n: number): string {
-  const m100 = n % 100;
-  if (m100 >= 11 && m100 <= 13) return `${n}th`;
-  switch (n % 10) {
-    case 1: return `${n}st`;
-    case 2: return `${n}nd`;
-    case 3: return `${n}rd`;
-    default: return `${n}th`;
-  }
-}
-
-function scoreText(e: CompetitionWorkoutEntry): string {
-  const r = e.result;
-  if (r.raw_score_text) return r.raw_score_text;
-  if (r.scoring_unit === 'time') {
-    const m = Math.floor(r.raw_score / 60);
-    const s = Math.round(r.raw_score % 60);
-    return `${m}:${String(s).padStart(2, '0')}`;
-  }
-  return String(r.raw_score);
-}
-
-function workoutLabel(e: CompetitionWorkoutEntry): string {
-  return `${e.year} ${STAGE_LABEL[e.stage] ?? e.stage} ${e.workout_name}`;
-}
+const MONO = "'JetBrains Mono', monospace";
+const UNREAD = 'Your competition summary could not be loaded just now. Try again.';
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -61,113 +24,187 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
+function Grid({ answer }: { answer: SummaryAnswer }) {
+  const allColumn = answer.columns.indexOf('All');
+  return (
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 16px 12px', flex: '1 1 320px', minWidth: 0 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 2 }}>Competition performance</div>
+      <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+        Average worldwide percentile · {answer.grid_workouts} workout{answer.grid_workouts === 1 ? '' : 's'}
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 5 }}>
+        <thead>
+          <tr>
+            <td />
+            {answer.columns.map((c) => (
+              <td key={c} style={{ textAlign: 'center', fontSize: 10.5, color: 'var(--text-muted)', paddingBottom: 1 }}>{c}</td>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {answer.grid.map((row) => (
+            <tr key={row.key}>
+              <td style={{ fontSize: 11.5, color: 'var(--text-dim)', fontWeight: 600, width: 76 }}>{row.label}</td>
+              {row.cells.map((cell, i) => {
+                const isAll = i === allColumn;
+                const isWeak = answer.weakest_column === i && cell.percentile != null;
+                return (
+                  <td key={answer.columns[i]} style={{
+                    background: isAll ? 'var(--surface2, rgba(255,255,255,0.06))' : 'var(--bg, #101013)',
+                    border: isWeak ? '1px solid var(--accent)' : isAll ? '1px solid var(--border)' : '1px solid transparent',
+                    borderRadius: 7, padding: '7px 4px', textAlign: 'center',
+                  }}>
+                    <div style={{ fontFamily: MONO, fontSize: 14.5, fontWeight: 700, color: isWeak ? 'var(--accent)' : 'var(--text)' }}>
+                      {cell.percentile ?? '—'}
+                    </div>
+                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{cell.workouts > 0 ? `${cell.workouts} ev` : ''}</div>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SkillCost({ skills }: { skills: SummaryAnswer['skills'] }) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  if (skills.length === 0) return null;
+  const toggle = (skill: string) => setOpen((prev) => {
+    const next = new Set(prev);
+    if (next.has(skill)) next.delete(skill); else next.add(skill);
+    return next;
+  });
+  return (
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px 10px', marginTop: 14 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 2 }}>Skill cost</div>
+      <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+        Average worldwide percentile when the movement appears vs your competition overall · ranked by cost · tap a row for the workouts
+      </div>
+      {skills.map((s) => {
+        const isOpen = open.has(s.skill);
+        const costly = s.cost === 'costly';
+        const color = costly ? 'var(--accent)' : s.cost === 'mild' ? '#e8a33d' : 'var(--text-muted)';
+        return (
+          <div key={s.skill}>
+            <div
+              onClick={() => toggle(s.skill)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer',
+                background: 'var(--bg, #101013)', border: costly ? '1px solid var(--accent)' : '1px solid transparent',
+                borderRadius: 7, padding: '7px 12px', marginBottom: 4,
+              }}
+            >
+              <span style={{ fontSize: 12, color: 'var(--text-dim)', flex: 1 }}>{s.skill}</span>
+              <span style={{ fontFamily: MONO, fontSize: 13.5, fontWeight: 700, color: costly ? 'var(--accent)' : 'var(--text)' }}>{s.percentile}</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>· {s.workouts} ev</span>
+              <span style={{ fontFamily: MONO, fontSize: 12, color, width: 44, textAlign: 'right' }}>
+                {s.difference > 0 ? '+' : '−'}{String(s.difference).replace('-', '')}
+              </span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{isOpen ? '▴' : '▾'}</span>
+            </div>
+            {isOpen && (
+              <div style={{ margin: '2px 0 8px', padding: '6px 12px 6px 14px', borderLeft: '2px solid var(--border)' }}>
+                {s.results.map((r) => (
+                  <div key={r.label} style={{ fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.7, fontFamily: MONO }}>
+                    {r.label} · {r.percentile}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function SummaryPanel({
   name,
   seasonsCompeted,
   history,
+  refreshKey,
 }: {
-  /** Linked athletes: their name and seasons. Unlinked athletes with logged
-   *  throwbacks have neither — the header reads "N logged workouts". */
+  /** Linked athletes: their name and seasons, as the competition service
+   *  gives them. Unlinked athletes with logged results have neither. */
   name?: string;
   seasonsCompeted?: number;
+  /** Only used to open a best result's workout detail. */
   history: NormalizedCompetitionHistory;
+  /** Changes when the member logs a result or links, so the figures are read again. */
+  refreshKey?: unknown;
 }) {
   const [selectedWorkout, setSelectedWorkout] = useState<CompetitionWorkoutEntry | null>(null);
+  const [answer, setAnswer] = useState<SummaryAnswer | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase.functions.invoke<{ summary?: SummaryAnswer; error?: string }>(
+        'competition-summary', { body: {} },
+      );
+      if (cancelled) return;
+      if (error || !data?.summary) {
+        setAnswer(null);
+        setLoadError(data?.error ?? UNREAD);
+        return;
+      }
+      setLoadError(null);
+      setAnswer(data.summary);
+    })();
+    return () => { cancelled = true; };
+  }, [refreshKey]);
 
-  // One grid row per competition workout with a percentile. Throwbacks carry
-  // no equipment list, so barbell presence falls back to movement names.
-  const gridSource = useMemo((): GridSourceRow[] =>
-    Object.values(history.byId)
-      .map((e): GridSourceRow | null => {
-        const r = e.result;
-        const pct = Number.isFinite(r?.cohort_percentile) ? r.cohort_percentile
-          : Number.isFinite(r?.worldwide_percentile) ? r.worldwide_percentile
-          : null;
-        if (pct == null) return null;
-        const bucket = e.workout.time_domain?.bucket;
-        const movements = e.workout.movements ?? [];
-        const names = movements.map((m) => m.name);
-        return {
-          timeDomain: bucket === 'short' || bucket === 'medium' || bucket === 'long' ? bucket : null,
-          percentile: pct,
-          hasBarbell: hasBarbellEquipment(movements.map((m) => m.equipment ?? [])) || hasBarbellMovementNames(names),
-          skills: skillsInMovementNames(names),
-          label: `${workoutLabel(e)}${e.source === 'logged' ? ' (logged)' : ''}`,
-        };
-      })
-      .filter((x): x is GridSourceRow => x !== null),
-    [history]);
-  const grid = useMemo(() => computeGrid(gridSource), [gridSource]);
-  const skills = useMemo(() => computeSkillCost(gridSource), [gridSource]);
-  const scored = gridSource.filter((r) => r.timeDomain !== null).length;
+  if (loadError) return <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>{loadError}</div>;
+  if (!answer) return <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>Loading summary…</div>;
 
-  const bestResults = useMemo(() => {
-    return Object.values(history.byId)
-      .filter((e) => e.result && Number.isFinite(e.result.cohort_percentile))
-      .sort((a, b) =>
-        b.result.cohort_percentile - a.result.cohort_percentile ||
-        (b.result.worldwide_percentile ?? 0) - (a.result.worldwide_percentile ?? 0) ||
-        b.year - a.year)
-      .slice(0, 3);
-  }, [history]);
-
+  const total = answer.total_workouts;
   return (
     <div>
-      {/* Header line */}
       {name ? (
         <>
           <div style={{ fontSize: 18, fontWeight: 700 }}>{name}</div>
           <div style={{ fontSize: 13, color: 'var(--text-dim)', marginTop: 2 }}>
             {seasonsCompeted ?? 0} season{seasonsCompeted === 1 ? '' : 's'}
-            {history.total > 0 ? ` · ${history.total} competition workout${history.total === 1 ? '' : 's'}` : ''}
+            {total > 0 ? ` · ${total} competition workout${total === 1 ? '' : 's'}` : ''}
           </div>
         </>
       ) : (
         <div style={{ fontSize: 18, fontWeight: 700 }}>
-          {history.total} logged workout{history.total === 1 ? '' : 's'}
+          {total} logged workout{total === 1 ? '' : 's'}
         </div>
       )}
 
-      {scored > 0 && (
+      {answer.grid_workouts > 0 && (
         <div style={{ marginTop: 20 }}>
-          <PerformanceGrid
-            title="Competition performance"
-            subtitle={`Cohort percentile · ${scored} workout${scored === 1 ? '' : 's'}`}
-            rows={grid}
-          />
-          <SkillCostTable rows={skills} overallLabel="your competition overall" />
+          <Grid answer={answer} />
+          <SkillCost skills={answer.skills} />
         </div>
       )}
 
-      {bestResults.length > 0 && (
+      {answer.best.length > 0 && (
         <div style={{ marginTop: 20 }}>
           <SectionLabel>Best results</SectionLabel>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {bestResults.map((e) => {
-              const r = e.result;
-              const finish = r.worldwide_n && r.worldwide_n > 0
-                ? `${ordinal(r.workout_rank)} of ${r.worldwide_n.toLocaleString()}`
-                : `${ordinal(Math.round(r.cohort_percentile))} pct`;
+            {answer.best.map((b) => {
+              const entry = history.byId[b.competition_workout_id];
               return (
                 <button
-                  key={e.competition_workout_id}
+                  key={b.competition_workout_id}
                   type="button"
-                  onClick={() => setSelectedWorkout(e)}
+                  disabled={!entry}
+                  onClick={() => entry && setSelectedWorkout(entry)}
                   style={{
-                    textAlign: 'left',
-                    padding: '6px 8px',
-                    border: '1px solid var(--border)',
-                    borderRadius: 6,
-                    background: 'var(--bg)',
-                    color: 'var(--text)',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    width: '100%',
+                    textAlign: 'left', padding: '6px 8px', border: '1px solid var(--border)', borderRadius: 6,
+                    background: 'var(--bg)', color: 'var(--text)', cursor: entry ? 'pointer' : 'default',
+                    fontFamily: 'inherit', width: '100%',
                   }}
                 >
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>{workoutLabel(e)}</div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{b.label}</div>
                   <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2 }}>
-                    {scoreText(e)} · {finish}
+                    {b.score} · {b.finish}
                   </div>
                 </button>
               );
