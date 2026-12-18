@@ -38,7 +38,7 @@ export default function AthleteDataPage({ session }: { session: Session }) {
   const [loading, setLoading] = useState(true);
   const [linkage, setLinkage] = useState<Linkage>({ id: null, label: null });
   const [age, setAge] = useState<number | null>(null);
-  const [bodyMassKg, setBodyMassKg] = useState<number | null>(null);
+  const [hasBodyweight, setHasBodyweight] = useState(false);
   const [gender, setGender] = useState<string | null>(null);
 
   useEffect(() => {
@@ -58,12 +58,8 @@ export default function AthleteDataPage({ session }: { session: Session }) {
           });
           const a = d.age == null ? NaN : Number(d.age);
           setAge(Number.isFinite(a) ? a : null);
-          // Body mass (kg) → personalizes competed-workout power. Profile stores
-          // it in the user's unit; lbs → kg.
-          const bwRaw = typeof d.bodyweight === 'number' ? d.bodyweight : parseFloat(String(d.bodyweight ?? ''));
-          if (Number.isFinite(bwRaw) && bwRaw > 0) {
-            setBodyMassKg(d.units === 'kg' ? bwRaw : bwRaw * 0.45359237);
-          }
+          // Only whether a bodyweight is on file; the server works out power.
+          setHasBodyweight(d.bodyweight != null && d.bodyweight !== '');
           setGender(typeof d.gender === 'string' && d.gender ? String(d.gender) : null);
         }
         setLoading(false);
@@ -102,8 +98,7 @@ export default function AthleteDataPage({ session }: { session: Session }) {
             <>
               <CompetitionHistoryExperience
                 userId={session.user.id}
-                userBodyMassKg={bodyMassKg}
-                needsBasics={!gender || bodyMassKg == null || age == null}
+                needsBasics={!gender || !hasBodyweight || age == null}
                 isAdmin={isAdmin}
                 canLog={canLog}
                 initialLinkedId={linkage.id}

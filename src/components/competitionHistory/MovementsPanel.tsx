@@ -89,7 +89,6 @@ export default function MovementsPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    setLoadError(null);
     (async () => {
       const { data, error } = await supabase.functions.invoke<{ movements?: MovementsAnswer; error?: string }>(
         'competition-movements', { body: {} },
@@ -100,6 +99,7 @@ export default function MovementsPanel({
         setLoadError(data?.error ?? 'Your movement figures could not be loaded just now. Try again.');
         return;
       }
+      setLoadError(null);
       setAnswer(data.movements);
     })();
     return () => { cancelled = true; };

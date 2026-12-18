@@ -26,7 +26,7 @@ const open = async (link: (body: unknown) => unknown) => {
       },
     },
     path: '/', route: '/',
-    element: () => <CompetitionHistoryExperience userId={USER} userBodyMassKg={80} isAdmin={false} canLog={false} initialLinkedId={null} initialLinkedLabel={null} />,
+    element: () => <CompetitionHistoryExperience userId={USER} isAdmin={false} canLog={false} initialLinkedId={null} initialLinkedLabel={null} />,
   });
   fireEvent.change(await waitFor(() => view.getByPlaceholderText('Athlete ID (e.g. 153604)')), { target: { value: '777' } });
   fireEvent.click(view.getByText('Verify'));

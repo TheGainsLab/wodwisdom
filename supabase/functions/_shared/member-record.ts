@@ -806,18 +806,26 @@ export async function pullLoggedCompetition(supa: SupabaseClient, userId: string
   return (must(res, "competition_workout_results") ?? []) as Array<Record<string, unknown>>;
 }
 
-/** Every competition workout the member logged by hand, with the workout it
- *  was logged against and its worldwide percentile. No limit: the Movements
- *  tab counts all of them. */
-export async function pullLoggedCompetitionPlacements(
-  supa: SupabaseClient,
-  userId: string,
-): Promise<Array<{ competition_workout_id: string; worldwide_percentile: number | null; performed_at: string | null }>> {
+/** One competition workout the member logged by hand, as the competition
+ *  screens read it. */
+export interface LoggedCompetitionResult {
+  competition_workout_id: string;
+  worldwide_percentile: number | null;
+  worldwide_rank: number | null;
+  field_size: number | null;
+  avg_power_watts: number | null;
+  avg_w_per_kg: number | null;
+  performed_at: string | null;
+}
+
+/** Every competition workout the member logged by hand. No limit: the
+ *  competition screens count all of them. */
+export async function pullLoggedCompetitionResults(supa: SupabaseClient, userId: string): Promise<LoggedCompetitionResult[]> {
   const res = await supa
     .from("competition_workout_results")
-    .select("competition_workout_id, worldwide_percentile, performed_at")
+    .select("competition_workout_id, worldwide_percentile, worldwide_rank, field_size, avg_power_watts, avg_w_per_kg, performed_at")
     .eq("user_id", userId);
-  return (must(res, "competition_workout_results") ?? []) as Array<{ competition_workout_id: string; worldwide_percentile: number | null; performed_at: string | null }>;
+  return (must(res, "competition_workout_results") ?? []) as LoggedCompetitionResult[];
 }
 
 /** Every set the member logged since `sinceDate` (and since the archive when

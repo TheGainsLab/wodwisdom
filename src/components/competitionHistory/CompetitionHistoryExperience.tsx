@@ -21,12 +21,14 @@
  * load renders without a flash) and the user's age.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, FunctionsHttpError } from '../../lib/supabase';
 import type { AllResultsEntry, ThrowbackRow, CatalogWorkoutSummary } from '../../lib/competitionHistory';
 import { normalizeWithThrowbacks, throwbacksToEntries, normalizeCatalog } from '../../lib/competitionHistory';
 import CompetitionExplorer, { type Scope, type Filter } from './CompetitionExplorer';
 import MovementsPanel from './MovementsPanel';
+import { CompetitionPowerProvider } from './CompetitionPower';
+import { useCompetitionPower } from '../../lib/competitionPower';
 import SummaryPanel from './SummaryPanel';
 import PowerPanel from './PowerPanel';
 import SignatureProfilePanel from './SignatureProfilePanel';
@@ -112,8 +114,6 @@ const PLACEHOLDER_PHOTO_SUFFIX = '/athlete-avatar.jpg';
 
 interface Props {
   userId: string;
-  /** Athlete body mass (kg) — used to personalize competed-workout power. */
-  userBodyMassKg: number | null;
   /** Gates the "clear linkage" override (and the admin note). */
   isAdmin: boolean;
   /** Try-It (logging results) — the paid competition_log capability. */
@@ -175,9 +175,17 @@ function Avatar({ name, photoUrl }: { name: string; photoUrl: string | null }) {
   );
 }
 
-export default function CompetitionHistoryExperience({
+/** The screens under this share one read of the member's power figures. */
+export default function CompetitionHistoryExperience(props: Props) {
+  return (
+    <CompetitionPowerProvider>
+      <CompetitionHistoryScreens {...props} />
+    </CompetitionPowerProvider>
+  );
+}
+
+function CompetitionHistoryScreens({
   userId,
-  userBodyMassKg,
   needsBasics,
   isAdmin,
   canLog,
@@ -239,6 +247,14 @@ export default function CompetitionHistoryExperience({
   // Bumped when a throwback is logged → refetch the rows so a just-logged one
   // (with its now-persisted placement) merges into "Your workouts".
   const [throwbackToken, setThrowbackToken] = useState(0);
+  // The power figures are read again after a result is logged or the link changes.
+  const { refresh: refreshPower } = useCompetitionPower();
+  const powerReadFor = useRef<string | null>(null);
+  useEffect(() => {
+    const now = `${throwbackToken}:${linkedId ?? ''}`;
+    if (powerReadFor.current !== null && powerReadFor.current !== now) refreshPower();
+    powerReadFor.current = now;
+  }, [throwbackToken, linkedId, refreshPower]);
 
   const competitionHistory = useMemo(
     () => normalizeWithThrowbacks(linkedBundle?.all_results, throwbacksToEntries(throwbackRows, catalogById)),
@@ -631,7 +647,6 @@ export default function CompetitionHistoryExperience({
           <div style={{ display: (throwbackRows.length === 0 || tab === 'map') ? 'block' : 'none' }}>
             <CompetitionExplorer
               history={competitionHistory}
-              userBodyMassKg={userBodyMassKg}
               canLog={canLog}
               onThrowbackLogged={() => setThrowbackToken((t) => t + 1)}
               scope={scope}
@@ -648,7 +663,7 @@ export default function CompetitionHistoryExperience({
             <MovementsPanel refreshKey={throwbackToken} onPick={goToMapForMovement} />
           )}
           {throwbackRows.length > 0 && tab === 'power' && (
-            <PowerPanel history={competitionHistory} userKg={userBodyMassKg} />
+            <PowerPanel history={competitionHistory} />
           )}
         </div>
       )}
@@ -814,7 +829,6 @@ export default function CompetitionHistoryExperience({
                 <div style={{ display: tab === 'map' ? 'block' : 'none' }}>
                   <CompetitionExplorer
                     history={competitionHistory}
-                    userBodyMassKg={userBodyMassKg}
                     athleteName={linkedBundle.identity.name}
                     canLog={canLog}
                     onThrowbackLogged={() => setThrowbackToken((t) => t + 1)}
@@ -830,7 +844,7 @@ export default function CompetitionHistoryExperience({
                 )}
 
                 {tab === 'power' && (
-                  <PowerPanel history={competitionHistory} userKg={userBodyMassKg} />
+                  <PowerPanel history={competitionHistory} />
                 )}
 
                 {/* The fitted capability profile (Workout Signatures athlete
