@@ -10,7 +10,6 @@
   "src/components/KnowledgeDiscuss.tsx knowledge_conversations read": 1,
   "src/components/ProfileBanner.tsx athlete_profiles read": 1,
   "src/components/ProfileBanner.tsx profile_evaluations read": 1,
-  "src/components/competitionHistory/CompetitionHistoryExperience.tsx athlete_profiles write": 2,
   "src/components/competitionHistory/CompetitionHistoryExperience.tsx competition_workout_results read": 1,
   "src/components/competitionHistory/LogResultForm.tsx competition_workout_results write": 1,
   "src/hooks/useEntitlements.tsx profiles read": 1,

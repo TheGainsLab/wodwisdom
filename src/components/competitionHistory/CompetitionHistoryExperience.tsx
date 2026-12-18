@@ -16,13 +16,13 @@
  *                         linkage" override.
  *
  * Self-contained: owns its own state, talks to search-competition-athletes +
- * verify-competition-athlete, and writes the linkage to athlete_profiles
- * directly. The host page only feeds it the initial linkage (so a deep-link
+ * verify-competition-athlete, and asks the server (competition-link) to save
+ * or remove the linkage; it writes nothing itself. The host page only feeds it the initial linkage (so a deep-link
  * load renders without a flash) and the user's age.
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { supabase } from '../../lib/supabase';
+import { supabase, FunctionsHttpError } from '../../lib/supabase';
 import type { AllResultsEntry, ThrowbackRow, CatalogWorkoutSummary } from '../../lib/competitionHistory';
 import { normalizeWithThrowbacks, throwbacksToEntries, normalizeCatalog } from '../../lib/competitionHistory';
 import CompetitionExplorer, { type Scope, type Filter } from './CompetitionExplorer';
@@ -73,6 +73,23 @@ interface Tier4Bundle {
   recent_raw_results: BundleRecentResult[];
   // Present only when fetched with include:['all_results'] (bundle 1.3.0).
   all_results?: AllResultsEntry[];
+}
+
+interface LinkSaid { ok: boolean; competition_athlete_id?: string | null; label?: string | null; error?: string }
+
+/** Ask the server to save or remove the link; a refusal comes back with its reason. */
+async function callCompetitionLink(body: { action: 'link'; competition_athlete_id: string } | { action: 'unlink' }): Promise<LinkSaid> {
+  try {
+    const { data, error } = await supabase.functions.invoke<LinkSaid>('competition-link', { body });
+    if (!error) return data ?? { ok: false };
+    if (error instanceof FunctionsHttpError && error.context) {
+      const said = await (error.context as Response).json().catch(() => null);
+      return (said as LinkSaid | null) ?? { ok: false };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
 }
 
 interface SearchResult {
@@ -361,30 +378,17 @@ export default function CompetitionHistoryExperience({
     if (!pendingBundle || !confirmChecked) return;
     setSaving(true);
     setSaveError(null);
-    const id = pendingBundle.identity.competitor_id;
-    const label = pendingBundle.identity.name;
-    // photo_url / best_finish carry into the DB row for later use (affiliate
-    // roster etc.) — the competition-history surface itself no longer shows them.
-    const photoUrl = pendingSearchResult?.photo_url ?? null;
-    const bestFinish = pendingSearchResult?.best_finish ?? null;
-    const { error } = await supabase
-      .from('athlete_profiles')
-      .upsert(
-        {
-          user_id: userId,
-          competition_athlete_id: id,
-          competition_athlete_label: label,
-          competition_athlete_photo_url: photoUrl,
-          competition_athlete_best_finish: bestFinish,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id' },
-      );
+    // The server saves the link (stage 6a): it checks the athlete with the
+    // competition service, refuses one another member already holds, and
+    // stores the service's own name. The page sends the id and nothing else.
+    const said = await callCompetitionLink({ action: 'link', competition_athlete_id: pendingBundle.identity.competitor_id });
     setSaving(false);
-    if (error) {
-      setSaveError(error.message || 'Failed to save the linkage.');
+    if (!said.ok || !said.competition_athlete_id) {
+      setSaveError(said.error || 'Failed to save the linkage.');
       return;
     }
+    const id = said.competition_athlete_id;
+    const label = said.label ?? null;
     setLinkedId(id);
     setLinkedLabel(label);
     setLinkedBundle(pendingBundle);
@@ -405,22 +409,10 @@ export default function CompetitionHistoryExperience({
     if (!confirm('Admin override: clear the current linkage? This is not a normal-user flow.')) return;
     setSaving(true);
     setSaveError(null);
-    const { error } = await supabase
-      .from('athlete_profiles')
-      .upsert(
-        {
-          user_id: userId,
-          competition_athlete_id: null,
-          competition_athlete_label: null,
-          competition_athlete_photo_url: null,
-          competition_athlete_best_finish: null,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id' },
-      );
+    const said = await callCompetitionLink({ action: 'unlink' });
     setSaving(false);
-    if (error) {
-      setSaveError(error.message || 'Failed to clear the linkage.');
+    if (!said.ok) {
+      setSaveError(said.error || 'Failed to clear the linkage.');
       return;
     }
     setLinkedId(null);
