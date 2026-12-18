@@ -315,9 +315,9 @@ Deno.serve(async (req) => {
     if (!logId) {
       // Create a new in-progress log
       const workoutText = builtDayText ?? (body.workout_text?.trim() || "");
-      const workoutType = WORKOUT_TYPES.includes(
-        (body.workout_type ?? "other") as (typeof WORKOUT_TYPES)[number]
-      )
+      // The day page sends no type (since 2026-12-17): the log is "other".
+      // The column refuses an empty type, so one is always given here.
+      const workoutType = body.workout_type != null && WORKOUT_TYPES.includes(body.workout_type as (typeof WORKOUT_TYPES)[number])
         ? body.workout_type
         : "other";
 
