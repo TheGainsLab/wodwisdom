@@ -102,7 +102,6 @@ export default function AthleteDataPage({ session }: { session: Session }) {
             <>
               <CompetitionHistoryExperience
                 userId={session.user.id}
-                userAge={age}
                 userBodyMassKg={bodyMassKg}
                 needsBasics={!gender || bodyMassKg == null || age == null}
                 isAdmin={isAdmin}

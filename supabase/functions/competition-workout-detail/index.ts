@@ -8,7 +8,7 @@
  *
  * Access: VIEW gate (admin today, opens to any authed user when
  * ATHLETEDATA_PUBLIC_TIER flips) — same as competition-catalog. This is
- * reference data, NOT the paid Try-It action (that's competition-placement).
+ * reference data, NOT the paid Try-It action (that's log-throwback).
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";

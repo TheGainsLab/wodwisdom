@@ -1,7 +1,9 @@
 /**
  * LogResultForm — log a result for a competition workout you did outside
- * competition (a "throwback"). Invokes the log-throwback edge function, which
- * writes the competition_workout_results row and best-effort computes power.
+ * competition (a "throwback"). One call to the log-throwback function saves
+ * it whole: the server checks the field, sets the date, works out power and
+ * stores where the score would have placed. This form collects the score and
+ * shows the answer; it writes nothing itself.
  *
  * The form shows the field(s) the workout actually uses (no dynamic schema —
  * just conditional visibility):
@@ -10,13 +12,13 @@
  *   - pure for-time (Games etc.): just the time field.
  *   - AMRAP / for-reps: just the reps field.
  *   - for-load: just the weight (lbs) field.
- * RX-only for v1 (no scaling picker). The "where you'd have landed" placement
- * is shown by the caller after onLogged (v2 piece — needs the workout's
- * percentile curve).
+ * RX-only for v1 (no scaling picker).
  */
 
 import { useEffect, useState } from 'react';
+import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '../../lib/supabase';
+import { useAccountStatus } from '../../hooks/useAccountStatus';
 import type { ScoringUnit, PlacementResult } from '../../lib/competitionHistory';
 
 export interface LogResultWorkout {
@@ -25,10 +27,6 @@ export interface LogResultWorkout {
   scoring_unit: ScoringUnit;
   is_dual_scoring: boolean;
   time_cap_seconds: number | null;
-}
-
-function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 function fmtCap(seconds: number | null): string {
@@ -60,12 +58,10 @@ const AGE_BAND_LABEL: Record<string, string> = {
 
 export default function LogResultForm({
   workout,
-  ageBand,
   onLogged,
   onClose,
 }: {
   workout: LogResultWorkout;
-  ageBand?: string;
   onLogged: (competitionWorkoutId: string) => void;
   onClose: () => void;
 }) {
@@ -83,10 +79,11 @@ export default function LogResultForm({
   const [reps, setReps] = useState('');
   const [load, setLoad] = useState('');
   const [distance, setDistance] = useState('');
-  const [performedAt, setPerformedAt] = useState(todayISO());
-  // Standards are assumed enforced — the explicit "I judged it to competition
-  // standards" toggle was removed; we always record the result as standards-met.
-  const standardsMet = true;
+  // The date starts as the member's own date, which the server gives. Left
+  // untouched, none is sent and the server uses that same date.
+  const memberDate = useAccountStatus().status?.day?.date ?? '';
+  const [pickedDate, setPickedDate] = useState<string | null>(null);
+  const performedAt = pickedDate ?? memberDate;
   const [notes, setNotes] = useState('');
 
   const [saving, setSaving] = useState(false);
@@ -97,7 +94,6 @@ export default function LogResultForm({
     { type: ScoringUnit; value: number; watts: number | null; wPerKg: number | null } | null
   >(null);
   const [placement, setPlacement] = useState<PlacementResult | null>(null);
-  const [placementLoading, setPlacementLoading] = useState(false);
   const [placementUnavailable, setPlacementUnavailable] = useState(false);
   const [prescription, setPrescription] = useState<string | null>(null);
 
@@ -150,72 +146,48 @@ export default function LogResultForm({
 
   const onSubmit = async () => {
     setError(null);
-    if (!performedAt || performedAt > todayISO()) { setError('Pick a date — not in the future.'); return; }
     const built = buildRow();
     if (typeof built === 'string') { setError(built); return; }
     setSaving(true);
-    const { data: logData, error: logErr } = await supabase.functions.invoke<
-      { result?: { id: string; avg_power_watts: number | null; avg_w_per_kg: number | null }; error?: string }
-    >('log-throwback', {
-      body: {
-        competition_workout_id: workout.competition_workout_id,
-        score_type: built.score_type,
-        score_value: built.score_value,
-        finished: built.finished,
-        performed_at: performedAt,
-        standards_met: standardsMet,
-        notes: notes.trim() || null,
-      },
-    });
+    type Said = {
+      result?: { id: string; avg_power_watts: number | null; avg_w_per_kg: number | null };
+      placement?: PlacementResult | null;
+      error?: string;
+    };
+    let said: Said | null = null;
+    try {
+      const { data, error: logErr } = await supabase.functions.invoke<Said>('log-throwback', {
+        body: {
+          competition_workout_id: workout.competition_workout_id,
+          score_type: built.score_type,
+          score_value: built.score_value,
+          finished: built.finished,
+          ...(performedAt ? { performed_at: performedAt } : {}),
+          notes: notes.trim() || null,
+        },
+      });
+      if (!logErr) said = data ?? null;
+      else if (logErr instanceof FunctionsHttpError && logErr.context) {
+        said = (await (logErr.context as Response).json().catch(() => null)) as Said | null;
+      }
+    } catch { /* shown below */ }
     setSaving(false);
-    if (logErr || !logData?.result || logData.error) {
-      setError("Couldn't save your result. Try again.");
+    if (!said?.result) {
+      // A refusal comes back in the server's own words.
+      setError(said?.error || "Couldn't save your result. Try again.");
       return;
     }
-    const rowId = logData.result.id;
 
-    // Saved — mark the cell filled, then fetch "where you'd have landed".
+    // Saved, with where it would have placed, in the one answer.
     onLogged(workout.competition_workout_id);
     setLogged({
       type: built.score_type,
       value: built.score_value,
-      watts: logData.result.avg_power_watts ?? null,
-      wPerKg: logData.result.avg_w_per_kg ?? null,
+      watts: said.result.avg_power_watts ?? null,
+      wPerKg: said.result.avg_w_per_kg ?? null,
     });
-    setPlacementLoading(true);
-    const { data, error: plErr } = await supabase.functions.invoke<PlacementResult & { error?: string }>(
-      'competition-placement',
-      {
-        body: {
-          competition_workout_id: workout.competition_workout_id,
-          score_value: built.score_value,
-          score_type: built.score_type,
-          ...(built.finished != null ? { finished: built.finished } : {}),
-          ...(ageBand ? { age_band: ageBand } : {}),
-        },
-      },
-    );
-    setPlacementLoading(false);
-    if (plErr || !data || (data as { error?: string }).error || typeof data.worldwide_percentile !== 'number') {
-      setPlacementUnavailable(true);
-      return;
-    }
-    setPlacement(data);
-
-    // Persist the placement onto the logged row so it survives reloads and
-    // feeds "Your workouts" + the movement list (throwbacks build out your
-    // history). Best-effort — RLS allows update-own; a failure (or columns not
-    // yet migrated) just leaves the percentile null, placement still shows.
-    await supabase
-      .from('competition_workout_results')
-      .update({
-        cohort_percentile: data.cohort?.cohort_percentile ?? null,
-        worldwide_percentile: data.worldwide_percentile,
-        worldwide_rank: data.worldwide_rank,
-        field_size: data.field_size,
-        cohort_size: data.cohort?.cohort_size ?? null,
-      })
-      .eq('id', rowId);
+    if (said.placement) setPlacement(said.placement);
+    else setPlacementUnavailable(true);
   };
 
   const inputStyle = { fontFamily: 'inherit' as const };
@@ -292,7 +264,7 @@ export default function LogResultForm({
 
               <div>
                 <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 4 }}>Date</div>
-                <input className="lift-input" style={{ ...inputStyle, width: '100%', maxWidth: 200 }} type="date" max={todayISO()} value={performedAt} onChange={(e) => setPerformedAt(e.target.value)} />
+                <input className="lift-input" style={{ ...inputStyle, width: '100%', maxWidth: 200 }} type="date" max={memberDate || undefined} value={performedAt} onChange={(e) => setPickedDate(e.target.value || null)} />
               </div>
 
               <div>
@@ -318,9 +290,6 @@ export default function LogResultForm({
               </div>
             )}
 
-            {placementLoading && (
-              <div style={{ marginTop: 14, fontSize: 13, color: 'var(--text-dim)' }}>Working out where you'd have landed…</div>
-            )}
             {placement && (
               <div style={{ marginTop: 14, fontSize: 13 }}>
                 <div style={{ color: 'var(--text-dim)' }}>If you'd done this in competition:</div>

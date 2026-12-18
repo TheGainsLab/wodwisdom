@@ -149,7 +149,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "send a JSON body" }, 400); }
   const userId = typeof body?.user_id === "string" ? body.user_id : "";
   const step = body?.step;
-  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "review", "competition_workout"];
+  const STEPS = ["plan", "compose", "write", "day", "chat", "member", "judge", "compare", "member_file", "evaluation", "review"];
   if (!userId || !STEPS.includes(step)) {
     return json({ error: `send { "user_id": "...", "step": ${STEPS.map((x) => `"${x}"`).join(" | ")} }` }, 400);
   }
@@ -166,33 +166,6 @@ Deno.serve(async (req) => {
   // instructions, the same block writer, and no save of any kind.
   // "history" is the conversation so far, the new question last, as the app
   // sends it; "workout_id" makes it the coach on that program day.
-  // ── What the competition service says about one workout (2026-12-18) ──
-  //   POST { user_id, step: "competition_workout", competition_workout_id }
-  //     → { detail, same_workout_in_catalog, catalog_rows, catalog_sample }
-  // Reads only: no AI is called and nothing is saved. Asked to learn whether
-  // the service says which field (men's or women's) a workout entry is.
-  if (step === "competition_workout") {
-    const id = typeof body?.competition_workout_id === "string" ? body.competition_workout_id.trim() : "";
-    const baseUrl = Deno.env.get("COMPETITION_SERVICE_BASE_URL");
-    const serviceKey = Deno.env.get("COMPETITION_SERVICE_KEY");
-    if (!id || !baseUrl || !serviceKey) return json({ error: "competition_workout_id and the service settings are needed" }, 400);
-    const get = async (path: string) => {
-      try {
-        const r = await fetch(`${baseUrl.replace(/\/$/, "")}${path}`, { headers: { "X-Service-Key": serviceKey }, signal: AbortSignal.timeout(10_000) });
-        return { status: r.status, body: await r.json().catch(() => null) };
-      } catch (e) { return { status: 0, body: null, error: (e as Error).message }; }
-    };
-    const detail = await get(`/workouts/${encodeURIComponent(id)}`);
-    const list = await get("/workouts");
-    // deno-lint-ignore no-explicit-any
-    const lb: any = list.body;
-    // deno-lint-ignore no-explicit-any
-    const rows: any[] = Array.isArray(lb) ? lb : Array.isArray(lb?.workouts) ? lb.workouts : Array.isArray(lb?.results) ? lb.results : [];
-    const mine = rows.find((r) => r?.competition_workout_id === id) ?? null;
-    const same = mine ? rows.filter((r) => r?.season === mine.season && r?.stage === mine.stage && r?.ordinal === mine.ordinal && r?.workout_name === mine.workout_name) : [];
-    return json({ detail, catalog_status: list.status, catalog_top_keys: lb && !Array.isArray(lb) ? Object.keys(lb) : null, catalog_rows: rows.length, same_workout_in_catalog: same, catalog_sample: rows.slice(0, 2) });
-  }
-
   // ── What the workout briefing's AI is told about a member (2026-12-04) ──
   //   POST { user_id, step: "review" }
   //     → { member_text, parts, chat_profile_block }

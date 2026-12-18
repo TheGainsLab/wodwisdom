@@ -16,7 +16,7 @@ import type {
   NormalizedCatalog,
   CatalogWorkoutSummary,
 } from '../../lib/competitionHistory';
-import { movementExposure, normalizeCatalog, normalizeTimeDomain, ageBandFor, prettyMovementName } from '../../lib/competitionHistory';
+import { movementExposure, normalizeCatalog, normalizeTimeDomain, prettyMovementName } from '../../lib/competitionHistory';
 import CompetitionGrid from './CompetitionGrid';
 import CompetitionMap from './CompetitionMap';
 import WorkoutDetail from './WorkoutDetail';
@@ -50,7 +50,6 @@ const TIME_DOMAIN_LABEL: Record<TimeDomain, string> = {
 
 export default function CompetitionExplorer({
   history,
-  userAge,
   userBodyMassKg,
   athleteName,
   canLog,
@@ -61,7 +60,6 @@ export default function CompetitionExplorer({
   setFilter,
 }: {
   history: NormalizedCompetitionHistory;
-  userAge: number | null;
   userBodyMassKg: number | null;
   athleteName?: string | null;
   canLog: boolean;
@@ -73,7 +71,6 @@ export default function CompetitionExplorer({
   filter: Filter;
   setFilter: Dispatch<SetStateAction<Filter>>;
 }) {
-  const ageBand = ageBandFor(userAge);
   const [selectedWorkout, setSelectedWorkout] = useState<CompetitionWorkoutEntry | null>(null);
   const [selectedCatalogWorkout, setSelectedCatalogWorkout] = useState<CatalogWorkoutSummary | null>(null);
   // "Try it" — the workout being logged + ids logged this session. loggedIds
@@ -139,21 +136,12 @@ export default function CompetitionExplorer({
     for (const id of loggedIds) s.add(id);
     return s;
   }, [filledIds, loggedIds]);
-  // The athlete's competition division (1 = Men, 2 = Women) — the mode of their
-  // own results' division (constant in practice); used to filter the catalog.
-  const athleteDivision = useMemo(() => {
-    const counts = new Map<number, number>();
-    for (const e of Object.values(history.byId)) {
-      if (typeof e.division === 'number') counts.set(e.division, (counts.get(e.division) ?? 0) + 1);
-    }
-    let best: number | undefined;
-    let bestN = 0;
-    for (const [d, n] of counts) if (n > bestN) { best = d; bestN = n; }
-    return best;
-  }, [history]);
+  // The member's field (1 = Men, 2 = Women), as the server gives it with the
+  // catalog, from the gender on their profile. The page does not work it out.
+  const [memberDivision, setMemberDivision] = useState<number | undefined>(undefined);
   const catalog: NormalizedCatalog | null = useMemo(
-    () => (catalogRaw ? normalizeCatalog(catalogRaw, filledIds, athleteDivision) : null),
-    [catalogRaw, filledIds, athleteDivision],
+    () => (catalogRaw ? normalizeCatalog(catalogRaw, filledIds, memberDivision) : null),
+    [catalogRaw, filledIds, memberDivision],
   );
 
   // Lazy-load the catalog the first time the "all" scope is opened. Deps are
@@ -166,7 +154,7 @@ export default function CompetitionExplorer({
     setCatalogLoading(true);
     setCatalogError(null);
     (async () => {
-      const { data, error } = await supabase.functions.invoke<{ workouts?: CatalogWorkoutSummary[]; error?: string }>(
+      const { data, error } = await supabase.functions.invoke<{ workouts?: CatalogWorkoutSummary[]; member_division?: number | null; error?: string }>(
         'competition-catalog',
         { body: {} },
       );
@@ -176,6 +164,7 @@ export default function CompetitionExplorer({
         setCatalogError('Could not load the workout catalog.');
         return;
       }
+      setMemberDivision(data.member_division ?? undefined);
       setCatalogRaw(data.workouts);
     })();
     return () => { cancelled = true; };
@@ -379,7 +368,6 @@ export default function CompetitionExplorer({
       {logTarget && (
         <LogResultForm
           workout={logTarget}
-          ageBand={ageBand}
           onLogged={onLogged}
           onClose={() => {
             // If this workout was logged, its placement is now persisted —

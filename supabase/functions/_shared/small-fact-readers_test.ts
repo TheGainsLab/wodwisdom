@@ -13,8 +13,8 @@ import { refreshChangedMetconsInBackground } from "./block-edit-after.ts";
 type Any = any;
 const src = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
 
-Deno.test("the three logging functions save on a failed profile read, and log it", () => {
-  for (const f of ["../log-workout/index.ts", "../save-workout-block/index.ts", "../log-throwback/index.ts"]) {
+Deno.test("the two training logging functions save on a failed profile read, and log it", () => {
+  for (const f of ["../log-workout/index.ts", "../save-workout-block/index.ts"]) {
     const s = src(f);
     assert(!/\.from\(\s*["']athlete_profiles["']\s*\)/.test(s), `${f} still reads the profile table for itself`);
     const at = s.indexOf("await loadMemberProfile(supa, user.id)");
@@ -24,6 +24,15 @@ Deno.test("the three logging functions save on a failed profile read, and log it
     // Logged, never returned or thrown: the save goes on.
     assert(!/status === "failed"\) \{[^}]*\b(return|throw)\b/.test(after), `${f} stops on a failed read`);
   }
+});
+
+Deno.test("a logged competition result is not saved on a failed profile read: its field cannot be checked", () => {
+  const s = src("../log-throwback/index.ts");
+  assert(!/\.from\(\s*["']athlete_profiles["']\s*\)/.test(s), "log-throwback reads the profile table for itself");
+  const at = s.indexOf("loadMemberProfile(supa, user.id)");
+  assert(at > 0, "log-throwback does not read the member record");
+  const after = s.slice(at, at + 520);
+  assert(after.includes('tag: "profile_read_failed"') && after.includes('return refuse("PROFILE_UNREADABLE")'), "log-throwback goes on after a failed read");
 });
 
 Deno.test("the benchmark function works nothing out on a failed profile read", () => {
