@@ -3,7 +3,12 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 // https://vite.dev/config/
+// The moment this copy of the app was built. Recorded with every app event,
+// so the event log shows which copy each device is running.
+const APP_VERSION = new Date().toISOString().slice(0, 16) + 'Z';
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(APP_VERSION) },
   build: {
     // Emit .map files alongside bundled JS so production stack traces
     // can be deminified. Adds ~50% to total build artifact size but

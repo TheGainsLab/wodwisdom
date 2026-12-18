@@ -1,33 +1,66 @@
+import { useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 
+// How often an open app asks whether a newer copy exists.
+const CHECK_EVERY_MS = 600000;
+
+/**
+ * The app updates itself (owner, 2026-12-18: "The app should always update
+ * itself"). It used to wait for the member to tap "Update", so a device
+ * could run an old copy for weeks.
+ *
+ * A newer copy is put in place by reloading the page, so it is done only when
+ * nothing can be lost:
+ *   - at start-up, before the member has touched anything, or
+ *   - the next time they move to another page.
+ * It is never done while they stay on a page (a workout being logged, a
+ * running timer). An open app asks for a newer copy when it starts, when it
+ * comes back to the front, and every ten minutes.
+ *
+ * Shows nothing.
+ */
 export default function PWAUpdatePrompt() {
+  const location = useLocation();
+  const touched = useRef(false);
+  const knownOn = useRef<string | null>(null);
+  const registration = useRef<ServiceWorkerRegistration | null>(null);
   const {
-    needRefresh: [needRefresh, setNeedRefresh],
+    needRefresh: [needRefresh],
     updateServiceWorker,
-  } = useRegisterSW();
+  } = useRegisterSW({
+    onRegisteredSW(_url, r) { registration.current = r ?? null; },
+  });
 
-  if (!needRefresh) return null;
+  // Has the member touched anything since this page loaded?
+  useEffect(() => {
+    const mark = () => { touched.current = true; };
+    window.addEventListener('pointerdown', mark, { passive: true });
+    window.addEventListener('keydown', mark);
+    return () => { window.removeEventListener('pointerdown', mark); window.removeEventListener('keydown', mark); };
+  }, []);
 
-  return (
-    <div className="pwa-update-banner">
-      <span>A new version of GAINS is available.</span>
-      <button onClick={() => updateServiceWorker(true)}>Update</button>
-      {/*
-        Dismiss is deliberately session-scoped — it clears the hook's flag
-        rather than persisting anything, so the banner returns on the next load
-        and on any subsequent update event. Users parked indefinitely on a stale
-        bundle is how version skew turns into "the app is broken" reports, so
-        the nag should keep coming back; it just shouldn't sit on top of the
-        page you're trying to read (it is fixed at z-index 10000 and was
-        covering content on every screen).
-      */}
-      <button
-        className="pwa-update-dismiss"
-        onClick={() => setNeedRefresh(false)}
-        aria-label="Dismiss until next load"
-      >
-        ×
-      </button>
-    </div>
-  );
+  // Ask for a newer copy when the app comes back to the front, and on a timer.
+  useEffect(() => {
+    const ask = () => { registration.current?.update().catch(() => {}); };
+    const onShow = () => { if (document.visibilityState === 'visible') ask(); };
+    document.addEventListener('visibilitychange', onShow);
+    const timer = window.setInterval(ask, CHECK_EVERY_MS);
+    return () => { document.removeEventListener('visibilitychange', onShow); window.clearInterval(timer); };
+  }, []);
+
+  // A newer copy is waiting. When that is first known: put it in place if
+  // nothing has been touched (start-up). Otherwise wait for the next move to
+  // another page from the one they were on when it became known.
+  useEffect(() => {
+    if (!needRefresh) return;
+    if (knownOn.current === null) {
+      knownOn.current = location.pathname;
+      if (!touched.current) updateServiceWorker(true).catch(() => {});
+      return;
+    }
+    if (location.pathname !== knownOn.current) updateServiceWorker(true).catch(() => {});
+  }, [needRefresh, location.pathname, updateServiceWorker]);
+
+  return null;
 }
