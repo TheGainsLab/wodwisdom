@@ -756,6 +756,13 @@ export interface OutsideTrainingRows {
   benchmarks: BenchmarkRow[];
 }
 
+/** The member's current benchmark results in one unit: what a new result of
+ *  the same name replaces. */
+export async function pullCurrentBenchmarks(supa: SupabaseClient, userId: string, unit: string): Promise<Array<{ id: string; name: string }>> {
+  const res = await supa.from("athlete_benchmarks").select("id, name").eq("user_id", userId).eq("is_current", true).eq("unit", unit);
+  return (must(res, "athlete_benchmarks") ?? []) as Array<{ id: string; name: string }>;
+}
+
 /** Training logged outside the program, and observed benchmarks. */
 export async function pullOutsideTraining(supa: SupabaseClient, userId: string): Promise<OutsideTrainingRows> {
   const [acts, bms] = await Promise.all([

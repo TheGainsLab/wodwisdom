@@ -1,13 +1,10 @@
 /**
- * activitiesService — client CRUD for athlete_activities + athlete_benchmarks.
+ * activitiesService — outside training: parse, save, list and remove.
  *
  * Entry flow (v2): parseActivity (free text and/or screenshot → one or more
  * structured cards via the parse-activity edge fn) → athlete confirms/edits
- * each → saveActivity per card. Benchmarks detected at parse time save via
- * the same call, flipping is_current on the prior result for the same
- * (name, unit) — the engine_time_trials retest pattern. Activities are
- * athlete-editable/deletable (advisory context, not program truth);
- * benchmarks are editable, never deletable (RLS enforces).
+ * each → saveActivity per card. The activity and its benchmark are checked
+ * and saved by the server (activity-save); this file writes no table rows.
  *
  * Screenshots upload to the private activity-images bucket AT SAVE TIME (an
  * abandoned parse leaves no orphaned files), keyed <userId>/<uuid>.<ext> so
@@ -126,66 +123,18 @@ export async function saveActivity(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Not authenticated');
 
+  // The screenshot goes to file storage from here; the activity and its
+  // benchmark are checked and saved by the server (activity-save).
   const imagePath = image ? await uploadActivityImage(user.id, image) : null;
 
-  const { data, error } = await supabase
-    .from('athlete_activities')
-    .insert({
-      user_id: user.id,
-      date,
-      raw_text: rawText || parsed.summary,
-      workout_type: parsed.workout_type,
-      activity_type: parsed.activity_type,
-      duration_minutes: parsed.duration_minutes,
-      rpe: parsed.rpe,
-      avg_hr: parsed.avg_hr,
-      peak_hr: parsed.peak_hr,
-      calories: parsed.calories,
-      distance: parsed.distance,
-      distance_unit: parsed.distance_unit,
-      score: parsed.score,
-      movement: parsed.movement,
-      sets: parsed.sets,
-      reps: parsed.reps,
-      weight: parsed.weight,
-      weight_unit: parsed.weight_unit,
-      image_path: imagePath,
-      parsed: { summary: parsed.summary, ...(parsed.detail ? { detail: parsed.detail } : {}) },
-      is_benchmark: parsed.is_benchmark,
-    })
-    .select()
-    .single();
-  if (error) throw error;
-
-  // Benchmark rides along: flip the prior current result for the same
-  // (name, unit), then insert the new one as current.
-  if (parsed.is_benchmark && parsed.benchmark && parsed.benchmark.value > 0) {
-    const b = parsed.benchmark;
-    const { data: priors } = await supabase
-      .from('athlete_benchmarks')
-      .select('id, name')
-      .eq('user_id', user.id)
-      .eq('is_current', true)
-      .eq('unit', b.unit)
-      .ilike('name', b.name);
-    if (priors && priors.length > 0) {
-      await supabase
-        .from('athlete_benchmarks')
-        .update({ is_current: false })
-        .in('id', priors.map((p) => p.id));
-    }
-    await supabase.from('athlete_benchmarks').insert({
-      user_id: user.id,
-      name: b.name,
-      value: b.value,
-      unit: b.unit,
-      date,
-      is_current: true,
-      source_activity_id: (data as AthleteActivity).id,
-    });
+  const { data, error } = await supabase.functions.invoke('activity-save', {
+    body: { action: 'save', date, raw_text: rawText, activity: parsed, image_path: imagePath },
+  });
+  const said = data as { ok?: boolean; error?: string; activity?: AthleteActivity } | null;
+  if (error || !said?.ok || !said.activity) {
+    throw new Error(said?.error || 'Your activity could not be saved. Try again.');
   }
-
-  return data as AthleteActivity;
+  return said.activity;
 }
 
 /** A blank card for the manual-entry path (skip the parse entirely). */
@@ -224,19 +173,9 @@ export async function listActivities(limit = 200): Promise<AthleteActivity[]> {
 }
 
 export async function deleteActivity(id: string): Promise<void> {
-  const { error } = await supabase.from('athlete_activities').delete().eq('id', id);
-  if (error) throw error;
-}
-
-export async function updateActivity(
-  id: string,
-  fields: Partial<Pick<AthleteActivity, 'date' | 'workout_type' | 'activity_type' | 'duration_minutes' | 'distance' | 'distance_unit' | 'rpe' | 'avg_hr' | 'peak_hr' | 'calories' | 'score' | 'movement' | 'sets' | 'reps' | 'weight' | 'weight_unit'>>,
-): Promise<void> {
-  const { error } = await supabase
-    .from('athlete_activities')
-    .update({ ...fields, updated_at: new Date().toISOString() })
-    .eq('id', id);
-  if (error) throw error;
+  const { data, error } = await supabase.functions.invoke('activity-save', { body: { action: 'delete', id } });
+  const said = data as { ok?: boolean; error?: string } | null;
+  if (error || !said?.ok) throw new Error(said?.error || 'That activity could not be removed. Try again.');
 }
 
 export async function listBenchmarks(): Promise<AthleteBenchmark[]> {
