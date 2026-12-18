@@ -14,6 +14,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { ATHLETEDATA_PUBLIC_TIER } from "../_shared/feature-flags.ts";
 import { getCompetitionCatalog } from "../_shared/competition-catalog-cache.ts";
+import { loadMemberProfile } from "../_shared/member-record.ts";
+import { divisionOfField, fieldOfGender } from "../_shared/logged-result.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -54,9 +56,15 @@ Deno.serve(async (req) => {
     // _shared/competition-catalog-cache.ts).
     const result = await getCompetitionCatalog();
     if (result.payload !== null) {
-      // Cacheable per-user (auth-gated, near-static). Shorter max-age when the
-      // payload is stale so a client refreshes sooner once upstream recovers.
-      return json(result.payload, 200, {
+      // The member's own field (1 men, 2 women), from the gender on their
+      // profile, so the page lists the entries they can log against and does
+      // not work the field out itself. null: no gender on file, or the profile
+      // could not be read just now.
+      const profileRead = await loadMemberProfile(supa, user.id);
+      const member_division = profileRead.status === "failed"
+        ? null
+        : divisionOfField(fieldOfGender((profileRead.data as { gender?: unknown } | null)?.gender));
+      return json({ ...(result.payload as Record<string, unknown>), member_division }, 200, {
         "Cache-Control": result.stale ? "private, max-age=60" : "private, max-age=3600",
         "X-Cache": result.stale ? "stale" : "hit",
       });

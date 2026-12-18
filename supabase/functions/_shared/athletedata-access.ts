@@ -7,8 +7,8 @@
  * on authentication — there is no separate view entitlement.
  *
  * Try-It logging + placement are likewise free. `hasCompetitionLogAccess` is
- * kept as an always-true shim so its two callers (competition-placement,
- * log-throwback) and the redeploy surface stay unchanged, and so the access
+ * kept as an always-true shim so its caller (log-throwback) and the
+ * redeploy surface stay unchanged, and so the access
  * policy has one obvious home if it ever needs to be re-gated.
  *
  * History: an earlier design gated these on `athletedata` / `competition_log`

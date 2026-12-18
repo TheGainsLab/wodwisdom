@@ -1,28 +1,19 @@
 /**
- * log-throwback — logs a Try-It throwback result and computes its power.
+ * log-throwback — saves a competition result a member logs by hand, whole.
  *
- * A competition_log user does a catalog competition workout outside
- * competition and logs their score. This function:
- *   1. gates on hasCompetitionLogAccess (the paid-action gate),
- *   2. resolves workout_catalog_id from competition_workout_id (GET /workouts/{id}),
- *   3. best-effort computes work/power via the cataloged work-calc path
- *      (workout_catalog_id + the athlete's body mass + their score),
- *   4. inserts the competition_workout_results row with the power columns,
- *   5. returns the saved row.
- *
- * Failure-soft on power: if work-calc fails, the workout has unmodeled
- * movements, body mass / gender is unknown, or the score type yields no time
- * signal, the row still saves with null power columns. The save never fails
- * because power couldn't compute.
- *
- * Placement ("where you'd have landed") stays a separate call
- * (competition-placement), made by the client after this returns.
- *
- * AMRAP note: an AMRAP throwback sends score_reps (the raw rep total). On
- * work-calc v1 that's ignored — the result is a per-round figure, not the
- * athlete's total, so the row saves with null power. On v1.1 work-calc
- * decomposes score_reps server-side and the row saves with real joules/watts.
- * Either way the save succeeds.
+ * The browser sends the workout entry, the score, the date and a note, in one
+ * call, and writes nothing itself. This function (rules in
+ * _shared/logged-result.ts):
+ *   1. reads the profile: gender decides the field, age the age band, body
+ *      mass the power figures. A profile that cannot be read saves nothing,
+ *   2. reads the workout entry from the competition service and refuses a
+ *      result logged against the other field (D68). An entry that cannot be
+ *      read saves nothing: the field check is never skipped,
+ *   3. uses the member's own date when none is sent and refuses a later one,
+ *   4. works out power where it can (empty when it cannot),
+ *   5. fetches where the score would have placed and stores it in the same
+ *      row (empty when the service does not say),
+ *   6. returns the saved row and the placement.
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -30,103 +21,20 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { hasCompetitionLogAccess } from "../_shared/athletedata-access.ts";
 import { computeWork } from "../_shared/work-calc.ts";
-import type { Gender } from "../_shared/compute-benchmarks.ts";
-import { loadMemberProfile } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullMemberTimezone } from "../_shared/member-record.ts";
+import { memberDay } from "../_shared/account-status.ts";
+import {
+  ageBandFor, fetchPlacement, fetchWorkoutEntry, fieldOfDivision, fieldOfGender, fieldRefusal,
+  LOGGED_RESULT_REFUSALS, type LoggedResultRefusal, performedDate, placementColumns, SCORE_TYPES, type ScoreType,
+} from "../_shared/logged-result.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-
-const SCORE_TYPES = ["time", "reps", "load_lbs", "distance"] as const;
 
 /** Convert a stored bodyweight to kilograms. */
 function toKg(weight: unknown, units: unknown): number | null {
   if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) return null;
   return units === "lbs" ? weight * 0.45359237 : weight;
-}
-
-/** Map a profile gender field to work-calc's "men"/"women"; null when unknown. */
-function normalizeGender(raw: unknown): Gender | null {
-  if (typeof raw !== "string") return null;
-  const g = raw.trim().toLowerCase();
-  if (g === "men" || g === "male" || g === "m") return "men";
-  if (g === "women" || g === "female" || g === "w" || g === "f") return "women";
-  return null;
-}
-
-/**
- * Resolve workout_catalog_id for a competition workout via the
- * competition-service GET /workouts/{id} detail. Best-effort — null on any
- * failure, which makes the caller skip the power compute (the throwback still
- * saves). Keeps the cataloged work-calc path keyed off our own
- * competition_workout_id rather than trusting a client-passed catalog id.
- */
-/** Workout identity captured from the catalog detail, stored on the row so the
- *  eval/generator can read logged throwbacks like imported history. */
-interface WorkoutMeta {
-  workout_catalog_id: string | null;
-  workout_name: string | null;
-  movements: string[] | null;
-  time_domain: string | null;
-  classification: string | null;
-}
-
-const EMPTY_META: WorkoutMeta = {
-  workout_catalog_id: null,
-  workout_name: null,
-  movements: null,
-  time_domain: null,
-  classification: null,
-};
-
-/** Defensively pull movement display names from a catalog movements array
- *  (entries may be {name} objects or bare strings). */
-function movementNames(raw: unknown): string[] | null {
-  if (!Array.isArray(raw)) return null;
-  const names = raw
-    .map((m) => (typeof m === "string" ? m : (m as { name?: unknown } | null)?.name))
-    .filter((n): n is string => typeof n === "string" && n.trim() !== "");
-  return names.length ? names : null;
-}
-
-async function fetchWorkoutMeta(competitionWorkoutId: string): Promise<WorkoutMeta> {
-  const baseUrl = Deno.env.get("COMPETITION_SERVICE_BASE_URL");
-  const serviceKey = Deno.env.get("COMPETITION_SERVICE_KEY");
-  if (!baseUrl || !serviceKey) {
-    console.warn("[log-throwback] missing COMPETITION_SERVICE_* env; skipping power + metadata");
-    return EMPTY_META;
-  }
-  const url = `${baseUrl.replace(/\/$/, "")}/workouts/${encodeURIComponent(competitionWorkoutId)}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8_000);
-  try {
-    const resp = await fetch(url, {
-      method: "GET",
-      headers: { "X-Service-Key": serviceKey },
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      console.warn(`[log-throwback] workout detail HTTP ${resp.status} for ${competitionWorkoutId}`);
-      return EMPTY_META;
-    }
-    const json = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!json) return EMPTY_META;
-    // The catalog detail may be flat or nest the spec under `workout`.
-    const spec = (json.workout ?? json) as Record<string, unknown>;
-    const td = spec.time_domain as { bucket?: unknown } | null | undefined;
-    const id = json.workout_catalog_id;
-    return {
-      workout_catalog_id: typeof id === "string" && id ? id : null,
-      workout_name: typeof json.workout_name === "string" ? json.workout_name : null,
-      movements: movementNames(spec.movements),
-      time_domain: typeof td?.bucket === "string" ? td.bucket : null,
-      classification: typeof spec.classification === "string" ? spec.classification : null,
-    };
-  } catch (err) {
-    console.warn(`[log-throwback] workout detail fetch error: ${(err as Error).message}`);
-    return EMPTY_META;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 Deno.serve(async (req) => {
@@ -154,7 +62,12 @@ Deno.serve(async (req) => {
       return json({ error: "FORBIDDEN" }, 403);
     }
 
-    // Parse + validate the throwback fields.
+    const refuse = (code: LoggedResultRefusal) => {
+      const r = LOGGED_RESULT_REFUSALS[code];
+      return json({ error: r.error, code }, r.status);
+    };
+
+    // What the member sent: the entry, the score, the date, a note.
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const competitionWorkoutId = typeof body.competition_workout_id === "string"
       ? body.competition_workout_id.trim()
@@ -162,39 +75,36 @@ Deno.serve(async (req) => {
     const scoreType = typeof body.score_type === "string" ? body.score_type : "";
     const scoreValue = typeof body.score_value === "number" ? body.score_value : NaN;
     const finished = typeof body.finished === "boolean" ? body.finished : null;
-    const standardsMet = typeof body.standards_met === "boolean" ? body.standards_met : null;
     const notes = typeof body.notes === "string" && body.notes.trim() ? body.notes.trim() : null;
 
-    const todayISO = new Date().toISOString().slice(0, 10);
-    const performedAt = typeof body.performed_at === "string" &&
-        /^\d{4}-\d{2}-\d{2}$/.test(body.performed_at)
-      ? body.performed_at
-      : todayISO;
+    if (!competitionWorkoutId) return refuse("MISSING_WORKOUT_ID");
+    if (!SCORE_TYPES.includes(scoreType as ScoreType)) return refuse("INVALID_SCORE_TYPE");
+    if (!Number.isFinite(scoreValue) || scoreValue <= 0) return refuse("INVALID_SCORE_VALUE");
 
-    if (!competitionWorkoutId) return json({ error: "MISSING_WORKOUT_ID" }, 400);
-    if (!SCORE_TYPES.includes(scoreType as (typeof SCORE_TYPES)[number])) {
-      return json({ error: "INVALID_SCORE_TYPE" }, 400);
+    // The profile, from the member record: gender is the field, age the age
+    // band, body mass the power figures. Without it the field cannot be
+    // checked, so nothing is saved.
+    const [profileRead, zone] = await Promise.all([loadMemberProfile(supa, user.id), pullMemberTimezone(supa, user.id)]);
+    if (profileRead.status === "failed" || !zone.ok) {
+      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "log-throwback", user: user.id, effect: "nothing saved", error: profileRead.error ?? (zone.ok ? null : zone.error) }));
+      return refuse("PROFILE_UNREADABLE");
     }
-    if (!Number.isFinite(scoreValue) || scoreValue <= 0) {
-      return json({ error: "INVALID_SCORE_VALUE" }, 400);
-    }
-    if (performedAt > todayISO) return json({ error: "PERFORMED_AT_IN_FUTURE" }, 400);
-
-    // Athlete profile — body mass + gender for the power compute.
-    // From the member record. A read that fails must not stop the score being
-    // saved: it is saved without its power numbers, and the miss is logged.
-    const profileRead = await loadMemberProfile(supa, user.id);
-    if (profileRead.status === "failed") {
-      console.error(JSON.stringify({ tag: "profile_read_failed", fn: "log-throwback", user: user.id, effect: "saved without power numbers", error: profileRead.error ?? null }));
-    }
-    const apr = profileRead.data as { bodyweight?: number; units?: string; gender?: string } | null;
+    const apr = profileRead.data as { bodyweight?: number; units?: string; gender?: string; age?: number } | null;
     const bodyMassKg = toKg(apr?.bodyweight, apr?.units);
-    const gender = normalizeGender(apr?.gender);
+    const gender = fieldOfGender(apr?.gender);
+    if (!gender) return refuse("GENDER_NOT_SET");
 
-    // Resolve catalog id + workout identity (name/movements/time-domain) from
-    // our own competition_workout_id (server-side, not client-trusted).
-    // Best-effort — nulls skip the power compute / leave metadata empty.
-    const meta = await fetchWorkoutMeta(competitionWorkoutId);
+    // The date: the member's own, never a later one.
+    const dated = performedDate(body.performed_at, memberDay(zone.timezone).date);
+    if ("refusal" in dated) return refuse(dated.refusal);
+    const performedAt = dated.date;
+
+    // The workout entry, from the competition service (not from the browser):
+    // its field, its catalog id and its name, movements and time domain.
+    const meta = await fetchWorkoutEntry(competitionWorkoutId);
+    if (!meta) return refuse("WORKOUT_UNREADABLE");
+    const wrongField = fieldRefusal(gender, fieldOfDivision(meta.division));
+    if (wrongField) return refuse(wrongField);
     const workoutCatalogId = meta.workout_catalog_id;
 
     // Best-effort power compute via the cataloged work-calc path. Needs the
@@ -205,7 +115,7 @@ Deno.serve(async (req) => {
     let watts: number | null = null;
     let wPerKg: number | null = null;
     let bodyMassKgUsed: number | null = null;
-    if (workoutCatalogId && gender) {
+    if (workoutCatalogId) {
       const result = await computeWork(
         { workout_catalog_id: workoutCatalogId },
         {
@@ -235,9 +145,15 @@ Deno.serve(async (req) => {
       }
     } else {
       console.warn(
-        `[log-throwback] skipping power compute (workout_catalog_id=${!!workoutCatalogId}, gender=${gender ?? "unknown"})`,
+        "[log-throwback] skipping power compute (no workout_catalog_id)",
       );
     }
+
+    // Where the score would have placed, in the member's field and age band.
+    // Stored in this same save; empty when the service does not say.
+    const placement = await fetchPlacement(competitionWorkoutId, {
+      score_value: scoreValue, score_type: scoreType as ScoreType, finished, age_band: ageBandFor(apr?.age),
+    });
 
     // Insert the throwback row. Service role → RLS bypassed; this function is
     // the authority for competition_log writes.
@@ -252,7 +168,9 @@ Deno.serve(async (req) => {
         performed_at: performedAt,
         source: "throwback",
         scaling_level: "rx",
-        standards_met: standardsMet,
+        // Nobody is asked whether standards were met, so none is stored (D69).
+        standards_met: null,
+        ...placementColumns(placement),
         notes,
         joules,
         avg_power_watts: watts,
@@ -271,7 +189,7 @@ Deno.serve(async (req) => {
       return json({ error: "INSERT_FAILED" }, 500);
     }
 
-    return json({ result: row }, 200);
+    return json({ result: row, placement }, 200);
   } catch (err) {
     console.error("[log-throwback] unexpected error:", err);
     return json({ error: "INTERNAL" }, 500);

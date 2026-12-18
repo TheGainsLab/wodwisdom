@@ -112,7 +112,6 @@ const PLACEHOLDER_PHOTO_SUFFIX = '/athlete-avatar.jpg';
 
 interface Props {
   userId: string;
-  userAge: number | null;
   /** Athlete body mass (kg) — used to personalize competed-workout power. */
   userBodyMassKg: number | null;
   /** Gates the "clear linkage" override (and the admin note). */
@@ -178,7 +177,6 @@ function Avatar({ name, photoUrl }: { name: string; photoUrl: string | null }) {
 
 export default function CompetitionHistoryExperience({
   userId,
-  userAge,
   userBodyMassKg,
   needsBasics,
   isAdmin,
@@ -633,7 +631,6 @@ export default function CompetitionHistoryExperience({
           <div style={{ display: (throwbackRows.length === 0 || tab === 'map') ? 'block' : 'none' }}>
             <CompetitionExplorer
               history={competitionHistory}
-              userAge={userAge}
               userBodyMassKg={userBodyMassKg}
               canLog={canLog}
               onThrowbackLogged={() => setThrowbackToken((t) => t + 1)}
@@ -817,7 +814,6 @@ export default function CompetitionHistoryExperience({
                 <div style={{ display: tab === 'map' ? 'block' : 'none' }}>
                   <CompetitionExplorer
                     history={competitionHistory}
-                    userAge={userAge}
                     userBodyMassKg={userBodyMassKg}
                     athleteName={linkedBundle.identity.name}
                     canLog={canLog}
