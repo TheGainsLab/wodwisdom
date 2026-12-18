@@ -50,7 +50,7 @@ import { trainedDayLogs } from "./day-trained.ts";
 import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
-import { weekLabel } from "./program-position-answer.ts";
+import { nextWeekLine, weekLabel } from "./program-position-answer.ts";
 import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { engineSectionText } from "./engine-section.ts";
@@ -244,7 +244,11 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   const saved = from("their saved requests", [r.saved_requests], () =>
     input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now) : savedRequestsSection(r.saved_requests.data, at, now));
 
-  const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");
+  // When the next week arrives: the program page's own sentence, so the
+  // coach quotes a date and never works one out (owner, 2026-12-18).
+  const nextWeek = r.month_plans.status === "failed" ? "" : nextWeekLine(days, r.month_plans.data, r.recent_training.data?.timezone || "UTC", now);
+  const trained = from("which days are trained", [r.program, r.trained], () =>
+    [view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\n"));
 
   // The month the record was read for: the newest, or for the coach the
   // month the member is in.

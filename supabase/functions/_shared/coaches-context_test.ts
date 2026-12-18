@@ -298,7 +298,8 @@ Deno.test("the coach always knows today's date and which days are trained; it is
   assert(!chat.includes("BLOCKS YOU CAN CHANGE"));
   // The member's file carries the same facts, from the same writer.
   const file = read("./member-record-text.ts");
-  assert(file.includes('const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");'));
+  // Since 2026-12-18 the program page's next-week sentence follows them.
+  assert(file.includes('const trained = from("which days are trained", [r.program, r.trained], () =>') && file.includes('[view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\\n"));'));
   assert(!file.includes("positionLine"));
 });
 

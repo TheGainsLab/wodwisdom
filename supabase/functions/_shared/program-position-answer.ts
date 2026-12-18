@@ -227,6 +227,38 @@ export function weekArrival(f: {
     : { text: `Written after week ${f.previousWeekLabel}.`, by: null };
 }
 
+/** The line the coach is given about the next week to be written: the same
+ *  sentence the program page shows (weekArrival), with the date written out
+ *  in the member's time zone. "" when every week is written, or when the
+ *  month's build date was not read. The coach quotes it and works out no
+ *  date of its own (owner, 2026-12-18). */
+export function nextWeekLine(
+  days: Array<{ month_number?: number | null; week_num: number; status?: string | null }>,
+  monthStarts: Array<{ month_number: number; created_at?: string | null }>,
+  timezone: string,
+  now: Date,
+): string {
+  const outline = days.filter((d) => d.status === "outline");
+  if (outline.length === 0) return "";
+  const monthOf = (d: { month_number?: number | null }) => d.month_number ?? 1;
+  const month = Math.min(...outline.map(monthOf));
+  const week = Math.min(...outline.filter((d) => monthOf(d) === month).map((d) => d.week_num));
+  const startedAt = monthStarts.find((m) => m.month_number === month)?.created_at ?? null;
+  if (!startedAt) return "";
+  const arrival = weekArrival({
+    monthStartedAt: startedAt, weekInMonth: week, previousWeekLabel: (month - 1) * 4 + week - 1, isNext: true, beingWritten: false, now,
+  });
+  let text = arrival.text;
+  if (arrival.by) {
+    const at = new Date(arrival.by);
+    const words = (zone: string) => at.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: zone });
+    let date: string;
+    try { date = words(timezone); } catch { date = words("UTC"); }
+    text = text.replace("{date}", date);
+  }
+  return `NEXT WEEK TO BE WRITTEN, ${weekLabel(month, week)}, as their program page says it: "${text}"`;
+}
+
 /** The running weeks that carry an open "tell your coach" box: the latest
  *  written week, and the earliest written week that still has a day not
  *  trained. */

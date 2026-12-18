@@ -591,6 +591,8 @@ export interface MonthPlanRow {
   written_weeks: unknown[] | null;
   replan_count: number | null;
   built_from: unknown;
+  /** When the month was built. */
+  created_at?: string | null;
 }
 
 /** The stored plans of the given months of one program. */
@@ -600,7 +602,7 @@ export async function pullMonthPlans(supa: SupabaseClient, programId: string, mo
   const rows = must(
     await supa
       .from("program_month_skeletons")
-      .select("id, month_number, skeleton, composed_metcons, written_weeks, replan_count, built_from")
+      .select("id, month_number, skeleton, composed_metcons, written_weeks, replan_count, built_from, created_at")
       .eq("program_id", programId)
       .in("month_number", wanted),
     "program_month_skeletons",
