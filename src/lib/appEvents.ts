@@ -1,3 +1,4 @@
+import { APP_VERSION } from './appVersion';
 import { supabase } from './supabase';
 
 /**
@@ -46,8 +47,9 @@ export function track(event: AppEvent, props: Record<string, string | number | b
   try {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) return;
+      // v: which copy of the app sent this (see appVersion.ts).
       supabase.from('app_events')
-        .insert({ user_id: session.user.id, event, props })
+        .insert({ user_id: session.user.id, event, props: { ...props, v: APP_VERSION } })
         .then(() => {}, () => {});
     }, () => {});
   } catch { /* tracking must never break the app */ }

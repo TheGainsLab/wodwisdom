@@ -12,6 +12,8 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  // The app-update module exists only inside a real build.
+  resolve: { alias: { 'virtual:pwa-register/react': new URL('./tests/pages/pwaRegisterStub.ts', import.meta.url).pathname } },
   test: {
     environment: 'jsdom',
     include: ['tests/pages/**/*.test.tsx'],
