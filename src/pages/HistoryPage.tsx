@@ -1,3 +1,4 @@
+import { accountSetting } from '../lib/accountSettings';
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
@@ -81,11 +82,7 @@ export default function HistoryPage({ session }: { session: Session }) {
     setMessages(prev => apply(prev));
     setSearchResults(prev => prev === null ? prev : apply(prev));
     try {
-      if (currentlyBookmarked) {
-        await supabase.from('bookmarks').delete().eq('user_id', session.user.id).eq('message_id', msgId);
-      } else {
-        await supabase.from('bookmarks').insert({ user_id: session.user.id, message_id: msgId });
-      }
+      await accountSetting({ action: 'bookmark', message_id: msgId, on: !currentlyBookmarked });
     } catch {
       // Roll back on failure
       const rollback = (list: ChatMessage[]) =>

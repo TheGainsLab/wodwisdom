@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { programEdit } from '../lib/programEdit';
+import { accountSetting } from '../lib/accountSettings';
 import { rescheduleRow, scheduleProgramDay, unschedule } from '../lib/trainingSchedule';
 import type { Arrival, PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
 import { useEntitlements } from '../hooks/useEntitlements';
@@ -379,9 +380,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
     setProgramIntroSeenAt(nowIso);
     // The button says "show me Week 1": open it (or the week they are in).
     openWeekOf(nextDay ?? { month: 1, running_week: 1 });
-    await supabase
-      .from('athlete_profiles')
-      .upsert({ user_id: session.user.id, program_intro_seen_at: nowIso }, { onConflict: 'user_id' });
+    await accountSetting({ action: 'program_intro_seen' }).catch(() => {});
   };
 
 

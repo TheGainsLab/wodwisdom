@@ -1,3 +1,4 @@
+import { accountSetting } from '../lib/accountSettings';
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
@@ -26,8 +27,8 @@ export default function BookmarksPage({ session }: { session: Session }) {
   }, []);
 
   const removeBookmark = async (id: string) => {
-    const { error: err } = await supabase.from('bookmarks').delete().eq('id', id);
-    if (err) { setError('Failed to delete bookmark'); return; }
+    try { await accountSetting({ action: 'bookmark_remove', id }); }
+    catch { setError('Failed to delete bookmark'); return; }
     setBookmarks(prev => prev.filter(b => b.id !== id));
   };
 
