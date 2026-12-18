@@ -3,7 +3,7 @@
  * Run: deno test --no-check --allow-read --allow-env
  */
 import { assert, assertEquals } from "jsr:@std/assert";
-import { COMPETITION_RULES, competitionHistoryText, LINKED_HISTORY_UNREAD, loggedCompetitionText } from "./competition-text.ts";
+import { COMPETITION_RULES, competitionHistoryText, LINKED_HISTORY_UNREAD, loggedCompetitionText, namedCompetitionFigures } from "./competition-text.ts";
 import { failedSections, failedSectionsThatStop, pullLinkedCompetition } from "./member-record.ts";
 import { BUILDER_SECTIONS, COACH_SECTIONS } from "./member-record-text.ts";
 
@@ -12,21 +12,59 @@ const read = (p: string) => Deno.readTextFileSync(new URL(p, import.meta.url));
 // deno-lint-ignore no-explicit-any
 const bundle = (n: number): any => ({
   identity: { name: "Pat Example", profile_url: "https://example.test/athlete/777", competitor_id: "777" },
-  competition_summary: { overall_competitive_tier: "open", latest_percentile: 71.2 },
-  movement_affinity: Array.from({ length: n }, (_, i) => ({ category: `c${i}` })),
-  character_affinity: [],
-  recent_raw_results: Array.from({ length: n }, (_, i) => ({ workout_name: `w${i}` })),
+  competition_summary: { overall_competitive_tier: "open", seasons_competed: 4, latest_percentile: 71.2, consistency: 21.24, trend: { direction: "plateau", percentile_points_per_year: -1.03 } },
+  movement_affinity: Array.from({ length: n }, (_, i) => ({
+    category: `c${i}`, exposures: 9, avg_percentile: 68.98, trend: { direction: "plateau" },
+    by_stage: { open: { exposures: 8, avg_percentile: 71.09 } }, by_movement: { burpee: { exposures: 3, avg_percentile: 58.14 } },
+  })),
+  character_affinity: [{ tag: "short_sprint", exposures: 12, avg_percentile: 73.43 }],
+  recent_raw_results: Array.from({ length: n }, (_, i) => ({
+    workout_label: `w${i}`, stage: "open", movements: ["row"], time_domain: "medium", raw_score: 172, scoring_unit: "reps",
+    rank: 76953, cohort_n: 11075, percentile: 34.76, worldwide_percentile: 24.31, worldwide_n: 102246, competition_workout_id: "id-1",
+  })),
+  fitness_signature: {
+    closable_gaps: [{ bucket: "bodyweight", cohort_percentile: 66.68, gap_vs_overall_pp: 21.98, worldwide_percentile: 51.45 }],
+    stage_progression: [{ season: 2014, highest_stage_reached: "open", season_cohort_percentile: 44.17 }],
+    stimulus_breakdown: { load_class: { bodyweight: { n_workouts: 8, cohort_percentile: 66.68, worldwide_percentile: 51.45 } } },
+  },
+  movement_competency: [{ movement: "bar-muscle-up", gap_signal: "inconclusive", n_workouts: 6 }],
+  power_profile: {
+    body_mass_basis: "default_84m_64w", overall: { n_results: 25, avg_w_per_kg: 1.76, avg_power_watts: 147.9, cohort_percentile: 64.6 },
+    by_modality: { mixed: { n_results: 25, avg_w_per_kg: 1.76, avg_power_watts: 147.9, cohort_percentile: 64.6 } }, by_time_domain: {},
+    peak_power_result: { workout_name: "21.2", season: 2021, stage: "open", avg_power_watts: 238.4, avg_w_per_kg: 2.84, cohort_percentile: 83.4 },
+    watts_trend: { from_year: 2014, to_year: 2024, direction: "plateau", slope_watts_per_year: 2.18, confidence: "low", n_results_basis: 25 },
+  },
 });
 
 Deno.test("who the athlete is goes to no AI: no name, profile link or competitor id in the text (D66)", () => {
   const t = competitionHistoryText(bundle(3));
   for (const leak of ["Pat Example", "example.test", "777", "identity", "competitor_id", "profile_url"]) assert(!t.includes(leak), leak);
-  assert(t.includes('"latest_percentile":71.2'));
+  assert(t.includes('"overall_competitive_tier":"open"'));
+});
+
+Deno.test("only figures with a clear name are sent: worldwide percentiles, counts and watts; nothing undefined", () => {
+  const t = competitionHistoryText(bundle(2));
+  // Every percentile that is not named worldwide, and everything worked out from one, is left out.
+  for (const gone of ["cohort", "avg_percentile", "latest_percentile", '"percentile"', "consistency", "trend\":{\"direction\":\"plateau\"}", "percentile_points_per_year", "closable_gaps", "gap_vs_overall_pp", "gap_signal", "movement_competency", '"rank"', "34.76", "66.68", "64.6", "83.4", "44.17", "68.98", "id-1"]) {
+    assert(!t.includes(gone), `still sent: ${gone}`);
+  }
+  const f = namedCompetitionFigures(bundle(1));
+  assertEquals(f.competition_summary, { overall_competitive_tier: "open", seasons_competed: 4 });
+  assertEquals(f.recent_results, [{ workout_label: "w0", stage: "open", movements: ["row"], time_domain: "medium", raw_score: 172, scoring_unit: "reps", worldwide_percentile: 24.31, worldwide_n: 102246 }]);
+  assertEquals(f.movement_exposures, [{ category: "c0", exposures: 9, by_stage: { open: 8 }, by_movement: { burpee: 3 } }]);
+  assertEquals(f.workout_type_exposures, [{ tag: "short_sprint", exposures: 12 }]);
+  assertEquals(f.worldwide_percentile_by_workout_type, { load_class: { bodyweight: { n_workouts: 8, worldwide_percentile: 51.45 } } });
+  assertEquals(f.stage_reached_by_season, [{ season: 2014, highest_stage_reached: "open" }]);
+  // deno-lint-ignore no-explicit-any
+  const power = f.power_profile as any;
+  assertEquals(power.overall, { n_results: 25, avg_power_watts: 147.9, avg_w_per_kg: 1.76 });
+  assertEquals(power.peak_power_result, { workout_name: "21.2", season: 2021, stage: "open", avg_power_watts: 238.4, avg_w_per_kg: 2.84 });
+  assert(t.includes("Every percentile here is worldwide"));
 });
 
 Deno.test("the cut is said: how many are shown and of how many", () => {
   const t = competitionHistoryText(bundle(30));
-  assert(t.includes("the first 12 of 30 recent results") && t.includes("the first 12 of 30 movement-affinity groups"), t.slice(0, 500));
+  assert(t.includes("the first 12 of 30 recent results") && t.includes("the first 12 of 30 movement groups"), t.slice(0, 500));
   assert(t.includes('"w11"') && !t.includes('"w12"'));
   assert(competitionHistoryText(bundle(3)).includes("the first 3 of 3 recent results"));
   assert(t.includes("What is not shown is not known here."));
@@ -74,5 +112,6 @@ Deno.test("the Coach estimates no standard: on file, or it says it does not have
   const chat = read("../chat/index.ts");
   assert(!/ballpark/i.test(chat), "the Coach is still told to give a ballpark");
   assert(chat.includes("say you do not have it and point the athlete to the published results. Give no estimate of one."));
+  assert(COMPETITION_RULES.includes("always call it worldwide"));
   assert(COMPETITION_RULES.includes("outside competition") && COMPETITION_RULES.includes("could not be read just now"));
 });

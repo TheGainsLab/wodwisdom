@@ -22,32 +22,89 @@ export const LINKED_HISTORY_UNREAD =
   "LINKED COMPETITION HISTORY: this athlete is linked to their official competition results, but they could not be read just now. " +
   "Nothing about those results is known here.";
 
+// ── Only figures with a clear name are sent (owner, 2026-12-18) ─────────────
+// The competition service sends three kinds of percentile: one named
+// worldwide, one named cohort whose group our code has no definition of, and
+// many with no name at all (avg_percentile, latest_percentile, percentile).
+// Only the worldwide one is sent to an AI. Everything worked out from the
+// others (trends, gaps, consistency, gap signals) is left out with them. When
+// the service sends a new figure with a clear definition, it is added here by
+// name.
+
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+/** The named fields of an object that are there; nothing else. */
+function pick(v: unknown, names: readonly string[]): Obj {
+  const from = obj(v);
+  const out: Obj = {};
+  for (const n of names) if (from[n] !== undefined) out[n] = from[n];
+  return out;
+}
+/** Each entry of a keyed object, cut down to its named fields. */
+function pickEach(v: unknown, names: readonly string[]): Obj {
+  return Object.fromEntries(Object.entries(obj(v)).map(([k, cell]) => [k, pick(cell, names)]));
+}
+/** A keyed object of {exposures, …} entries as key → how many times. */
+function exposuresOf(v: unknown): Obj {
+  return Object.fromEntries(Object.entries(obj(v)).map(([k, cell]) => [k, obj(cell).exposures ?? null]));
+}
+
+const POWER_CELL = ["n_results", "avg_power_watts", "avg_w_per_kg"] as const;
+const SIGNATURE_CELL = ["n_workouts", "worldwide_percentile"] as const;
+
+/** Pure: the linked history cut down to the figures with a clear name. */
+export function namedCompetitionFigures(bundle: Tier4Bundle): Obj {
+  const signature = obj(bundle.fitness_signature);
+  const power = obj(bundle.power_profile);
+  return {
+    competition_summary: pick(bundle.competition_summary, ["overall_competitive_tier", "seasons_competed"]),
+    // How many times each movement group and movement has come up.
+    movement_exposures: list(bundle.movement_affinity).slice(0, COMPETITION_TEXT_LIMIT).map((g) => ({
+      category: obj(g).category ?? null,
+      exposures: obj(g).exposures ?? null,
+      by_stage: exposuresOf(obj(g).by_stage),
+      by_movement: exposuresOf(obj(g).by_movement),
+    })),
+    workout_type_exposures: list(bundle.character_affinity).map((c) => pick(c, ["tag", "exposures"])),
+    worldwide_percentile_by_workout_type: bundle.fitness_signature
+      ? Object.fromEntries(Object.entries(obj(signature.stimulus_breakdown)).map(([dimension, cells]) => [dimension, pickEach(cells, SIGNATURE_CELL)]))
+      : null,
+    stage_reached_by_season: list(signature.stage_progression).map((s) => pick(s, ["season", "highest_stage_reached"])),
+    power_profile: bundle.power_profile
+      ? {
+        body_mass_basis: power.body_mass_basis ?? null,
+        overall: pick(power.overall, POWER_CELL),
+        by_modality: pickEach(power.by_modality, POWER_CELL),
+        by_time_domain: pickEach(power.by_time_domain, POWER_CELL),
+        peak_power_result: pick(power.peak_power_result, ["workout_name", "season", "stage", "avg_power_watts", "avg_w_per_kg"]),
+        watts_trend: pick(power.watts_trend, ["from_year", "to_year", "direction", "slope_watts_per_year", "confidence", "n_results_basis"]),
+      }
+      : null,
+    recent_results: list(bundle.recent_raw_results).slice(0, COMPETITION_TEXT_LIMIT).map((r) =>
+      pick(r, ["workout_label", "stage", "movements", "time_domain", "raw_score", "scoring_unit", "worldwide_percentile", "worldwide_n"])),
+  };
+}
+
 /**
  * Pure: the member's REAL competition data (Open / Quarterfinals / Games
- * results, movement affinities, fitness signature, power profile) as trimmed
- * JSON. JSON (not prose) keeps it accurate: the model cites only what is here.
+ * results, how often each movement has come up, worldwide percentiles by
+ * workout type, power profile) as trimmed JSON. JSON (not prose) keeps it
+ * accurate: the model cites only what is here.
  */
 export function competitionHistoryText(bundle: Tier4Bundle): string {
   const affinity = bundle.movement_affinity ?? [];
   const recent = bundle.recent_raw_results ?? [];
-  const compact = {
-    competition_summary: bundle.competition_summary,
-    movement_affinity: affinity.slice(0, COMPETITION_TEXT_LIMIT),
-    character_affinity: bundle.character_affinity ?? [],
-    fitness_signature: bundle.fitness_signature ?? null,
-    movement_competency: bundle.movement_competency ?? null,
-    power_profile: bundle.power_profile ?? null,
-    recent_results: recent.slice(0, COMPETITION_TEXT_LIMIT),
-  };
   const shown = (n: number) => `the first ${Math.min(n, COMPETITION_TEXT_LIMIT)} of ${n}`;
   return (
     "LINKED COMPETITION HISTORY — the athlete's REAL CrossFit competition data " +
-    "(Open / Quarterfinals / Games results, movement affinities, fitness signature, " +
-    "and power profile). Power figures use a population body-mass estimate unless the " +
-    "athlete's bodyweight is known. " +
-    `Shown here: ${shown(recent.length)} recent results, newest first, and ${shown(affinity.length)} movement-affinity groups. ` +
+    "(Open / Quarterfinals / Games results, how often each movement has come up, worldwide percentiles by workout type, " +
+    "and power profile). Every percentile here is worldwide: against the whole worldwide field (worldwide_n athletes for a result). " +
+    "No other percentile is on file here. An exposure is one competition workout that contained the movement. " +
+    "Power figures use a population body-mass estimate unless the athlete's bodyweight is known. " +
+    `Shown here: ${shown(recent.length)} recent results, newest first, and ${shown(affinity.length)} movement groups. ` +
     "What is not shown is not known here.\n" +
-    JSON.stringify(compact)
+    JSON.stringify(namedCompetitionFigures(bundle))
   );
 }
 
@@ -96,8 +153,9 @@ export function loggedCompetitionText(rows: ReadonlyArray<Record<string, unknown
 /** What the Coach does with THEIR COMPETITION HISTORY. */
 export const COMPETITION_RULES =
   "\n\nUSING THEIR COMPETITION HISTORY: Use it to ground any performance, competition, weakness, or " +
-  "programming question with SPECIFIC evidence — cite real placements, percentiles, " +
-  "and movements. Treat the power figures as cohort-relative rather than exact " +
-  "prescriptions. Never invent results beyond what is provided there. " +
+  "programming question with SPECIFIC evidence — cite real results, worldwide percentiles, " +
+  "and movements. A percentile from their linked results is worldwide: always call it worldwide. A workout they logged themselves may also carry an age-group percentile: call that one age-group. " +
+  "The power figures are worked out at a default body mass: never give one as an exact " +
+  "prescription. Never invent results beyond what is provided there. " +
   "A workout they logged themselves was done outside competition: say so when you cite one, and never present it as an official result. " +
   "When it says their linked results could not be read just now, tell the athlete that if they ask about them, and state no linked result.";
