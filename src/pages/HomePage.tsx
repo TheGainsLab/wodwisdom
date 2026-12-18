@@ -7,7 +7,7 @@ import Nav from '../components/Nav';
 import { MessageSquare, Trophy, Flame, Dumbbell, Apple, BookOpen, Gauge, User, ChevronRight, Lock, Settings, Shield } from 'lucide-react';
 import type { PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
 import { isSinceArchive } from '../lib/programArchive';
-import { getTierStatus, type AthleteProfileInput } from '../utils/tier-status';
+import { fetchProfileSteps } from '../lib/profileSteps';
 import { READY_TO_GENERATE } from '../lib/profileFormRules';
 import InstallPrompt from '../components/InstallPrompt';
 
@@ -56,28 +56,31 @@ export default function HomePage({ session }: { session: Session }) {
     (async () => {
       setLoading(true);
       try {
-        const [progRes, profileRes, evalRes] = await Promise.all([
+        const [progRes, profileRes, evalRes, steps] = await Promise.all([
           // Archived programs (2026-11-21) are kept to look back on but are not
           // "a program": a returner sees what a new subscriber sees.
           supabase.from('programs').select('id').eq('user_id', session.user.id).neq('committed', false).is('archived_at', null).limit(1),
-          supabase.from('athlete_profiles').select('lifts, skills, conditioning, age, gender, bodyweight, athletic_reviewed_at, competition_athlete_id, programs_archived_at, engine_program_version, days_per_week, injuries_constraints, goal, equipment').eq('user_id', session.user.id).maybeSingle(),
+          supabase.from('athlete_profiles').select('lifts, skills, conditioning, competition_athlete_id, programs_archived_at, engine_program_version').eq('user_id', session.user.id).maybeSingle(),
           // Finished evaluations only, as the profile page counts them: one still
           // being written, or one that failed, is not an evaluation yet.
           supabase.from('profile_evaluations').select('id, created_at').eq('user_id', session.user.id).eq('status', 'complete').order('created_at', { ascending: false }).limit(1),
+          // Which profile steps are done: the server's answer, never worked
+          // out here (stage 5b). Unknown (null) leaves every step not shown as done.
+          fetchProfileSteps(),
         ]);
         if (cancelled) return;
         if (profileRes.data) {
-          const d = profileRes.data as { lifts?: Record<string, unknown>; skills?: Record<string, unknown>; conditioning?: Record<string, unknown>; age?: number | null; gender?: string | null; bodyweight?: number | null; athletic_reviewed_at?: string | null; competition_athlete_id?: string | null; programs_archived_at?: string | null; engine_program_version?: string | null };
+          const d = profileRes.data as { lifts?: Record<string, unknown>; skills?: Record<string, unknown>; conditioning?: Record<string, unknown>; competition_athlete_id?: string | null; programs_archived_at?: string | null; engine_program_version?: string | null };
           setHasEngineProgram(!!d.engine_program_version);
           const hasLifts = d.lifts && Object.values(d.lifts).some((v) => typeof v === 'number' && v > 0);
           const hasSkills = d.skills && Object.values(d.skills).some((v) => v && v !== 'none');
           const hasConditioning = d.conditioning && Object.values(d.conditioning).some((v) => !!v);
           setHasProfile(!!(hasLifts || hasSkills || hasConditioning));
-          setBasicsDone(d.age != null && d.bodyweight != null && !!d.gender);
-          setProfileReviewed(!!d.athletic_reviewed_at);
-          setStep3Done(getTierStatus(profileRes.data as AthleteProfileInput).tier3.complete);
           setHasCompetitionLink(!!d.competition_athlete_id);
         }
+        setBasicsDone(steps?.tier1.complete === true);
+        setProfileReviewed(steps?.tier2.complete === true);
+        setStep3Done(steps?.tier3.complete === true);
         // After an archive only an evaluation run since then counts.
         const latestEval = evalRes.data?.[0] as { created_at?: string } | undefined;
         const archivedAt = (profileRes.data as { programs_archived_at?: string | null } | null)?.programs_archived_at ?? null;

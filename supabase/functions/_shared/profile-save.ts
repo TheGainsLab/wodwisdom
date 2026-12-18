@@ -25,7 +25,7 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
-  ALL_CONDITIONING_KEYS, ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS, hydrateEquipment,
+  ALL_CONDITIONING_KEYS, ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS, getTierStatus, hydrateEquipment, type TierStatus,
 } from "./tier-status.ts";
 import { GOAL_MAX_CHARS } from "./goal-text.ts";
 import { describeEffect, type EffectFacts } from "./profile-effect-text.ts";
@@ -307,7 +307,7 @@ const SENT_BACK = [
 
 export interface SaveResult {
   status: number;
-  body: { ok: true; profile: Record<string, unknown>; effect: SaveEffect } | { ok: false; error: string; problems?: FieldProblem[] };
+  body: { ok: true; profile: Record<string, unknown>; effect: SaveEffect; steps: TierStatus } | { ok: false; error: string; problems?: FieldProblem[] };
 }
 
 /**
@@ -364,7 +364,8 @@ export async function saveProfileForm(supa: SupabaseClient, userId: string, form
     // The save has succeeded; a failed lookup shows no note rather than an error.
     console.error("[profile-save] effect lookup failed:", e);
   }
-  return { status: 200, body: { ok: true, profile: saved, effect } };
+  // Which steps are done now, by the one rule, from what is stored (5b).
+  return { status: 200, body: { ok: true, profile: saved, effect, steps: getTierStatus(after) } };
 }
 
 /**

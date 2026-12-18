@@ -7,7 +7,7 @@ import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { Zap, Brain, Calendar } from 'lucide-react';
 import { isSinceArchive } from '../lib/programArchive';
-import { getTierStatus, type AthleteProfileInput } from '../utils/tier-status';
+import { fetchProfileSteps } from '../lib/profileSteps';
 import { READY_TO_GENERATE } from '../lib/profileFormRules';
 
 interface Program {
@@ -46,7 +46,7 @@ export default function ProgramsListPage({ session }: { session: Session }) {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [progData, profileRes, evalRes] = await Promise.all([
+      const [progData, profileRes, evalRes, steps] = await Promise.all([
         supabase
           .from('programs')
           .select('id, name, created_at, source, generated_months, archived_at, program_workouts(month_number)')
@@ -55,7 +55,7 @@ export default function ProgramsListPage({ session }: { session: Session }) {
           .order('created_at', { ascending: false }),
         supabase
           .from('athlete_profiles')
-          .select('lifts, skills, conditioning, programs_archived_at, days_per_week, injuries_constraints, goal, equipment')
+          .select('lifts, skills, conditioning, programs_archived_at')
           .eq('user_id', session.user.id)
           .maybeSingle(),
         supabase
@@ -66,7 +66,10 @@ export default function ProgramsListPage({ session }: { session: Session }) {
           .eq('status', 'complete')
           .order('created_at', { ascending: false })
           .limit(1),
+        // Whether step 3 is done: the server's answer (stage 5b).
+        fetchProfileSteps(),
       ]);
+      setStep3Done(steps?.tier3.complete === true);
 
       // Check profile has meaningful data
       if (profileRes.data) {
@@ -75,7 +78,6 @@ export default function ProgramsListPage({ session }: { session: Session }) {
         const hasSkills = d.skills && Object.values(d.skills).some((v: any) => v && v !== 'none');
         const hasConditioning = d.conditioning && Object.values(d.conditioning).some((v: any) => v);
         setHasProfile(!!(hasLifts || hasSkills || hasConditioning));
-        setStep3Done(getTierStatus(d as AthleteProfileInput).tier3.complete);
       }
 
       // After an archive only an evaluation run since then counts — a

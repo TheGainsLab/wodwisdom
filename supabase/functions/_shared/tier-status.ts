@@ -1,7 +1,8 @@
 /**
- * Single source of truth for athlete profile tier completeness.
- *
- * Keep in sync with src/utils/tier-status.ts.
+ * Single source of truth for athlete profile tier completeness: which steps
+ * of the profile are done. The only copy (stage 5b, 2026-12-18): the browser's
+ * own copy is gone. Pages are told the answer by the `account-status` function
+ * and by the reply to a profile save; none works it out.
  *
  * Tiers:
  *   T1 — Basics (age, height, bodyweight, gender, units)
