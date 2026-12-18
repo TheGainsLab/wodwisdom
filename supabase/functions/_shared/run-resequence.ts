@@ -31,7 +31,7 @@ import { restartAtFor, sinceRestart } from "./engine-restart.ts";
 import { formatDayTypeCatalogue, loadDayTypeCatalogue } from "./engine-catalogue.ts";
 import { parseProposal, type ProposedDay, validateProposal } from "./engine-sequence.ts";
 import { computeReadyDayTypes, missingPrerequisites, sequencerGate, thinDataNote, typeCapsForBlock, validateWeekRules, type WeekRuleDay } from "./engine-readiness.ts";
-import { engineMemberOf, failedSections, featuresInForce, loadMemberRecord } from "./member-record.ts";
+import { engineMemberOf, failedSectionsThatStop, featuresInForce, loadMemberRecord } from "./member-record.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "./v3-workout-prose.ts";
 
 
@@ -150,7 +150,7 @@ export async function runResequence(
   // from it. Only the Engine's catalogue is read besides.
   const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS, month: "member" }, ["account", "engine_detail"]);
   const R = record.sections;
-  const unread = failedSections(record);
+  const unread = failedSectionsThatStop(record);
   if (unread.length) throw new Error(`the member record could not be read: ${unread.join(", ")}`);
   const member = engineMemberOf(record);
   const engine = member.engine;

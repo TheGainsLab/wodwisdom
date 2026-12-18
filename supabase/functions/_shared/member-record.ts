@@ -781,12 +781,16 @@ export async function pullOutsideTraining(supa: SupabaseClient, userId: string):
 // ── The pulls the bundle was built from ──────────────────────────────────────
 
 /** The member's official competition history, from the competition service
- *  (not our database). Null when they have not linked it, or the service did
- *  not answer. */
+ *  (not our database). Null when they have not linked it. Throws when they
+ *  have and the service did not answer. */
 export const COMPETITION_INCLUDE = ["all_results", "competency", "signature", "power_profile"];
-export function pullLinkedCompetition(competitionAthleteId: unknown): Promise<Tier4Bundle | null> {
-  if (!competitionAthleteId) return Promise.resolve(null);
-  return fetchTier4Bundle(competitionAthleteId as Parameters<typeof fetchTier4Bundle>[0], { include: COMPETITION_INCLUDE });
+export async function pullLinkedCompetition(competitionAthleteId: unknown): Promise<Tier4Bundle | null> {
+  if (!competitionAthleteId) return null;
+  const bundle = await fetchTier4Bundle(competitionAthleteId as Parameters<typeof fetchTier4Bundle>[0], { include: COMPETITION_INCLUDE });
+  // A linked member whose history did not come back is a failed read, never
+  // "not linked" (owner, 2026-12-18, D64): every reader is told so.
+  if (!bundle) throw new Error("the competition service did not answer for a linked member");
+  return bundle;
 }
 
 /** Competition workouts the member logged by hand, newest first (latest 50). */
@@ -1728,4 +1732,11 @@ export function recordForJob(record: MemberRecord): MemberRecord {
 /** The names of the sections that could not be read. */
 export function failedSections(record: MemberRecord): string[] {
   return Object.entries(record.sections).filter(([, s]) => s.status === "failed").map(([k]) => k);
+}
+
+/** The sections a job must not go on without. The linked competition history
+ *  is the one a job goes on without: the competition service is not ours, and
+ *  every AI reader is told it could not be read (owner, 2026-12-18, D64). */
+export function failedSectionsThatStop(record: MemberRecord): string[] {
+  return failedSections(record).filter((k) => k !== "competition_linked");
 }

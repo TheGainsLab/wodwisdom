@@ -43,7 +43,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
 import { activeNotes, type CoachNote, type NoteReaderPosition, recurringNotes, savedRequestsText } from "./coach-notes.ts";
 import { COACH_CHANGES_TITLE, coachChangesText } from "./coach-changes-text.ts";
-import { competitionHistoryText } from "./competition-text.ts";
+import { competitionHistoryText, LINKED_HISTORY_UNREAD, loggedCompetitionText } from "./competition-text.ts";
 import { renderSavedEvaluationForCoach } from "./evaluation.ts";
 import { trainedDayLogs } from "./day-trained.ts";
 import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
@@ -300,8 +300,15 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   const outside = from("their outside training", [r.outside_training], () =>
     buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
 
-  const competition = from("their competition history", [r.competition_linked], () =>
-    r.competition_linked.data ? competitionHistoryText(r.competition_linked.data) : "");
+  // Two parts, each read on its own: the linked history (a failed read for a
+  // linked member is said, never taken for "not linked"), and what they
+  // logged themselves.
+  const linkedHistory = r.competition_linked.status === "failed"
+    ? (console.warn("[member-record-text] their linked competition history could not be read:", r.competition_linked.error ?? "read failed"), LINKED_HISTORY_UNREAD)
+    : from("their linked competition history", [r.competition_linked], () =>
+      r.competition_linked.data ? competitionHistoryText(r.competition_linked.data) : "");
+  const loggedCompetition = from("the competition workouts they logged", [r.competition_logged], () => loggedCompetitionText(r.competition_logged.data));
+  const competition = [linkedHistory, loggedCompetition].filter(Boolean).join("\n\n");
 
   const evaluation = from("their evaluation", [r.evaluations], () => renderSavedEvaluationForCoach(r.evaluations.data.shown));
 

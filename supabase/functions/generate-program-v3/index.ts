@@ -60,7 +60,7 @@ import { formSendBack, weekFormProblems } from "../_shared/form-check.ts";
 import { clampLoadSanity, stripInternalMarkers, enforceNoLabelOnCoachedBlocks } from "../_shared/programmatic-fixes.ts";
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
 import { memberTextFromRecord, recordWithMonthPlan } from "../_shared/member-record-text.ts";
-import { failedSections, loadMemberRecord, type MemberRecord, pullArchivedAt, recordForJob } from "../_shared/member-record.ts";
+import { failedSectionsThatStop, loadMemberRecord, type MemberRecord, pullArchivedAt, recordForJob } from "../_shared/member-record.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-block-benchmark.ts";
 // Engine core — the extracted generation pipeline. This function now CONSUMES the
@@ -122,7 +122,7 @@ async function readRecordForBuild(supa: SupabaseClient, userId: string): Promise
     // With the Engine in full: every writer is given THEIR ENGINE (2026-12-09).
     const record = await loadMemberRecord(supa, userId, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS }, ["engine_detail"]);
     // No profile at all is not a failed read: the bundle says so below.
-    failed = failedSections(record);
+    failed = failedSectionsThatStop(record);
     if (failed.length === 0) return record;
     console.warn(`[generate-program-v3] member record: could not read ${failed.join(", ")} (try ${attempt} of ${RECORD_READ_TRIES})`);
     if (attempt < RECORD_READ_TRIES) await new Promise((r) => setTimeout(r, 1500 * attempt));
