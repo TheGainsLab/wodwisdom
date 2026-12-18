@@ -89,6 +89,10 @@ export interface AllResultsEntry {
   /** 'competed' = official result from the bundle (default); 'logged' = a Try-It
    *  throwback the athlete logged. Bundle entries omit it → treated as competed. */
   source?: 'competed' | 'logged';
+  /** Set by the server: false on a result that is listed but is not the one
+   *  the figures use for its workout (an official result, or a newer logged
+   *  one, is). Left out = counted. */
+  counted?: boolean;
 }
 
 /** A normalized entry = the raw AllResultsEntry plus a few derived flags. */
@@ -169,8 +173,12 @@ export function normalizeCompetitionHistory(
 ): NormalizedCompetitionHistory {
   const entries = (allResults ?? []).map(decorate);
 
+  // One entry per workout: the one the server counts.
   const byId: Record<string, CompetitionWorkoutEntry> = {};
-  for (const e of entries) byId[e.competition_workout_id] = e;
+  for (const e of entries) {
+    if (e.counted === false && byId[e.competition_workout_id]) continue;
+    byId[e.competition_workout_id] = e;
+  }
 
   // year -> stage -> entries
   const byYear = new Map<number, Map<string, CompetitionWorkoutEntry[]>>();
@@ -208,101 +216,6 @@ export function normalizeCompetitionHistory(
     yearsCompeted: seasons.map((s) => s.year),
     stagesSeen,
   };
-}
-
-/** A logged-throwback row (competition_workout_results) with its persisted placement. */
-export interface ThrowbackRow {
-  competition_workout_id: string;
-  score_type: string;
-  score_value: number;
-  finished: boolean | null;
-  cohort_percentile: number | null;
-  worldwide_percentile: number | null;
-  worldwide_rank: number | null;
-  field_size: number | null;
-  cohort_size: number | null;
-  // Power computed at the athlete's REAL mass at log time (no rescale needed).
-  joules: number | null;
-  avg_power_watts: number | null;
-  avg_w_per_kg: number | null;
-}
-
-/**
- * Turn logged throwbacks into `AllResultsEntry`s (source: 'logged') so they flow
- * through the same grid / movement / detail pipelines as competed results. The
- * workout shell comes from the catalog (movements are name-only — enough for the
- * movement list); the result comes from the persisted placement. Throwbacks whose
- * workout isn't in the catalog are skipped (can't place them on the grid).
- */
-export function throwbacksToEntries(
-  throwbacks: ThrowbackRow[],
-  catalogById: Record<string, CatalogWorkoutSummary>,
-): AllResultsEntry[] {
-  const out: AllResultsEntry[] = [];
-  for (const t of throwbacks) {
-    const w = catalogById[t.competition_workout_id];
-    if (!w) continue;
-    const unit = (w.scoring?.scoring_unit ?? (t.score_type as ScoringUnit));
-    out.push({
-      competition_workout_id: t.competition_workout_id,
-      year: w.season,
-      stage: w.stage,
-      ordinal: w.ordinal,
-      workout_name: w.workout_name,
-      division: w.division ?? 0,
-      scaled_tier: w.scaled_tier,
-      source: 'logged',
-      workout: {
-        classification: '',
-        description: '',
-        scoring_unit: unit,
-        scoring_direction: w.scoring?.scoring_direction ?? 'higher_is_better',
-        is_dual_scoring: w.scoring?.is_dual_scoring ?? false,
-        time_cap_seconds: w.scoring?.time_cap_seconds ?? null,
-        rep_target: null,
-        time_domain: w.time_domain ?? { bucket: '', seconds: null },
-        movements: (w.movements ?? []).map((name, i) => ({
-          name, family: name, position: i, equipment: [], mgw_category: null,
-          rounds: null, reps_total: null, reps_per_round: null, reps_scheme: null,
-          calories: null, load_lbs: null, load_descriptor: null, load_progression: null,
-          distance_unit: null, distance_value: null, variant_tags: null,
-        })),
-      },
-      result: {
-        valid: true,
-        raw_score: t.score_value,
-        raw_score_text: null,
-        scoring_unit: t.score_type as ScoringUnit,
-        workout_rank: t.worldwide_rank ?? 0,
-        cohort_percentile: t.cohort_percentile ?? NaN,
-        worldwide_percentile: t.worldwide_percentile ?? NaN,
-        cohort_n: t.cohort_size ?? 0,
-        worldwide_n: t.field_size ?? 0,
-        // Throwback power is already at the athlete's real mass.
-        joules: t.joules,
-        avg_power_watts: t.avg_power_watts,
-        avg_w_per_kg: t.avg_w_per_kg,
-        body_mass_basis: 'athlete',
-      },
-    });
-  }
-  return out;
-}
-
-/**
- * Normalize the bundle's competed results merged with logged throwbacks.
- * EVERYTHING the athlete has completed is visible — official competition results
- * AND self-logged attempts (incl. a re-test of a workout they competed in), so a
- * progress story like "competed 2013, re-tested 2026" shows. Entries are tagged
- * by `source` ('competed' | 'logged') so the grid/detail can distinguish them.
- */
-export function normalizeWithThrowbacks(
-  allResults: AllResultsEntry[] | undefined | null,
-  throwbackEntries: AllResultsEntry[],
-): NormalizedCompetitionHistory {
-  const competed = allResults ?? [];
-  const merged = [...competed, ...throwbackEntries];
-  return normalizeCompetitionHistory(merged);
 }
 
 // ============================================================
@@ -374,61 +287,14 @@ export interface NormalizedCatalog {
 }
 
 /**
- * @param preferIds when deduping the remaining rows of a workout (e.g. rx vs
- *   scaled tiers), keep the entry whose id is in this set (the athlete's own
- *   competition_workout_id) — else the rx entry, else first-seen.
- * @param division the athlete's division (1 = Men, 2 = Women, from
- *   all_results[].division). When the catalog exposes `division`, the list is
- *   filtered to this division first so each workout appears once.
+ * Arrange the server's workout list by season and level for display. The
+ * server has already picked one row per workout for this member, and the
+ * time-length labels are shown as the competition service sends them.
  */
-/**
- * Canonicalize a time-domain bucket. The bundle was normalized to
- * short/medium/long in 1.9.0, but the catalog endpoint still emits the legacy
- * 'mid' literal — fold it (and defensively 'moderate') to 'medium' so filters
- * and labels are consistent across both data sources.
- */
-export function normalizeTimeDomain(bucket: string | null | undefined): string {
-  const b = (bucket ?? '').trim().toLowerCase();
-  if (b === 'mid' || b === 'moderate') return 'medium';
-  return b;
-}
-
 export function normalizeCatalog(
   workouts: CatalogWorkoutSummary[] | undefined | null,
-  preferIds?: Set<string>,
-  division?: number,
 ): NormalizedCatalog {
-  // Canonicalize the legacy 'mid' bucket at the boundary so every downstream
-  // consumer (duration filter, card badge) sees short/medium/long.
-  let raw = (workouts ?? []).map((w) =>
-    w.time_domain
-      ? { ...w, time_domain: { ...w.time_domain, bucket: normalizeTimeDomain(w.time_domain.bucket) } }
-      : w
-  );
-
-  // Filter to the athlete's division when the catalog exposes it and we know it.
-  if (division != null && raw.some((w) => w.division != null)) {
-    raw = raw.filter((w) => w.division == null || w.division === division);
-  }
-
-  // Dedupe to one entry per (season, stage, ordinal ?? workout_name) — collapses
-  // any remaining duplicates (e.g. rx/scaled/foundations tiers of the same workout).
-  const groups = new Map<string, CatalogWorkoutSummary[]>();
-  for (const w of raw) {
-    const key = `${w.season}|${w.stage}|${w.ordinal != null ? `o${w.ordinal}` : `n${w.workout_name}`}`;
-    let g = groups.get(key);
-    if (!g) { g = []; groups.set(key, g); }
-    g.push(w);
-  }
-  const all: CatalogWorkoutSummary[] = [];
-  for (const g of groups.values()) {
-    if (g.length === 1) { all.push(g[0]); continue; }
-    const picked =
-      (preferIds && g.find((w) => preferIds.has(w.competition_workout_id))) ||
-      g.find((w) => w.scaled_tier === 'rx') ||
-      g[0];
-    all.push(picked);
-  }
+  const all = workouts ?? [];
 
   const byId: Record<string, CatalogWorkoutSummary> = {};
   for (const w of all) byId[w.competition_workout_id] = w;
@@ -468,64 +334,6 @@ export function initialCollapsedSeasons(seasonsNewestFirst: number[]): Set<numbe
   return new Set(seasonsNewestFirst);
 }
 
-/** The percentile to DISPLAY for an entry: the age-cohort percentile when we
- *  have it (official results always do), else the worldwide percentile. Self-
- *  logged throwbacks often have only worldwide — the cohort needs an age band
- *  AND the service having an age breakdown for that workout (e.g. very old Opens
- *  / Regionals don't) — so without this fallback they'd show "—" despite a valid
- *  placement. null only when neither is a finite number (no placement at all). */
-export function displayPercentile(
-  result: { cohort_percentile?: number | null; worldwide_percentile?: number | null } | null | undefined,
-): number | null {
-  const c = result?.cohort_percentile;
-  if (typeof c === 'number' && Number.isFinite(c)) return c;
-  const w = result?.worldwide_percentile;
-  if (typeof w === 'number' && Number.isFinite(w)) return w;
-  return null;
-}
-
-/** Mean display percentile (cohort, falling back to worldwide) across a set of
- *  the athlete's entries; null when nothing usable. Used for the collapsed
- *  per-season summary lines in the grid / map. */
-export function avgCohortPercentile(
-  entries: ReadonlyArray<CompetitionWorkoutEntry | undefined>,
-): number | null {
-  const ps: number[] = [];
-  for (const e of entries) {
-    const p = displayPercentile(e?.result);
-    if (p != null) ps.push(p);
-  }
-  return ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null;
-}
-
-export interface DurationBucketStat {
-  bucket: 'short' | 'medium' | 'long';
-  /** Workouts in this bucket. */
-  n: number;
-  /** Mean cohort percentile across those workouts; null if none have one. */
-  avgPct: number | null;
-}
-
-/**
- * Per-time-domain rollup of the athlete's results, bucketed by each workout's
- * `time_domain.bucket` — the SAME per-workout field the Map's time filter uses,
- * so the Summary's "Across durations" counts and the Map's filtered counts
- * agree by construction. The bundle's fitness_signature.stimulus_breakdown.
- * time_domain is a separate upstream aggregation that buckets differently —
- * don't source a count from one surface and a count from the other.
- */
-export function timeDomainBreakdown(
-  history: NormalizedCompetitionHistory,
-): DurationBucketStat[] {
-  const buckets: Array<'short' | 'medium' | 'long'> = ['short', 'medium', 'long'];
-  return buckets.map((bucket) => {
-    const entries = Object.values(history.byId).filter(
-      (e) => e.workout.time_domain?.bucket === bucket,
-    );
-    return { bucket, n: entries.length, avgPct: avgCohortPercentile(entries) };
-  });
-}
-
 export interface WkgBucketStat {
   bucket: 'short' | 'medium' | 'long';
   /** Items in this bucket. */
@@ -537,42 +345,6 @@ export interface WkgBucketStat {
 }
 
 /**
- * Generic per-time-domain W/kg rollup. Both the program metcons (Analytics) and
- * the linked competition results flow through this single helper so the two
- * surfaces bucket identically and can't drift — the bucket key ('short' |
- * 'medium' | 'long') is ours, defined the same way on both sides. `getBucket`
- * returns the item's bucket (anything outside the three is ignored); `getWkg`
- * returns the item's W/kg (personalized for program, population-default for
- * competition), null when unavailable.
- */
-export function bucketByTimeDomain<T>(
-  items: T[],
-  getBucket: (item: T) => string | null | undefined,
-  getWkg: (item: T) => number | null | undefined,
-): WkgBucketStat[] {
-  const buckets: Array<'short' | 'medium' | 'long'> = ['short', 'medium', 'long'];
-  return buckets.map((bucket) => {
-    const inBucket = items.filter((it) => getBucket(it) === bucket);
-    const wkgs: number[] = [];
-    for (const it of inBucket) {
-      const w = getWkg(it);
-      if (typeof w === 'number' && Number.isFinite(w) && w > 0) wkgs.push(w);
-    }
-    return {
-      bucket,
-      n: inBucket.length,
-      nWithPower: wkgs.length,
-      avgWkg: wkgs.length ? wkgs.reduce((a, b) => a + b, 0) / wkgs.length : null,
-    };
-  });
-}
-
-/**
- * Flatten the unique movements across all of the athlete's results, with how
- * many of their workouts each appeared in. Newest-first ordering is preserved
- * in `workoutIds` so a "workouts including X" drill-down can show recent first.
- */
-/**
  * Catalog movement slug → display name. Handles hyphen- and underscore-
  * separated slugs ("lateral-burpee-over-dumbbell" → "Lateral Burpee Over
  * Dumbbell"). Title-casing matches the canonical `movements` table convention
@@ -581,30 +353,3 @@ export function bucketByTimeDomain<T>(
 export function prettyMovementName(slug: string): string {
   return slug.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
-
-export function movementExposure(history: NormalizedCompetitionHistory): Array<{
-  name: string;
-  family: string;
-  workoutCount: number;
-  workoutIds: string[];
-}> {
-  const map = new Map<string, { name: string; family: string; workoutIds: string[] }>();
-  // Walk seasons newest-first → workoutIds end up recent-first.
-  for (const season of history.seasons) {
-    for (const stage of season.stages) {
-      for (const entry of stage.entries) {
-        for (const m of entry.workout.movements) {
-          let rec = map.get(m.name);
-          if (!rec) { rec = { name: m.name, family: m.family, workoutIds: [] }; map.set(m.name, rec); }
-          if (!rec.workoutIds.includes(entry.competition_workout_id)) {
-            rec.workoutIds.push(entry.competition_workout_id);
-          }
-        }
-      }
-    }
-  }
-  return Array.from(map.values())
-    .map((r) => ({ name: r.name, family: r.family, workoutCount: r.workoutIds.length, workoutIds: r.workoutIds }))
-    .sort((a, b) => b.workoutCount - a.workoutCount || a.name.localeCompare(b.name));
-}
-

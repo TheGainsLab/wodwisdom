@@ -364,3 +364,8 @@ verify_jwt = false
 # The Summary tab of a member's competition history, worked out by the server.
 # Auth is verified in-function.
 verify_jwt = false
+
+[functions.competition-workouts]
+# The Workouts tab of a member's competition history, worked out by the server.
+# Auth is verified in-function.
+verify_jwt = false

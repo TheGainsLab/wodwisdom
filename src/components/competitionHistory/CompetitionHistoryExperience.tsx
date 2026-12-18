@@ -23,9 +23,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, FunctionsHttpError } from '../../lib/supabase';
-import type { AllResultsEntry, ThrowbackRow, CatalogWorkoutSummary } from '../../lib/competitionHistory';
-import { normalizeWithThrowbacks, throwbacksToEntries, normalizeCatalog } from '../../lib/competitionHistory';
-import CompetitionExplorer, { type Scope, type Filter } from './CompetitionExplorer';
+import type { AllResultsEntry } from '../../lib/competitionHistory';
+import { normalizeCompetitionHistory } from '../../lib/competitionHistory';
+import CompetitionExplorer, { type Scope, type Filter, type MemberWorkouts } from './CompetitionExplorer';
 import MovementsPanel from './MovementsPanel';
 import { CompetitionPowerProvider } from './CompetitionPower';
 import { useCompetitionPower } from '../../lib/competitionPower';
@@ -175,6 +175,8 @@ function Avatar({ name, photoUrl }: { name: string; photoUrl: string | null }) {
   );
 }
 
+const WORKOUTS_UNREAD = 'Your competition workouts could not be loaded just now. Try again.';
+
 /** The screens under this share one read of the member's power figures. */
 export default function CompetitionHistoryExperience(props: Props) {
   return (
@@ -240,10 +242,12 @@ function CompetitionHistoryScreens({
     setTab('map');
   };
 
-  // Logged throwbacks (own competition_workout_results) + the catalog to resolve
-  // them, merged into "Your workouts" as flagged 'logged' entries.
-  const [throwbackRows, setThrowbackRows] = useState<ThrowbackRow[]>([]);
-  const [catalogById, setCatalogById] = useState<Record<string, CatalogWorkoutSummary>>({});
+  // The member's competition workouts, worked out by the server: every result
+  // (official and logged), the season lines, the movement counts and the
+  // library. The page arranges and shows them.
+  const [workouts, setWorkouts] = useState<MemberWorkouts | null>(null);
+  const [workoutsError, setWorkoutsError] = useState<string | null>(null);
+  const loggedCount = workouts?.logged ?? 0;
   // Bumped when a throwback is logged → refetch the rows so a just-logged one
   // (with its now-persisted placement) merges into "Your workouts".
   const [throwbackToken, setThrowbackToken] = useState(0);
@@ -256,10 +260,7 @@ function CompetitionHistoryScreens({
     powerReadFor.current = now;
   }, [throwbackToken, linkedId, refreshPower]);
 
-  const competitionHistory = useMemo(
-    () => normalizeWithThrowbacks(linkedBundle?.all_results, throwbacksToEntries(throwbackRows, catalogById)),
-    [linkedBundle, throwbackRows, catalogById],
-  );
+  const competitionHistory = useMemo(() => normalizeCompetitionHistory(workouts?.entries), [workouts]);
 
   // Fetch the bundle on mount when already linked. Re-fetch when linkedId
   // changes (admin override scenario).
@@ -289,35 +290,26 @@ function CompetitionHistoryScreens({
     };
   }, [mode, linkedId]);
 
-  // Catalog (resolves a throwback's season/stage/movements + powers the "done"
-  // overlay and My Workouts). User-agnostic — load ONCE on mount, regardless of
-  // linkage: unlinked athletes browse "All competition workouts" and log Try-Its
-  // too, so they need the catalog to resolve their throwbacks.
+  // Read on mount, after a result is logged (throwbackToken) and when the link
+  // changes. Not gated on linkage: an unlinked member browses the library and
+  // logs results too.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const { data } = await supabase.functions.invoke<{ workouts?: CatalogWorkoutSummary[]; error?: string }>('competition-catalog', { body: {} });
-      if (!cancelled && data?.workouts) setCatalogById(normalizeCatalog(data.workouts).byId);
+      const { data, error } = await supabase.functions.invoke<{ workouts?: MemberWorkouts; error?: string }>(
+        'competition-workouts', { body: {} },
+      );
+      if (cancelled) return;
+      if (error || !data?.workouts) {
+        setWorkouts(null);
+        setWorkoutsError(data?.error ?? WORKOUTS_UNREAD);
+        return;
+      }
+      setWorkoutsError(null);
+      setWorkouts(data.workouts);
     })();
     return () => { cancelled = true; };
-  }, []);
-
-  // The athlete's logged throwbacks — loaded on mount + refetched after a log
-  // (throwbackToken). NOT gated on linkage: an unlinked athlete can log Try-Its
-  // via "All competition workouts" and must see them persist. RLS already scopes
-  // the read to the current user; the explicit user_id filter is belt-and-suspenders.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const { data } = await supabase
-        .from('competition_workout_results')
-        .select('competition_workout_id, score_type, score_value, finished, cohort_percentile, worldwide_percentile, worldwide_rank, field_size, cohort_size, joules, avg_power_watts, avg_w_per_kg')
-        .eq('user_id', userId)
-        .eq('source', 'throwback');
-      if (!cancelled && data) setThrowbackRows(data as ThrowbackRow[]);
-    })();
-    return () => { cancelled = true; };
-  }, [throwbackToken, userId]);
+  }, [throwbackToken, linkedId]);
 
   // Verify an athlete and move to the confirm step. `idOverride` is passed
   // when the user picked a search result; otherwise the paste-ID input drives.
@@ -615,7 +607,7 @@ function CompetitionHistoryScreens({
               (Summary / All Movements / Power) computed from them — no linking
               required. Sparse with few logs, but it lets an unlinked athlete
               see their own analysis. */}
-          {throwbackRows.length > 0 && (
+          {loggedCount > 0 && (
             <div style={{ display: 'flex', gap: 16, marginBottom: 16, borderBottom: '1px solid var(--border)' }}>
               {(['summary', 'map', 'movements', 'power'] as ExperienceTab[]).map((id) => {
                 const label = id === 'summary' ? 'Summary' : id === 'map' ? 'Workouts' : id === 'movements' ? 'All Movements' : 'Power';
@@ -644,9 +636,11 @@ function CompetitionHistoryScreens({
           {/* Workouts grid — kept mounted (display-toggled) so the catalog + logged
               throwbacks survive tab switches. With no throwbacks there are no
               tabs, so the grid always shows. */}
-          <div style={{ display: (throwbackRows.length === 0 || tab === 'map') ? 'block' : 'none' }}>
+          <div style={{ display: (loggedCount === 0 || tab === 'map') ? 'block' : 'none' }}>
             <CompetitionExplorer
               history={competitionHistory}
+              workouts={workouts}
+              workoutsError={workoutsError}
               canLog={canLog}
               onThrowbackLogged={() => setThrowbackToken((t) => t + 1)}
               scope={scope}
@@ -656,13 +650,13 @@ function CompetitionHistoryScreens({
             />
           </div>
 
-          {throwbackRows.length > 0 && tab === 'summary' && (
+          {loggedCount > 0 && tab === 'summary' && (
             <SummaryPanel history={competitionHistory} refreshKey={throwbackToken} />
           )}
-          {throwbackRows.length > 0 && tab === 'movements' && (
+          {loggedCount > 0 && tab === 'movements' && (
             <MovementsPanel refreshKey={throwbackToken} onPick={goToMapForMovement} />
           )}
-          {throwbackRows.length > 0 && tab === 'power' && (
+          {loggedCount > 0 && tab === 'power' && (
             <PowerPanel history={competitionHistory} />
           )}
         </div>
@@ -830,6 +824,8 @@ function CompetitionHistoryScreens({
                 <div style={{ display: tab === 'map' ? 'block' : 'none' }}>
                   <CompetitionExplorer
                     history={competitionHistory}
+                    workouts={workouts}
+                    workoutsError={workoutsError}
                     athleteName={linkedBundle.identity.name}
                     canLog={canLog}
                     onThrowbackLogged={() => setThrowbackToken((t) => t + 1)}

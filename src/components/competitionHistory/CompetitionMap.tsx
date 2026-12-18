@@ -6,9 +6,9 @@
  *
  * Seasons collapse: each year header is a ▾/▸ toggle; collapsed seasons show a
  * one-line, per-stage summary (`2020 · Open 5/5 · 99 · QF 3/3 · 88 · Games
- * 8/14 · 31` — done / stage-total + the avg cohort pct within that stage;
- * stages with zero done are skipped, percentiles aren't averaged across stages
- * since the fields aren't comparable). Every season starts collapsed; tapping a
+ * 8/14 · 31` — done / stage-total + the average worldwide percentile within
+ * that stage; stages with zero done are skipped), worked out by the server and
+ * shown as sent, as is the "N of M workouts done" line. Every season starts collapsed; tapping a
  * year header expands it, and an "Expand all / Collapse all" link is offered.
  * While a filter is active the collapse machinery steps aside and every
  * matching season renders open.
@@ -17,11 +17,9 @@
 import { useState } from 'react';
 import type {
   NormalizedCatalog,
-  CatalogSeasonGroup,
   CatalogWorkoutSummary,
-  CompetitionWorkoutEntry,
 } from '../../lib/competitionHistory';
-import { avgCohortPercentile, initialCollapsedSeasons, STAGE_ABBR } from '../../lib/competitionHistory';
+import { initialCollapsedSeasons } from '../../lib/competitionHistory';
 
 const STAGE_LABEL: Record<string, string> = {
   open: 'Open',
@@ -75,31 +73,6 @@ function Cell({
   );
 }
 
-// Per-stage breakout: `Open 5/5 · 99 · QF 3/3 · 88 · Games 8/14 · 31` — done /
-// stage-total + the avg cohort percentile *within that stage*. Stages the
-// athlete has zero of are skipped (no point telling someone they did 0/14
-// Games events when they never made the Quarterfinals). Averaging the
-// percentile across stages would be meaningless (an Open workout's field is
-// ~300k, a Games event's is ~40), hence the per-stage split. Falls back to
-// `0/<seasonTotal>` for a season with nothing done.
-function seasonSummary(
-  season: CatalogSeasonGroup,
-  filledIds: Set<string>,
-  entryById?: Record<string, CompetitionWorkoutEntry>,
-): string {
-  const parts: string[] = [];
-  let seasonTotal = 0;
-  for (const st of season.stages) {
-    seasonTotal += st.workouts.length;
-    const filled = st.workouts.filter((w) => filledIds.has(w.competition_workout_id));
-    if (filled.length === 0) continue;
-    const label = STAGE_ABBR[st.stage] ?? st.stage;
-    const avg = avgCohortPercentile(filled.map((w) => entryById?.[w.competition_workout_id]));
-    parts.push(`${label} ${filled.length}/${st.workouts.length}${avg != null ? ` · ${Math.round(avg)}` : ''}`);
-  }
-  return parts.length > 0 ? parts.join(' · ') : `0/${seasonTotal}`;
-}
-
 function SeasonHeader({
   year,
   collapsed,
@@ -135,17 +108,18 @@ function SeasonHeader({
 export default function CompetitionMap({
   catalog,
   filledIds,
-  entryById,
+  summaries,
+  doneLine,
   onSelectFilled,
   onSelectUnfilled,
   matchWorkout,
 }: {
   catalog: NormalizedCatalog;
   filledIds: Set<string>;
-  /** The athlete's normalized entries by competition_workout_id — used only
-   *  for the collapsed per-season avg-percentile summary (the catalog rows
-   *  themselves carry no result data). */
-  entryById?: Record<string, CompetitionWorkoutEntry>;
+  /** The server's one-line summary for each season, by year. */
+  summaries: Record<number, string>;
+  /** The server's "N of M workouts done · P%" line; null when none are done. */
+  doneLine: string | null;
   onSelectFilled: (id: string) => void;
   onSelectUnfilled: (w: CatalogWorkoutSummary) => void;
   matchWorkout?: (w: CatalogWorkoutSummary) => boolean;
@@ -157,11 +131,6 @@ export default function CompetitionMap({
   if (catalog.total === 0) {
     return <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>Couldn't load the workout catalog.</div>;
   }
-
-  const filledCount = catalog.seasons
-    .flatMap((s) => s.stages)
-    .flatMap((st) => st.workouts)
-    .filter((w) => filledIds.has(w.competition_workout_id)).length;
 
   const seasons = matchWorkout
     ? catalog.seasons
@@ -183,10 +152,8 @@ export default function CompetitionMap({
         {/* Progress tracker — only once there's progress. At zero we show nothing
             here; the section subtitle already invites the user to browse + try, so
             a second "browse" line would be redundant (and avoids a deflating 0%). */}
-        {filledCount > 0 && (
-          <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>
-            {filledCount} of {catalog.total} workouts done · {Math.round((filledCount / catalog.total) * 100)}%
-          </span>
+        {doneLine && (
+          <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{doneLine}</span>
         )}
         {collapsible && (
           <button
@@ -211,7 +178,7 @@ export default function CompetitionMap({
                   year={season.season}
                   collapsed={isCollapsed}
                   collapsible={collapsible}
-                  summary={seasonSummary(season, filledIds, entryById)}
+                  summary={summaries[season.season] ?? ''}
                   onToggle={() => setCollapsed((prev) => {
                     const next = new Set(prev);
                     if (next.has(season.season)) next.delete(season.season);
