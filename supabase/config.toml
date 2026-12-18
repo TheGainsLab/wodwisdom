@@ -338,3 +338,8 @@ verify_jwt = false
 # The member's Engine settings (program, switch, restart, sequencer, machine
 # units, session effort), saved by the server. Auth is verified in-function.
 verify_jwt = false
+
+[functions.activity-save]
+# Training done outside the program (and its benchmark), saved by the server.
+# Auth is verified in-function.
+verify_jwt = false
