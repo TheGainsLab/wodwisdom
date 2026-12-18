@@ -14,7 +14,7 @@
  */
 
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
-import { ALL_EQUIPMENT_KEYS } from "./tier-status.ts";
+import { ALL_EQUIPMENT_KEYS, ALL_SKILL_KEYS } from "./tier-status.ts";
 import { equipmentLabel } from "./equipment-labels.ts";
 import { goalForPrompt } from "./goal-text.ts";
 
@@ -26,7 +26,7 @@ const DEFAULT_SESSION_LENGTH_MINUTES = 60;
  *  must name every one (checked by profile-on-file_test.ts). */
 export const PROFILE_ON_FILE_COLUMNS = [
   "days_per_week", "session_length_minutes", "units", "height", "bodyweight", "goal", "engine_goal",
-  "engine_program_version", "injuries_constraints", "equipment", "coaching_intake", "coaching_intake_raw",
+  "engine_program_version", "injuries_constraints", "equipment", "coaching_intake_raw",
 ] as const;
 
 export interface OnFileProfile {
@@ -40,7 +40,6 @@ export interface OnFileProfile {
   engine_program_version?: string | null;
   injuries_constraints?: string | null;
   equipment?: Record<string, unknown> | null;
-  coaching_intake?: unknown;
   coaching_intake_raw?: unknown;
 }
 
@@ -51,32 +50,6 @@ const INTAKE_QUESTION_LABELS: Record<string, string> = {
 
 const words = (key: string) => key.replace(/_/g, " ");
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-
-/** The extracted signup facts as "section, field: value" phrases — only the
- *  fields that hold something (no nulls, no empty lists, no version stamp). */
-export function flattenIntake(intake: unknown): string[] {
-  const out: string[] = [];
-  if (!intake || typeof intake !== "object") return out;
-  const say = (label: string, v: unknown) => {
-    if (v == null) return;
-    if (typeof v === "string") { if (v.trim()) out.push(`${label}: ${oneLine(v)}`); return; }
-    if (typeof v === "boolean") { out.push(`${label}: ${v ? "yes" : "no"}`); return; }
-    if (typeof v === "number") { out.push(`${label}: ${v}`); return; }
-    if (Array.isArray(v)) {
-      const items = v.filter((x) => typeof x === "string" && x.trim()).map((x) => oneLine(x as string));
-      if (items.length > 0) out.push(`${label}: ${items.join(", ")}`);
-    }
-  };
-  for (const [section, value] of Object.entries(intake as Record<string, unknown>)) {
-    if (section === "coaching_intake_version") continue;
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      for (const [field, v] of Object.entries(value as Record<string, unknown>)) say(`${words(section)}, ${words(field)}`, v);
-    } else {
-      say(words(section), value);
-    }
-  }
-  return out;
-}
 
 /** The athlete_profiles columns the single member-profile block reads. */
 export const MEMBER_PROFILE_BLOCK_COLUMNS = [
@@ -146,10 +119,13 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
     .filter(([, v]) => typeof v === "number" && v > 0)
     .map(([k, v]) => `${words(k)} ${v} ${u}`);
   t2.push(`1RM lifts: ${lifts.length > 0 ? lifts.join(", ") : "none saved"}`);
-  const skills = Object.entries(p.skills ?? {}).filter(([, v]) => typeof v === "string" && v.trim() !== "") as [string, string][];
-  if (skills.length === 0) {
-    t2.push("Skills: none saved");
-  } else {
+  // Every skill has a rating (owner, 2026-12-18): the profile page shows
+  // "none" for a skill until the member picks another, and every save stores
+  // all of them. A skill with nothing stored reads as the page shows it.
+  const stored = Object.fromEntries(Object.entries(p.skills ?? {}).filter(([, v]) => typeof v === "string" && v.trim() !== "")) as Record<string, string>;
+  for (const k of ALL_SKILL_KEYS) if (!stored[k]) stored[k] = "none";
+  const skills = Object.entries(stored);
+  {
     // One line per rating, each with its count, so no reader has to count a long list.
     t2.push(`Skills rated: ${skills.length}`);
     const ratings = ["advanced", "intermediate", "beginner"];
@@ -177,7 +153,7 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
   );
   t3.push(...goalLines(p));
   const injuryNote = (p.injuries_constraints ?? "").trim();
-  t3.push(`Injury note (whole, their words): ${injuryNote ? JSON.stringify(injuryNote) : "none saved"}`);
+  t3.push(`Injury note (whole, their words): ${injuryNote ? JSON.stringify(injuryNote) : "none stated"}`);
 
   const reviewed = Object.keys(p.equipment ?? {}).length > 0;
   const merged = computeMergedAvoidance(p);
@@ -202,13 +178,9 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
       .filter(([, v]) => typeof v === "string" && v.trim() !== "")
       .map(([k, v]) => `${INTAKE_QUESTION_LABELS[k] ?? words(k)} ${JSON.stringify(oneLine(v as string))}`)
     : [];
-  const facts = flattenIntake(p.coaching_intake);
-  if (raw.length === 0 && facts.length === 0) {
-    t3.push("Free-text answers: none saved");
-  } else {
-    if (raw.length > 0) t3.push(`Free-text answers (their words): ${raw.join(" · ")}`);
-    if (facts.length > 0) t3.push(`Noted from those answers: ${facts.join("; ")}`);
-  }
+  // Their own answers only (D59): the notes an AI once wrote from them are
+  // not given to any reader.
+  t3.push(raw.length > 0 ? `Free-text answers (their words): ${raw.join(" · ")}` : "Free-text answers: none saved");
 
   const tier = (title: string, lines: string[]) => `${title}\n${lines.map((l) => `- ${l}`).join("\n")}`;
   return [

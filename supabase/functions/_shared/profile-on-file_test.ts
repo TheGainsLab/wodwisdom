@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/profile-on-file_test.ts --no-check --allow-env --allow-read
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { flattenIntake, MEMBER_PROFILE_BLOCK_COLUMNS, MEMBER_PROFILE_RULES, MEMBER_PROFILE_RULES_BRIEFING, memberProfileText, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
+import { MEMBER_PROFILE_BLOCK_COLUMNS, MEMBER_PROFILE_RULES, MEMBER_PROFILE_RULES_BRIEFING, memberProfileText, PROFILE_ON_FILE_COLUMNS } from "./profile-on-file.ts";
 import { memberTextFromRecord } from "./member-record-text.ts";
 
 const FULL = {
@@ -31,15 +31,26 @@ const FULL = {
 };
 import { MEMBER_PROFILE_COLUMNS } from "./member-record.ts";
 
-Deno.test("signup facts: only fields that hold something, never nulls, empty lists or the version stamp", () => {
-  assertEquals(flattenIntake(FULL.coaching_intake), [
-    "preferences, loved: long chippers",
-    "preferences, disliked: burpees",
-    "history, training age: 6 years",
-    "goals, competes: no",
-  ]);
-  assertEquals(flattenIntake(null), []);
-  assertEquals(flattenIntake({ freeform_notes: " trains at 5am " }), ["freeform notes: trains at 5am"]);
+Deno.test("signup answers: the member's own words are given; the notes an AI once wrote from them are not (D59)", () => {
+  const b = memberProfileText(FULL);
+  assert(b.includes("Free-text answers (their words):"));
+  assert(!b.includes("Noted from those answers"));
+  assert(!b.includes("training age"));
+});
+
+Deno.test("every skill has a rating: one with nothing stored reads as none, as the profile page shows it", () => {
+  const empty = memberProfileText({ units: "lbs", skills: {} });
+  assert(empty.includes("- Skills rated: 20"));
+  assert(empty.includes('- Skills marked "none" (all 20):'));
+  const some = memberProfileText({ units: "lbs", skills: { muscle_ups: "advanced" } });
+  assert(some.includes("- Skills at advanced (1): muscle ups"));
+  assert(some.includes('- Skills marked "none" (19):'));
+  assert(!empty.includes("Skills: none saved") && !some.includes("not saved"));
+});
+
+Deno.test("an empty injury box reads none stated; anything the member wrote is given as written", () => {
+  assert(memberProfileText({ units: "lbs", injuries_constraints: "  " }).includes("- Injury note (whole, their words): none stated"));
+  assert(memberProfileText({ units: "lbs", injuries_constraints: "No" }).includes('- Injury note (whole, their words): "No"'));
 });
 
 Deno.test("every chat builds the block: chat selects its columns and puts it in the athlete context", () => {
@@ -56,7 +67,7 @@ Deno.test("every chat builds the block: chat selects its columns and puts it in 
   assert(chat.includes('const file = memberTextFromRecord(record, {\n      reader: "coach",'));
   assert(/const systemAthlete =\n\s*"\\n\\n" \+ sectionsText\(file, read\) \+/.test(chat));
   assert(!chat.includes("buildMemberProfileBlock"));
-  for (const col of ["session_length_minutes", "height", "equipment", "coaching_intake", "coaching_intake_raw"]) {
+  for (const col of ["session_length_minutes", "height", "equipment", "coaching_intake_raw"]) {
     assert((PROFILE_ON_FILE_COLUMNS as readonly string[]).includes(col), col);
   }
 });
@@ -79,11 +90,11 @@ Deno.test("the member profile block is laid out as the intake is: Tier 1, Tier 2
   assert(tier1.includes("- Age: 35 · Gender: male"));
   assert(/- Height: \d+ (in|cm) · Bodyweight: \d+ (lbs|kg) · Units: (lbs|kg)/.test(tier1));
   assert(/- 1RM lifts: deadlift 335 (lbs|kg)\n/.test(tier2), "a lift of 0 is not a lift");
-  assert(tier2.includes("- Skills rated: 3\n- Skills at intermediate (1): toes to bar\n"));
-  assert(tier2.includes('- Skills marked "none" (2): muscle ups, l sit'));
+  assert(tier2.includes("- Skills rated: 20\n- Skills at intermediate (1): toes to bar\n"));
+  assert(tier2.includes('- Skills marked "none" (19): muscle ups, l sit,'));
   assert(tier2.includes("- Conditioning benchmarks: row 2k: 7:30"));
   assert(!tier2.includes("mile run"));
-  for (const label of ["Days per week (AI Programming):", "Session length:", "Goal (whole, their words):", "Injury note (whole, their words):", "Equipment checklist, every item on it", "Movements not to program", "Free-text answers (their words):", "Noted from those answers:"]) {
+  for (const label of ["Days per week (AI Programming):", "Session length:", "Goal (whole, their words):", "Injury note (whole, their words):", "Equipment checklist, every item on it", "Movements not to program", "Free-text answers (their words):"]) {
     assert(tier3.includes(label), label);
   }
 });
@@ -100,7 +111,7 @@ Deno.test("the member profile block: an empty profile says what is not set, and 
   const b = memberProfileText({ units: null, equipment: {}, skills: { muscle_ups: "none" } });
   assert(b.includes("- Age: not set · Gender: not set"));
   assert(b.includes("- 1RM lifts: none saved"));
-  assert(b.includes('- Skills marked "none" (all 1): muscle ups'));
+  assert(b.includes('- Skills marked "none" (all 20):'));
   assert(b.includes("- Conditioning benchmarks: none saved"));
   assert(b.includes("Equipment: checklist not reviewed yet"));
   assert(b.includes("- Movements not to program (they need equipment the member doesn't have): none"));
