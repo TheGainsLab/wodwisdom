@@ -22,8 +22,10 @@ Deno.test("the coach suggests weights, the written one first, and names the lift
   const chat = read("../chat/index.ts");
   assert(chat.includes("SUGGESTING A WEIGHT is your job when the athlete asks for one."));
   assert(chat.includes("Give the weight written in the program first"));
-  assert(chat.includes("name the lift on file you worked from and its number"));
-  assert(chat.includes("If no lift on file supports a number, say that and give no number."));
+  // The weight is the server's working (THEIR LOADS), never the coach's (owner, 2026-12-18).
+  assert(chat.includes("Any other weight comes only from THEIR LOADS"));
+  assert(chat.includes("name the lift and its number on file"));
+  assert(chat.includes("Never multiply a percentage out yourself. If the lift is not on file, or the percentage is not on its line, say that and give no number."));
 });
 
 Deno.test("5d: the retired sorting AI is gone: its function, its instructions, and the column and slot that carried its notes", () => {

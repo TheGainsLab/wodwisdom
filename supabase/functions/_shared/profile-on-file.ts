@@ -194,7 +194,7 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
  *  into the profile text itself, so readers with no chat were given it too. */
 export const MEMBER_PROFILE_RULES =
   "\n\nUSING THEIR PROFILE: answer \"what do you have on file\" from THEIR PROFILE; what they tell you in this chat is newer than any line in it. " +
-  "Personalize advice when relevant: suggest appropriate weights, scaling options, and progressions based on their current abilities.";
+  "Use what is on file when it is relevant. A weight for them comes from their program or from THEIR LOADS and from nowhere else; when the fact an answer needs is not on file, say which one and that it is entered on their profile.";
 
 /** The same for the workout briefing, which has no conversation. */
 export const MEMBER_PROFILE_RULES_BRIEFING =

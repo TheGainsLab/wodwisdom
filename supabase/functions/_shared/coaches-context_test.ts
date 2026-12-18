@@ -191,7 +191,7 @@ Deno.test("stale lines are gone: a coaching plan's lift priorities, rearranging 
     assert(!chat.includes(gone), `chat still says "${gone}"`);
   }
   assert(chat.includes("never speak of a 'next generated month' or a program rebuild as if they applied."));
-  assert(chat.includes("Day-to-day adjustments are YOURS to coach right here: scaling, movement substitutions, pacing."));
+  assert(chat.includes("Day-to-day questions are YOURS to answer right here: how to scale, a movement swap, how to pace, each within NUMBERS ABOUT THE ATHLETE."));
   const notes = read("./coach-notes.ts");
   assert(!notes.includes("Read before every Engine block"));
   assert(notes.includes("the Engine reads it only when this athlete's AI Sequencing is on"));
@@ -230,7 +230,7 @@ Deno.test("the coach passes the request to the writer and reports what the write
     "WHICH DAYS: you name the exact written days the change is for, in days, from THEIR PROGRAM DAYS",
     "In a day chat the day open on their screen settles it: 'today' is that day and 'this week' is the untrained days of that day's week, and nothing else.",
     "ask ONCE, offering the real choices by name",
-    "A date they give ('until Sunday', 'tomorrow') is turned into days using TODAY'S DATE and the dates in THEIR PROGRAM DAYS",
+    "A date they give ('until Sunday', 'tomorrow') names a program day only when their file shows that day scheduled on that date; never work days out from dates yourself.",
     "Name the days ('Week 2 Days 2 to 5') so they can see which days you took them to mean.",
     "Do not ask them to choose or approve what replaces something: the writer decides.",
     "You do NOT pick blocks and you do NOT write sets, reps or loads.",
