@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ListChecks, Loader2, Play, Sparkles, Target } from 'lucide-react';
 import {
-  enableAiSequencing,
   loadPrograms,
   loadSharedGoal,
   saveEngineGoal,
@@ -77,10 +76,9 @@ export default function EngineSetup({ onDone }: Props) {
     setError('');
     setSaving(true);
     try {
-      await saveProgramVersion(chosen.id);
-      // They chose to have the Engine build their days. Explicit here, never
-      // inside the program save.
-      await enableAiSequencing();
+      // They chose to have the Engine build their days: the program and the
+      // sequencer are saved together.
+      await saveProgramVersion(chosen.id, true);
       // Best-effort: the goal must never block the start (blank is a no-op).
       await saveEngineGoal(goal).catch(() => {});
       onDone(chosen.id);

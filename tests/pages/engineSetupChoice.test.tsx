@@ -30,9 +30,11 @@ vi.mock('../../src/lib/engineService', () => ({
   loadPrograms: async () => TRACKS,
   loadSharedGoal: async () => '',
   loadUserProgress: async () => ({ engine_goal: '', engine_ai_sequencing: true }),
-  saveProgramVersion: async (id: string) => { calls.push(`program:${id}`); },
-  enableAiSequencing: async () => { calls.push('sequencer:on'); },
-  disableAiSequencing: async () => { calls.push('sequencer:off'); },
+  // The program and the sequencer choice are one save.
+  saveProgramVersion: async (id: string, sequencing?: boolean) => {
+    if (sequencing != null) calls.push(sequencing ? 'sequencer:on' : 'sequencer:off');
+    calls.push(`program:${id}`);
+  },
   saveEngineGoal: async (g: string) => { calls.push(`goal:${g}`); },
   switchProgram: async () => { calls.push('switch'); },
   restartProgram: async () => { calls.push('restart'); },
@@ -104,7 +106,7 @@ describe('Engine setup starts with the choice', () => {
     fireEvent.click(screen.getByText('4'));
     fireEvent.click(screen.getByText('Start Day 1'));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('main_4day'));
-    expect(calls).toEqual(['program:main_4day', 'sequencer:on', 'goal:Faster 5k']);
+    expect(calls).toEqual(['sequencer:on', 'program:main_4day', 'goal:Faster 5k']);
   });
 
   it('6. the assessment is said once: not again on the days-and-goal screen', async () => {

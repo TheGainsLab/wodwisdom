@@ -14,7 +14,7 @@ import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
 import { Sparkline } from '../components/progress/ProgressCards';
 import { useEntitlements } from '../hooks/useEntitlements';
-import { loadUserProgress, getWorkoutsForProgram, getProgramMapping, getProgramRestartAt, isCurrentPassSession } from '../lib/engineService';
+import { loadUserProgress, getWorkoutsForProgram, getProgramMapping, getProgramRestartAt, isCurrentPassSession, saveSessionEffort } from '../lib/engineService';
 import { listActivities, deleteActivity, activityImageUrl, type AthleteActivity } from '../lib/activitiesService';
 import { scheduleProgramDay, scheduleEngineDay, unschedule } from '../lib/trainingSchedule';
 import { localDateString } from '../lib/localDate';
@@ -432,11 +432,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const [rpeSaving, setRpeSaving] = useState(false);
   const saveRpe = async (id: string) => {
     setRpeSaving(true);
-    const { error } = await supabase
-      .from('engine_workout_sessions')
-      .update({ perceived_exertion: rpeDraft })
-      .eq('id', id)
-      .eq('user_id', session.user.id);
+    const error = await saveSessionEffort(id, rpeDraft).then(() => null, (e) => e);
     setRpeSaving(false);
     if (!error) {
       setEngineSessions(prev => prev.map(s => (s.id === id ? { ...s, perceived_exertion: rpeDraft } : s)));

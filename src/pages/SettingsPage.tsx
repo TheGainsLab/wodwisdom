@@ -1,3 +1,4 @@
+import { saveAiSequencing } from '../lib/engineService';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
@@ -46,11 +47,10 @@ export default function SettingsPage({ session }: { session: Session }) {
   }, [session.user.id]);
 
   const toggleAiSequencing = async (v: boolean) => {
+    const before = aiSequencing;
     setAiSequencing(v);
-    await supabase.from('athlete_profiles').upsert(
-      { user_id: session.user.id, engine_ai_sequencing: v },
-      { onConflict: 'user_id' },
-    );
+    // Not saved: the switch goes back to what is on file.
+    await saveAiSequencing(v).catch(() => setAiSequencing(before));
   };
 
   useEffect(() => {

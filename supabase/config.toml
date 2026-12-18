@@ -333,3 +333,8 @@ verify_jwt = false
 # Power on a member's competition screens, worked out by the server. Auth is
 # verified in-function.
 verify_jwt = false
+
+[functions.engine-settings]
+# The member's Engine settings (program, switch, restart, sequencer, machine
+# units, session effort), saved by the server. Auth is verified in-function.
+verify_jwt = false

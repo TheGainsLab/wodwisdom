@@ -24,7 +24,7 @@ Deno.test("the edit paths the coach names exist in the app", async () => {
   assertMatch(log, /navigate\(`\/day\/\$\{editDayOf\(log\)\}`\)/);
   assertMatch(log, /body: \{ entry_id: entryId, delete: true \}/);
   // The Engine RPE correction.
-  assertMatch(log, /update\(\{ perceived_exertion: rpeDraft \}\)/);
+  assertMatch(log, /saveSessionEffort\(id, rpeDraft\)/);
 });
 
 // ── More standing facts checked against the app (2026-11-24) ────────────────
