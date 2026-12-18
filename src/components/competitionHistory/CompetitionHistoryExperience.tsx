@@ -645,7 +645,7 @@ export default function CompetitionHistoryExperience({
             <SummaryPanel history={competitionHistory} />
           )}
           {throwbackRows.length > 0 && tab === 'movements' && (
-            <MovementsPanel history={competitionHistory} onPick={goToMapForMovement} />
+            <MovementsPanel refreshKey={throwbackToken} onPick={goToMapForMovement} />
           )}
           {throwbackRows.length > 0 && tab === 'power' && (
             <PowerPanel history={competitionHistory} userKg={userBodyMassKg} />
@@ -826,7 +826,7 @@ export default function CompetitionHistoryExperience({
                 </div>
 
                 {tab === 'movements' && (
-                  <MovementsPanel history={competitionHistory} onPick={goToMapForMovement} />
+                  <MovementsPanel refreshKey={throwbackToken} onPick={goToMapForMovement} />
                 )}
 
                 {tab === 'power' && (

@@ -1,33 +1,33 @@
 /**
  * MovementsPanel — the "All Movements" tab of /competition-history. Every
- * movement the athlete has competed with, GROUPED BY STAGE: a movement repeats
- * under each level it appeared in (Open / QF / …) with that level's read — the
- * avg cohort percentile of the workouts including it. Never pooled across stages
- * (an Open workout's field is ~300k, a Games event's ~40 — not comparable); no
- * dot/number for a stage with <2 such workouts (one bad day ≠ a weakness).
- * Red / yellow / green dot (<50 / 50–80 / 80+).
+ * movement the athlete has competed with, grouped by level, with the average
+ * worldwide percentile of the workouts that include it.
  *
- * It's a proxy ("on workouts including X", not "your snatch percentile") — a
- * snatch + five other movements still counts toward "snatch" — noisy per-workout
- * but it evens out over enough workouts.
- *
- * Within each stage: weakest-first (floats red dots up — the point is finding
- * weaknesses) or by-frequency. Tap a row → the Map filtered to that movement.
+ * Every figure, the dot colour and both orders come from the server
+ * (competition-movements). This panel shows them and works nothing out.
+ * Tap a row → the Map filtered to that movement.
  */
 
-import { useMemo, useState } from 'react';
-import type { NormalizedCompetitionHistory, MovementStageStat } from '../../lib/competitionHistory';
-import { movementPerformance, STAGE_ABBR, STAGE_ORDER_LIST, prettyMovementName } from '../../lib/competitionHistory';
+import { useEffect, useState } from 'react';
+import { supabase } from '../../lib/supabase';
+import { STAGE_ABBR, prettyMovementName } from '../../lib/competitionHistory';
 
-const MIN_WORKOUTS_FOR_READ = 2;
-
-function bandColor(pct: number): string {
-  if (pct < 50) return '#e5484d';
-  if (pct < 80) return '#d9a40e';
-  return '#2ec486';
+interface MovementRow {
+  name: string;
+  workouts: number;
+  worldwide_percentile: number | null;
+  band: 'red' | 'yellow' | 'green' | null;
+  logged: boolean;
+}
+interface MovementsAnswer {
+  movement_count: number;
+  min_workouts_for_read: number;
+  levels: Array<{ stage: string; weakest_first: MovementRow[]; by_frequency: MovementRow[] }>;
 }
 
-function Dot({ pct }: { pct: number | null }) {
+const BAND_COLOR = { red: '#e5484d', yellow: '#d9a40e', green: '#2ec486' } as const;
+
+function Dot({ band }: { band: MovementRow['band'] }) {
   return (
     <span
       style={{
@@ -35,16 +35,11 @@ function Dot({ pct }: { pct: number | null }) {
         width: 8,
         height: 8,
         borderRadius: '50%',
-        background: pct == null ? 'var(--border)' : bandColor(pct),
+        background: band == null ? 'var(--border)' : BAND_COLOR[band],
         flexShrink: 0,
       }}
     />
   );
-}
-
-/** The stage's percentile, or null if the sample is too thin to call. */
-function readPct(s: MovementStageStat): number | null {
-  return s.n >= MIN_WORKOUTS_FOR_READ && s.avgPct != null ? s.avgPct : null;
 }
 
 /** 96 → "96th", 1 → "1st", 83 → "83rd", 11 → "11th". */
@@ -73,10 +68,11 @@ function sortBtnStyle(active: boolean) {
 }
 
 export default function MovementsPanel({
-  history,
+  refreshKey,
   onPick,
 }: {
-  history: NormalizedCompetitionHistory;
+  /** Changes when the member logs a result, so the figures are read again. */
+  refreshKey?: unknown;
   onPick: (movement: string) => void;
 }) {
   const [sortMode, setSortMode] = useState<'weakest' | 'frequency'>('weakest');
@@ -89,47 +85,46 @@ export default function MovementsPanel({
       return next;
     });
 
-  const movementCount = useMemo(() => movementPerformance(history).length, [history]);
-
-  // Group every movement under each STAGE it has data for — never pooled across
-  // stages (Open's ~300k field isn't comparable to a Games event's ~40). A
-  // movement repeats under each level it appeared in, with that level's read.
-  // Within a stage: weakest-first (floats red dots up) or by frequency.
-  const sections = useMemo(() => {
-    const byStage = new Map<string, Array<{ name: string; pct: number | null; n: number; logged: boolean }>>();
-    for (const m of movementPerformance(history)) {
-      for (const s of m.byStage) {
-        const arr = byStage.get(s.stage) ?? [];
-        arr.push({ name: m.name, pct: readPct(s), n: s.n, logged: s.logged });
-        byStage.set(s.stage, arr);
+  const [answer, setAnswer] = useState<MovementsAnswer | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setLoadError(null);
+    (async () => {
+      const { data, error } = await supabase.functions.invoke<{ movements?: MovementsAnswer; error?: string }>(
+        'competition-movements', { body: {} },
+      );
+      if (cancelled) return;
+      if (error || !data?.movements) {
+        setAnswer(null);
+        setLoadError(data?.error ?? 'Your movement figures could not be loaded just now. Try again.');
+        return;
       }
-    }
-    const ordered = [
-      ...STAGE_ORDER_LIST.filter((s) => byStage.has(s)),
-      ...Array.from(byStage.keys()).filter((s) => !(STAGE_ORDER_LIST as string[]).includes(s)),
-    ];
-    return ordered.map((stage) => {
-      const items = [...byStage.get(stage)!];
-      if (sortMode === 'frequency') {
-        items.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
-      } else {
-        items.sort((a, b) =>
-          (a.pct ?? Number.POSITIVE_INFINITY) - (b.pct ?? Number.POSITIVE_INFINITY) ||
-          b.n - a.n || a.name.localeCompare(b.name));
-      }
-      return { stage, items };
-    });
-  }, [history, sortMode]);
+      setAnswer(data.movements);
+    })();
+    return () => { cancelled = true; };
+  }, [refreshKey]);
 
-  if (sections.length === 0) {
+  if (loadError) {
+    return <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>{loadError}</div>;
+  }
+  if (!answer) {
+    return <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>Loading movements…</div>;
+  }
+  if (answer.levels.length === 0) {
     return <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>No movement data yet.</div>;
   }
+  const movementCount = answer.movement_count;
+  const sections = answer.levels.map((l) => ({
+    stage: l.stage,
+    items: sortMode === 'frequency' ? l.by_frequency : l.weakest_first,
+  }));
 
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>
-          {movementCount} movement{movementCount === 1 ? '' : 's'} — % is your avg cohort percentile on workouts that include it ({MIN_WORKOUTS_FOR_READ}+ for a read), by level.
+          {movementCount} movement{movementCount === 1 ? '' : 's'} — % is your average worldwide percentile on workouts that include it ({answer.min_workouts_for_read}+ for a read), by level.
         </span>
         <span style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
           <button type="button" onClick={() => setSortMode('weakest')} style={sortBtnStyle(sortMode === 'weakest')}>Weakest first</button>
@@ -171,10 +166,10 @@ export default function MovementsPanel({
                   cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, textAlign: 'left',
                 }}
               >
-                <Dot pct={it.pct} />
+                <Dot band={it.band} />
                 <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{prettyMovementName(it.name)}</span>
                 <span style={{ color: 'var(--text-dim)', flexShrink: 0, fontSize: 12 }}>
-                  ({it.n}) {it.pct != null ? `${ordinal(Math.round(it.pct))} percentile` : '—'}
+                  ({it.workouts}) {it.worldwide_percentile != null ? `${ordinal(it.worldwide_percentile)} percentile` : '—'}
                   {it.logged && <span style={{ marginLeft: 5, fontSize: 10, color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 3, padding: '0 4px', textTransform: 'uppercase', letterSpacing: '.3px' }}>logged</span>}
                 </span>
               </button>
