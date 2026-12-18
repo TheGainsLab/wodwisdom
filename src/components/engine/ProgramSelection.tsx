@@ -3,7 +3,6 @@ import { Zap, Activity, Shuffle, Loader2, Check, RotateCcw, Target } from 'lucid
 import {
   loadPrograms,
   loadUserProgress,
-  disableAiSequencing,
   saveEngineGoal,
   saveProgramVersion,
   switchProgram,
@@ -90,8 +89,8 @@ export default function ProgramSelection({ onSelected, currentProgram, trackSetu
       if (isSwitching) {
         await switchProgram(programId);
       } else {
-        if (trackSetup) await disableAiSequencing();
-        await saveProgramVersion(programId);
+        // A track pick at setup always means the sequencer is off.
+        await saveProgramVersion(programId, trackSetup ? false : undefined);
       }
       // Best-effort: the goal riding along must never block the program pick.
       // Untouched box = no goal write at all (see goalEdited above).

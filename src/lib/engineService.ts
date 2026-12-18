@@ -4,7 +4,6 @@
  */
 
 import { supabase } from './supabase';
-import { translateSwitchPosition, type SwitchMappingRow } from '../../supabase/functions/_shared/engine-switch.ts';
 export { isCurrentPassSession } from '../../supabase/functions/_shared/engine-restart.ts';
 
 // ─── Types ───────────────────────────────────────────────────────────
@@ -690,26 +689,35 @@ export async function loadModalityPreference(
   return data;
 }
 
-/** Save unit preference for a modality (upsert). */
+/** The server saves every Engine setting (engine-settings); the screens only
+ *  send the member's choice. */
+async function engineSetting(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { data, error } = await supabase.functions.invoke('engine-settings', { body });
+  const said = data as ({ ok?: boolean; error?: string } & Record<string, unknown>) | null;
+  if (error || !said?.ok) throw new Error(said?.error || error?.message || 'That could not be saved. Try again.');
+  return said;
+}
+
+/** Save the unit the member picked for a machine. */
 export async function saveModalityPreference(
   pref: EngineModalityPreference
 ): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
+  await engineSetting({
+    action: 'machine_units',
+    modality: pref.modality,
+    primary_unit: pref.primary_unit,
+    secondary_unit: pref.secondary_unit,
+  });
+}
 
-  const { error } = await supabase
-    .from('engine_user_modality_preferences')
-    .upsert(
-      {
-        user_id: user.id,
-        modality: pref.modality,
-        primary_unit: pref.primary_unit,
-        secondary_unit: pref.secondary_unit,
-      },
-      { onConflict: 'user_id,modality' }
-    );
+/** Turn the Engine's own sequencer on or off (Settings). */
+export async function saveAiSequencing(on: boolean): Promise<void> {
+  await engineSetting({ action: 'sequencing', on });
+}
 
-  if (error) throw error;
+/** Save the effort rating on a session already saved. */
+export async function saveSessionEffort(sessionId: string, perceivedExertion: number): Promise<void> {
+  await engineSetting({ action: 'session_effort', session_id: sessionId, perceived_exertion: perceivedExertion });
 }
 
 // ─── User progress (from athlete_profiles) ───────────────────────────
@@ -752,61 +760,15 @@ export async function loadSharedGoal(): Promise<string> {
   return (data?.engine_goal as string | null) || '';
 }
 
-/** Turn the AI sequencer on. Called ONLY by the Engine setup, when a new
- *  subscriber chooses to have the Engine build their days (founder,
- *  2026-12-14; Settings turns it on or off afterwards). Deliberately separate from
- *  saveProgramVersion so no other program write — the switcher, an admin
- *  tool, a future caller — can flip an athlete who opted out. */
-export async function enableAiSequencing(): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const { error } = await supabase
-    .from('athlete_profiles')
-    .upsert(
-      { user_id: user.id, engine_ai_sequencing: true },
-      { onConflict: 'user_id' }
-    );
-
-  if (error) throw error;
+/** Save the program a new subscriber chose at setup. The server sets day 1
+ *  and, when `sequencing` is given, the sequencer on (they chose to have the
+ *  Engine build their days) or off (they chose a track), in the same save
+ *  (founder, 2026-12-14). It refuses when a program is already on file, so a
+ *  member's place can never be reset from here. engine_months_unlocked is
+ *  owned by the payment path and is not touched. */
+export async function saveProgramVersion(version: string, sequencing?: boolean): Promise<void> {
+  await engineSetting({ action: 'choose_program', program_id: version, ...(sequencing == null ? {} : { sequencing }) });
 }
-
-/** Turn the AI sequencer off. Called by the Engine setup when a new
- *  subscriber chooses to follow a track (founder, 2026-12-14): a track pick
- *  always means the sequencer is off, whatever the flag held before. */
-export async function disableAiSequencing(): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const { error } = await supabase
-    .from('athlete_profiles')
-    .upsert(
-      { user_id: user.id, engine_ai_sequencing: false },
-      { onConflict: 'user_id' }
-    );
-
-  if (error) throw error;
-}
-
-/** Save the user's chosen program version (initial selection). engine_months_unlocked is owned by the payment path (stripe-webhook) — never set here.
- *  Does NOT touch engine_ai_sequencing: the Engine setup calls
- *  enableAiSequencing() explicitly for a new subscriber. */
-export async function saveProgramVersion(version: string): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  // Sequence identity: every program starts at position 1 (the catalog day
-  // behind position 1 is resolved through the mapping at render time).
-  const { error } = await supabase
-    .from('athlete_profiles')
-    .upsert(
-      { user_id: user.id, engine_program_version: version, engine_current_day: 1 },
-      { onConflict: 'user_id' }
-    );
-
-  if (error) throw error;
-}
-
 
 /** Load the user's current program version. */
 export async function loadProgramVersion(): Promise<string> {
@@ -832,71 +794,8 @@ export async function loadProgramVersion(): Promise<string> {
  *     originating program via program_version)
  */
 export async function switchProgram(newProgramId: string): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const { data: prof } = await supabase
-    .from('athlete_profiles')
-    .select('engine_program_version')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  const oldProgramId = (prof?.engine_program_version as string | null) ?? null;
-
-  // Furthest completed sequence position in a program, restart-aware (a
-  // restart archives earlier sessions so they don't resurrect a position).
-  const maxCompletedIn = async (programId: string): Promise<number> => {
-    const restartAt = await getProgramRestartAt(programId);
-    let q = supabase
-      .from('engine_workout_sessions')
-      .select('sequence_position')
-      .eq('user_id', user.id)
-      .eq('program_version', programId)
-      .eq('completed', true)
-      .not('sequence_position', 'is', null);
-    if (restartAt) q = q.gt('created_at', restartAt);
-    const { data } = await q;
-    return (data ?? []).reduce((mx, r) => Math.max(mx, (r.sequence_position as number) ?? 0), 0);
-  };
-  const mappingOf = async (programId: string): Promise<SwitchMappingRow[]> => {
-    const { data } = await supabase
-      .from('engine_program_mapping')
-      .select('program_sequence_order, month, week_number')
-      .eq('engine_program_id', programId);
-    return (data ?? []).map((r) => ({
-      seq: r.program_sequence_order as number,
-      month: (r.month as number) ?? 1,
-      week: (r.week_number as number | null) ?? null,
-    }));
-  };
-
-  const [newMax, newMapping] = await Promise.all([maxCompletedIn(newProgramId), mappingOf(newProgramId)]);
-  const [oldMax, oldMapping] = oldProgramId && oldProgramId !== newProgramId
-    ? await Promise.all([maxCompletedIn(oldProgramId), mappingOf(oldProgramId)])
-    : [0, [] as SwitchMappingRow[]];
-
-  const landing = translateSwitchPosition(oldMapping, oldMax, newMapping, newMax);
-  const newCurrentDay = landing.position;
-
-  const { error } = await supabase
-    .from('athlete_profiles')
-    .update({
-      engine_program_version: newProgramId,
-      engine_current_day: newCurrentDay,
-    })
-    .eq('user_id', user.id);
-
-  if (error) throw error;
-
-  // Clear any prior AI overrides for the program being switched INTO. They were
-  // generated against an older position/diagnosis; leaving them would serve stale
-  // upcoming days (and the cron's "block consumed" check would treat them as a
-  // fresh block). The sequencer regenerates against the current diagnosis once the
-  // gate is met. Overrides for OTHER programs are left untouched.
-  await supabase
-    .from('engine_user_day_overrides')
-    .delete()
-    .eq('user_id', user.id)
-    .eq('program_version', newProgramId);
+  // The landing day is worked out and saved by the server.
+  await engineSetting({ action: 'switch_program', program_id: newProgramId });
 }
 
 /**
@@ -916,40 +815,6 @@ export async function switchProgram(newProgramId: string): Promise<void> {
  * progress concept) and historical session rows.
  */
 export async function restartProgram(programId: string): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const { data: prof } = await supabase
-    .from('athlete_profiles')
-    .select('engine_restarts')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  const restarts = { ...((prof?.engine_restarts ?? {}) as Record<string, string>) };
-  restarts[programId] = new Date().toISOString();
-
-  // Sequence identity: Day 1 = position 1, for every program.
-  const { error } = await supabase
-    .from('athlete_profiles')
-    .update({ engine_restarts: restarts, engine_current_day: 1 })
-    .eq('user_id', user.id);
-  if (error) throw error;
-
-  // Fresh pacing calibration: rolling metrics go, old time trials stop being
-  // "current" (rows remain for history/analytics).
-  await supabase
-    .from('engine_user_performance_metrics')
-    .delete()
-    .eq('user_id', user.id);
-  await supabase
-    .from('engine_time_trials')
-    .update({ is_current: false })
-    .eq('user_id', user.id)
-    .eq('is_current', true);
-
-  // Stale AI overrides for this program (mirrors switchProgram).
-  await supabase
-    .from('engine_user_day_overrides')
-    .delete()
-    .eq('user_id', user.id)
-    .eq('program_version', programId);
+  // One step on the server, stamped with the server's clock.
+  await engineSetting({ action: 'restart_program', program_id: programId });
 }

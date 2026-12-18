@@ -1144,6 +1144,11 @@ export async function pullEngineProgramDays(supa: SupabaseClient, track: string)
     .eq("engine_program_id", track).order("program_sequence_order").limit(2000);
   return (must(res, "engine_program_mapping") ?? []) as EngineProgramDay[];
 }
+/** Whether `programId` is an Engine program a member may be on today. */
+export async function pullEngineProgramIsActive(supa: SupabaseClient, programId: string): Promise<boolean> {
+  const res = await supa.from("engine_programs").select("id").eq("id", programId).eq("is_active", true).limit(1);
+  return ((must(res, "engine_programs") ?? []) as unknown[]).length > 0;
+}
 /** Every time trial of the member, current or not. Newest first, and on one
  *  date the one saved last first: which machine is the member's primary one
  *  is decided by this order. */
