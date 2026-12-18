@@ -4,7 +4,7 @@ import { track } from '../lib/appEvents';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, FunctionsHttpError } from '../lib/supabase';
-import { getTierStatus, type AthleteProfileInput, type TierSection, type TierStatus } from '../utils/tier-status';
+import { fetchProfileSteps, stepsFrom, type ProfileSteps, type StepStatus } from '../lib/profileSteps';
 import { clampLift, maxLift, filterTimeChars, isValidTimeStr, tidyTimeStr, TIME_MESSAGE } from '../utils/profileValidation';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
@@ -583,7 +583,7 @@ function TierCard({
    *  card). Previews answer "what will I be asked here?" — the question a
    *  user actually has at a section header. */
   unlocks: string;
-  status: TierSection;
+  status: StepStatus;
   defaultExpanded?: boolean;
   /** Controlled expansion (same contract as CollapsibleSection): pass both
    *  expanded + onToggle to let a parent open the card programmatically. */
@@ -703,6 +703,12 @@ function TierCard({
   );
 }
 
+/** Shown to nothing: stands in while the server's answer is not in yet. */
+const NO_STEPS_YET: ProfileSteps = {
+  tier1: { complete: false, missing: [] }, tier2: { complete: false, missing: [] }, tier3: { complete: false, missing: [] },
+  highestCompleteTier: 0, nextTier: null, canRunEval: false, canRunPrograms: false,
+};
+
 export default function AthletePage({ session }: { session: Session }) {
   // Stage D: the eval funnel's missing middle (opened the profile page).
   useEffect(() => { track('profile_started'); }, []);
@@ -714,10 +720,6 @@ export default function AthletePage({ session }: { session: Session }) {
   const [gender, setGender] = useState<'male' | 'female' | ''>('');
   const [lifts, setLifts] = useState<Record<string, number>>({});
 
-  // When the athlete first saved their Athletic Data (null = never saved).
-  // Gates T2 (reviewed semantics, 2026-10-05) and the one-time sparse-save
-  // confirm in saveProfile.
-  const [athleticReviewedAt, setAthleticReviewedAt] = useState<string | null>(null);
   // Starts EMPTY, not seeded with defaults: the record only becomes non-empty
   // once the athlete actually reviews equipment (checkbox touch or Save
   // Equipment). An empty record is the "review required" signal — it keeps T3
@@ -734,12 +736,8 @@ export default function AthletePage({ session }: { session: Session }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [isDirty, setIsDirty] = useState(true);
-  // Counts successful saves. The "last saved" snapshot the badges read is
-  // retaken on every one (2026-11-25): it used to be retaken only when
-  // isDirty flipped, so a save made while the form was already clean (the
-  // floating pill, then Save My Numbers) completed Step 2 in the database
-  // and left the screen showing it incomplete.
-  const [savedCount, setSavedCount] = useState(0);
+  // Which steps are done, as the server last said (at load, and after each save).
+  const [steps, setSteps] = useState<ProfileSteps | null>(null);
   const [isNewUser, setIsNewUser] = useState(false);
   // Eval result is no longer read (v3 generation reads the eval from the DB; it
   // used to feed v1's evaluation_id). Setter kept for the eval-complete flow.
@@ -1044,7 +1042,12 @@ export default function AthletePage({ session }: { session: Session }) {
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
-    ]).then(([profileRes, evalRes, trainingEvalRes, programsRes, jobRes]) => {
+      // Which steps are done: the server's answer (stage 5b). The page does
+      // not work it out, so without it the page is not shown (retry instead).
+      fetchProfileSteps(),
+    ]).then(([profileRes, evalRes, trainingEvalRes, programsRes, jobRes, stepsNow]) => {
+      if (!stepsNow) throw new Error('profile steps could not be read');
+      setSteps(stepsNow);
       setHasGeneratedProgram(!!(programsRes.data && programsRes.data.length > 0));
       // Reattach to an in-flight generation (mid-run refresh / return visit):
       // the button loads already in its Generating state and the page lands on
@@ -1063,7 +1066,6 @@ export default function AthletePage({ session }: { session: Session }) {
       if (profileRes.data) {
         const d = profileRes.data;
         setLifts(d.lifts || {});
-        setAthleticReviewedAt(d.athletic_reviewed_at ?? null);
         setT3IntroSeenAt((d as { t3_intro_seen_at?: string | null }).t3_intro_seen_at ?? null);
         if (d.equipment && Object.keys(d.equipment).length > 0) {
           // Non-empty record = the athlete (or a pre-review save) already
@@ -1502,7 +1504,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // row itself, with its own working (lift levels, "None" for an empty injury
   // box, "none" for unrated skills, the goal copied into the Engine goal) and
   // no check behind it. A field outside its limits is refused with the reason.
-  const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean; intake?: Record<string, string> }): Promise<boolean> => {
+  const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean; intake?: Record<string, string> }): Promise<ProfileSteps | false> => {
     setSaving(true);
     setError('');
     setSaveEffect(NO_SAVE_EFFECT);
@@ -1527,6 +1529,7 @@ export default function AthletePage({ session }: { session: Session }) {
       problems?: { field: string; message: string }[];
       profile?: Record<string, unknown>;
       effect?: SaveEffectNotes;
+      steps?: unknown;
     };
     // iOS Safari occasionally drops the first fetch after an idle period with
     // a transport-level "Load failed": retry once on that, never on a refusal.
@@ -1565,6 +1568,13 @@ export default function AthletePage({ session }: { session: Session }) {
       if (fields.has('days_per_week') || fields.has('session_length_minutes')) setSchedExpanded(true);
       return false;
     }
+    // Which steps are done now is the server's answer, sent with the save.
+    const stepsNow = stepsFrom(said.steps);
+    if (!stepsNow) {
+      setError('Your profile was saved, but this page could not be updated. Reload the page.');
+      return false;
+    }
+    setSteps(stepsNow);
     const stored = said.profile as {
       lifts?: Record<string, number> | null; skills?: Record<string, SkillLevel> | null;
       conditioning?: Record<string, string | number> | null; equipment?: Record<string, boolean> | null;
@@ -1588,7 +1598,6 @@ export default function AthletePage({ session }: { session: Session }) {
       setEquipmentReviewed(true);
     }
     setIsDirty(false);
-    setSavedCount((n) => n + 1);
     // Saved-state mirrors: what was just stored is what the collapsed Step 3
     // summaries may now show green.
     setSavedSched({ days: daysPerWeek, len: sessionLengthMinutes });
@@ -1604,58 +1613,20 @@ export default function AthletePage({ session }: { session: Session }) {
     // A member whose program is running is told what this save changes and
     // when (2026-11-24). The server works it out and sends it with the save.
     if (hasGeneratedProgram && said.effect) setSaveEffect(said.effect);
-    // Step 2 completes only via a review save; the stamp is the server's.
-    if (stored.athletic_reviewed_at) setAthleticReviewedAt(stored.athletic_reviewed_at);
 
     // The injury note is saved as written and read as written: it is not
     // turned into a list of movements to confirm (2026-12-01).
 
-    return true;
+    return stepsNow;
   };
 
-  // Live tier status, computed from current form state (not yet saved values).
-  // Mirror the save-time backfill: treat unrated skills as 'none' so T2 ticks
-  // complete as soon as the user fills lifts + conditioning, without needing
-  // to tap every single skill in the UI. Matches the "defaults to None — tap
-  // to upgrade" hint shown above the skills grid.
-  const filledSkillsForTierCheck: Record<string, SkillLevel> = { ...skills };
-  for (const group of SKILL_GROUPS) {
-    for (const s of group.skills) {
-      if (!filledSkillsForTierCheck[s.key]) filledSkillsForTierCheck[s.key] = 'none';
-    }
-  }
-  const tierStatusInput: AthleteProfileInput = {
-    age: age ? parseInt(age, 10) : null,
-    height: height ? parseFloat(height) : null,
-    bodyweight: bodyweight ? parseFloat(bodyweight) : null,
-    gender: gender || null,
-    units,
-    lifts,
-    skills: filledSkillsForTierCheck,
-    conditioning,
-    equipment,
-    athletic_reviewed_at: athleticReviewedAt,
-    days_per_week: daysPerWeek ? parseInt(daysPerWeek, 10) : null,
-    session_length_minutes: sessionLengthMinutes ? parseInt(sessionLengthMinutes, 10) : DEFAULT_SESSION_LENGTH_MINUTES,
-    injuries_constraints: injuriesConstraints.trim() || null,
-    goal: goal.trim() || null,
-  };
-  const tierStatus = getTierStatus(tierStatusInput);
-
-  // Green-means-saved (founder, 2026-10-08: "it should not turn green until
-  // the save is clicked"). Badges, the contract banner, and every gate read
-  // the LAST-SAVED data, not live keystrokes — otherwise a step shows
-  // Complete ✓ while the unsaved-changes pill is still begging for a save.
-  // The snapshot is captured whenever the form is clean: load-complete
-  // hydration and every save-success flip isDirty false in the same render
-  // as the data they describe, so the closed-over tierStatus is exactly the
-  // persisted state. Live tierStatus still drives the pre-run gap checks.
-  const [savedTier, setSavedTier] = useState<TierStatus | null>(null);
-  useEffect(() => {
-    if (!loading && !loadError && !isDirty) setSavedTier(tierStatus);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDirty, loading, loadError, savedCount]);
-  const savedStatus = savedTier ?? tierStatus;
+  // Which steps are done is the server's answer: read at load, and sent back
+  // by every save (stage 5b). Nothing here is worked out from the form, so a
+  // badge cannot turn green before the save that earns it (founder,
+  // 2026-10-08: "it should not turn green until the save is clicked").
+  // `steps` is null only while the page is loading or has failed to load,
+  // when none of the cards that read it are shown.
+  const savedStatus: ProfileSteps = steps ?? NO_STEPS_YET;
 
   // Sections always arrive COLLAPSED (founder, 2026-10-08): the user gets
   // the page's shape first, then digs in. The accent `highlight` border on
@@ -2114,14 +2085,15 @@ export default function AthletePage({ session }: { session: Session }) {
                             setSaveNote({ at: 'basics', text: 'Tap Male or Female to save this section. Nothing was saved.' });
                             return;
                           }
-                          if (!(await saveProfile())) return;
-                          const missing = tierStatus.tier1.missing.filter((m) => m !== 'units');
+                          const after = await saveProfile();
+                          if (!after) return;
+                          const missing = after.tier1.missing.filter((m) => m !== 'units');
                           if (missing.length > 0) {
                             setSaveNote({ at: 'basics', text: `Saved. Add your ${listWords(missing)} to run your free evaluation.` });
                           } else {
                             // Complete: close this step and open the next one.
                             setT1Expanded(false);
-                            if (!tierStatus.tier2.complete) setT2Expanded(true);
+                            if (!after.tier2.complete) setT2Expanded(true);
                           }
                         }}
                       >

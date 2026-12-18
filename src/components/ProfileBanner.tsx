@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useEntitlements } from '../hooks/useEntitlements';
-import { getTierStatus } from '../utils/tier-status';
+import { fetchProfileSteps } from '../lib/profileSteps';
 import { isSinceArchive } from '../lib/programArchive';
 import { X } from 'lucide-react';
 
@@ -54,10 +54,10 @@ export default function ProfileBanner({ userId }: Props) {
       }
 
       // 3. T2 complete AND has at least one evaluation?
-      const [profileRes, evalRes] = await Promise.all([
+      const [profileRes, evalRes, steps] = await Promise.all([
         supabase
           .from('athlete_profiles')
-          .select('lifts, skills, conditioning, equipment, bodyweight, units, age, height, gender, athletic_reviewed_at, programs_archived_at')
+          .select('programs_archived_at')
           .eq('user_id', userId)
           .maybeSingle(),
         supabase
@@ -66,9 +66,12 @@ export default function ProfileBanner({ userId }: Props) {
           .eq('user_id', userId)
           .order('created_at', { ascending: false })
           .limit(1),
+        // Whether step 2 is done: the server's answer (stage 5b).
+        fetchProfileSteps(),
       ]);
       if (cancelled) return;
-      const tier = getTierStatus(profileRes.data);
+      // Not known is not "unfinished": the banner asks for nothing it cannot see.
+      if (!steps) { setShouldShow(false); setChecking(false); return; }
       // After a program archive (2026-11-21) only an evaluation run since
       // then counts — a returner is prompted to run a fresh one.
       const latestEval = evalRes.data?.[0] as { created_at?: string } | undefined;
@@ -76,7 +79,7 @@ export default function ProfileBanner({ userId }: Props) {
         latestEval.created_at,
         (profileRes.data as { programs_archived_at?: string | null } | null)?.programs_archived_at,
       );
-      if (tier.tier2.complete && hasEvaluation) {
+      if (steps.tier2.complete && hasEvaluation) {
         setShouldShow(false);
       } else {
         setShouldShow(true);

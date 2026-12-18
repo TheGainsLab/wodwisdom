@@ -65,8 +65,6 @@ Deno.test("an empty injury box is stored empty, not as the word None, and is not
   assertEquals(checkProfileForm({ ...ok, injuries_constraints: " bad left knee " }).row!.injuries_constraints, "bad left knee");
   const t3 = getTierStatus({ days_per_week: 5, goal: "Get strong", equipment: { rower: true }, injuries_constraints: null }).tier3;
   assertEquals([t3.complete, t3.missing], [true, []]);
-  // The browser's copy of the rule says the same.
-  assert(!repoFile("src/utils/tier-status.ts")!.includes("t3Missing.push('injuries_constraints')"));
   // "None" on file and an empty box are the same answer: no re-plan for it.
   const built = { days_per_week: 5, goal: "g", session_length_minutes: 60, injuries: "None", equipment_lacking: [] };
   assertEquals(profileDrift(built, { ...built, injuries: null }), []);

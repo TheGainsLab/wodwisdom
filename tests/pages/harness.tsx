@@ -20,6 +20,7 @@ import { trainingOverview } from './trainingOverview';
 import { trainingLifts } from './trainingLifts';
 import { coachNotes } from './coachNotes';
 import { profileSave } from './profileSave';
+import { accountStatusWithSteps } from './profileSteps';
 
 export { USER } from './ids';
 import { USER } from './ids';
@@ -32,7 +33,7 @@ export interface Opened extends RenderResult { errors: string[]; fake: ReturnTyp
 
 export async function openPage(opts: { data: FakeData; path: string; route: string; element: (session: never) => ReactElement }): Promise<Opened> {
   // The server's program position and day log, worked out from the test's own rows unless the test gives its own.
-  const data = { ...opts.data, functions: { 'program-position': programPosition(opts.data.tables, opts.data.userId), 'day-log': dayLog(opts.data.tables, opts.data.userId), 'coach-notes': coachNotes(opts.data.tables, opts.data.userId), 'profile-save': profileSave(opts.data.tables, opts.data.userId), 'training-calendar': trainingCalendar(opts.data.tables, opts.data.userId), 'training-overview': trainingOverview(opts.data.tables, opts.data.userId), 'training-lifts': trainingLifts(opts.data.tables, opts.data.userId), ...opts.data.functions } };
+  const data = { ...opts.data, functions: { 'program-position': programPosition(opts.data.tables, opts.data.userId), 'day-log': dayLog(opts.data.tables, opts.data.userId), 'coach-notes': coachNotes(opts.data.tables, opts.data.userId), 'profile-save': profileSave(opts.data.tables, opts.data.userId), 'training-calendar': trainingCalendar(opts.data.tables, opts.data.userId), 'training-overview': trainingOverview(opts.data.tables, opts.data.userId), 'training-lifts': trainingLifts(opts.data.tables, opts.data.userId), ...opts.data.functions, 'account-status': accountStatusWithSteps(opts.data.tables, opts.data.userId, opts.data.functions?.['account-status']) } };
   const fake = fakeSupabase(data);
   holder.fake = fake;
   const errors: string[] = [];
