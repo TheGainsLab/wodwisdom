@@ -25,3 +25,11 @@ Deno.test("the coach suggests weights, the written one first, and names the lift
   assert(chat.includes("name the lift on file you worked from and its number"));
   assert(chat.includes("If no lift on file supports a number, say that and give no number."));
 });
+
+Deno.test("5d: the retired sorting AI is gone: its function, its instructions, and the column and slot that carried its notes", () => {
+  const gone = (p: string) => { try { Deno.statSync(new URL(p, import.meta.url)); return false; } catch { return true; } };
+  assert(gone("../process-coaching-intake/index.ts") && gone("./coaching-intake.ts"));
+  assert(!read("../../config.toml").includes("process-coaching-intake"));
+  assert(!/"coaching_intake"/.test(read("./member-record.ts")));
+  assert(!read("./athlete-model.ts").includes("self_report:"));
+});

@@ -303,7 +303,6 @@
   "supabase/functions/_shared/analyzer.ts": 2,
   "supabase/functions/_shared/athlete-model.ts": 1,
   "supabase/functions/_shared/coach-suite.ts": 1,
-  "supabase/functions/_shared/coaching-intake.ts": 1,
   "supabase/functions/_shared/competition-text.ts": 1,
   "supabase/functions/_shared/compute-block-benchmark.ts": 2,
   "supabase/functions/_shared/engine-chat-context.ts": 1,
