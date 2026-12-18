@@ -104,6 +104,13 @@ export async function pullProfileRow(supa: SupabaseClient, userId: string): Prom
   return must(res, "athlete_profiles") as ProfileRow | null;
 }
 
+/** The members whose profile is linked to this competition athlete. A link
+ *  belongs to one member (owner, 2026-12-18, D63), so the save asks first. */
+export async function pullCompetitionLinkHolders(supa: SupabaseClient, athleteId: string): Promise<string[]> {
+  const res = await supa.from("athlete_profiles").select("user_id").eq("competition_athlete_id", athleteId);
+  return ((must(res, "athlete_profiles") ?? []) as Array<{ user_id: string }>).map((r) => r.user_id);
+}
+
 /** Every saved request the member has, newest first. The reader decides which
  *  are in force (coach-notes.ts activeNotes). */
 export async function pullCoachNotes(supa: SupabaseClient, userId: string, limit = 60): Promise<CoachNote[]> {

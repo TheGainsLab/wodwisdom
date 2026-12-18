@@ -322,3 +322,7 @@ verify_jwt = false
 # The member's profile, checked and saved by the server. Auth is verified
 # in-function.
 verify_jwt = false
+
+[functions.competition-link]
+# Saves and removes a member's competition link. Auth is verified in-function.
+verify_jwt = false

@@ -118,8 +118,9 @@ Deno.test("nothing asks the database for the retired injury-list columns", async
 // exceptions, and nothing else.
 Deno.test("no new direct reads of the profile table: the list only shrinks", () => {
   const expected: Record<string, number> = {
-    // The one reader.
-    "_shared/member-record.ts": 1,
+    // The one reader: a member's profile row, and (stage 6a) which members
+    // hold a given competition athlete, ids only, asked before a link is saved.
+    "_shared/member-record.ts": 2,
     // Named exceptions.
     "engine-resequence-cron/index.ts": 1, // finds which members opted in: ids only
     "monthly-generation-cron/index.ts": 2, // billing counters, read to be changed
