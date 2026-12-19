@@ -305,6 +305,8 @@ export function formatEngineSession(session: EngineSessionRow): string {
   if (work) parts.push(work);
   const given = session.workout ? describeEngineDayPattern(session.workout, { intensity: true }) : "";
   if (given) parts.push(given);
+  // No stored workout is on file for the session: said, so the result is not read as the whole of it (D115).
+  if (!session.workout) parts.push("its work and rest as given are not on file");
 
   // Output
   if (session.total_output) {

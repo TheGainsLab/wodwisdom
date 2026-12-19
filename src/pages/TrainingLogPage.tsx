@@ -101,6 +101,8 @@ interface ProgramPoolDay {
 // stay, tagged with doneCount).
 interface EnginePoolDay {
   id: string;
+  /** Which day of their program this is; sent with the day when it is scheduled. */
+  position: number | null;
   day_number: number;
   month: number;
   day_type: string;
@@ -784,7 +786,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
           const scheduledEngineIds = new Set(answer.engine_scheduled_ids);
           const pool: EnginePoolDay[] = wk
             .filter((w) => (w.month ?? 1) <= unlocked && !scheduledEngineIds.has(w.id))
-            .map((w) => ({ id: w.id, day_number: w.day_number, month: w.month ?? 1, day_type: w.day_type, doneCount: answer.engine_done[String(w.day_number)] ?? 0 }));
+            .map((w) => ({ id: w.id, position: w.sequence_position ?? null, day_number: w.day_number, month: w.month ?? 1, day_type: w.day_type, doneCount: answer.engine_done[String(w.day_number)] ?? 0 }));
           setEnginePool(pool);
         }
       }
@@ -813,9 +815,9 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     setAddOpen(false);
   }, [fetchSchedules]);
 
-  const handleScheduleEngine = useCallback(async (engineWorkoutId: string, date: string) => {
+  const handleScheduleEngine = useCallback(async (engineWorkoutId: string, date: string, position: number | null) => {
     setScheduleError(null);
-    const res = await scheduleEngineDay(engineWorkoutId, date);
+    const res = await scheduleEngineDay(engineWorkoutId, date, position);
     if (res.error) { setScheduleError(res.error); return; }
     setEnginePool((prev) => prev.filter((d) => d.id !== engineWorkoutId)); // once-and-done
     await fetchSchedules();
@@ -1579,7 +1581,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                       ) : (
                                         <div className="day-schedule-quickpick" style={{ position: 'static', maxHeight: '50vh', overflowY: 'auto' }}>
                                           {enginePool.map(d => (
-                                            <button key={d.id} type="button" className="day-schedule-qp-item" onClick={() => handleScheduleEngine(d.id, selectedDate)}>
+                                            <button key={d.id} type="button" className="day-schedule-qp-item" onClick={() => handleScheduleEngine(d.id, selectedDate, d.position)}>
                                               <span>{formatEngineDayType(d.day_type)} Day {d.day_number}</span>
                                               {d.doneCount > 0 && <span className="day-schedule-qp-taken">done {d.doneCount}×</span>}
                                             </button>

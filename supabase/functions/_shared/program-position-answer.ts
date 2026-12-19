@@ -50,7 +50,7 @@ export interface PositionInput {
   /** One entry per written block of each day with a log in progress: its day and kind. */
   writtenBlocks: Array<{ program_workout_id: string; block_type: string | null }>;
   /** When each month was built (program_month_skeletons.created_at). */
-  monthStarts: Array<{ month_number: number; created_at: string | null }>;
+  monthStarts: Array<{ month_number: number; created_at: string | null; retry_at?: string | null }>;
   /** The member's program job still running, if one is, with the week (and
    *  month) it is writing when it is a week job. */
   job: { job_id: string; week: number | null; month: number | null } | null;
@@ -192,8 +192,8 @@ export function daysLeftBehind(days: readonly PositionDay[], trained: ReadonlySe
   return written.filter((d) => !trained.has(d.id) && weekOf(d) < from).length;
 }
 
-/** The latest moment a week is written by: the clock gate plus the hourly
- *  job's interval. Null when the month's build time is not known. */
+/** The latest moment a week is written by: the clock gate plus one hour, the
+ *  interval the weekly job is meant to run at. Null when the month's build time is not known. */
 export function weekWrittenBy(monthStartedAt: string | null | undefined, weekInMonth: number): Date | null {
   if (!monthStartedAt) return null;
   const start = Date.parse(monthStartedAt);
@@ -201,8 +201,13 @@ export function weekWrittenBy(monthStartedAt: string | null | undefined, weekInM
   return new Date(start + 7 * (weekInMonth - 1) * DAY_MS + HOUR_MS);
 }
 
-export const WEEK_BEING_WRITTEN = "Being written now. It will be here in a few minutes.";
-export const WEEK_DUE_NOW = "Due now. It is being written and will be here within the hour.";
+// What a member is told about a week that is not written yet (D124, owner
+// 2026-12-19): what the server knows, and a time only when the server has
+// one. No "within the hour", no "in a few minutes": neither is measured.
+export const WEEK_BEING_WRITTEN = "Being written now.";
+export const WEEK_DUE_NOW = "Due now. It is written at the next run.";
+/** After an attempt that failed: {date} is the day the weekly job tries again (week-retry.ts). */
+export const WEEK_DUE_RETRY = "Due. The last attempt to write it did not finish; it is tried again on {date}.";
 
 /** The sentence for one unwritten week. */
 export function weekArrival(f: {
@@ -211,11 +216,17 @@ export function weekArrival(f: {
   previousWeekLabel: number;
   isNext: boolean;
   beingWritten: boolean;
+  /** When the weekly job tries this month again after a failed attempt; null or absent when it is not waiting. */
+  retryAt?: string | null;
   now: Date;
 }): Arrival {
   if (f.beingWritten) return { text: WEEK_BEING_WRITTEN, by: null };
   const by = weekWrittenBy(f.monthStartedAt, f.weekInMonth);
-  if (by && by.getTime() <= f.now.getTime()) return { text: WEEK_DUE_NOW, by: null };
+  if (by && by.getTime() <= f.now.getTime()) {
+    // Only the next week to be written is the one the job is trying.
+    const retry = f.isNext && f.retryAt ? Date.parse(f.retryAt) : NaN;
+    return Number.isFinite(retry) && retry > f.now.getTime() ? { text: WEEK_DUE_RETRY, by: new Date(retry).toISOString() } : { text: WEEK_DUE_NOW, by: null };
+  }
   const iso = by ? by.toISOString() : null;
   if (f.isNext) {
     return by
@@ -234,7 +245,7 @@ export function weekArrival(f: {
  *  date of its own (owner, 2026-12-18). */
 export function nextWeekLine(
   days: Array<{ month_number?: number | null; week_num: number; status?: string | null }>,
-  monthStarts: Array<{ month_number: number; created_at?: string | null }>,
+  monthStarts: Array<{ month_number: number; created_at?: string | null; retry_at?: string | null }>,
   timezone: string,
   now: Date,
 ): string {
@@ -243,10 +254,11 @@ export function nextWeekLine(
   const monthOf = (d: { month_number?: number | null }) => d.month_number ?? 1;
   const month = Math.min(...outline.map(monthOf));
   const week = Math.min(...outline.filter((d) => monthOf(d) === month).map((d) => d.week_num));
-  const startedAt = monthStarts.find((m) => m.month_number === month)?.created_at ?? null;
+  const started = monthStarts.find((m) => m.month_number === month);
+  const startedAt = started?.created_at ?? null;
   if (!startedAt) return "";
   const arrival = weekArrival({
-    monthStartedAt: startedAt, weekInMonth: week, previousWeekLabel: (month - 1) * 4 + week - 1, isNext: true, beingWritten: false, now,
+    monthStartedAt: startedAt, weekInMonth: week, previousWeekLabel: (month - 1) * 4 + week - 1, isNext: true, beingWritten: false, retryAt: started?.retry_at ?? null, now,
   });
   let text = arrival.text;
   if (arrival.by) {
@@ -356,6 +368,7 @@ export function positionAnswer(input: PositionInput): PositionAnswer {
       previousWeekLabel: (month - 1) * 4 + weekInMonth - 1,
       isNext: weekInMonth === lowestOutline,
       beingWritten: writing?.month === month && writing.week === weekInMonth,
+      retryAt: input.monthStarts.find((r) => r.month_number === month)?.retry_at ?? null,
       now,
     });
   };

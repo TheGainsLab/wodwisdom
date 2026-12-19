@@ -1418,7 +1418,8 @@ Deno.serve(async (req) => {
                 const nIn = tu.input as { text?: string; horizon?: string; rationale?: string };
                 const text = (nIn.text ?? "").trim().slice(0, 200);
                 if (!text) { answer("The note needs text.", true); continue; }
-                const horizon = nIn.horizon === "until_removed" ? "until_removed" : "next_week";
+                // The length the member said, when they said one. With none said the card asks them: no length is chosen here (D120).
+                const horizon = nIn.horizon === "until_removed" || nIn.horizon === "next_week" ? nIn.horizon : null;
                 proposalsEmitted++;
                 // Who reads it, for THIS athlete (note-readers.ts): the Engine
                 // reads notes only with AI Sequencing on. Sent on the card too,
@@ -1439,7 +1440,7 @@ Deno.serve(async (req) => {
                   })}\n\n`)
                 );
                 answer(
-                  "The note card is on the athlete's screen with Save / Not now. Conclude in one or two sentences. " +
+                  "The note card is on the athlete's screen: they choose how long it lasts as they save it (next week only, or until they remove it), or tap Not now. Do not say which length it has. Conclude in one or two sentences. " +
                   `If they save it, this is exactly who reads it and when — say this and promise nothing more: ${readBy}`,
                 );
                 continue;

@@ -42,6 +42,7 @@ import type { CoachNote } from "./coach-notes.ts";
 import type { DayLog, SavedBlock } from "./day-trained.ts";
 import { trainedDayLogs } from "./day-trained-rule.ts";
 import { memberMonthOf } from "./program-position-answer.ts";
+import { retryTimesByMonth, WEEK_JOB_COLUMNS, WEEK_JOB_READ_LIMIT, weekJobRecords } from "./week-retry.ts";
 import type { EngineSessionRow, WorkoutLogBlockRow, WorkoutLogEntryRow, WorkoutLogRow } from "./training-history.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
@@ -543,12 +544,28 @@ export async function pullWrittenBlockKinds(supa: SupabaseClient, workoutIds: st
   return out;
 }
 
-/** When each month of a program was built. */
-export async function pullMonthStarts(supa: SupabaseClient, programId: string): Promise<Array<{ month_number: number; created_at: string | null }>> {
-  return (must(
-    await supa.from("program_month_skeletons").select("month_number, created_at").eq("program_id", programId),
+/** When each month of a program was built, and, where its last attempt to
+ *  write a week failed, when the weekly job tries again (week-retry.ts: the
+ *  job's own rule, so the page states the time the job acts on). */
+export async function pullMonthStarts(supa: SupabaseClient, programId: string): Promise<Array<{ month_number: number; created_at: string | null; retry_at: string | null }>> {
+  const rows = (must(
+    await supa.from("program_month_skeletons").select("month_number, created_at, last_fill_error, last_fill_attempt_at").eq("program_id", programId),
     "program_month_skeletons",
-  ) ?? []) as Array<{ month_number: number; created_at: string | null }>;
+  ) ?? []) as Array<{ month_number: number; created_at: string | null; last_fill_error: string | null; last_fill_attempt_at: string | null }>;
+  const retry = await pullWeekRetryTimes(supa, programId, rows);
+  return rows.map((r) => ({ month_number: r.month_number, created_at: r.created_at, retry_at: retry.get(r.month_number) ?? null }));
+}
+/** The retry time of each month that is waiting after a failed attempt. */
+async function pullWeekRetryTimes(
+  supa: SupabaseClient, programId: string,
+  months: Array<{ month_number: number; created_at?: string | null; last_fill_error?: string | null; last_fill_attempt_at?: string | null }>,
+): Promise<Map<number, string>> {
+  if (months.length === 0) return new Map();
+  const jobs = (must(
+    await supa.from("program_jobs").select(WEEK_JOB_COLUMNS).eq("program_id", programId).order("created_at", { ascending: false }).limit(WEEK_JOB_READ_LIMIT),
+    "program_jobs",
+  ) ?? []) as unknown as Array<{ status: string | null; created_at: string; month: unknown; fill: unknown }>;
+  return retryTimesByMonth(months, weekJobRecords(jobs));
 }
 
 /** The member's newest program job still running (pending or processing,
@@ -593,6 +610,8 @@ export async function pullDayOutline(supa: SupabaseClient, workoutId: string): P
 /** One month's stored plan, as program_month_skeletons holds it. */
 export interface MonthPlanRow {
   id: string;
+  /** When the weekly job next tries to write this month's week, after a failed attempt; null when it is not waiting. */
+  retry_at?: string | null;
   month_number: number;
   skeleton: unknown;
   composed_metcons: unknown[] | null;
@@ -610,12 +629,13 @@ export async function pullMonthPlans(supa: SupabaseClient, programId: string, mo
   const rows = must(
     await supa
       .from("program_month_skeletons")
-      .select("id, month_number, skeleton, composed_metcons, written_weeks, replan_count, built_from, created_at")
+      .select("id, month_number, skeleton, composed_metcons, written_weeks, replan_count, built_from, created_at, last_fill_error, last_fill_attempt_at")
       .eq("program_id", programId)
       .in("month_number", wanted),
     "program_month_skeletons",
-  ) as MonthPlanRow[] | null;
-  return rows ?? [];
+  ) as Array<MonthPlanRow & { last_fill_error?: string | null; last_fill_attempt_at?: string | null }> | null;
+  const retry = await pullWeekRetryTimes(supa, programId, rows ?? []);
+  return (rows ?? []).map((r) => ({ ...r, retry_at: retry.get(r.month_number) ?? null }));
 }
 
 /** The written blocks of some program days and their movements, as saved.
@@ -680,12 +700,15 @@ export function savedWorkoutIdOf(session: { workout_data?: unknown }): string | 
 }
 
 /**
- * The stored workout a logged Engine session was. A day the sequencer wrote
- * for that position before the session was saved; with none, the catalog day
- * the session names. Only a workout of the session's own type counts: a
- * calibration time trial is saved against the day it was done in place of.
- * Checked 2026-12-09 on all 1,369 completed sessions: 24 are a sequenced
- * day, 1,340 a catalog day, and 5 (calibration trials) have none.
+ * The stored workout a logged Engine session was.
+ *
+ * A session saved since 2026-12-19 says which (workout_data.workout_id): that
+ * is read back. An older session does not say. It saved the catalog day's
+ * number, and the catalog day is read by that number: a saved fact. But where
+ * the sequencer had written a day for that position by then, the session may
+ * have been that day instead, and nothing saved says which: no workout is
+ * given for it (D115, owner 2026-12-19: nothing is worked out after the fact).
+ * Only a workout of the session's own type counts.
  */
 export function engineWorkoutOfSession(
   session: EngineSessionLink,
@@ -697,14 +720,11 @@ export function engineWorkoutOfSession(
   // D95): that is the answer, read back as saved. Nothing is worked out.
   const savedId = savedWorkoutIdOf(session);
   if (savedId) return workoutsById.get(savedId) ?? null;
-  // A session saved before then does not say. What follows works it out, for
-  // those older sessions only.
-  const written = sequenced
-    .filter((o) => o.program_version === session.program_version && o.sequence_position === session.sequence_position && o.created_at <= session.created_at)
-    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
-  const workout = written
-    ? workoutsById.get(written.engine_workout_id)
-    : session.program_day_number != null ? catalogByDay.get(session.program_day_number) : undefined;
+  // A session saved before then does not say. Where a sequencer day stood at
+  // its position by then, which of the two it was is not on file.
+  const sequencerDayStood = sequenced.some((o) => o.program_version === session.program_version && o.sequence_position === session.sequence_position && o.created_at <= session.created_at);
+  if (sequencerDayStood) return null;
+  const workout = session.program_day_number != null ? catalogByDay.get(session.program_day_number) : undefined;
   return workout && workout.day_type === session.day_type ? workout : null;
 }
 
@@ -729,10 +749,7 @@ async function withEngineWorkouts(supa: SupabaseClient, userId: string, sessions
 /** What the member logged in the last `days` days: program and manual logs
  *  with their blocks and entries, and completed Engine sessions. */
 export async function pullRecentTraining(supa: SupabaseClient, userId: string, days: number): Promise<RecentTrainingRows> {
-  const profileRow = must(
-    await supa.from("profiles").select("timezone").eq("id", userId).maybeSingle(),
-    "profiles",
-  ) as { timezone?: string | null } | null;
+  const profileRow = must(await profileWithZone(supa, userId, "timezone"), "profiles") as { timezone?: string | null } | null;
   // Their own zone and no other (D96). With none saved this read fails, and
   // every text written from it says it could not be read.
   const timezone = validZone(profileRow?.timezone ?? null);
@@ -1313,15 +1330,50 @@ export function pullCoachChanges(supa: SupabaseClient, userId: string): Promise<
   return rowsOf(supa, "ai_edit_log", userId, { order: "created_at", limit: COACH_CHANGES_READ_LIMIT });
 }
 
+/**
+ * The day of the member's Engine program a workout is, when the page's
+ * `position` checks out: a catalog day that their program has at that
+ * position, or a sequencer-written day standing at it. Null when the page
+ * sent none or it does not check; nothing is worked out in its place.
+ */
+export async function pullEngineDayPosition(supa: SupabaseClient, userId: string, engineWorkoutId: string, position: unknown): Promise<{ position: number; program: string } | null> {
+  if (typeof position !== "number" || !Number.isInteger(position) || position < 1) return null;
+  try {
+    const profile = await pullProfileRow(supa, userId);
+    const program = engineSettingsOf(profile).track;
+    if (!program) return null;
+    // A sequencer day is filed under the program name as the profile holds it.
+    const filedUnder = [...new Set([program, String((profile as Record<string, unknown> | null)?.engine_program_version ?? program)])];
+    const { data: workout } = await supa.from("engine_workouts").select("program_type, day_number").eq("id", engineWorkoutId).maybeSingle();
+    const w = workout as { program_type?: string | null; day_number?: number | null } | null;
+    if (!w) return null;
+    if (String(w.program_type).startsWith("gen:")) {
+      const { data } = await supa.from("engine_user_day_overrides").select("engine_workout_id").eq("user_id", userId).in("program_version", filedUnder)
+        .eq("sequence_position", position).eq("engine_workout_id", engineWorkoutId).is("archived_at", null).limit(1);
+      return ((data ?? []) as unknown[]).length > 0 ? { position, program } : null;
+    }
+    const { data } = await supa.from("engine_program_mapping").select("program_sequence_order").eq("engine_program_id", program)
+      .eq("program_sequence_order", position).eq("engine_workout_day_number", w.day_number ?? -1).limit(1);
+    return ((data ?? []) as unknown[]).length > 0 ? { position, program } : null;
+  } catch (e) {
+    console.error("[member-record] the Engine day number could not be checked:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
 /** What they put on their calendar (the Calendar page), from yesterday on:
  *  a program day or an Engine day on a date. Read from the day before today
  *  in UTC so the member's own today is always inside it; the text keeps what
  *  is on or after their local date. */
 export async function pullSchedule(supa: SupabaseClient, userId: string): Promise<Rows> {
   const since = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
-  const res = await supa.from("training_schedule")
-    .select("scheduled_date, program_workout_id, engine_workout_id, engine_workouts(day_type, day_number)")
+  const read = (columns: string) => supa.from("training_schedule").select(columns)
     .eq("user_id", userId).gte("scheduled_date", since).order("scheduled_date").limit(SCHEDULE_READ_LIMIT);
+  const base = "scheduled_date, program_workout_id, engine_workout_id, engine_workouts(day_type, day_number, program_type)";
+  // With the Engine day number saved beside it (D121). Before those columns
+  // exist (statement 20261219140000 not yet run) the rows are read without.
+  let res = await read(`${base}, engine_position, engine_program`);
+  if (res.error && /engine_position|engine_program/.test(res.error.message ?? "")) res = await read(base);
   return (must(res, "training_schedule") ?? []) as unknown as Rows;
 }
 
@@ -1363,16 +1415,39 @@ function questionsCount(value: unknown): number {
   return n;
 }
 
+/**
+ * A member's profiles row with their time zone as it is ON FILE (D116, owner
+ * 2026-12-19). The column fills itself with "UTC" for every new account, so
+ * "UTC" alone does not say the member is on UTC. profiles.timezone_set_at is
+ * set when the app saves the device's zone (account-settings.ts): until it
+ * is, no zone is on file and `timezone` is returned null, whatever the column
+ * holds. Every server read of a member's zone goes through here.
+ *
+ * Before the marker column exists (prepared statement 20261219130000 not yet
+ * run) the row is read without it and the saved zone counts, as it did.
+ */
+export async function profileWithZone(supa: SupabaseClient, userId: string, columns: string): Promise<{ data: Record<string, unknown> | null; error: { message?: string } | null }> {
+  let res = await supa.from("profiles").select(`${columns}, timezone_set_at`).eq("id", userId).maybeSingle();
+  if (res.error && /timezone_set_at/.test(res.error.message ?? "")) res = await supa.from("profiles").select(columns).eq("id", userId).maybeSingle();
+  const row = (res.data ?? null) as Record<string, unknown> | null;
+  if (res.error || !row) return { data: row, error: res.error ?? null };
+  return { data: zoneAsOnFile(row), error: null };
+}
+
+/** Pure: the row with `timezone` null when the marker is there and not set. */
+export function zoneAsOnFile<T extends Record<string, unknown>>(row: T): T {
+  return "timezone_set_at" in row && row.timezone_set_at == null ? { ...row, timezone: null } : row;
+}
+
 /** The member's saved time zone, for working out their own date. `ok` false
- *  when the read failed or no real zone is saved: the caller must not fall
- *  back to another zone. A zone never synced reads as the column's default,
- *  "UTC", which cannot be told from a real UTC zone here. */
+ *  when the read failed or no zone is on file: the caller must not fall back
+ *  to another zone. */
 export async function pullMemberTimezone(
   supa: SupabaseClient,
   userId: string,
 ): Promise<{ ok: true; timezone: string } | { ok: false; error: string }> {
-  const { data, error } = await supa.from("profiles").select("timezone").eq("id", userId).maybeSingle();
-  if (error) return { ok: false, error: error.message };
+  const { data, error } = await profileWithZone(supa, userId, "timezone");
+  if (error) return { ok: false, error: error.message ?? "profiles could not be read" };
   // A zone that is missing or is not a real one is a failed read (D96): the
   // caller then fails, as it does for any other failed read, instead of
   // working out the member's date in some other zone.
@@ -1386,7 +1461,7 @@ export async function pullMemberTimezone(
 
 export async function pullAccount(supa: SupabaseClient, userId: string): Promise<AccountRows> {
   const [person, entitlements, paidPeriods, today, total, reviews] = await Promise.all([
-    supa.from("profiles").select("full_name, email, role, timezone, stripe_customer_id, email_opt_out").eq("id", userId).maybeSingle(),
+    profileWithZone(supa, userId, "full_name, email, role, timezone, stripe_customer_id, email_opt_out"),
     rowsOf(supa, "user_entitlements", userId, { order: "feature", limit: 200 }),
     rowsOf(supa, "paid_periods", userId, { order: "period_start", limit: 120 }),
     supa.rpc("get_daily_usage", { check_user_id: userId }),

@@ -268,7 +268,7 @@ export default function ChatPage({ session }: { session: Session }) {
                 const card: Message = {
                   role: 'assistant',
                   content: '',
-                  noteProposal: { proposal_id: event.proposal_id, text: event.text || '', horizon: event.horizon === 'until_removed' ? 'until_removed' : 'next_week', rationale: event.rationale || '', ...(typeof event.read_by === 'string' && event.read_by ? { readBy: event.read_by } : {}) },
+                  noteProposal: { proposal_id: event.proposal_id, text: event.text || '', horizon: event.horizon === 'until_removed' || event.horizon === 'next_week' ? event.horizon : null, rationale: event.rationale || '', ...(typeof event.read_by === 'string' && event.read_by ? { readBy: event.read_by } : {}) },
                   noteStatus: 'pending',
                 };
                 const closedContent = accumulatedContent;
@@ -426,14 +426,14 @@ export default function ChatPage({ session }: { session: Session }) {
                 key={i}
                 data={m.noteProposal}
                 status={m.noteStatus ?? 'pending'}
-                onResolve={async (action) => {
+                onResolve={async (action, length) => {
                   const pid = m.noteProposal!.proposal_id;
                   const set = (noteStatus: NoteCardStatus) => setMessages(prev => prev.map(msg =>
                     msg.noteProposal?.proposal_id === pid ? { ...msg, noteStatus } : msg));
-                  if (action === 'decline') { set('declined'); return; }
+                  if (action === 'decline' || !length) { set('declined'); return; }
                   set('saving');
                   try {
-                    await addCoachNote({ text: m.noteProposal!.text, horizon: m.noteProposal!.horizon, source: 'coach' });
+                    await addCoachNote({ text: m.noteProposal!.text, horizon: length, source: 'coach' });
                     set('saved');
                   } catch {
                     set('error');

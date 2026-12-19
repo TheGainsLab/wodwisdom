@@ -698,7 +698,7 @@ export const FIXTURE_GAMES_LINKED: ProfileFixture = {
       bands: true,
     },
     days_per_week: 6,
-    session_length_minutes: 150,
+    session_length_minutes: 120,
     goal: "Top 10 at the Games this year. Weak spot last season was heavy odd-object work.",
     injuries_constraints: "None active. History of hip impingement (right side) — manage with mobility work.",
     self_perception_level: "advanced",

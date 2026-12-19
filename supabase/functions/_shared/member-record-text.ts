@@ -52,7 +52,7 @@ import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-act
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
 import { nextWeekLine, weekLabel } from "./program-position-answer.ts";
-import { COACH_CHANGES_READ_LIMIT, COACH_NOTES_READ_LIMIT, currentMonthOf, loadMemberRecord, LOGGED_COMPETITION_READ_LIMIT, type MemberRecord, SCHEDULE_READ_LIMIT, type Section, TIME_TRIALS_READ_LIMIT, zoneOfRecord } from "./member-record.ts";
+import { COACH_CHANGES_READ_LIMIT, COACH_NOTES_READ_LIMIT, currentMonthOf, engineSettingsOf, loadMemberRecord, LOGGED_COMPETITION_READ_LIMIT, type MemberRecord, SCHEDULE_READ_LIMIT, type Section, TIME_TRIALS_READ_LIMIT, zoneOfRecord } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { engineSectionText } from "./engine-section.ts";
 import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
@@ -347,7 +347,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // What they put on their calendar, when the record was read with it.
   const scheduled = r.schedule
     ? from("what they have scheduled", [r.schedule, r.program, ...(engineDetail ? [engineDetail] : [])], () =>
-      withNote(scheduleText(r.schedule!.data, days, engineDetail?.data.program ?? null, needAnchor().todayIso),
+      withNote(scheduleText(r.schedule!.data, days, engineDetail?.data.program ?? null, needAnchor().todayIso, engineSettingsOf(r.profile.data).track),
         atReadLimit(r.schedule!.data, SCHEDULE_READ_LIMIT, "scheduled days", "first", "Later")))
     : "";
 

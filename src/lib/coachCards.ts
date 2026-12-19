@@ -33,7 +33,8 @@ export function noteProposalFromEvent(event: ChatEvent): NoteProposalData | null
   return {
     proposal_id: event.proposal_id,
     text: typeof event.text === 'string' ? event.text : '',
-    horizon: event.horizon === 'until_removed' ? 'until_removed' : 'next_week',
+    // The length the member said, when the Coach was told one; otherwise none: the card asks.
+    horizon: event.horizon === 'until_removed' || event.horizon === 'next_week' ? event.horizon : null,
     rationale: typeof event.rationale === 'string' ? event.rationale : '',
     ...(typeof event.read_by === 'string' && event.read_by ? { readBy: event.read_by } : {}),
   };

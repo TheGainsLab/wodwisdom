@@ -49,7 +49,16 @@ export async function saveAccountSetting(supa: SupabaseClient, userId: string, b
 
   if (action === "timezone") {
     if (!knownTimezone(body.timezone)) return refuse(W.timezone);
-    return wrote(action, await supa.from("profiles").update({ timezone: body.timezone }).eq("id", userId).neq("timezone", body.timezone));
+    const saved = await supa.from("profiles").update({ timezone: body.timezone }).eq("id", userId).neq("timezone", body.timezone);
+    // The mark that the app saved this zone (D116): until it is set the
+    // column's own "UTC" does not count as the member's zone. Before the
+    // column exists (statement 20261219130000) this write fails and is logged;
+    // the zone itself is saved all the same.
+    if (!saved.error) {
+      const marked = await supa.from("profiles").update({ timezone_set_at: new Date().toISOString() }).eq("id", userId).is("timezone_set_at", null);
+      if (marked.error) console.error("[account-settings] timezone mark:", marked.error.message);
+    }
+    return wrote(action, saved);
   }
 
   if (action === "display_name") {

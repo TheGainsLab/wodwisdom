@@ -61,6 +61,7 @@ import { clampLoadSanity, stripInternalMarkers, enforceNoLabelOnCoachedBlocks } 
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
 import { memberTextFromRecord, recordWithMonthPlan } from "../_shared/member-record-text.ts";
 import { failedSectionsThatStop, loadMemberProfile, loadMemberRecord, type MemberRecord, pullArchivedAt, recordForJob } from "../_shared/member-record.ts";
+import { buildProblemOf } from "../_shared/build-ready.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS } from "../_shared/v3-workout-prose.ts";
 import { type BlockLocation, missingBenchmarkLines } from "../_shared/compute-block-benchmark.ts";
 // Engine core — the extracted generation pipeline. This function now CONSUMES the
@@ -1170,10 +1171,10 @@ Deno.serve(async (req) => {
     {
       const profile = await loadMemberProfile(supa, userId);
       if (profile.status === "failed") return jsonErr(500, "PROFILE_UNREAD", "Your profile could not be read. Nothing was built; try again.");
-      const days = profile.data?.days_per_week;
-      if (!(typeof days === "number" && Number.isFinite(days))) {
-        return jsonErr(409, "DAYS_PER_WEEK_REQUIRED", "Add your training days per week on your profile before building a program.");
-      }
+      // Also: a saved value the profile form no longer allows, and no lbs/kg
+      // saved (D126, D109). The member is told which field to fix.
+      const problem = buildProblemOf(profile.data);
+      if (problem) return jsonErr(409, problem.code, problem.message);
     }
 
     // ── Concurrency guard (Sep '26): a user fired three generations in 20

@@ -476,14 +476,15 @@ Deno.test("buildWriterPayload: 2 days a week is honoured, not rounded up (floor 
   }
 });
 
-Deno.test("buildWriterPayload: days_per_week clamped high (8 → 6)", async () => {
+Deno.test("buildWriterPayload: a saved days_per_week outside 2 to 6 is refused, not rounded (D126)", async () => {
   installFetchStub(null);
   try {
     const supa = makeStubSupa({
       profileRow: { ...FIXTURE_BEGINNER_FITNESS.profileRow, days_per_week: 8 },
     });
-    const payload = await buildWriterPayload(supa, "u");
-    assertEquals(payload.training_context.days_per_week, 6);
+    await assertRejects(() => buildWriterPayload(supa, "u"), Error, "Your profile says 8 training days per week");
+    const odd = makeStubSupa({ profileRow: { ...FIXTURE_BEGINNER_FITNESS.profileRow, session_length_minutes: 65 } });
+    await assertRejects(() => buildWriterPayload(odd, "u"), Error, "Your profile says 65 minutes a session");
   } finally {
     restoreFetch();
   }

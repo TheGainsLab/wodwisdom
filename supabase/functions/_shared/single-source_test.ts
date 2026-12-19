@@ -79,7 +79,7 @@ const PROFILE = {
   },
   skills: { rope_climbs: "advanced", muscle_ups: "beginner", pistols: "none" },
   conditioning: { "2k_row": "7:03", "5k_row": "18:41", "1_mile_run": "6:37", "5k_run": "22:09", "1min_bike_cals": 29, "10min_bike_cals": 191 },
-  days_per_week: 5, session_length_minutes: 73,
+  days_per_week: 5, session_length_minutes: 105,
   goal: "ZZ-GOAL", injuries_constraints: "ZZ-INJURY",
   equipment: { rower: false },
   // The Engine (added 2026-12-15, with the lock): their program and where they are in it.
@@ -129,7 +129,7 @@ function factsOf(doNotProgram: string[]): Array<[string, RegExp]> {
     ["injury note, their words", /ZZ-INJURY/g],
     ["a saved request", /ZZ-REQUEST/g],
     ["days per week", /Days per week \(AI Programming\): 5|"days_per_week": 5/g],
-    ["session length (73)", /(?<![\d.])73(?![\d.]*\d)/g],
+    ["session length (105)", /(?<![\d.])105(?![\d.]*\d)/g],
     ["equipment they lack (rower)", /Rower[^\n:]*: NO|"rower":\s*false|do NOT have:[^\n]*rower/gi],
     ["a movement not to program", new RegExp(esc(doNotProgram[0] ?? "NO-SUCH-MOVEMENT"), "g")],
     ["last month's written weight (143)", /(?<![\d.])143(?![\d.]*\d)/g],

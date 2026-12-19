@@ -27,8 +27,10 @@ export function scheduleProgramDay(programWorkoutId: string, date: string): Prom
 
 /** Put an Engine day on a date. An Engine day goes on the calendar once; to
  *  move it, use rescheduleRow. */
-export function scheduleEngineDay(engineWorkoutId: string, date: string): Promise<ScheduleResult> {
-  return save({ action: 'add_engine_day', engine_workout_id: engineWorkoutId, date });
+export function scheduleEngineDay(engineWorkoutId: string, date: string, position?: number | null): Promise<ScheduleResult> {
+  // `position`: which day of their Engine program this is, as the list that
+  // offered it holds it. The server checks it and saves it with the day.
+  return save({ action: 'add_engine_day', engine_workout_id: engineWorkoutId, date, ...(position != null ? { position } : {}) });
 }
 
 /** Move a calendar row to a new date. */

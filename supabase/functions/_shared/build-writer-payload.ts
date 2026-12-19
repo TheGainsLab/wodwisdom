@@ -34,6 +34,7 @@
  */
 
 import { unitsOnFile } from "./units-on-file.ts";
+import { buildProblemOf } from "./build-ready.ts";
 import { MemberZoneError } from "./account-status.ts";
 import { activeNotes } from "./coach-notes.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -856,6 +857,13 @@ export function writerPayloadFromRecord(
   if (unitsOnFile(profile.units) == null) {
     console.error(`[build-writer-payload] no weight unit is saved for ${userId}`);
     throw new Error("units are not on file: a program cannot be written without knowing whether the member lifts in lbs or kg");
+  }
+  // Nor from a saved value the profile form no longer allows (D126): it is
+  // not rounded to one that is.
+  const problem = buildProblemOf(profile);
+  if (problem && problem.code.endsWith("_OUT_OF_RANGE")) {
+    console.error(`[build-writer-payload] ${problem.code} for ${userId}`);
+    throw new Error(`the profile cannot be written from: ${problem.message}`);
   }
   const payload: WriterPayload = {
     basics: {

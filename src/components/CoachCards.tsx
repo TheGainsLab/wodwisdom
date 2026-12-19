@@ -19,11 +19,11 @@ export function NoteCardHost({ data }: { data: NoteProposalData }) {
     <CoachNoteCard
       data={data}
       status={status}
-      onResolve={async (action) => {
-        if (action === 'decline') { setStatus('declined'); return; }
+      onResolve={async (action, length) => {
+        if (action === 'decline' || !length) { setStatus('declined'); return; }
         setStatus('saving');
         try {
-          await addCoachNote({ text: data.text, horizon: data.horizon, source: 'coach' });
+          await addCoachNote({ text: data.text, horizon: length, source: 'coach' });
           setStatus('saved');
         } catch {
           setStatus('error');

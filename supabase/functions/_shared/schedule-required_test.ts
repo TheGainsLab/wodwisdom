@@ -3,6 +3,7 @@
 // Owner, 2026-12-19 (D108): the schedule cannot be saved without days per
 // week, the session length is 60 from the start, and no program is built on
 // an assumed number of days.
+import { buildProblemOf } from "./build-ready.ts";
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert";
 import { checkProfileForm } from "./profile-save.ts";
 import { clampDaysPerWeek, daysPerWeekLogLine } from "./build-writer-payload.ts";
@@ -38,8 +39,10 @@ Deno.test("no number of days is assumed for a build", () => {
 
 Deno.test("the builder itself refuses a member with no days per week, before a job is made", () => {
   const src = Deno.readTextFileSync(new URL("../generate-program-v3/index.ts", import.meta.url));
-  const guard = src.indexOf('"DAYS_PER_WEEK_REQUIRED"');
+  // The check is the one rule (build-ready.ts), which says DAYS_PER_WEEK_REQUIRED.
+  const guard = src.indexOf("const problem = buildProblemOf(profile.data);");
   assert(guard > 0);
+  assertEquals(buildProblemOf({ units: "lbs" })?.code, "DAYS_PER_WEEK_REQUIRED");
   assert(guard < src.indexOf("Create the job already at stage 1"), "the check comes before the job is created");
 });
 

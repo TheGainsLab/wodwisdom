@@ -145,17 +145,21 @@ function sessionOf(s: EngineSessionRow): EngineReviewSession {
 }
 
 /** Pure: each session with the position it belongs at and whether it
- *  completed that day. Its own position: it did. Saved with none: it belongs
- *  with the first position of the catalog day it was started from, and
- *  completed nothing. A session that fits no position is left out. */
+ *  completed that day. Its own position: it did. Saved with none (34
+ *  sessions, all saved 29 April to 24 July 2026, before the position was
+ *  kept): it is placed only when the catalog day it names sits at exactly one
+ *  position of the program, and completed nothing; where that day sits at
+ *  several, which one it was is not on file and the session is placed at none
+ *  (D121, owner 2026-12-19). A session that fits no position is left out. */
 export function placed(sessions: EngineSessionRow[], mapping: EngineMappingRow[]): Array<EngineSessionRow & { at: number; completedDay: boolean }> {
-  const firstOf = new Map<number, number>();
-  for (const m of [...mapping].sort((a, b) => a.program_sequence_order - b.program_sequence_order)) {
-    if (m.engine_workout_day_number != null && !firstOf.has(m.engine_workout_day_number)) firstOf.set(m.engine_workout_day_number, m.program_sequence_order);
+  const positionsOf = new Map<number, number[]>();
+  for (const m of mapping) {
+    if (m.engine_workout_day_number != null) positionsOf.set(m.engine_workout_day_number, [...(positionsOf.get(m.engine_workout_day_number) ?? []), m.program_sequence_order]);
   }
+  const onlyOf = (day: number): number | undefined => { const at = positionsOf.get(day) ?? []; return at.length === 1 ? at[0] : undefined; };
   const out: Array<EngineSessionRow & { at: number; completedDay: boolean }> = [];
   for (const s of sessions) {
-    const at = s.sequence_position ?? (s.program_day_number != null ? firstOf.get(s.program_day_number) : undefined);
+    const at = s.sequence_position ?? (s.program_day_number != null ? onlyOf(s.program_day_number) : undefined);
     if (at != null) out.push({ ...s, at, completedDay: s.sequence_position != null });
   }
   return out;

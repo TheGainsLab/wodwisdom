@@ -83,14 +83,15 @@ Deno.test("4. which stored workout a session was", () => {
   const byId = new Map([["gen1", written]]);
   const catalog = new Map([[279, EQUAL]]);
   const at = (created_at: string) => [{ program_version: "main_5day", sequence_position: 40, engine_workout_id: "gen1", created_at }];
-  // A day the sequencer wrote for that position before the session: that day.
-  assertEquals(engineWorkoutOfSession(session(), at("2026-11-30T00:00:00Z"), byId, catalog)?.id, "gen1");
+  // A day the sequencer wrote stood at that position before the session, and the
+  // session does not say which it was: none is given (D115).
+  assertEquals(engineWorkoutOfSession(session(), at("2026-11-30T00:00:00Z"), byId, catalog), null);
   // Written after the session was saved: the catalog day.
   assertEquals(engineWorkoutOfSession(session(), at("2026-12-02T00:00:00Z"), byId, catalog)?.id, "cat279");
   // Another position, or another program: the catalog day.
   assertEquals(engineWorkoutOfSession(session({ sequence_position: 41 }), at("2026-11-30T00:00:00Z"), byId, catalog)?.id, "cat279");
   assertEquals(engineWorkoutOfSession(session({ program_version: "main_3day" }), at("2026-11-30T00:00:00Z"), byId, catalog)?.id, "cat279");
-  // A calibration time trial saved against the day it replaced: none.
+  // A session whose type is not the catalog day's: none.
   assertEquals(engineWorkoutOfSession(session({ day_type: "time_trial", sequence_position: null }), [], byId, catalog), null);
 });
 

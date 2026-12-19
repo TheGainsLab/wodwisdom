@@ -1,5 +1,5 @@
 // The small account saves are made by the server (stage 7d).
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { ACCOUNT_WORDS as W, knownTimezone, saveAccountSetting } from "./account-settings.ts";
 
 type Row = Record<string, unknown>;
@@ -15,6 +15,7 @@ function db(tables: Record<string, Row[]>, failOn?: string) {
       maybeSingle: () => { one = true; return q; },
       eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q; },
       neq: (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return q; },
+      is: (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return q; },
       insert: (p: Row) => { kind = "insert"; payload = p; return q; },
       update: (p: Row) => { kind = "update"; payload = p; return q; },
       upsert: (p: Row, o: { onConflict: string }) => { kind = "upsert"; payload = p; key = o.onConflict; return q; },
@@ -65,7 +66,14 @@ Deno.test("the device's time zone is saved on the member's own row, and only whe
   assertEquals((await save(d, { action: "timezone", timezone: "America/Denver" })).body, { ok: true });
   assertEquals((await save(d, { action: "timezone", timezone: "Mars/Olympus" })).body.error, W.timezone);
   assertEquals(d.tables.profiles.map((p) => p.timezone), ["America/Denver", "UTC"]);
-  assertEquals(d.writes, ["update profiles x1", "update profiles x0"]);
+  // Each save also sets the mark that the app saved the zone, once (D116): the
+  // column's own "UTC" does not count as a zone until it is set.
+  assertEquals(d.writes, ["update profiles x1", "update profiles x1", "update profiles x0", "update profiles x0"]);
+  assert(typeof d.tables.profiles[0].timezone_set_at === "string" && d.tables.profiles[1].timezone_set_at == null);
+  // A member really on UTC: the zone does not change, and the mark is still set.
+  const utc = db(world());
+  assertEquals((await save(utc, { action: "timezone", timezone: "UTC" })).body, { ok: true });
+  assertEquals(utc.writes, ["update profiles x0", "update profiles x1"]);
 });
 
 Deno.test("display name and leaderboard setting", async () => {
