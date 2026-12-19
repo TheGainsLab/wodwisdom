@@ -14,6 +14,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { withoutArchivedDays } from "./program-archive.ts";
 import { describeEngineDayPattern, describeEngineDayWork } from "./engine-day-text.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
+import { savedTargetsText } from "./engine-saved-targets.ts";
 import { pullRecentTraining, type RecentTrainingRows } from "./member-record.ts";
 
 export interface WorkoutLogRow {
@@ -269,6 +270,8 @@ export interface EngineSessionRow {
     avg_work_rest_ratio: number | null;
     intervals_completed: number;
   } | null;
+  /** The part-by-part targets saved with the session; null on one saved before they were kept. */
+  targets?: unknown;
   /** The stored workout this session was (member-record.ts
    *  engineWorkoutOfSession); null when the session points at none. */
   workout?: CatalogEngineDay | null;
@@ -323,6 +326,9 @@ export function formatEngineSession(session: EngineSessionRow): string {
     if (!isNaN(ratio) && !isNaN(target)) {
       const pct = Math.round(ratio * 100);
       parts.push(`target ${Math.round(target * 10) / 10}, ${pct}% of target`);
+      // The targets as they were shown, part by part, when they differ: read from what was saved with the session (D111).
+      const shown = savedTargetsText(session.targets);
+      if (shown) parts.push(`targets as shown, ${session.units}/min: ${shown}`);
     }
   }
 

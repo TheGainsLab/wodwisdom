@@ -89,8 +89,9 @@ Deno.serve(async (req) => {
       program_day: programDay,
       program_day_number: programDay,
       sequence_position: position,
-      // Continuum: the targets as shown, kept only for a member on that formula.
-      targets: machine.mode === "curve" ? machine.snapshot : null,
+      // The targets as shown, part by part, kept with every session (D111): a
+      // past session is read from here and never worked out again.
+      targets: machine.snapshot,
       day_type: workout.day_type,
       modality,
       units,

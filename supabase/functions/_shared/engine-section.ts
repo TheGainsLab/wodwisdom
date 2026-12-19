@@ -18,6 +18,7 @@
  */
 import { NO_ROLLING_TYPES, rollingCutoff, rollingRatio, type RollingSession } from "./engine-rolling.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
+import { hasSavedTargets } from "./engine-saved-targets.ts";
 import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
 import { resetCutoff } from "./engine-reset.ts";
 import { restartAtFor } from "./engine-restart.ts";
@@ -201,6 +202,10 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
       ...typeLines,
     );
   }
+  // D111: a session saved before the part-by-part targets were kept holds only its one average target, and that is said.
+  const targeted = sessions.filter((s) => num(s.target_pace) != null);
+  const averageOnly = targeted.filter((s) => !hasSavedTargets(s.targets)).length;
+  if (averageOnly > 0) out.push(`(For ${averageOnly === targeted.length ? "every session" : `${averageOnly} of the ${count(targeted.length, "session")}`} with a target, only the one average target is on file, not the targets of the separate parts.)`);
   if (unsorted > 0) out.push(`(${count(unsorted, "completed session")} ${unsorted === 1 ? "has" : "have"} no session type or no machine saved and ${unsorted === 1 ? "is" : "are"} in none of the lines above.)`);
 
   // ── What is coming ────────────────────────────────────────────────────────

@@ -111,8 +111,10 @@ export const engineLabel = (key: string | null): string =>
 /** What was logged for the session: its intervals, work and rest. */
 function structureOf(s: EngineSessionRow): string {
   const wd = s.workout_data ?? {};
-  const intervals = n(wd.total_intervals) ?? 1;
-  const work = n(wd.total_work_time) ?? 0;
+  // Every saved session holds these three (checked live 2026-12-19); one that does not has no structure to state.
+  const intervals = n(wd.total_intervals);
+  const work = n(wd.total_work_time);
+  if (intervals == null || work == null) return "";
   const rest = n(wd.total_rest_time) ?? 0;
   if (intervals <= 1) return work > 0 ? `${Math.round(work / 60)} min` : "";
   return `${intervals} × ${clock(work / intervals)} on${rest > 0 ? `, ${clock(rest / Math.max(intervals - 1, 1))} rest` : ""}`;
