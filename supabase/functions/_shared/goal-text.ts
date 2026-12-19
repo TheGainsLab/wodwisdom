@@ -18,3 +18,10 @@ export function goalForPrompt(goal: string | null | undefined, max = GOAL_MAX_CH
   // Cut from the start: additions are appended, so the end is the newest.
   return "…" + text.slice(text.length - max).trimStart();
 }
+
+/** How the goal is labelled where it is written: "whole" only when it is
+ *  whole; when the safety limit cut it, the label says how much is shown (D94). */
+export function goalLabel(goal: string | null | undefined, max = GOAL_MAX_CHARS): string {
+  const n = (goal ?? "").trim().length;
+  return n <= max ? "whole, their words" : `the last ${max} of ${n} characters, their words`;
+}

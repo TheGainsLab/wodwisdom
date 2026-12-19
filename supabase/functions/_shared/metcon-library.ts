@@ -94,7 +94,11 @@ export function renderArticles(articles: Array<{ key: ArticleKey; text: string }
   );
 }
 
-/** A fresh random draw of real main site metcons. "" on any failure. */
+/** What stands where the example workouts would be when the draw failed. */
+export const EXAMPLES_UNREAD = "(The example workouts could not be read just now; none are given.)";
+
+/** A fresh random draw of real main site metcons. "" when none are stored;
+ *  EXAMPLES_UNREAD when the draw failed. */
 export async function loadExampleBlock(supa: SupabaseClient, n: number = EXAMPLE_DRAW): Promise<string> {
   try {
     const { data, error } = await supa.rpc("sample_mainsite_examples", { n });
@@ -108,7 +112,8 @@ export async function loadExampleBlock(supa: SupabaseClient, n: number = EXAMPLE
     return renderExamples(rows);
   } catch (e) {
     console.error("[metcon-library] example draw failed (continuing without):", e instanceof Error ? e.message : String(e));
-    return "";
+    // Said in the text, so a reader does not take the missing examples for "there are none" (D94).
+    return EXAMPLES_UNREAD;
   }
 }
 

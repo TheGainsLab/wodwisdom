@@ -61,7 +61,9 @@ Deno.test("2. a change the member undid is written as undone, with the day, and 
 
 Deno.test("3. a change that never applied, or whose block the text does not hold, is not written", () => {
   assertEquals(coachChangesText([change({ outcome: "refused" }), change({ outcome: null })], DAYS, BLOCKS, "UTC"), "");
-  assertEquals(coachChangesText([change({ block_id: "a-block-of-an-older-month" })], DAYS, BLOCKS, "UTC"), "");
+  // A change to a block that was not read is counted and said, not passed over (D94).
+  assertEquals(coachChangesText([change({ block_id: "a-block-of-an-older-month" })], DAYS, BLOCKS, "UTC"),
+    "(1 more change is on record for a block that is not in the two months of their program read here; it is not listed.)");
   assertEquals(coachChangesText([], DAYS, BLOCKS, "UTC"), "");
 });
 

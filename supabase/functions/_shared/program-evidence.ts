@@ -49,6 +49,8 @@ export interface EvidenceDay {
   day: number;
   status: "logged" | "not_done";
   date: string | null;
+  /** The log this day's lines were read from (a trained day). */
+  log_id?: string;
   blocks: EvidenceBlock[];
 }
 
@@ -157,25 +159,26 @@ export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, month
         movements,
       };
     });
-    out.push({ month: monthNumber, week: d.week_num, day: d.day_num, status: "logged", date: log.workout_date, blocks: evBlocks });
+    out.push({ month: monthNumber, week: d.week_num, day: d.day_num, status: "logged", date: log.workout_date, log_id: log.id, blocks: evBlocks });
   }
   return out;
 }
 
 /**
  * What the athlete did on every WRITTEN day of one month of their program,
- * for the member's file: the lines under EVIDENCE_HEADING, and the days they
- * cover (so the file's dated log does not list those days a second time).
+ * for the member's file: the lines under EVIDENCE_HEADING, and the logs those
+ * lines were read from (so the file's dated log does not list those logs a
+ * second time, and lists every other log, D94).
  * "" when nothing on those days is logged.
  */
-export function writtenDaysEvidence(record: MemberRecord, monthNumber: number, now: Date = new Date()): { text: string; dayIds: string[] } {
+export function writtenDaysEvidence(record: MemberRecord, monthNumber: number, now: Date = new Date()): { text: string; logIds: string[] } {
   const written = record.sections.program.data.days.filter((d) => (d.month_number ?? 1) === monthNumber && d.status !== "outline");
-  if (written.length === 0) return { text: "", dayIds: [] };
+  if (written.length === 0) return { text: "", logIds: [] };
   // Only the days they trained: which days are not trained is the file's own
   // section (WHICH DAYS THEY HAVE TRAINED), said there once.
   const days = evidenceFromRecord(record, Math.max(...written.map((d) => d.week_num)) + 1, monthNumber).filter((d) => d.status === "logged");
-  if (days.length === 0) return { text: "", dayIds: [] };
+  if (days.length === 0) return { text: "", logIds: [] };
   // The lines under the heading, without the heading's indent.
   const text = summarizeEvidence(days, now).split("\n").slice(1).map((l) => l.replace(/^  /, "")).join("\n").trimEnd();
-  return { text, dayIds: written.map((d) => d.id) };
+  return { text, logIds: days.map((d) => d.log_id).filter((id): id is string => !!id) };
 }

@@ -111,19 +111,23 @@ export async function pullCompetitionLinkHolders(supa: SupabaseClient, athleteId
   return ((must(res, "athlete_profiles") ?? []) as Array<{ user_id: string }>).map((r) => r.user_id);
 }
 
+/** How many rows each limited read takes. A reader that is given as many
+ *  rows as the limit says so in its text: older rows may exist (D94). */
+export const COACH_NOTES_READ_LIMIT = 60;
+export const COACH_CHANGES_READ_LIMIT = 100;
+export const SCHEDULE_READ_LIMIT = 200;
+export const LOGGED_COMPETITION_READ_LIMIT = 50;
+export const TIME_TRIALS_READ_LIMIT = 500;
+
 /** Every saved request the member has, newest first. The reader decides which
  *  are in force (coach-notes.ts activeNotes). */
-export async function pullCoachNotes(supa: SupabaseClient, userId: string, limit = 60): Promise<CoachNote[]> {
-  const cols = "id, text, horizon, created_at, expires_at, week_num, consumed_engine_at, consumed_programming_at, program_id, source";
-  const read = (c: string) => supa.from("coach_notes").select(c).eq("user_id", userId).order("created_at", { ascending: false }).limit(limit);
-  // deno-lint-ignore no-explicit-any
-  let { data, error }: { data: any; error: any } = await read(`${cols}, month_number, used_month_number, used_week_num`);
-  // Before the used-for-week columns exist, read without them; and before
-  // month_number exists, without that.
-  if (error && /used_(month_number|week_num)/.test(error.message ?? "")) ({ data, error } = await read(`${cols}, month_number`));
-  if (error && /month_number/.test(error.message ?? "")) ({ data, error } = await read(cols));
-  if (error) throw new Error(`coach_notes: ${error.message ?? "read failed"}`);
-  return (data ?? []) as CoachNote[];
+export async function pullCoachNotes(supa: SupabaseClient, userId: string, limit = COACH_NOTES_READ_LIMIT): Promise<CoachNote[]> {
+  const cols = "id, text, horizon, created_at, expires_at, week_num, consumed_engine_at, consumed_programming_at, program_id, source, month_number, used_month_number, used_week_num";
+  // One read of the columns as they are. The retries without month_number and
+  // the used-for-week columns are gone (D94): those columns exist (checked
+  // 2026-12-19), and a read without them wrote every request with no month.
+  const res = await supa.from("coach_notes").select(cols).eq("user_id", userId).order("created_at", { ascending: false }).limit(limit);
+  return (must(res, "coach_notes") ?? []) as unknown as CoachNote[];
 }
 
 export interface ProgramHeader { id: string; name: string; program_version?: string | null; committed?: boolean | null }
@@ -251,7 +255,10 @@ export async function pullSavedBlockCounts(supa: SupabaseClient, logIds: string[
       .in("log_id", ids)
   ))) {
     for (const b of (must(res, "workout_log_blocks") ?? []) as Array<{ log_id: string; block_type: string | null; score: string | null; rx: boolean | null; rpe: number | null; workout_log_entries?: Array<{ count: number }> | null }>) {
-      savedBlocks.push({ log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: b.workout_log_entries?.[0]?.count ?? 0, rx: b.rx ?? null, rpe: b.rpe ?? null });
+      // The count comes with every row. A row without one is a failed read, never "no sets" (D94).
+      const count = b.workout_log_entries?.[0]?.count;
+      if (typeof count !== "number") throw new Error("workout_log_blocks: a saved block came back without its count of logged sets");
+      savedBlocks.push({ log_id: b.log_id, block_type: b.block_type, score: b.score, sets_logged: count, rx: b.rx ?? null, rpe: b.rpe ?? null });
     }
   }
   return savedBlocks;
@@ -767,24 +774,18 @@ export async function pullCurrentBenchmarks(supa: SupabaseClient, userId: string
 
 /** Training logged outside the program, and observed benchmarks. */
 export async function pullOutsideTraining(supa: SupabaseClient, userId: string): Promise<OutsideTrainingRows> {
+  // Every row, not the newest N: the totals written from these are said to be
+  // exact, so nothing may be left unread (D94).
   const [acts, bms] = await Promise.all([
-    supa
-      .from("athlete_activities")
-      .select("date, raw_text, workout_type, activity_type, duration_minutes, distance, distance_unit, calories, score, rpe, avg_hr, peak_hr, parsed, is_benchmark")
-      .eq("user_id", userId)
-      .order("date", { ascending: false })
-      .limit(1000),
-    supa
-      .from("athlete_benchmarks")
-      .select("name, value, unit, date, is_current")
-      .eq("user_id", userId)
-      .order("date", { ascending: false })
-      .limit(100),
+    everyRow<ActivityRow & { id: string }>("athlete_activities", (from, to) =>
+      supa.from("athlete_activities")
+        .select("id, date, raw_text, workout_type, activity_type, duration_minutes, distance, distance_unit, calories, score, rpe, avg_hr, peak_hr, parsed, is_benchmark")
+        .eq("user_id", userId).order("id").range(from, to)),
+    everyRow<BenchmarkRow & { id: string }>("athlete_benchmarks", (from, to) =>
+      supa.from("athlete_benchmarks").select("id, name, value, unit, date, is_current").eq("user_id", userId).order("id").range(from, to)),
   ]);
-  return {
-    activities: (must(acts, "athlete_activities") ?? []) as ActivityRow[],
-    benchmarks: (must(bms, "athlete_benchmarks") ?? []) as BenchmarkRow[],
-  };
+  const newestFirst = <T extends { date: string }>(rows: T[]) => [...rows].sort((x, y) => y.date.localeCompare(x.date));
+  return { activities: newestFirst(acts), benchmarks: newestFirst(bms) };
 }
 
 // ── The pulls the bundle was built from ──────────────────────────────────────
@@ -811,7 +812,7 @@ export async function pullLoggedCompetition(supa: SupabaseClient, userId: string
     )
     .eq("user_id", userId)
     .order("performed_at", { ascending: false })
-    .limit(50);
+    .limit(LOGGED_COMPETITION_READ_LIMIT);
   return (must(res, "competition_workout_results") ?? []) as Array<Record<string, unknown>>;
 }
 
@@ -1170,7 +1171,7 @@ export async function pullEngineProgramIsActive(supa: SupabaseClient, programId:
  *  is decided by this order. */
 export async function pullEngineTimeTrials(supa: SupabaseClient, userId: string): Promise<Rows> {
   const res = await supa.from("engine_time_trials").select("*").eq("user_id", userId)
-    .order("date", { ascending: false }).order("created_at", { ascending: false }).limit(500);
+    .order("date", { ascending: false }).order("created_at", { ascending: false }).limit(TIME_TRIALS_READ_LIMIT);
   return (must(res, "engine_time_trials") ?? []) as Rows;
 }
 const DAYS_PER_READ = 100;
@@ -1272,7 +1273,7 @@ export function pullChatHistory(supa: SupabaseClient, userId: string): Promise<R
 /** The changes the coach made to their program (each with what it replaced,
  *  for Undo), the latest 100. */
 export function pullCoachChanges(supa: SupabaseClient, userId: string): Promise<Rows> {
-  return rowsOf(supa, "ai_edit_log", userId, { order: "created_at", limit: 100 });
+  return rowsOf(supa, "ai_edit_log", userId, { order: "created_at", limit: COACH_CHANGES_READ_LIMIT });
 }
 
 /** What they put on their calendar (the Calendar page), from yesterday on:
@@ -1283,7 +1284,7 @@ export async function pullSchedule(supa: SupabaseClient, userId: string): Promis
   const since = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
   const res = await supa.from("training_schedule")
     .select("scheduled_date, program_workout_id, engine_workout_id, engine_workouts(day_type, day_number)")
-    .eq("user_id", userId).gte("scheduled_date", since).order("scheduled_date").limit(200);
+    .eq("user_id", userId).gte("scheduled_date", since).order("scheduled_date").limit(SCHEDULE_READ_LIMIT);
   return (must(res, "training_schedule") ?? []) as unknown as Rows;
 }
 

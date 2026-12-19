@@ -133,6 +133,11 @@ function getMetconTypeLabel(text: string): string {
   return "For Time";
 }
 
+/** A block's or a log's own text, whole, on one line: nothing is cut (D94). */
+function oneLine(text: string | null | undefined): string {
+  return (text ?? "").replace(/\s*\n\s*/g, " ").trim();
+}
+
 /**
  * Format a single block into a summary string.
  */
@@ -150,7 +155,7 @@ function formatBlock(
     sorted.every((e) => e.skip_reason === "block_skipped")
   ) {
     const label = block.block_type.charAt(0).toUpperCase() + block.block_type.slice(1);
-    const what = block.block_text ? ` (${block.block_text.slice(0, 60).replace(/\n/g, " ")})` : "";
+    const what = block.block_text ? ` (${oneLine(block.block_text)})` : "";
     return `${label}: SKIPPED by athlete${what}`;
   }
 
@@ -176,13 +181,8 @@ function formatBlock(
 
   if (block.block_type === "strength") {
     const parts: string[] = [];
-    let count = 0;
-    for (const [movement, rows] of byMovement) {
-      if (count >= 3) break;
-      count++;
-      parts.push(movementText(movement, rows));
-    }
-    return `Strength: ${parts.join(", ") || block.block_text.slice(0, 60).replace(/\n/g, " ")}`;
+    for (const [movement, rows] of byMovement) parts.push(movementText(movement, rows));
+    return `Strength: ${parts.join(", ") || oneLine(block.block_text)}`;
   }
 
   if (block.block_type === "metcon") {
@@ -194,7 +194,6 @@ function formatBlock(
       parts.push(
         "(" +
           sorted
-            .slice(0, 3)
             .map((e) => {
               let s = formatMovementName(e.movement);
               if (e.calories != null) s += ` ${e.calories} cal`;
@@ -206,18 +205,18 @@ function formatBlock(
           ")"
       );
     }
-    return `${typeLabel}: ${parts.length > 0 ? parts.join(" ") : block.block_text.slice(0, 60).replace(/\n/g, " ")}`;
+    return `${typeLabel}: ${parts.length > 0 ? parts.join(" ") : oneLine(block.block_text)}`;
   }
 
   if (block.block_type === "warm-up" || block.block_type === "mobility" || block.block_type === "cool-down") {
     const label = block.block_type === "warm-up" ? "Warm-up" : block.block_type === "mobility" ? "Mobility" : "Cool-down";
-    return `${label}: ${block.block_text.slice(0, 60).replace(/\n/g, " ")}`;
+    return `${label}: ${oneLine(block.block_text)}`;
   }
 
   if (block.block_type === "skills") {
     if (sorted.length > 0) {
       const parts: string[] = [];
-      for (const [movement, rows] of [...byMovement].slice(0, 4)) {
+      for (const [movement, rows] of byMovement) {
         let p = movementText(movement, rows);
         // What they said about how it went, as entered, each said once.
         const said = (pick: (r: WorkoutLogEntryRow) => string | null) => [...new Set(rows.map(pick).filter((v): v is string => !!v))];
@@ -231,74 +230,16 @@ function formatBlock(
       }
       return `Skills:\n${parts.join("\n")}`;
     }
-    return `Skills:\n${block.block_text.slice(0, 80)}`;
+    return `Skills:\n${oneLine(block.block_text)}`;
   }
 
   // accessory / other
   const label = block.block_type === "accessory" ? "Accessory" : "Other";
   if (sorted.length > 0) {
-    const parts = [...byMovement].slice(0, 3).map(([movement, rows]) => movementText(movement, rows));
+    const parts = [...byMovement].map(([movement, rows]) => movementText(movement, rows));
     return `${label}: ${parts.join(", ")}`;
   }
-  return `${label}: ${block.block_text.slice(0, 60).replace(/\n/g, " ")}`;
-}
-
-/**
- * Format workout logs with per-block detail.
- *
- * @param logs - Workout logs ordered by workout_date DESC
- * @param blocks - Block rows for those logs
- * @param entries - Entry rows for those logs
- * @param options.maxLines - Cap output length (default 30)
- */
-export function formatRecentHistory(
-  logs: WorkoutLogRow[],
-  blocks: WorkoutLogBlockRow[],
-  entries: WorkoutLogEntryRow[],
-  options?: { maxLines?: number }
-): string {
-  if (logs.length === 0) return "";
-
-  const blocksByLog = new Map<string, WorkoutLogBlockRow[]>();
-  for (const b of blocks) {
-    const list = blocksByLog.get(b.log_id) || [];
-    list.push(b);
-    blocksByLog.set(b.log_id, list);
-  }
-
-  const entriesByLog = new Map<string, WorkoutLogEntryRow[]>();
-  for (const e of entries) entriesByLog.set(e.log_id, [...(entriesByLog.get(e.log_id) ?? []), e]);
-
-  const lines: string[] = [];
-  const maxLines = options?.maxLines ?? 30;
-
-  for (const log of logs) {
-    if (lines.length >= maxLines) break;
-
-    const dateLabel = formatDate(log.workout_date);
-    const logBlocks = (blocksByLog.get(log.id) || []).sort(
-      (a, b) => a.sort_order - b.sort_order
-    );
-
-    if (logBlocks.length === 0) {
-      // Fallback for logs without blocks
-      const line = `${dateLabel} — ${log.workout_text.slice(0, 80).replace(/\n/g, " ")}`;
-      lines.push(line);
-      continue;
-    }
-
-    for (const block of logBlocks) {
-      if (lines.length >= maxLines) break;
-      // Which sets are this block's: the one rule (logged-block-summary.ts).
-      const blockEntries = setsOfBlock(entriesByLog.get(log.id) ?? [], block);
-      const summary = formatBlock(block, blockEntries);
-      // Block-level effort — the one RPE signal per block post-redesign.
-      const rpeSuffix = block.rpe != null ? ` — block RPE ${block.rpe}` : "";
-      lines.push(`${dateLabel} — ${summary}${rpeSuffix}`);
-    }
-  }
-
-  return "RECENT TRAINING (last 14 days):\n" + lines.join("\n");
+  return `${label}: ${oneLine(block.block_text)}`;
 }
 
 // ─── Engine session formatting ─────────────────────────────────────────
@@ -397,7 +338,7 @@ export function formatEngineSession(session: EngineSessionRow): string {
 }
 
 /** What fetchAndFormatRecentHistory is asked for. */
-export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Program days whose logs are given elsewhere and are left out here. */ withoutDayIds?: string[] }
+export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Logs given elsewhere in the same text, left out here. */ withoutLogIds?: string[] }
 
 /**
  * Pure: the member's recent training as the coach reads it, from the rows
@@ -422,15 +363,19 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
   const cutoffStr = new Date(Date.now() - days * 86400000).toLocaleDateString("en-CA", { timeZone: userTz });
   const inWindow = days < rows.days;
 
+  // Every cut is said (D94): what is left out, and how much.
+  let archivedLeftOut = 0;
   let logs: Array<WorkoutLogRow & { source_id?: string | null }> | null =
     inWindow ? rows.logs.filter((l) => l.workout_date >= cutoffStr) : rows.logs;
   const engineSessions = inWindow ? rows.engineSessions.filter((e) => e.date >= cutoffStr) : rows.engineSessions;
   if (options?.hideArchivedPrograms && logs && logs.length > 0) {
+    const before = logs.length;
     logs = withoutArchivedDays(logs, new Set(rows.archivedDayIds));
+    archivedLeftOut = before - logs.length;
   }
-  if (options?.withoutDayIds?.length && logs) {
-    const given = new Set(options.withoutDayIds);
-    logs = logs.filter((l) => !(l.source_id && given.has(l.source_id)));
+  if (options?.withoutLogIds?.length && logs) {
+    const given = new Set(options.withoutLogIds);
+    logs = logs.filter((l) => !given.has(l.id));
   }
   const blocks = rows.blocks;
   const entries = rows.entries;
@@ -438,7 +383,11 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
   const hasLogs = logs && (logs as WorkoutLogRow[]).length > 0;
   const hasEngine = engineSessions && (engineSessions as EngineSessionRow[]).length > 0;
 
-  if (!hasLogs && !hasEngine) return "";
+  if (!hasLogs && !hasEngine) {
+    return archivedLeftOut > 0
+      ? `(Nothing else is logged in the last ${days} days: ${archivedLeftOut} logged session${archivedLeftOut === 1 ? " of an archived program is" : "s of an archived program are"} left out.)`
+      : "";
+  }
 
   const maxLines = options?.maxLines ?? 30;
 
@@ -473,7 +422,7 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
       if (logBlocks.length === 0) {
         workoutLines.push({
           date: log.workout_date,
-          line: `${dateLabel} — ${log.workout_text.slice(0, 80).replace(/\n/g, " ")}`,
+          line: `${dateLabel} — ${oneLine(log.workout_text)}`,
         });
         continue;
       }
@@ -486,7 +435,7 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
         // and their words about how it went are exactly what a coach asks for.
         const rpePart = block.rpe != null ? ` — RPE ${block.rpe}` : "";
         const notePart = block.notes?.trim()
-          ? ` — athlete note: "${options?.fullNotes ? block.notes.trim().replace(/\s*\n\s*/g, " ") : block.notes.trim().replace(/\s*\n\s*/g, " ").slice(0, 200)}"`
+          ? ` — athlete note: "${oneLine(block.notes)}"`
           : "";
         workoutLines.push({
           date: log.workout_date,
@@ -499,14 +448,20 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
   // Merge and sort by date descending. Each line carries a [TODAY]/[YESTERDAY]
   // marker computed in the ATHLETE'S timezone — the model must never do its
   // own date arithmetic (see localDateAnchor).
-  const allLines = [...workoutLines, ...engineLines]
-    .sort((a, b) => b.date.localeCompare(a.date))
+  const everyLine = [...workoutLines, ...engineLines].sort((a, b) => b.date.localeCompare(a.date));
+  const allLines = everyLine
     .slice(0, maxLines)
     .map((l) => l.line + relativeDayMarker(l.date, anchor));
+  if (everyLine.length > maxLines) {
+    allLines.push(`(The newest ${maxLines} of ${everyLine.length} lines are shown. The ${everyLine.length - maxLines} older lines, from ${everyLine[everyLine.length - 1].date} to ${everyLine[maxLines].date}, are not shown.)`);
+  }
+  if (archivedLeftOut > 0) {
+    allLines.push(`(${archivedLeftOut} logged session${archivedLeftOut === 1 ? " of an archived program is" : "s of an archived program are"} left out of this list.)`);
+  }
 
   return (
-    `RECENT TRAINING (last ${options?.fullNotes ? days : 14} days — the athlete's local date today is ${anchor.todayLine}; ` +
-    `sessions are marked [TODAY]/[YESTERDAY] relative to it):\n` +
+    `RECENT TRAINING (last ${days} days — the athlete's local date today is ${anchor.todayLine}; ` +
+    `sessions are marked [TODAY]/[YESTERDAY] relative to it; an Engine session is listed only when it was saved as completed):\n` +
     allLines.join("\n")
   );
 }

@@ -39,9 +39,11 @@ export function scheduleText(
     // its day number (the first day of their program that serves it, which is
     // the day the calendar's Open link goes to).
     const catalog = (r.engine_workouts ?? null) as { day_type?: string | null; day_number?: number | null } | null;
-    if (typeof r.engine_workout_id !== "string" || !catalog || !engine) continue;
+    // Something is on the calendar that cannot be named: said, not skipped (D94).
+    const unnamed = `- ${date}: something is scheduled that is not a day of the program they are on, nor a day of their Engine program as it was read`;
+    if (typeof r.engine_workout_id !== "string" || !catalog || !engine) { out.push(unnamed); continue; }
     const position = engine.days.find((d) => d.engine_workout_day_number === catalog.day_number)?.program_sequence_order;
-    if (position == null) continue;
+    if (position == null) { out.push(unnamed); continue; }
     const type = catalog.day_type ? typeName.get(catalog.day_type) ?? catalog.day_type.replace(/_/g, " ") : "";
     out.push(`- ${date}: Engine Day ${position}${type ? ` (${type})` : ""}`);
   }

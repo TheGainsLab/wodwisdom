@@ -19,7 +19,7 @@
  *
  * FACTS ONLY, and no examples of an athlete (founder, 2026-11-26). Pure.
  */
-import { buildAthleteModel, profileStaticFromRow, type RawProfileRow } from "./athlete-model.ts";
+import { buildAthleteModel, normalizeGender, parseTimeSeconds, profileStaticFromRow, type RawProfileRow } from "./athlete-model.ts";
 
 /** The section's heading, wherever it is read. */
 export const STANDINGS_TITLE = "WHERE THEIR NUMBERS STAND (each figure against its reference standard; the standards are advanced)";
@@ -74,7 +74,20 @@ export function standingsText(row: RawProfileRow | null | undefined): string {
   if (typeof bikeCalories === "number" && bikeCalories > 0 && pounds) {
     lines.push(`${standingLine("10_min_bike_calories_to_bodyweight", { value: bikeCalories / pounds, threshold: 1 }, unit)}. ${BIKE_LINE_READING}`);
   }
-  return lines.join("\n");
+  // What is left out is said (D94). A saved number the comparisons do not
+  // take is named with the reason; so is the group that needs a gender.
+  const notes: string[] = [];
+  const cap = row.units === "kg" ? 700 : 1500;
+  for (const [k, v] of Object.entries((row.lifts ?? {}) as Record<string, unknown>)) {
+    if (typeof v === "number" && v > cap) notes.push(`(Their saved ${k.replace(/_/g, " ")} of ${v} ${unit} is above ${cap} ${unit}, the most a comparison takes, and is used in none of them.)`);
+  }
+  for (const k of ["2k_row", "5k_row", "1_mile_run", "5k_run"]) {
+    const v = (row.conditioning as Record<string, unknown> | null | undefined)?.[k];
+    if (v != null && String(v).trim() !== "" && parseTimeSeconds(v as string | number) == null) notes.push(`(Their saved ${k.replace(/_/g, " ")} "${String(v).trim()}" could not be read as a time and is used in no comparison.)`);
+  }
+  if (lines.length > 0 && normalizeGender((row.gender as string | null) ?? null) == null) notes.push("(The comparisons against bodyweight need the gender on the profile set to male or female; they are not stated.)");
+  if (lines.length > 0) notes.push("(A comparison is written only when every number it needs is saved on the profile. One that is not written above cannot be stated.)");
+  return [...lines, ...notes].join("\n");
 }
 
 /** What the chat coach and the briefing are to do with the section. It goes

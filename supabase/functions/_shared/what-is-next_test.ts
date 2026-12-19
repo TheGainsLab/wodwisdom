@@ -137,7 +137,12 @@ Deno.test("3. the calendar from today on: program days and Engine days", () => {
     { scheduled_date: "2026-12-14", program_workout_id: "a-day-of-another-program", engine_workout_id: null, engine_workouts: null },
     { scheduled_date: "2026-12-15", program_workout_id: null, engine_workout_id: "ex", engine_workouts: { day_type: "anaerobic", day_number: 999 } },
   ];
-  assertEquals(scheduleText(rows, WEEK1, engine, "2026-12-10"), "- 2026-12-12: Week 1 Day 4\n- 2026-12-13: Engine Day 22 (Anaerobic)");
+  assertEquals(scheduleText(rows, WEEK1, engine, "2026-12-10"), [
+    "- 2026-12-12: Week 1 Day 4", "- 2026-12-13: Engine Day 22 (Anaerobic)",
+    // A scheduled row that cannot be named is said, not skipped (D94).
+    "- 2026-12-14: something is scheduled that is not a day of the program they are on, nor a day of their Engine program as it was read",
+    "- 2026-12-15: something is scheduled that is not a day of the program they are on, nor a day of their Engine program as it was read",
+  ].join("\n"));
   // Scheduled for today counts as from today on.
   assert(scheduleText(rows, WEEK1, engine, "2026-12-12").startsWith("- 2026-12-12: Week 1 Day 4"));
   assertEquals(scheduleText([], WEEK1, engine, "2026-12-10"), "");

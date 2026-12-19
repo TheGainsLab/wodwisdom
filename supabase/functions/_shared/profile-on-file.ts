@@ -14,9 +14,9 @@
  */
 
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
-import { ALL_EQUIPMENT_KEYS, ALL_SKILL_KEYS } from "./tier-status.ts";
+import { ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS } from "./tier-status.ts";
 import { equipmentLabel } from "./equipment-labels.ts";
-import { goalForPrompt } from "./goal-text.ts";
+import { goalForPrompt, goalLabel } from "./goal-text.ts";
 
 /** What the generator uses when the profile holds no session length. */
 const DEFAULT_SESSION_LENGTH_MINUTES = 60;
@@ -93,8 +93,8 @@ export function goalLines(p: { goal?: string | null; engine_goal?: string | null
   const goal = goalForPrompt(p.goal);
   const engineGoal = goalForPrompt(p.engine_goal);
   return [
-    `Goal (whole, their words): ${goal ? JSON.stringify(goal) : "none saved"}`,
-    `Engine goal (whole, their words): ${engineGoal ? JSON.stringify(engineGoal) : "none saved"}`,
+    `Goal (${goalLabel(p.goal)}): ${goal ? JSON.stringify(goal) : "none saved"}`,
+    `Engine goal (${goalLabel(p.engine_goal)}): ${engineGoal ? JSON.stringify(engineGoal) : "none saved"}`,
   ];
 }
 
@@ -119,6 +119,10 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
     .filter(([, v]) => typeof v === "number" && v > 0)
     .map(([k, v]) => `${words(k)} ${v} ${u}`);
   t2.push(`1RM lifts: ${lifts.length > 0 ? lifts.join(", ") : "none saved"}`);
+  // Every lift the profile asks for that has no number is named, so a missing
+  // lift is said and never passed over in silence (D94).
+  const noNumber = ALL_LIFT_KEYS.filter((k) => !(typeof p.lifts?.[k] === "number" && (p.lifts[k] as number) > 0));
+  if (lifts.length > 0 && noNumber.length > 0) t2.push(`1RM lifts not entered (${noNumber.length}): ${noNumber.map((k) => words(k)).join(", ")}`);
   // Every skill has a rating (owner, 2026-12-18): the profile page shows
   // "none" for a skill until the member picks another, and every save stores
   // all of them. A skill with nothing stored reads as the page shows it.

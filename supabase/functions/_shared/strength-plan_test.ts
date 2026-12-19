@@ -86,7 +86,9 @@ const ROW: Any = {
 Deno.test("where their numbers stand: every comparison the member's numbers allow, in one section of the member's text", () => {
   const lines = standingsText(ROW).split("\n");
   // Eleven lift against lift, four against bodyweight, two paces held over distance, the bike test.
-  assertEquals(lines.length, 18);
+  // …and one closing line saying a comparison not written cannot be stated (D94).
+  assertEquals(lines.length, 19);
+  assert(lines[18].startsWith("(A comparison is written only when every number it needs is saved"));
   for (const name of [
     "snatch ÷ back squat", "clean jerk ÷ back squat", "snatch ÷ clean jerk", "front squat ÷ back squat", "overhead squat ÷ snatch", "deadlift ÷ back squat",
     "jerk ÷ clean", "snatch ÷ power snatch", "clean ÷ power clean", "push press ÷ press", "jerk ÷ push press",
@@ -98,7 +100,8 @@ Deno.test("where their numbers stand: every comparison the member's numbers allo
   for (const label of ["well_below", "position", "priority", "at the bar", "weak", "strength"]) assert(!standingsText(ROW).includes(label), label);
   // A line is written when both of its numbers are entered, and not otherwise.
   const few = standingsText({ ...ROW, bodyweight: null, lifts: { back_squat: 300, deadlift: 400 }, conditioning: {} }).split("\n");
-  assertEquals(few, ["- deadlift ÷ back squat: 1.33 against a standard of 1.30 — 3% over the standard"]);
+  assertEquals(few, ["- deadlift ÷ back squat: 1.33 against a standard of 1.30 — 3% over the standard",
+    "(A comparison is written only when every number it needs is saved on the profile. One that is not written above cannot be stated.)"]);
   assertEquals(standingsText({ ...ROW, bodyweight: null, lifts: {}, conditioning: {} }), "");
   assertEquals(standingsText(null), "");
   // Every reader of the member's text reads the section, straight after the profile.

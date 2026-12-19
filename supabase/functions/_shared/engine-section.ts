@@ -21,7 +21,7 @@ import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
 import { resetCutoff } from "./engine-reset.ts";
 import { restartAtFor } from "./engine-restart.ts";
-import { type EngineDetailRows, engineSettingsOf, type ProfileRow } from "./member-record.ts";
+import { type EngineDetailRows, ENGINE_POSITIONS_AHEAD, engineSettingsOf, type ProfileRow } from "./member-record.ts";
 
 type Row = Record<string, unknown>;
 type Day = CatalogEngineDay & { id?: string };
@@ -49,7 +49,8 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
   const { track } = engineSettingsOf(profile);
   const sessions = engine.sessions as Row[];
   const trials = (engine.timeTrials as Row[]).filter((t) => (num(t.calculated_rpm) ?? 0) > 0 && str(t.modality));
-  if (!track && sessions.length === 0 && trials.length === 0) return "";
+  const trialsLeftOut = (engine.timeTrials as Row[]).length - trials.length;
+  if (!track && sessions.length === 0 && trials.length === 0 && trialsLeftOut === 0) return "";
 
   const catalog = engine.program;
   const typeName = new Map(catalog.dayTypes.map((t) => [t.id, t.name]));
@@ -114,7 +115,11 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     const [modality, units] = key.split("|");
     const current = rows.find((t) => t.is_current === true);
     const head = `- ${words(modality)}${units ? ` in ${units}` : ""}: `;
-    trialLines.push(current ? `${head}${one(num(current.calculated_rpm)!)} ${paceUnit(units)}, from ${current.date}` : `${head}none`);
+    // More than one marked current is said: the newest is the one shown (D94).
+    const marked = rows.filter((t) => t.is_current === true).length;
+    trialLines.push(current
+      ? `${head}${one(num(current.calculated_rpm)!)} ${paceUnit(units)}, from ${current.date}${marked > 1 ? ` (${marked} time trials are marked as in force here; this is the newest)` : ""}`
+      : `${head}none`);
   }
   const trialMachines = new Set(trials.map((t) => String(t.modality)));
   const untested = [...new Set(sessions.map((s) => str(s.modality)).filter((m): m is string => !!m && !trialMachines.has(m)))];
@@ -128,6 +133,7 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     // existed.
     out.push("", "NO TIME TRIAL RECORDED YET, on any machine. Until they do one there is no personal target on any day.");
   }
+  if (trialsLeftOut > 0) out.push(`(${count(trialsLeftOut, "saved time trial")} ${trialsLeftOut === 1 ? "has" : "have"} no pace or no machine saved and ${trialsLeftOut === 1 ? "is" : "are"} not counted above.)`);
   // The time trial of the month they are in. The first day of every month of
   // every track is a time trial (counted over all nine tracks, 2026-12-14),
   // and the sequencer never replaces one.
@@ -147,12 +153,15 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
   };
   const nextTrial = ahead.find((d) => dayAt(d).day?.day_type === "time_trial");
   if (nextTrial) out.push(`Next scheduled time trial: Day ${nextTrial.program_sequence_order}.`);
+  // Only the next ENGINE_POSITIONS_AHEAD days are read: beyond them, said (D94).
+  else if (ahead.length > ENGINE_POSITIONS_AHEAD) out.push(`No time trial is in their next ${ENGINE_POSITIONS_AHEAD} days. The days after those are not read here, so the next one is not stated.`);
 
   // ── Each session type on each machine ─────────────────────────────────────
   const groups = new Map<string, Row[]>();
+  let unsorted = 0;
   for (const s of sessions) {
     const type = str(s.day_type), modality = str(s.modality);
-    if (!type || !modality) continue;
+    if (!type || !modality) { unsorted += 1; continue; }
     const key = `${type}|${modality}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
@@ -182,11 +191,13 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
       ...typeLines,
     );
   }
+  if (unsorted > 0) out.push(`(${count(unsorted, "completed session")} ${unsorted === 1 ? "has" : "have"} no session type or no machine saved and ${unsorted === 1 ? "is" : "are"} in none of the lines above.)`);
 
   // ── What is coming ────────────────────────────────────────────────────────
   const next = ahead.slice(0, ENGINE_SECTION_DAYS_AHEAD);
   if (next.length) {
-    out.push("", `Their next ${count(next.length, "day")}, as their day pages show them (the first is their next session):`);
+    const beyond = ahead.length - next.length;
+    out.push("", `Their next ${count(next.length, "day")}, as their day pages show them (the first is their next session${beyond > 0 ? `; ${count(beyond, "later day")} of their program ${beyond === 1 ? "is" : "are"} not written out here` : ""}):`);
     for (const d of next) {
       // The day page open on their screen is written once, in its own section.
       if (d.program_sequence_order === opts.openDay) {

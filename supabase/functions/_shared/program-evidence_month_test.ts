@@ -27,11 +27,11 @@ Deno.test("the member's file is given the written days of ONE month, and nothing
   assert(e.text.includes("Week 5 (Month 2, Week 1) Day 1 (2026-11-20)"), e.text);
   assertEquals(e.text.includes("2026-10-20"), false);
   assertEquals(e.text.includes("WHAT THE ATHLETE ACTUALLY DID"), false); // the heading is the section's title
-  assert(e.dayIds.length > 0);
+  assert(e.logIds.length > 0);
   // Untrained days are not listed here: the file says which days are trained in its own section.
   assertEquals(e.text.includes("NOT DONE"), false);
   assertEquals(e.text.includes("not done"), false);
-  assertEquals(writtenDaysEvidence(RECORD, 4), { text: "", dayIds: [] });
+  assertEquals(writtenDaysEvidence(RECORD, 4), { text: "", logIds: [] });
 });
 
 const COMPOSER_BASE: Any = {

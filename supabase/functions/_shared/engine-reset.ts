@@ -22,7 +22,11 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 /** The cut-off as stored, or null when the athlete was never reset (or the
  *  value is not a date — then nothing is filtered, as before the reset existed). */
 export function resetCutoff(value: unknown): string | null {
-  return typeof value === "string" && value.trim() !== "" && Number.isFinite(Date.parse(value)) ? value : null;
+  if (value == null || value === "") return null;
+  if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Date.parse(value))) return value;
+  // A stored value that is not a date is an error, logged: it is not a quiet "never reset" (D94).
+  console.error("[engine-reset] engine_reset_at is stored but is not a date:", JSON.stringify(value));
+  return null;
 }
 
 /** Keep only rows created after the cut-off. No cut-off keeps everything. */

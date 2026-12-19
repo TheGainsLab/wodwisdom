@@ -14,7 +14,11 @@
 export function restartAtFor(restarts: unknown, programId: string): string | null {
   if (!restarts || typeof restarts !== "object") return null;
   const v = (restarts as Record<string, unknown>)[programId];
-  return typeof v === "string" && v.trim() !== "" && Number.isFinite(Date.parse(v)) ? v : null;
+  if (v == null || v === "") return null;
+  if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Date.parse(v))) return v;
+  // A stored value that is not a date is an error, logged: it is not a quiet "never restarted" (D94).
+  console.error("[engine-restart] the restart stamp for", programId, "is stored but is not a date:", JSON.stringify(v));
+  return null;
 }
 
 /** Keep only rows created after the restart. No restart keeps everything. */
