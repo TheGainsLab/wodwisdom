@@ -126,3 +126,11 @@ Deno.test("no stand-in for a missing Engine day or an unreadable archive date; a
   assert(chat.includes("only the last ${CONVERSATION_TURNS_GIVEN} are given below") && chat.includes("prior.slice(-CONVERSATION_TURNS_GIVEN)"));
   assert(read("../../../src/App.tsx").includes("key.startsWith('wr_review_')"));
 });
+
+Deno.test("D101: the day writer's own reason for leaving a day alone does not reach the Coach", () => {
+  const chat = read("../chat/index.ts");
+  assert(!chat.includes("(${r.out.nothing})"));
+  assert(chat.includes("untouched.push(dayName(r.d));"));
+  assert(chat.includes("You are not given a reason: give none."));
+  assert(!chat.includes("Tell the athlete what it found"));
+});

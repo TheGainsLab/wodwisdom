@@ -1696,7 +1696,13 @@ Deno.serve(async (req) => {
                       any = true;
                       changedBlocks.push({ day: r.d, block_id: c.block_id, original: before.stored, block: c.block, purpose: c.purpose, what: c.what_changed, lowered: c.lowered ?? [] });
                     }
-                    if (!any) untouched.push(`${dayName(r.d)}${r.out.nothing ? ` (${r.out.nothing})` : ""}`);
+                    // The writer's own reason for leaving a day alone is not
+                    // passed on (owner, 2026-12-19, D101): nothing checks it
+                    // against the record. It is kept in the log only.
+                    if (!any) {
+                      untouched.push(dayName(r.d));
+                      if (r.out.nothing) console.log(JSON.stringify({ tag: "day_writer_left_day_alone", fn: "chat", user: userId, day: dayName(r.d), writer_said: r.out.nothing }));
+                    }
                   }
                 } catch (err) {
                   console.error("[chat] day writer failed:", (err as Error).message);
@@ -1711,7 +1717,7 @@ Deno.serve(async (req) => {
                     ? `NOTHING was changed: no day was named. ${editDays.length ? `The days a change can reach are: ${dayList(editDays)}.` : "Every written day is trained."} Tell the athlete so plainly, or set the period they meant.`
                     : failedDays.length === days.length
                       ? "The program's writer could not be reached, so NOTHING was changed. Tell the athlete nothing has changed yet and that they can ask again."
-                      : `NOTHING was changed. The writer read ${days.map(dayName).join(", ")} and found nothing the request touches: ${untouched.join("; ")}.${failedDays.length ? ` It could not read: ${failedDays.join(", ")}.` : ""} Tell the athlete what it found; do not say anything changed.`,
+                      : `NOTHING was changed. The writer read ${days.map(dayName).join(", ")} and found nothing the request touches on: ${untouched.join(", ")}.${failedDays.length ? ` It could not read: ${failedDays.join(", ")}.` : ""} Tell the athlete nothing was changed on those days. You are not given a reason: give none.`,
                   true,
                 );
                 continue;
@@ -1877,7 +1883,7 @@ Deno.serve(async (req) => {
                 (saved.length
                   ? ` CHANGED (the saved blocks, compared with what they held before) — ${saved.map((c) => `${whereOf(c.day, c.block.block_type)}: ${changeOf(c)}`).join(" | ")}.`
                   : " No written block was changed.") +
-                (untouched.length ? ` NOTHING the request touches on: ${untouched.join("; ")}.` : "") +
+                (untouched.length ? ` NOTHING the request touches on: ${untouched.join(", ")} (not changed; you are not given a reason: give none).` : "") +
                 (failedDays.length ? ` NOT changed (the writer could not be reached): ${failedDays.join(", ")}.` : "") +
                 (notSaved.length ? ` NOT changed (could not be saved): ${notSaved.join("; ")}.` : "") +
                 keptLine +
