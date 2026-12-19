@@ -1605,7 +1605,7 @@ function DayScheduleControl({ entry, takenDates, onPick, onClear }: {
 
 export function V3DayView({ blocks, sourceId, workoutText, logging, readOnly, onUpdateMovement, onUpdateBlock, onAddMovement, onRemoveMovement, ...ai }: V3DayViewProps) {
   // One review per day, lazily generated when any "Coach ▾" / intent / sources opens.
-  const { review, loading, error, generate } = useWorkoutReview(sourceId ?? null, workoutText ?? '');
+  const { review, loading, error, generate } = useWorkoutReview(sourceId ?? null, workoutText ?? '', !readOnly);
   const [intentOpen, setIntentOpen] = useState(false);
   // "Today's training intent" is the line the planner stored with the day
   // (founder, 2026-12-15). It is shown as stored: no AI is asked and there is

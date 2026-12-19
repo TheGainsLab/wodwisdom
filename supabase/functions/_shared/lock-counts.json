@@ -292,7 +292,7 @@
   "supabase/functions/lifecycle-nudges/index.ts": 1,
   "supabase/functions/log-workout/index.ts": 2,
   "supabase/functions/save-workout-block/index.ts": 2,
-  "supabase/functions/workout-review/index.ts": 5
+  "supabase/functions/workout-review/index.ts": 1
  },
  "browser_arithmetic": {
   "src/App.tsx": 2,

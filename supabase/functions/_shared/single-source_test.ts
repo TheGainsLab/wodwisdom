@@ -319,7 +319,6 @@ Deno.test("what is added beside the member's text inside a request: the list onl
 /** STILL TO FIX. Each line is one member fact sent outside the member's text. */
 const EXPECTED: string[] = [];
 
-const EXPECTED_IN_A_REQUEST: string[] = [
-  // Found 2026-12-15. Each goes when its stage of the build order removes it.
-  "briefing: told to work out working weights from the member's maxes, instead of quoting the stored weight", // stage 4
-];
+// Found 2026-12-15; the last one (the briefing working weights out from the
+// member's maxes) went on 2026-12-19.
+const EXPECTED_IN_A_REQUEST: string[] = [];

@@ -198,4 +198,4 @@ export const MEMBER_PROFILE_RULES =
 
 /** The same for the workout briefing, which has no conversation. */
 export const MEMBER_PROFILE_RULES_BRIEFING =
-  "\nPersonalize advice when relevant: suggest appropriate weights, scaling options, and progressions based on their current abilities.";
+  "\nPersonalize advice when relevant: scaling options and progressions based on what is on file. A weight for them comes from the workout as written or from THEIR LOADS and from nowhere else.";
