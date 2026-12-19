@@ -138,7 +138,15 @@ export function activeNotes(
  * and the program writers. Facts only; what an AI is to do with them is in
  * that AI's instructions (SAVED_REQUESTS_RULES_*). "" when there are none.
  */
-export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean } = {}): string {
+export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean; /** The member's saved zone: the "asked" date is their own date (D96). */ timezone?: string | null } = {}): string {
+  // The date they asked, where they are. With no zone given the date is not
+  // worked out in another zone: the line says when it was saved, in UTC, by name.
+  const asked = (n: CoachNote) => {
+    if (opts.timezone) {
+      try { return `asked ${new Date(n.created_at).toLocaleDateString("en-CA", { timeZone: opts.timezone })}`; } catch { /* said below */ }
+    }
+    return `saved ${n.created_at.slice(0, 10)} UTC`;
+  };
   const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
   // For the coach, which is shown a request after a week was written with it.
   // The week is named as every reader is given it: the number the member's
@@ -149,7 +157,7 @@ export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean
     return w ? `; used to write ${weekLabel(w.month, w.week)}` : "; used in a written week";
   };
   return notes
-    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)}${used(n)})`)
+    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; ${asked(n)}${used(n)})`)
     .join("\n");
 }
 
@@ -196,9 +204,11 @@ export function savedRequestsBlock(
   audience: NoteAudience,
   at?: NoteReaderPosition | null,
   now: Date = new Date(),
+  /** The member's saved zone: the "asked" date is their own date (D96). */
+  timezone?: string | null,
 ): { text: string; ids: string[] } {
   const active = activeNotes(notes, audience, now, at);
-  const lines = savedRequestsText(active);
+  const lines = savedRequestsText(active, { timezone });
   return { text: lines ? `${SAVED_REQUESTS_HEADING}\n${lines}` : "", ids: active.map((n) => n.id) };
 }
 

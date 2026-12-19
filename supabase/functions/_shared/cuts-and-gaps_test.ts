@@ -27,7 +27,7 @@ Deno.test("outside training: the count shown is said, and activities with no dur
   const today = new Date().toISOString().slice(0, 10);
   // deno-lint-ignore no-explicit-any
   const rows: any[] = Array.from({ length: 12 }, (_, i) => ({ date: today, activity_type: "run", duration_minutes: i < 2 ? null : 30 }));
-  const text = buildActivityChatContext(outsideTrainingFromRows(rows, []));
+  const text = buildActivityChatContext(outsideTrainingFromRows(rows, [], today));
   assert(text.includes("Totals (every activity they logged): 12 activities"), text);
   assert(text.includes("5 hrs logged across 10 of them (2 have no duration and are not in the hours)"), text);
   assert(text.includes("Recent (the newest 10 of 12 are shown, newest first"), text);

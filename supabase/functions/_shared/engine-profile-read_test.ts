@@ -20,6 +20,8 @@ type Any = any;
 function fake(profile: Record<string, unknown> | null | "fails") {
   const asked: string[] = [];
   const answer = (table: string) => {
+    // Every account has a time zone saved.
+    if (table === "profiles") return { data: { timezone: "UTC" }, error: null };
     if (table !== "athlete_profiles") return { data: null, error: null, count: 0 };
     return profile === "fails" ? { data: null, error: { message: "connection reset" } } : { data: profile, error: null };
   };

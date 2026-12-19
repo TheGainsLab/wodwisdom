@@ -253,7 +253,11 @@ export function nextWeekLine(
     const at = new Date(arrival.by);
     const words = (zone: string) => at.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: zone });
     let date: string;
-    try { date = words(timezone); } catch { date = words("UTC"); }
+    // Their own zone and no other (D96). With none, the date is not worked out in another zone.
+    try { date = words(timezone); } catch {
+      console.error("[program-position-answer] the member's time zone is not a real zone:", JSON.stringify(timezone ?? null));
+      date = "a date that could not be worked out (their time zone is not on file)";
+    }
     text = text.replace("{date}", date);
   }
   return `NEXT WEEK TO BE WRITTEN, ${weekLabel(month, week)}, as their program page says it: "${text}"`;

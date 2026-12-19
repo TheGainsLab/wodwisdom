@@ -39,6 +39,7 @@
  *
  * It reads nothing from the database and saves nothing.
  */
+import { MemberZoneError } from "./account-status.ts";
 import { LIFT_LOADS_TITLE, liftLoadsText } from "./lift-loads.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
@@ -51,7 +52,7 @@ import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-act
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
 import { nextWeekLine, weekLabel } from "./program-position-answer.ts";
-import { COACH_CHANGES_READ_LIMIT, COACH_NOTES_READ_LIMIT, currentMonthOf, loadMemberRecord, LOGGED_COMPETITION_READ_LIMIT, type MemberRecord, SCHEDULE_READ_LIMIT, type Section, TIME_TRIALS_READ_LIMIT } from "./member-record.ts";
+import { COACH_CHANGES_READ_LIMIT, COACH_NOTES_READ_LIMIT, currentMonthOf, loadMemberRecord, LOGGED_COMPETITION_READ_LIMIT, type MemberRecord, SCHEDULE_READ_LIMIT, type Section, TIME_TRIALS_READ_LIMIT, zoneOfRecord } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { engineSectionText } from "./engine-section.ts";
 import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
@@ -138,15 +139,15 @@ export function addOnsSection(p: NumbersRow | null): string {
  * a request meant for one. The lines themselves are the one text every AI is
  * given (coach-notes.ts savedRequestsText).
  */
-export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
-  return savedRequestsText(activeNotes(notes, "programming", now, at));
+export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date(), timezone?: string | null): string {
+  return savedRequestsText(activeNotes(notes, "programming", now, at), { timezone });
 }
 
 /** Pure: the saved requests as the COACH is given them: every one in force,
  *  a next-week request a written week has used marked as used, then any
  *  request they have made again and again. */
-export function savedRequestsForCoach(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
-  const lines = savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true });
+export function savedRequestsForCoach(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date(), timezone?: string | null): string {
+  const lines = savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true, timezone });
   const recurring = recurringNotes(notes);
   return lines + (recurring.length > 0
     // What is saved, as it is saved: the same words, on how many different
@@ -245,22 +246,28 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // they are "on" (founder, 2026-12-03).
   const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.savedBlocks);
   // Today where they are: the zone their logs were read in.
-  const anchor = localDateAnchor(r.recent_training.data?.timezone || "UTC");
-  const view = r.program.status === "failed" || r.trained.status === "failed"
+  // Their own zone and no other (D96). With none (the read failed, or none is
+  // saved) today's date is not worked out: every section that needs it says so.
+  const zone = zoneOfRecord(record);
+  const anchor = zone ? localDateAnchor(zone) : null;
+  const needAnchor = () => { if (!anchor) throw new MemberZoneError(); return anchor; };
+  const view = r.program.status === "failed" || r.trained.status === "failed" || !anchor
     ? null
     : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null, anchor.todayIso, record.month ?? null);
   const position = view?.position ?? null;
 
   const at = position ? { programId: position.programId, month: position.month } : null;
+  const needZone = (): string => { if (!zone) throw new MemberZoneError(); return zone; };
   const saved = from("their saved requests", [r.saved_requests], () =>
-    withNote(input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now) : savedRequestsSection(r.saved_requests.data, at, now),
+    withNote(input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now, zone) : savedRequestsSection(r.saved_requests.data, at, now, zone),
       atReadLimit(r.saved_requests.data, COACH_NOTES_READ_LIMIT, "saved requests")));
 
   // When the next week arrives: the program page's own sentence, so the
   // coach quotes a date and never works one out (owner, 2026-12-18).
-  const nextWeek = r.month_plans.status === "failed" ? "" : nextWeekLine(days, r.month_plans.data, r.recent_training.data?.timezone || "UTC", now);
+  const nextWeek = r.month_plans.status === "failed" || !zone ? "" : nextWeekLine(days, r.month_plans.data, zone, now);
   const trained = from("which days are trained", [r.program, r.trained], () =>
-    [view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\n"));
+    // Which days are trained needs their own date today: with no zone it is said to be unread.
+    (needAnchor(), [view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\n")));
 
   // The month the record was read for: the newest, or for the coach the
   // month the member is in.
@@ -290,7 +297,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // was read with them (the chat and the briefing).
   const coachChanges = r.coach_changes
     ? from("the changes the coach made", [r.coach_changes, r.program, r.day_blocks, r.recent_training], () =>
-      withNote(coachChangesText(r.coach_changes!.data, days, r.day_blocks.data.blocks, r.recent_training.data.timezone || "UTC"),
+      withNote(coachChangesText(r.coach_changes!.data, days, r.day_blocks.data.blocks, needZone()),
         atReadLimit(r.coach_changes!.data, COACH_CHANGES_READ_LIMIT, "changes")))
     : "";
 
@@ -316,7 +323,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     recentHistoryFromRows(r.recent_training.data, { days: MEMBER_TEXT_LOG_DAYS, maxLines: MEMBER_TEXT_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutLogIds: didLogIds }));
 
   const outside = from("their outside training", [r.outside_training], () =>
-    buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
+    buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks, needAnchor().todayIso)));
 
   // Two parts, each read on its own: the linked history (a failed read for a
   // linked member is said, never taken for "not linked"), and what they
@@ -340,11 +347,11 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // What they put on their calendar, when the record was read with it.
   const scheduled = r.schedule
     ? from("what they have scheduled", [r.schedule, r.program, ...(engineDetail ? [engineDetail] : [])], () =>
-      withNote(scheduleText(r.schedule!.data, days, engineDetail?.data.program ?? null, anchor.todayIso),
+      withNote(scheduleText(r.schedule!.data, days, engineDetail?.data.program ?? null, needAnchor().todayIso),
         atReadLimit(r.schedule!.data, SCHEDULE_READ_LIMIT, "scheduled days", "first", "Later")))
     : "";
 
-  const today = `${anchor.todayLine}.`;
+  const today = anchor ? `${anchor.todayLine}.` : "(Today's date where they are could not be worked out: their time zone is not on file. Do not state today's date or work out any date from it.)";
 
   const sections: MemberTextSection[] = [
     // The one profile text (profile-on-file.ts memberProfileText): the same

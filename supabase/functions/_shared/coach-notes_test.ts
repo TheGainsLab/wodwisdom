@@ -8,6 +8,9 @@ const note = (o: Partial<CoachNote> & { id: string; text: string }): CoachNote =
 });
 const now = new Date("2026-11-12T12:00:00Z");
 
+// The "asked" date is the member's own date: their saved zone is given (D96).
+const Z = { timezone: "UTC" };
+
 Deno.test("a next_week note spent by the Engine is gone for the Engine, still there for Programming and the Coach", () => {
   const n = note({ id: "a", text: "more pull-ups", consumed_engine_at: "2026-11-12T11:00:00Z" });
   assertEquals(activeNotes([n], "engine", now).length, 0);
@@ -23,7 +26,7 @@ Deno.test("an until_removed note is never spent; an expired note is gone for eve
 });
 
 Deno.test("one saved-requests text for every AI: facts only, the instructions are each AI's own", () => {
-  const text = savedRequestsText([note({ id: "a", text: "more  chest-to-bar" }), note({ id: "s", text: "run 3 days", horizon: "until_removed" })]);
+  const text = savedRequestsText([note({ id: "a", text: "more  chest-to-bar" }), note({ id: "s", text: "run 3 days", horizon: "until_removed" })], Z);
   assertEquals(text, '- "more chest-to-bar" (for the next week written; asked 2026-11-12)\n- "run 3 days" (until they remove it; asked 2026-11-12)');
   assertEquals(savedRequestsText([]), "");
   for (const told of ["Honour", "never claim", "AI Programming reads"]) assert(!text.includes(told) && !SAVED_REQUESTS_HEADING.includes(told), told);
@@ -31,16 +34,20 @@ Deno.test("one saved-requests text for every AI: facts only, the instructions ar
   assert(SAVED_REQUESTS_RULES_ENGINE.includes("never changes the day count"));
   const read = (f: string) => Deno.readTextFileSync(new URL(f, import.meta.url));
   // The writers' file, the coach, the briefing and the Engine all use the one text.
-  assert(read("./member-record-text.ts").includes('savedRequestsText(activeNotes(notes, "programming", now, at))'));
-  assert(read("./member-record-text.ts").includes('savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true })'));
+  assert(read("./member-record-text.ts").includes('savedRequestsText(activeNotes(notes, "programming", now, at), { timezone })'));
+  assert(read("./member-record-text.ts").includes('savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true, timezone })'));
   assert(read("../chat/index.ts").includes('(has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "")'));
   assert(read("../workout-review/index.ts").includes('(has("saved_requests") ? SAVED_REQUESTS_RULES_COACH : "")'));
   // The coach is shown a request a written week has used, and told it was used; a builder's text never says so.
   const usedNote = note({ id: "u", text: "easy shoulders", consumed_programming_at: "2026-11-20T00:00:00Z" });
-  assert(savedRequestsText([usedNote], { markUsed: true }).endsWith("(for the next week written; asked 2026-11-12; used in a written week)"));
+  assert(savedRequestsText([usedNote], { markUsed: true, ...Z }).endsWith("(for the next week written; asked 2026-11-12; used in a written week)"));
   assert(!savedRequestsText([usedNote]).includes("used in a written week"));
   assert(read("./run-resequence.ts").includes("${coachNotes.text}\\n${SAVED_REQUESTS_RULES_ENGINE}"));
   assert(!read("./coach-notes.ts").includes("formatCoachNotes"));
+  // Their own date, not the UTC date part: saved at 02:00 UTC on the 13th is still the 12th in Los Angeles.
+  assert(savedRequestsText([note({ id: "z", text: "late", created_at: "2026-11-13T02:00:00Z" })], { timezone: "America/Los_Angeles" }).includes("asked 2026-11-12"));
+  // With no zone given the date is not called the day they asked: it is the saved date, named as UTC.
+  assert(savedRequestsText([note({ id: "z", text: "late", created_at: "2026-11-13T02:00:00Z" })]).includes("saved 2026-11-13 UTC"));
 });
 
 Deno.test("a note written three times on different days is recurring; the same day three times is not", () => {
@@ -119,7 +126,7 @@ Deno.test("a this-month note is read only while writing a week of the same progr
   assertEquals(ids("coach", { programId: "p1", month: 3 }), []);
   // Being read does not spend it: every remaining week of the month is written from it.
   assertEquals(activeNotes([{ ...n, consumed_programming_at: "2026-11-29T01:00:00Z" }], "programming", now, { programId: "p1", month: 2 }).length, 1);
-  assert(savedRequestsText([n]).includes("(for this month; asked 2026-11-29)"));
+  assert(savedRequestsText([n], Z).includes("(for this month; asked 2026-11-29)"));
 });
 
 Deno.test("the generator says which program and month it is writing when it reads the notes", () => {
@@ -132,7 +139,7 @@ Deno.test("the generator says which program and month it is writing when it read
 Deno.test("a used request says which week it was used for, from what the writer stored (2026-12-17)", () => {
   const used = (o: Partial<CoachNote>) => note({ id: "u", text: "easy shoulders", consumed_programming_at: "2026-11-20T00:00:00Z", ...o });
   // The week is named as every reader is given it: the pages' number, with its place in the month after the first.
-  assert(savedRequestsText([used({ used_month_number: 2, used_week_num: 2 })], { markUsed: true })
+  assert(savedRequestsText([used({ used_month_number: 2, used_week_num: 2 })], { markUsed: true, ...Z })
     .endsWith("(for the next week written; asked 2026-11-12; used to write Week 6 (Month 2, Week 2))"));
   assert(savedRequestsText([used({ used_month_number: 1, used_week_num: 3 })], { markUsed: true }).includes("used to write Week 3)"));
   // Used before the week was stored: said as before, no week made up.

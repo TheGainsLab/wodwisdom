@@ -37,6 +37,7 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { ActivityRow, BenchmarkRow } from "./athlete-activities.ts";
+import { memberDay, MemberZoneError, validZone } from "./account-status.ts";
 import type { CoachNote } from "./coach-notes.ts";
 import type { DayLog, SavedBlock } from "./day-trained.ts";
 import { trainedDayLogs } from "./day-trained-rule.ts";
@@ -646,7 +647,7 @@ export async function pullDayBlocks(
 }
 
 export interface RecentTrainingRows {
-  /** The member's time zone ("UTC" when none is saved). */
+  /** The member's saved time zone. "" only in the empty value of a read that failed. */
   timezone: string;
   /** How many days back this was read over. */
   days: number;
@@ -732,7 +733,13 @@ export async function pullRecentTraining(supa: SupabaseClient, userId: string, d
     await supa.from("profiles").select("timezone").eq("id", userId).maybeSingle(),
     "profiles",
   ) as { timezone?: string | null } | null;
-  const timezone: string = profileRow?.timezone || "UTC";
+  // Their own zone and no other (D96). With none saved this read fails, and
+  // every text written from it says it could not be read.
+  const timezone = validZone(profileRow?.timezone ?? null);
+  if (!timezone) {
+    console.error("[member-record] the member's time zone is not saved or is not a real zone:", userId);
+    throw new MemberZoneError();
+  }
   const cutoffStr = new Date(Date.now() - days * 86400000).toLocaleDateString("en-CA", { timeZone: timezone });
 
   const [logsRes, engineRes] = await Promise.all([
@@ -1065,7 +1072,13 @@ export async function pullEngine(supa: SupabaseClient, userId: string, profile: 
 
   // Completed sessions, trailing 28 days — ALL tracks. Completed Engine
   // work is real training load regardless of which track served it.
-  const since = new Date(Date.now() - 28 * 86_400_000).toISOString().slice(0, 10);
+  // The window is counted from the member's own date, the date their
+  // sessions are saved under (D96). With no zone saved the read fails.
+  const zone = await pullMemberTimezone(supa, userId);
+  if (!zone.ok) throw new Error(`timezone: ${zone.error}`);
+  const today = memberDay(zone.timezone).date;
+  const daysBefore = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+  const since = daysBefore(28);
   const { data: sessRows } = await supa
     .from("engine_workout_sessions")
     .select("date, day_type, program_day_number")
@@ -1076,8 +1089,8 @@ export async function pullEngine(supa: SupabaseClient, userId: string, profile: 
   const sessions = (sessRows ?? []) as EngineRows["sessions"];
 
   if (sessions.length < 2) return { ...NO_ENGINE, entitled, sessions };
-  const latestMs = new Date(`${sessions[0].date}T00:00:00Z`).getTime();
-  if (!Number.isFinite(latestMs) || Date.now() - latestMs > 21 * 86_400_000) return { ...NO_ENGINE, entitled, sessions };
+  // Their latest session is more than 21 days before their own date today.
+  if (!(sessions[0].date >= daysBefore(21))) return { ...NO_ENGINE, entitled, sessions };
 
   return { entitled, sessions, recent: true };
 }
@@ -1340,15 +1353,24 @@ export interface AccountRows {
   standaloneReviewsTotal: number;
 }
 /** The member's saved time zone, for working out their own date. `ok` false
- *  when the read failed: the caller must not fall back to another zone. A
- *  zone never synced reads as the column's default, "UTC". */
+ *  when the read failed or no real zone is saved: the caller must not fall
+ *  back to another zone. A zone never synced reads as the column's default,
+ *  "UTC", which cannot be told from a real UTC zone here. */
 export async function pullMemberTimezone(
   supa: SupabaseClient,
   userId: string,
-): Promise<{ ok: true; timezone: string | null } | { ok: false; error: string }> {
+): Promise<{ ok: true; timezone: string } | { ok: false; error: string }> {
   const { data, error } = await supa.from("profiles").select("timezone").eq("id", userId).maybeSingle();
   if (error) return { ok: false, error: error.message };
-  return { ok: true, timezone: (data as { timezone?: string | null } | null)?.timezone ?? null };
+  // A zone that is missing or is not a real one is a failed read (D96): the
+  // caller then fails, as it does for any other failed read, instead of
+  // working out the member's date in some other zone.
+  const zone = validZone((data as { timezone?: string | null } | null)?.timezone ?? null);
+  if (!zone) {
+    console.error("[member-record] the member's time zone is not saved or is not a real zone:", userId);
+    return { ok: false, error: new MemberZoneError().message };
+  }
+  return { ok: true, timezone: zone };
 }
 
 export async function pullAccount(supa: SupabaseClient, userId: string): Promise<AccountRows> {
@@ -1658,6 +1680,13 @@ export type AskedSection = typeof ASKED_SECTIONS[number];
  *  cut from this one read. */
 export const MEMBER_RECORD_LOG_DAYS = 62;
 
+/** The member's saved time zone as the record holds it: read on its own, or
+ *  (a record stored before that) the zone their logs were read in. null when
+ *  there is none: the reader then says the date could not be worked out. */
+export function zoneOfRecord(record: MemberRecord): string | null {
+  return validZone(record.timezone) ?? validZone(record.sections.recent_training.data?.timezone);
+}
+
 export interface MemberRecordSettings {
   /** The block and movement column lists (v3-workout-prose.ts). Passed in so
    *  this file imports nothing that reads through it. */
@@ -1678,6 +1707,10 @@ export interface MemberRecord {
   month?: number;
   /** When it was read. */
   readAt: string;
+  /** The member's saved time zone, read on its own so a failed read of
+   *  their logs does not lose it; null when none is saved or it could not
+   *  be read. Absent on a record stored before 2026-12-19 (zoneOfRecord). */
+  timezone?: string | null;
   sections: {
     /** The profile row: basics, lifts, skills, conditioning, equipment, days,
      *  session length, goal, injury note, sign-up answers, Engine settings,
@@ -1762,10 +1795,18 @@ export async function loadMemberRecord(
 ): Promise<MemberRecord> {
   // The profile row first: it says whether there is an archive date, a
   // competition link and an Engine track, which the reads below depend on.
-  const profile = await section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId));
+  const [profile, zoneRead] = await Promise.all([
+    section<ProfileRow | null>(null, (v) => v == null, () => pullProfileRow(supa, userId)),
+    pullMemberTimezone(supa, userId).catch((e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) })),
+  ]);
+  const timezone = zoneRead.ok ? zoneRead.timezone : null;
   const archivedAt = archivedAtOf(profile.data);
   const readAt = new Date().toISOString();
-  const setsSince = new Date(Date.parse(readAt.slice(0, 10)) - LOGGED_SETS_DAYS * 86400_000).toISOString().slice(0, 10);
+  // The window is counted back from the member's own date (D96). With no
+  // zone it is not counted from another zone's date: the section fails.
+  const setsSince = timezone
+    ? new Date(Date.parse(`${memberDay(timezone, new Date(readAt)).date}T00:00:00Z`) - LOGGED_SETS_DAYS * 86400_000).toISOString().slice(0, 10)
+    : "";
 
   const [
     saved_requests, program, recent_training, outside_training,
@@ -1774,7 +1815,7 @@ export async function loadMemberRecord(
     section<CoachNote[]>([], (v) => v.length === 0, () => pullCoachNotes(supa, userId)),
     section<ProgramRows>({ program: null, days: [] }, (v) => v.program == null, () => pullProgram(supa, userId)),
     section<RecentTrainingRows>(
-      { timezone: "UTC", days: MEMBER_RECORD_LOG_DAYS, logs: [], blocks: [], entries: [], engineSessions: [], archivedDayIds: [] },
+      { timezone: "", days: MEMBER_RECORD_LOG_DAYS, logs: [], blocks: [], entries: [], engineSessions: [], archivedDayIds: [] },
       (v) => v.logs.length === 0 && v.engineSessions.length === 0,
       () => pullRecentTraining(supa, userId, MEMBER_RECORD_LOG_DAYS),
     ),
@@ -1788,7 +1829,10 @@ export async function loadMemberRecord(
     section<{ since: string; rows: Array<Record<string, unknown>> }>(
       { since: setsSince, rows: [] },
       (v) => v.rows.length === 0,
-      async () => ({ since: setsSince, rows: await pullLoggedSets(supa, userId, setsSince, archivedAt) }),
+      async () => {
+        if (!setsSince) throw new MemberZoneError();
+        return { since: setsSince, rows: await pullLoggedSets(supa, userId, setsSince, archivedAt) };
+      },
     ),
     section<Array<{ display_name: unknown }>>([], (v) => v.length === 0, () => pullMovementNames(supa)),
     section<EvaluationRows>({ profile: null, shown: null }, (v) => v.profile == null && v.shown == null, () => pullEvaluations(supa, userId, archivedAt)),
@@ -1851,6 +1895,7 @@ export async function loadMemberRecord(
   return {
     userId,
     readAt,
+    timezone,
     month,
     sections: {
       profile, saved_requests, program, trained, month_plans, day_blocks, recent_training, outside_training,

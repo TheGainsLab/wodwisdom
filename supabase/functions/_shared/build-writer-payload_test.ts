@@ -107,6 +107,8 @@ function makeStubSupa(opts: StubOpts) {
             error: null,
           });
         }
+        // Every account has a time zone saved.
+        if (table === "profiles") return Promise.resolve({ data: { timezone: "UTC" }, error: null });
         return Promise.resolve({ data: null, error: null });
       },
     };

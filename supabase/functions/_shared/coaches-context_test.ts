@@ -276,7 +276,7 @@ Deno.test("weeks not written yet: the athlete's own request is kept for as long 
   assert(chat.includes("const keepIt = !!request;"));
   assert(!chat.includes("nextWeekIsWritten"));
   // The coach reads this-month notes for the month the athlete is in.
-  assert(read("./member-record-text.ts").includes('input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now)'));
+  assert(read("./member-record-text.ts").includes('input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now, zone)'));
 });
 
 Deno.test("the coach always knows today's date and which days are trained; it is never told which day they are 'on'", () => {
@@ -299,7 +299,7 @@ Deno.test("the coach always knows today's date and which days are trained; it is
   // The member's file carries the same facts, from the same writer.
   const file = read("./member-record-text.ts");
   // Since 2026-12-18 the program page's next-week sentence follows them.
-  assert(file.includes('const trained = from("which days are trained", [r.program, r.trained], () =>') && file.includes('[view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\\n"));'));
+  assert(file.includes('const trained = from("which days are trained", [r.program, r.trained], () =>') && file.includes('[view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\\n")));'));
   assert(!file.includes("positionLine"));
 });
 

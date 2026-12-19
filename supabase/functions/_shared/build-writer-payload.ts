@@ -33,6 +33,7 @@
  *     prompt, not a parallel channel.
  */
 
+import { MemberZoneError } from "./account-status.ts";
 import { activeNotes } from "./coach-notes.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -66,6 +67,7 @@ import {
   archivedAtOf,
   engineSettingsOf,
   loadMemberRecord,
+  zoneOfRecord,
   type MemberRecord,
   pullMovementBlocks,
   pullMovementNames,
@@ -803,7 +805,15 @@ export function writerPayloadFromRecord(
   // Step 4: observed training evidence (empty summary when there are no logs,
   // or they could not be read → the Model stays intake-based, no-penalty).
   // Window is relative to the day the record was read.
-  const todayISO = record.readAt.slice(0, 10);
+  // The member's own date on the day the record was read (D96): their saved
+  // zone and no other. With none saved the build stops; it does not count
+  // their training windows from another zone's date.
+  const zone = zoneOfRecord(record);
+  if (!zone) {
+    console.error(`[build-writer-payload] no time zone is saved for ${userId}: their training windows cannot be dated`);
+    throw new MemberZoneError();
+  }
+  const todayISO = new Date(record.readAt).toLocaleDateString("en-CA", { timeZone: zone });
   let trainingSummary: ReturnType<typeof trainingSummaryFromRows>;
   try {
     trainingSummary = trainingSummaryFromRows(sections.logged_sets.data.rows, todayISO);
@@ -818,7 +828,7 @@ export function writerPayloadFromRecord(
   try {
     if (sections.outside_training.status !== "failed") {
       const rows = sections.outside_training.data;
-      outsideTraining = buildOutsideTrainingFacts(outsideTrainingFromRows(rows.activities, rows.benchmarks));
+      outsideTraining = buildOutsideTrainingFacts(outsideTrainingFromRows(rows.activities, rows.benchmarks, todayISO));
     }
   } catch (err) {
     console.warn(`[build-writer-payload] outside training fetch failed for ${userId}:`, err);

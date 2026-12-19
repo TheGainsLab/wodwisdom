@@ -8,6 +8,7 @@
  *   Mon Feb 24 — AMRAP 7: 6+3 (Burpee, Cal Row)
  */
 
+import { MemberZoneError, validZone } from "./account-status.ts";
 import { movementWork, setsOfBlock, setWasDone } from "./logged-block-summary.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { withoutArchivedDays } from "./program-archive.ts";
@@ -110,11 +111,13 @@ export function localDateAnchor(tz: string): LocalDateAnchor {
     d.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: zone });
   const now = new Date();
   const dayBack = new Date(now.getTime() - 86400000);
-  try {
-    return { todayIso: iso(now, tz), yesterdayIso: iso(dayBack, tz), todayLine: line(now, tz) };
-  } catch {
-    return { todayIso: iso(now, "UTC"), yesterdayIso: iso(dayBack, "UTC"), todayLine: line(now, "UTC") };
+  // The member's own zone and no other (D96): a zone that is missing or not a
+  // real one throws, and the reader says the date could not be worked out.
+  if (!validZone(tz)) {
+    console.error("[training-history] the member's time zone is not saved or is not a real zone:", JSON.stringify(tz ?? null));
+    throw new MemberZoneError();
   }
+  return { todayIso: iso(now, tz), yesterdayIso: iso(dayBack, tz), todayLine: line(now, tz) };
 }
 
 /** " [TODAY]" / " [YESTERDAY]" marker for a YYYY-MM-DD session date, else "". */

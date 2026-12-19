@@ -43,7 +43,7 @@ Deno.test("saved requests in the file are the ones still in force: a used one-we
     note({ text: "THIS month", horizon: "this_month", program_id: "p1", month_number: 2 }),
     note({ text: "LAST month", horizon: "this_month", program_id: "p1", month_number: 1 }),
     note({ text: "STANDING  one", horizon: "until_removed", expires_at: null }),
-  ], at, now);
+  ], at, now, "UTC");
   assertEquals(text, [
     '- "FRESH one-week" (for the next week written; asked 2026-12-01)',
     '- "THIS month" (for this month; asked 2026-12-01)',

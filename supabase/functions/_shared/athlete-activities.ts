@@ -57,14 +57,14 @@ const RECENT_LIMIT = 10;
 
 /** Pure: the outside-training picture from the rows as read (newest first).
  *  Null when the athlete has never logged anything (all consumers no-op on null). */
-export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: BenchmarkRow[]): OutsideTraining | null {
+export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: BenchmarkRow[], /** The member's own date today (YYYY-MM-DD): the 30 days are counted back from it (D96). */ today: string): OutsideTraining | null {
   if (rows.length === 0 && benchmarks.length === 0) return null;
 
   const byType: Record<string, number> = {};
   let last30Count = 0;
   let last30Minutes = 0;
   let last30NoDuration = 0;
-  const cutoff = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - 30 * 864e5).toISOString().slice(0, 10);
   for (const r of rows) {
     const t = r.activity_type ?? "other";
     byType[t] = (byType[t] ?? 0) + 1;

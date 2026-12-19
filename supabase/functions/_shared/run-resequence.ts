@@ -435,7 +435,7 @@ export async function runResequence(
   // "Tell your coach" notes (founder, 2026-11-12): what the athlete asked
   // for, in their words. Shapes type choice, dose and intensity within the
   // readiness pool; never the day count. Spent after this block is applied.
-  const coachNotes = savedRequestsBlock(R.saved_requests.data, "engine");
+  const coachNotes = savedRequestsBlock(R.saved_requests.data, "engine", null, new Date(), R.recent_training.data.timezone || null);
 
   // The catalogue the model sees is pre-filtered to the availability pool —
   // it cannot propose a day-type it was never shown (the validator enforces
