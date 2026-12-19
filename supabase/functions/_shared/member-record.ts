@@ -1056,14 +1056,17 @@ const ENGINE_VERSION_ALIASES: Record<string, string> = {
 };
 
 /** The member's Engine settings, read off their profile row. */
-export function engineSettingsOf(profile: ProfileRow | null): { track: string | null; startPos: number; sequenced: boolean } {
+export function engineSettingsOf(profile: ProfileRow | null): { track: string | null; startPos: number | null; sequenced: boolean } {
   const raw = typeof profile?.engine_program_version === "string" && profile.engine_program_version.trim() !== ""
     ? profile.engine_program_version.trim()
     : null;
   const day = profile?.engine_current_day;
   return {
     track: raw ? (ENGINE_VERSION_ALIASES[raw] ?? raw) : null,
-    startPos: typeof day === "number" && day >= 1 ? day : 1,
+    // The day they are on, as saved. With none saved it is not on file: day 1
+    // is not put in its place, and no days ahead are read (every Engine
+    // member had one when read on 2026-12-19).
+    startPos: typeof day === "number" && day >= 1 ? day : null,
     sequenced: profile?.engine_ai_sequencing === true,
   };
 }
@@ -1166,7 +1169,7 @@ export interface EngineProgramRows {
 }
 const NO_ENGINE_PROGRAM: EngineProgramRows = { programs: [], days: [], daysAhead: [], dayTypes: [] };
 /** The Engine catalog rows for a member on `track`, whose next session is at `currentDay`. */
-export async function pullEngineProgram(supa: SupabaseClient, track: string | null, currentDay: number, sessionPrograms: string[]): Promise<EngineProgramRows> {
+export async function pullEngineProgram(supa: SupabaseClient, track: string | null, currentDay: number | null, sessionPrograms: string[]): Promise<EngineProgramRows> {
   const ids = [...new Set([...(track ? [track] : []), ...sessionPrograms])];
   if (ids.length === 0) return { ...NO_ENGINE_PROGRAM };
   const [programsRes, days, typesRes] = await Promise.all([
@@ -1174,7 +1177,8 @@ export async function pullEngineProgram(supa: SupabaseClient, track: string | nu
     track ? pullEngineProgramDays(supa, track) : Promise.resolve([] as EngineProgramDay[]),
     supa.from("engine_day_types").select("id, name"),
   ]);
-  const ahead = days.filter((d) => d.program_sequence_order >= currentDay).slice(0, ENGINE_POSITIONS_AHEAD);
+  if (track && currentDay == null) console.error("[member-record] an Engine member has no current day saved: no days ahead are read");
+  const ahead = currentDay == null ? [] : days.filter((d) => d.program_sequence_order >= currentDay).slice(0, ENGINE_POSITIONS_AHEAD);
   const dayNumbers = [...new Set(ahead.map((d) => d.engine_workout_day_number).filter((n): n is number => typeof n === "number"))];
   // The day that opens each month of their program: which of them are stored as time trials.
   const firstOfMonth = new Map<number, number>();
@@ -1256,7 +1260,9 @@ export async function pullEngineDetail(supa: SupabaseClient, userId: string, pro
   const [sessions, timeTrials, pacing, preferences, overridesRes] = await Promise.all([
     pullEngineSessions(supa, userId),
     pullEngineTimeTrials(supa, userId),
-    rowsOf(supa, "engine_user_performance_metrics", userId, { order: "day_type", limit: 500 }),
+    // The stored pacing rows are no longer read: the last-five average is
+    // worked out from the sessions themselves (engine-rolling.ts), in one place.
+    Promise.resolve([] as Rows),
     rowsOf(supa, "engine_user_modality_preferences", userId, { order: "user_id", limit: 50 }),
     pullEngineDayOverrides(supa, userId),
   ]);
@@ -1859,7 +1865,11 @@ export async function pullArchivedAt(supa: SupabaseClient, userId: string): Prom
 
 export function archivedAtOf(profile: ProfileRow | null): string | null {
   const value = profile?.programs_archived_at;
-  return typeof value === "string" && value.trim() !== "" && Number.isFinite(Date.parse(value)) ? value : null;
+  if (value == null || value === "") return null;
+  // The column is a timestamp: a value that is not a date is a failed read,
+  // never taken for "nothing was archived".
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) throw new Error("programs_archived_at is not a date");
+  return value;
 }
 
 /** How far back the training summary reads logged sets (8 weeks). */

@@ -92,3 +92,37 @@ Deno.test("D126: a program is not written from a saved value the form no longer 
   assertEquals(buildProblemOf({ ...ok, units: null })?.code, "UNITS_REQUIRED");
   assertEquals(buildProblemOf({ ...ok, days_per_week: null })?.code, "DAYS_PER_WEEK_REQUIRED");
 });
+
+import { assembleMemberText, memberTextFromRecord, NONE_ON_FILE } from "./member-record-text.ts";
+import { archivedAtOf, engineSettingsOf } from "./member-record.ts";
+import { assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
+
+Deno.test("D117: a section that was read and holds nothing says so; one that was not read is left out", () => {
+  assertEquals(NONE_ON_FILE, "None on file.");
+  const src = read("./member-record-text.ts");
+  // Read for every reader, so they say "None on file." when empty.
+  for (const key of ["saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "competition", "evaluation"]) {
+    assert(new RegExp(`\\{ key: "${key}",[^\\n]*, read: true \\},`).test(src), key);
+  }
+  // From the profile: not said to be none when the profile itself could not be read.
+  for (const key of ["loads", "standings", "add_ons"]) assert(new RegExp(`\\{ key: "${key}",[^\\n]*, read: !profileUnread \\},`).test(src), key);
+  // Read only for some readers: left out when it was not read.
+  assert(src.includes("read: !!r.schedule }") && src.includes("read: !!r.coach_changes }") && src.includes("read: !!engineDetail }"));
+  // About the screen, not the member: never "None on file.".
+  for (const key of ["program_day", "engine_day", "library", "today"]) assert(!new RegExp(`\\{ key: "${key}",[^\\n]*read:`).test(src), key);
+  // A member with nothing at all still has no text for a builder.
+  assert(src.includes("anything && read && s.text.trim() === \"\" ? { ...s, text: NONE_ON_FILE } : s"));
+  assertEquals(assembleMemberText([{ key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: NONE_ON_FILE }]), "=== TRAINING OUTSIDE THE PROGRAM ===\nNone on file.");
+  void memberTextFromRecord;
+});
+
+Deno.test("no stand-in for a missing Engine day or an unreadable archive date; a long conversation says it was cut", () => {
+  assertEquals(engineSettingsOf({ engine_program_version: "main_5day", engine_current_day: null } as Any).startPos, null);
+  assertEquals(engineSettingsOf({ engine_program_version: "main_5day", engine_current_day: 14 } as Any).startPos, 14);
+  assertEquals(archivedAtOf({ programs_archived_at: null } as Any), null);
+  assertEquals(archivedAtOf({ programs_archived_at: "2026-11-01T00:00:00Z" } as Any), "2026-11-01T00:00:00Z");
+  assertThrows(() => archivedAtOf({ programs_archived_at: "soon" } as Any), Error, "is not a date");
+  const chat = read("../chat/index.ts");
+  assert(chat.includes("only the last ${CONVERSATION_TURNS_GIVEN} are given below") && chat.includes("prior.slice(-CONVERSATION_TURNS_GIVEN)"));
+  assert(read("../../../src/App.tsx").includes("key.startsWith('wr_review_')"));
+});

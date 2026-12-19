@@ -164,7 +164,7 @@ Deno.test("4. both are in the coach's text and no builder's", () => {
   assert(coach.includes("schedule") && coach.indexOf("schedule") === coach.indexOf("position") + 1);
   assert(!(BUILDER_SECTIONS as readonly string[]).includes("schedule"));
   const text = read("./member-record-text.ts");
-  assert(text.includes(`{ key: "schedule", title: SCHEDULE_TITLE, text: scheduled }`));
+  assert(text.includes(`{ key: "schedule", title: SCHEDULE_TITLE, text: scheduled, read: !!r.schedule }`));
   assert(text.includes("editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null, anchor.todayIso, record.month ?? null)"));
   const chat = read("../chat/index.ts");
   assert(chat.includes(`["account", "engine_detail", "coach_changes", "schedule"]`));

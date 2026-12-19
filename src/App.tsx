@@ -143,6 +143,15 @@ export default function App() {
     // metadata). Runs every load; first touch wins inside.
     captureAcquisition();
 
+    // A briefing used to be kept on the phone as well as on the server
+    // (keys "wr_review_<day>"). The server's copy is the one read since
+    // 2026-12-19; what older versions left behind is cleared here.
+    try {
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith('wr_review_'))
+        .forEach((key) => localStorage.removeItem(key));
+    } catch { /* storage not available: nothing to clear */ }
+
     // The time zone follows the device; the server saves it.
     const syncTimezone = () => {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;

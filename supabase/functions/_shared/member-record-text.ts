@@ -156,6 +156,9 @@ export function savedRequestsForCoach(notes: CoachNote[], at: NoteReaderPosition
     : "");
 }
 
+/** What a section that was read and holds nothing says (D117). */
+export const NONE_ON_FILE = "None on file.";
+
 /** Pure: put the sections together. Empty sections are left out. */
 export function assembleMemberText(sections: MemberTextSection[]): string {
   return sections
@@ -353,7 +356,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
 
   const today = anchor ? `${anchor.todayLine}.` : "(Today's date where they are could not be worked out: their time zone is not on file. Do not state today's date or work out any date from it.)";
 
-  const sections: MemberTextSection[] = [
+  const built: Array<MemberTextSection & { read?: boolean }> = [
     // The one profile text (profile-on-file.ts memberProfileText): the same
     // words the coach and the briefing read. Until 2026-12-06 the file wrote
     // the profile its own, older way, in two sections.
@@ -362,28 +365,39 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: profileUnread ? `${unread("their profile")} Their loads, their standings and their add-ons come from it and are not shown either. Say the profile could not be read; do not say nothing is saved.` : memberProfileText(profile as MemberProfileRow | null) },
     // Every percentage of a lift on file, worked out by the server so the
     // coach quotes a load and never multiplies one out (owner, 2026-12-18).
-    { key: "loads", title: LIFT_LOADS_TITLE, text: liftLoadsText(profile as { lifts?: Record<string, unknown> | null; units?: string | null } | null) },
+    { key: "loads", title: LIFT_LOADS_TITLE, text: liftLoadsText(profile as { lifts?: Record<string, unknown> | null; units?: string | null } | null), read: !profileUnread },
     // Their numbers against the reference standards (standings.ts): the one
     // place these lines are written, for every reader (2026-12-09).
-    { key: "standings", title: STANDINGS_TITLE, text: standingsText(profile as RawProfileRow | null) },
-    { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
-    { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
-    { key: "schedule", title: SCHEDULE_TITLE, text: scheduled },
-    { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
+    { key: "standings", title: STANDINGS_TITLE, text: standingsText(profile as RawProfileRow | null), read: !profileUnread },
+    { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved, read: true },
+    { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained, read: true },
+    { key: "schedule", title: SCHEDULE_TITLE, text: scheduled, read: !!r.schedule },
+    { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText, read: true },
     { key: "program_day", title: "THE PROGRAM DAY OPEN ON THEIR SCREEN", text: input.programDay ?? "" },
-    { key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges },
-    { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
-    { key: "did", title: EVIDENCE_HEADING, text: did },
-    { key: "logged", title: did.trim() ? `WHAT ELSE THEY LOGGED (the last ${MEMBER_TEXT_LOG_DAYS} days)` : `WHAT THEY LOGGED (the last ${MEMBER_TEXT_LOG_DAYS} days)`, text: logged },
-    { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside },
-    { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile) },
-    { key: "competition", title: "THEIR COMPETITION HISTORY", text: competition },
-    { key: "evaluation", title: "THEIR EVALUATION", text: evaluation },
-    { key: "engine", title: "THEIR ENGINE", text: engine },
+    { key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges, read: !!r.coach_changes },
+    { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons, read: true },
+    { key: "did", title: EVIDENCE_HEADING, text: did, read: true },
+    { key: "logged", title: did.trim() ? `WHAT ELSE THEY LOGGED (the last ${MEMBER_TEXT_LOG_DAYS} days)` : `WHAT THEY LOGGED (the last ${MEMBER_TEXT_LOG_DAYS} days)`, text: logged, read: true },
+    { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside, read: true },
+    { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile), read: !profileUnread },
+    { key: "competition", title: "THEIR COMPETITION HISTORY", text: competition, read: true },
+    { key: "evaluation", title: "THEIR EVALUATION", text: evaluation, read: true },
+    { key: "engine", title: "THEIR ENGINE", text: engine, read: !!engineDetail },
     { key: "engine_day", title: "THE ENGINE DAY OPEN ON THEIR SCREEN", text: input.engineDay ?? "" },
     { key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today },
     { key: "library", title: "METCON SAMPLES AND ARTICLES", text: input.library ?? "" },
-  ].filter((s) => s.text.trim() !== "");
+  ];
+  // A member with nothing but today's date has no text for a builder, as before.
+  const anything = built.some((s) => s.key !== "today" && s.text.trim() !== "");
+  // D117 (owner, 2026-12-19): a section about the member's own records that
+  // was read and holds nothing says so, in the same words everywhere, so
+  // "they have none" is never mistaken for "this was not given to me". A
+  // section that was not read for this reader, and the three about what is on
+  // the screen (the open program day, the open Engine day, the samples), are
+  // left out as before.
+  const sections: MemberTextSection[] = built
+    .map(({ read, ...s }) => (anything && read && s.text.trim() === "" ? { ...s, text: NONE_ON_FILE } : s))
+    .filter((s) => s.text.trim() !== "");
   const file: MemberText = { sections, text: "", position };
   // A member with nothing but today's date has no text for a builder.
   file.text = sections.some((s) => s.key !== "today") ? sectionsText(file, BUILDER_SECTIONS) : "";

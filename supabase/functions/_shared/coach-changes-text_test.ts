@@ -81,7 +81,7 @@ Deno.test("4. it is a section of the coach's text, beside the program, and no bu
   assert(coach.indexOf("coach_changes") > coach.indexOf("program") && coach.indexOf("coach_changes") < coach.indexOf("last_month_metcons"));
   assert(!(BUILDER_SECTIONS as readonly string[]).includes("coach_changes"));
   const src = read("./member-record-text.ts");
-  assert(src.includes(`{ key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges }`));
+  assert(src.includes(`{ key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges, read: !!r.coach_changes }`));
   assertEquals(COACH_CHANGES_TITLE, "CHANGES THE COACH MADE TO THEIR PROGRAM (each was saved when it was made)");
 });
 

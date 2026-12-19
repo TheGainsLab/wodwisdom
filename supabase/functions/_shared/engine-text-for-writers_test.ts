@@ -153,7 +153,8 @@ Deno.test("5. a program writer is given THEIR ENGINE, the coach's own section, i
   assertEquals(of(builder), of(coach));
   const text = sectionsText(builder, BUILDER_SECTIONS);
   assertEquals(count(text, "=== THEIR ENGINE ==="), 1);
-  assert(!text.includes("They also train the Engine") && !text.includes("=== ADD-ONS ==="), "the one-line Engine note is still written");
+  // With no add-on saved the section says so (D117); the one-line Engine note is not in it.
+  assert(!text.includes("They also train the Engine") && text.includes("=== ADD-ONS ===\nNone on file."), "the one-line Engine note is still written");
   // The open-day sections stay the chat's.
   for (const k of ["engine_day", "program_day", "evaluation"]) assert(!(BUILDER_SECTIONS as readonly string[]).includes(k), k);
 });

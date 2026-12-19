@@ -255,6 +255,9 @@ const ENGINE_CHIP_KEYS: Record<string, string> = {
   "how should i pace this?": "pace",
 };
 
+/** How many earlier turns of the conversation the Coach is given. */
+const CONVERSATION_TURNS_GIVEN = 10;
+
 Deno.serve(async (req) => {
   const cors = getCorsHeaders(req);
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -951,7 +954,12 @@ Deno.serve(async (req) => {
     const prior = [...(history || [])];
     const last = prior[prior.length - 1];
     if (last && last.role === "user" && typeof last.content === "string" && last.content.trim() === String(question).trim()) prior.pop();
-    for (const m of prior.slice(-10)) {
+    // The last ten turns are given. When the conversation is longer the cut is
+    // said (D94), so what was said earlier is not taken for never said.
+    if (prior.length > CONVERSATION_TURNS_GIVEN) {
+      messages.push({ role: "user", content: `(This conversation has ${prior.length} earlier turns; only the last ${CONVERSATION_TURNS_GIVEN} are given below. What was said before them is not shown to you: if they refer to it, say you do not have it and ask.)` });
+    }
+    for (const m of prior.slice(-CONVERSATION_TURNS_GIVEN)) {
       if (m.role === "user" || m.role === "assistant") {
         messages.push({ role: m.role, content: m.content });
       }
