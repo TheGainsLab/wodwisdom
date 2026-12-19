@@ -13,6 +13,7 @@
  * JSON. Pure — the caller selects the row.
  */
 
+import { unitsOnFile } from "./units-on-file.ts";
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
 import { ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS } from "./tier-status.ts";
 import { equipmentLabel } from "./equipment-labels.ts";
@@ -101,7 +102,10 @@ export function goalLines(p: { goal?: string | null; engine_goal?: string | null
 export function memberProfileText(profile: MemberProfileRow | null | undefined, tiers: readonly number[] = [1, 2, 3]): string {
   if (!profile) return "";
   const p = profile;
-  const u = p.units === "kg" ? "kg" : "lbs";
+  // The unit as saved. With none saved a number is written without a unit
+  // and the Units line says "not set": pounds are not put in its place (D109).
+  const saved = unitsOnFile(p.units);
+  const u = saved ?? "(unit not set)";
   const t1: string[] = [];
   const t2: string[] = [];
   const t3: string[] = [];
@@ -109,9 +113,9 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
   // Tier 1 — Basics
   t1.push(`Age: ${p.age != null && p.age > 0 ? p.age : "not set"} · Gender: ${p.gender ? p.gender : "not set"}`);
   t1.push(
-    `Height: ${p.height != null && p.height > 0 ? `${p.height} ${u === "kg" ? "cm" : "in"}` : "not set"}` +
+    `Height: ${p.height != null && p.height > 0 ? `${p.height} ${saved === "kg" ? "cm" : saved === "lbs" ? "in" : "(unit not set)"}` : "not set"}` +
     ` · Bodyweight: ${p.bodyweight != null && p.bodyweight > 0 ? `${p.bodyweight} ${u}` : "not set"}` +
-    ` · Units: ${u}`,
+    ` · Units: ${saved ?? "not set"}`,
   );
 
   // Tier 2 — Your Numbers

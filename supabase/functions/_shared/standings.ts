@@ -19,6 +19,7 @@
  *
  * FACTS ONLY, and no examples of an athlete (founder, 2026-11-26). Pure.
  */
+import { unitsOnFile } from "./units-on-file.ts";
 import { buildAthleteModel, normalizeGender, parseTimeSeconds, profileStaticFromRow, type RawProfileRow } from "./athlete-model.ts";
 
 /** The section's heading, wherever it is read. */
@@ -61,15 +62,18 @@ export function standingsText(row: RawProfileRow | null | undefined): string {
   // From the profile alone: no competition and no training is passed in, so
   // none of their figures are computed.
   const model = buildAthleteModel(profile, null, {});
-  const unit = profile.units === "kg" ? "kg" : "lbs";
+  // The unit as saved. With none saved, a weight is written without a unit
+  // and the bike line, which needs their bodyweight in pounds, is not worked out (D109).
+  const saved = unitsOnFile(profile.units);
+  const unit = saved ?? "(unit not set)";
   const lines = Object.entries(model.normative as Record<string, Standing>)
     .map(([key, s]) => standingLine(key, s, unit))
     .filter(Boolean);
   // The 10-minute air bike test against bodyweight in pounds (founder,
   // 2026-12-09): 1.00 is the standard, for men and women alike.
   const bikeCalories = profile.conditioning?.["10min_bike_cals"];
-  const pounds = typeof profile.bodyweight === "number" && profile.bodyweight > 0
-    ? (unit === "kg" ? profile.bodyweight * LBS_PER_KG : profile.bodyweight)
+  const pounds = saved && typeof profile.bodyweight === "number" && profile.bodyweight > 0
+    ? (saved === "kg" ? profile.bodyweight * LBS_PER_KG : profile.bodyweight)
     : null;
   if (typeof bikeCalories === "number" && bikeCalories > 0 && pounds) {
     lines.push(`${standingLine("10_min_bike_calories_to_bodyweight", { value: bikeCalories / pounds, threshold: 1 }, unit)}. ${BIKE_LINE_READING}`);
@@ -78,6 +82,7 @@ export function standingsText(row: RawProfileRow | null | undefined): string {
   // take is named with the reason; so is the group that needs a gender.
   const notes: string[] = [];
   const cap = row.units === "kg" ? 700 : 1500;
+  if (!saved && lines.length > 0) notes.push("(No weight unit is saved on the profile, so the figures above carry no unit and the air bike comparison is not stated.)");
   for (const [k, v] of Object.entries((row.lifts ?? {}) as Record<string, unknown>)) {
     if (typeof v === "number" && v > cap) notes.push(`(Their saved ${k.replace(/_/g, " ")} of ${v} ${unit} is above ${cap} ${unit}, the most a comparison takes, and is used in none of them.)`);
   }

@@ -33,6 +33,7 @@
  *     prompt, not a parallel channel.
  */
 
+import { unitsOnFile } from "./units-on-file.ts";
 import { MemberZoneError } from "./account-status.ts";
 import { activeNotes } from "./coach-notes.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -850,6 +851,12 @@ export function writerPayloadFromRecord(
 
   // "Tell your coach" notes active for Programming.
   const coachNoteTexts: string[] = activeNotes(sections.saved_requests.data, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber }).map((n) => n.text);
+  // A program is written in the member's own unit: with none saved nothing
+  // is written in pounds in its place (D109).
+  if (unitsOnFile(profile.units) == null) {
+    console.error(`[build-writer-payload] no weight unit is saved for ${userId}`);
+    throw new Error("units are not on file: a program cannot be written without knowing whether the member lifts in lbs or kg");
+  }
   const payload: WriterPayload = {
     basics: {
       age: asNumber(profile.age),

@@ -9,6 +9,7 @@
  * is what makes per-member COGS cents, not the ~$1 of full individual generation.
  */
 
+import { requireUnits } from "../units-on-file.ts";
 import type { WriterOutput } from "../v2-output-schema.ts";
 import { normalizeGender } from "../athlete-model.ts";
 import type { DomainPack } from "../domain-packs/types.ts";
@@ -33,7 +34,7 @@ export function computeCohortScaling(
   pack: DomainPack,
 ): ScalingResult {
   const lifts = athlete.payload.lifts ?? {};
-  const unit: "lbs" | "kg" = athlete.payload.basics.units ?? "lbs";
+  const unit: "lbs" | "kg" = requireUnits(athlete.payload.basics.units);
   const displayToLiftKey = pack.scaling.displayToLiftKey;
   const inc = pack.scaling.loadIncrement(unit);
   const banned = new Set(

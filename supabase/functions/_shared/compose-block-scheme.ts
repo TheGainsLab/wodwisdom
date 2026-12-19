@@ -73,7 +73,8 @@ export function composeBlockScheme(
 
   switch (sf.format) {
     case "amrap":
-      return `AMRAP ${sf.minutes ?? "?"}`;
+      // With no minutes stored the header says AMRAP and gives no number (D109).
+      return sf.minutes != null ? `AMRAP ${sf.minutes}` : "AMRAP";
 
     case "emom": {
       let s = `EMOM ${sf.minutes ?? "?"}`;

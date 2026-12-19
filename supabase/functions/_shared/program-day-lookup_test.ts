@@ -81,5 +81,5 @@ Deno.test("the lookup reads and saves nothing; the chat mounts it for a Programm
   assert(chat.includes("read it with read_program_days before you answer") && chat.includes("Never describe a workout you have not been given or read."));
   // What the file's own section writes for a day is what the lookup writes.
   const ev = Deno.readTextFileSync(new URL("./program-evidence.ts", import.meta.url));
-  assert(ev.includes("lines.push(`  ${name} (${d.date ?? \"?\"}): ${evidenceDayParts(d)}`);") && ev.includes("const name = `${weekLabel(d.month ?? 1, d.week)} Day ${d.day}`;"));
+  assert(ev.includes("lines.push(`  ${name} (${d.date ?? \"date not on file\"}): ${evidenceDayParts(d)}`);") && ev.includes("const name = `${weekLabel(d.month ?? 1, d.week)} Day ${d.day}`;"));
 });

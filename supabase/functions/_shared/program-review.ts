@@ -22,6 +22,7 @@
  * It replaces the AI month in review, which told members counts of what was
  * written for them as if they had logged it.
  */
+import { unitsOnFile } from "./units-on-file.ts";
 import { doneSetGroups, setWasDone } from "./logged-block-summary.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { ActivityRow } from "./athlete-activities.ts";
@@ -202,7 +203,9 @@ function entryAsMovement(e: WorkoutLogEntryRow): MovementRow {
 /** Pure: the month in review, from the rows. */
 export function programReview(input: ProgramReviewInput): ProgramReview {
   const { month } = input;
-  const units = typeof input.profile?.units === "string" ? input.profile.units as string : "lbs";
+  // The member's unit as saved. With none, a weight that carries no unit of
+  // its own is shown as the number alone (D109).
+  const units: string = unitsOnFile(input.profile?.units) ?? "";
   const maxes = maxesOf(input.profile);
 
   const monthDays = input.days.filter((d) => (d.month_number ?? 1) === month);

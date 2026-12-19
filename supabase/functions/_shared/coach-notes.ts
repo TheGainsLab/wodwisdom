@@ -147,7 +147,15 @@ export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean
     }
     return `saved ${n.created_at.slice(0, 10)} UTC`;
   };
-  const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
+  // How long each lasts, by its stored value. A value that is none of the
+  // three is said to be that: it is not read as a one-week request (D109).
+  const length = (n: CoachNote) => {
+    if (n.horizon === "until_removed") return "until they remove it";
+    if (n.horizon === "this_month") return "for this month";
+    if (n.horizon === "next_week") return "for the next week written";
+    console.error("[coach-notes] a saved request has an unknown horizon:", JSON.stringify(n.horizon ?? null), n.id);
+    return "how long it lasts is not on file";
+  };
   // For the coach, which is shown a request after a week was written with it.
   // The week is named as every reader is given it: the number the member's
   // pages show, with its place in the month after the first month.

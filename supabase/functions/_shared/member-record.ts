@@ -1352,6 +1352,17 @@ export interface AccountRows {
    *  no program day behind it). They count as questions. */
   standaloneReviewsTotal: number;
 }
+/** Today's count of questions as the database gives it. The database
+ *  function answers with no value when the member has no row for today, which
+ *  is "none asked today": that is 0. Any other answer that is not a count is a
+ *  failed read, never taken for 0 (D109). */
+function questionsCount(value: unknown): number {
+  if (value == null) return 0;
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n < 0) throw new Error(`get_daily_usage: the count of today's questions came back as ${JSON.stringify(value)}`);
+  return n;
+}
+
 /** The member's saved time zone, for working out their own date. `ok` false
  *  when the read failed or no real zone is saved: the caller must not fall
  *  back to another zone. A zone never synced reads as the column's default,
@@ -1388,7 +1399,7 @@ export async function pullAccount(supa: SupabaseClient, userId: string): Promise
     person: must(person, "profiles") as Record<string, unknown> | null,
     entitlements,
     paidPeriods,
-    questionsToday: Number(must(today, "get_daily_usage") ?? 0) || 0,
+    questionsToday: questionsCount(must(today, "get_daily_usage")),
     questionsTotal: (total as { count?: number | null }).count ?? 0,
     standaloneReviewsTotal: (reviews as { count?: number | null }).count ?? 0,
   };

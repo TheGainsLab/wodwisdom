@@ -324,7 +324,7 @@ async function runReview(
           } else if (m.reps != null) {
             parts.push(`${m.reps} reps`);
           }
-          if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? "lbs"}`);
+          if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? ""}`);
           if (m.rpe != null) parts.push(`RPE ${m.rpe}`);
           if (m.time_seconds != null) parts.push(`${m.time_seconds}s`);
           if (m.distance != null) parts.push(`${m.distance}${m.distance_unit ?? ""}`);

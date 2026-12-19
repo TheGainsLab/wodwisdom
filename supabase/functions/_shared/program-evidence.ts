@@ -86,7 +86,7 @@ export function summarizeEvidence(days: EvidenceDay[], now: Date = new Date()): 
     const name = `${weekLabel(d.month ?? 1, d.week)} Day ${d.day}`;
     if (d.status === "not_done") { lines.push(`  ${name}: NOT DONE`); continue; }
     if (d.date && (!lastDate || d.date > lastDate)) lastDate = d.date;
-    lines.push(`  ${name} (${d.date ?? "?"}): ${evidenceDayParts(d)}`);
+    lines.push(`  ${name} (${d.date ?? "date not on file"}): ${evidenceDayParts(d)}`);
   }
   const notDone = ordered.filter((d) => d.status === "not_done").length;
   const layoff = lastDate ? Math.floor((now.getTime() - new Date(lastDate).getTime()) / 864e5) : null;

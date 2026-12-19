@@ -66,7 +66,8 @@ export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: Benchma
   let last30NoDuration = 0;
   const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - 30 * 864e5).toISOString().slice(0, 10);
   for (const r of rows) {
-    const t = r.activity_type ?? "other";
+    // An activity saved with no type is counted as that, not as "other" (D109).
+    const t = r.activity_type ?? "type not given";
     byType[t] = (byType[t] ?? 0) + 1;
     if (r.date >= cutoff) {
       last30Count += 1;
