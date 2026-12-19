@@ -59,7 +59,7 @@ Deno.test("the answer holds the workout as written, whether it is trained and wh
   const text = lookupText(record("m2w2d2"), lookedUpDays(DAYS as any, [{ week: 6, day: 2 }, { week: 6, day: 3 }]), blocks as any, movements as any, logged);
   const [first, second] = text.split("\n\n=== ");
   assert(first.startsWith("=== Week 6 (Month 2, Week 2), Day 2 (trained 2026-10-05) ===\nStrength\n5 x 5\nBack Squat"), first);
-  assert(first.endsWith('WHAT THEY LOGGED ON THIS DAY: Strength: Back Squat 2×5 @ 100 kg — "felt heavy"'), first);
+  assert(first.endsWith('WHAT THEY LOGGED ON THIS DAY: Strength: Back Squat 2×5 at 100 kg — "felt heavy"'), first);
   // An untrained day says so and has no logged line; a day with no stored workout says so.
   assert(second.startsWith("Week 6 (Month 2, Week 2), Day 3 (not trained) ===\n(no workout is stored for this day)"), second);
   assert(!second.includes("WHAT THEY LOGGED"));

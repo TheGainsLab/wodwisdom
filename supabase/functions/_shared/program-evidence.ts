@@ -13,17 +13,19 @@
 
 import { weekLabel } from "./program-position-answer.ts";
 import { trainedDayLogs } from "./day-trained.ts";
+import { movementWork, setsOfBlock, setWasDone } from "./logged-block-summary.ts";
 import type { MemberRecord } from "./member-record.ts";
 
 export interface EvidenceMovement {
   movement: string;
-  sets: number;
-  reps: number | null;
-  weight: number | null;
-  unit: string | null;
-  prescribed_weight: number | null;
-  prescribed_reps: number | null;
-  rpe: number | null;
+  /** The sets that were done, in the one summary's words
+   *  (logged-block-summary.ts): "5×5 at 225 lbs · RPE 7", or each set in
+   *  turn where they differ. "" when nothing was entered for them. */
+  work: string;
+  /** The weight written for the movement, with its unit, when a set was
+   *  logged at a different weight. null when none was written or every set
+   *  was done at it. */
+  prescribed: string | null;
   skipped: boolean;
   skip_reason: string | null;
 }
@@ -57,16 +59,8 @@ export function evidenceDayParts(d: EvidenceDay): string {
   const parts: string[] = [];
   for (const b of d.blocks) {
     if (b.skipped) { parts.push(`${b.label} SKIPPED${b.skip_reason ? ` (${b.skip_reason})` : ""}`); continue; }
-    const mv = b.movements.filter((m) => !m.skipped).map((m) => {
-      const bits: string[] = [m.movement];
-      if (m.sets > 0 && m.reps != null) bits.push(`${m.sets}×${m.reps}`);
-      if (m.weight != null) {
-        bits.push(`@ ${r1(m.weight)}${m.unit ? ` ${m.unit}` : ""}`);
-        if (m.prescribed_weight != null && Math.abs(m.prescribed_weight - m.weight) >= 0.5) bits.push(`(prescribed ${r1(m.prescribed_weight)})`);
-      }
-      if (m.rpe != null) bits.push(`RPE ${m.rpe}`);
-      return bits.join(" ");
-    });
+    const mv = b.movements.filter((m) => !m.skipped).map((m) =>
+      [m.movement, m.work, m.prescribed ? `(prescribed ${m.prescribed})` : ""].filter(Boolean).join(" "));
     const skippedMv = b.movements.filter((m) => m.skipped).map((m) => `${m.movement} skipped${m.skip_reason ? ` (${m.skip_reason})` : ""}`);
     const head = [b.label + ":", ...mv, ...skippedMv].join(" ");
     const tail: string[] = [];
@@ -123,7 +117,7 @@ export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, month
   const entries = [...(r.trained.data.entries as unknown as Array<E & { sort_order?: number | null }>)].sort(bySort);
 
   type B = { id: string; log_id: string; block_type: string | null; block_label: string | null; score: string | null; time_domain: string | null; rpe: number | null; notes: string | null };
-  type E = { log_id: string; block_id: string | null; block_label: string | null; movement: string; sets: number | null; reps: number | null; reps_completed: number | null; weight: number | null; weight_unit: string | null; prescribed_weight: number | null; prescribed_reps: number | null; rpe: number | null; completed: boolean | null; skip_reason: string | null };
+  type E = { log_id: string; block_id: string | null; block_label: string | null; movement: string; sets: number | null; reps: number | null; reps_completed: number | null; weight: number | null; weight_unit: string | null; prescribed_weight: number | null; prescribed_reps: number | null; rpe: number | null; completed: boolean | null; skip_reason: string | null; set_number?: number | null; hold_seconds?: number | null; distance?: number | null; distance_unit?: string | null; calories?: number | null };
 
   const out: EvidenceDay[] = [];
   for (const d of days) {
@@ -132,24 +126,20 @@ export function evidenceFromRecord(record: MemberRecord, uptoWeek: number, month
     const bs = ((blocks ?? []) as B[]).filter((b) => b.log_id === log.id);
     const es = ((entries ?? []) as E[]).filter((e) => e.log_id === log.id);
     const evBlocks: EvidenceBlock[] = bs.map((b) => {
-      const mine = es.filter((e) => e.block_id === b.id || (e.block_id == null && e.block_label === b.block_label));
+      const mine = setsOfBlock(es, b);
       // Collapse per-set rows into one line per movement.
       const byMv = new Map<string, E[]>();
       for (const e of mine) byMv.set(e.movement, [...(byMv.get(e.movement) ?? []), e]);
       const movements: EvidenceMovement[] = [...byMv.entries()].map(([movement, rows]) => {
-        const done = rows.filter((r) => r.completed !== false);
-        const w = done.map((r) => r.weight).filter((x): x is number => x != null);
-        const pw = rows.map((r) => r.prescribed_weight).filter((x): x is number => x != null);
-        const rpe = done.map((r) => r.rpe).filter((x): x is number => x != null);
+        const done = rows.filter(setWasDone);
+        // The written weight is said when a set was logged at another weight.
+        // Sets written at different weights are each said, in order.
+        const off = done.filter((r) => r.prescribed_weight != null && r.weight != null && Math.abs(r.prescribed_weight - r.weight) >= 0.5);
+        const written = [...new Set(off.map((r) => `${r1(r.prescribed_weight as number)}${r.weight_unit ? ` ${r.weight_unit}` : ""}`))];
         return {
           movement,
-          sets: done.length,
-          reps: done[0]?.reps_completed ?? done[0]?.reps ?? null,
-          weight: w.length ? Math.max(...w) : null,
-          unit: rows[0]?.weight_unit ?? null,
-          prescribed_weight: pw.length ? Math.max(...pw) : null,
-          prescribed_reps: rows[0]?.prescribed_reps ?? null,
-          rpe: rpe.length ? Math.round((rpe.reduce((a, c) => a + c, 0) / rpe.length) * 10) / 10 : null,
+          work: movementWork(rows, ""),
+          prescribed: written.length ? written.join(", ") : null,
           skipped: done.length === 0,
           skip_reason: done.length === 0 ? (rows.find((r) => r.skip_reason)?.skip_reason ?? null) : null,
         };

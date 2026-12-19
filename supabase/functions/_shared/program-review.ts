@@ -22,6 +22,7 @@
  * It replaces the AI month in review, which told members counts of what was
  * written for them as if they had logged it.
  */
+import { doneSetGroups, setWasDone } from "./logged-block-summary.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { ActivityRow } from "./athlete-activities.ts";
 import { type DayLog, trainedDayLogs } from "./day-trained.ts";
@@ -136,7 +137,7 @@ const num = (n: number): string => String(Math.round(n * 100) / 100);
 /** The sets that were done: one marked not done, or skipped, is left out. */
 function done(entries: WorkoutLogEntryRow[]): WorkoutLogEntryRow[] {
   return entries
-    .filter((e) => e.completed !== false && !e.skip_reason)
+    .filter(setWasDone)
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || (a.set_number ?? 0) - (b.set_number ?? 0));
 }
 
@@ -171,7 +172,7 @@ function totalLabel(sessions: Array<{ totals: Totals }>): string | null {
   }
   const parts: string[] = [];
   if (reps > 0) parts.push(`${num(reps)} reps`);
-  for (const [u, n] of distance) parts.push(`${num(n)} ${u}`);
+  for (const [u, n] of distance) parts.push(u ? `${num(n)} ${u}` : num(n));
   if (seconds > 0) parts.push(`${num(seconds)} s`);
   return parts.length ? parts.join(" · ") : null;
 }
@@ -248,30 +249,25 @@ export function programReview(input: ProgramReviewInput): ProgramReview {
       if (noteHere && names.length > 0 && !noteUnderLift) notes.push({ date: dateOf(b), movements: names, note: noteHere });
       const dayId = logs.get(b.log_id)?.source_id ?? "";
       for (const [name, rows] of moves) {
-        const groups = new Map<string, { n: number; row: WorkoutLogEntryRow; reps: number | null }>();
         const totals: Totals = { reps: 0, distance: new Map(), seconds: 0 };
-        for (const r of rows) {
-          const reps = r.reps_completed ?? r.reps;
-          const n = r.sets ?? 1;
-          const key = [reps, r.weight, r.hold_seconds, r.distance, r.distance_unit, r.weight_unit].join("|");
-          const g = groups.get(key);
-          if (g) g.n += n; else groups.set(key, { n, row: r, reps });
-          if (reps) totals.reps += reps * n;
-          else if (r.distance) { const u = r.distance_unit ?? "m"; totals.distance.set(u, (totals.distance.get(u) ?? 0) + r.distance * n); }
-          else if (r.hold_seconds) totals.seconds += r.hold_seconds * n;
+        // The sets, grouped by the one summary (logged-block-summary.ts):
+        // identical neighbours are one line, sets that differ each have their
+        // own, in the order logged. Effort is shown on its own, below.
+        const groups = doneSetGroups(rows, units, { rpe: false });
+        for (const g of groups) {
+          if (g.reps) totals.reps += g.reps * g.n;
+          else if (g.distance) { const u = g.distance_unit ?? ""; totals.distance.set(u, (totals.distance.get(u) ?? 0) + g.distance * g.n); }
+          else if (g.hold_seconds) totals.seconds += g.hold_seconds * g.n;
         }
         const max = type === "strength" ? maxes.get(liftOnDay.get(`${dayId}|${name.trim()}`) ?? "") : undefined;
-        const lines: ReviewSetLine[] = [...groups.values()].map(({ n, row, reps }) => {
-          const unit = row.weight_unit || units;
-          return {
-            what: reps ? `${n}×${reps}`
-              : row.distance ? `${n}×${num(row.distance)} ${row.distance_unit ?? "m"}`
-              : row.hold_seconds ? `${n}×${row.hold_seconds} s`
-              : `${n} set${n === 1 ? "" : "s"}`,
-            weight: row.weight ? `${num(row.weight)} ${unit}` : "",
-            pct: row.weight && max && unit === units ? `${Math.round((100 * row.weight) / max)}% of max` : "",
-          };
-        });
+        const lines: ReviewSetLine[] = groups.map((g) => ({
+          what: g.reps ? `${g.n}×${g.reps}`
+            : g.distance ? `${g.n}×${num(g.distance)}${g.distance_unit ? ` ${g.distance_unit}` : ""}`
+            : g.hold_seconds ? `${g.n}×${g.hold_seconds} s`
+            : `${g.n} set${g.n === 1 ? "" : "s"}`,
+          weight: g.weight ? `${num(g.weight)} ${g.unit}` : "",
+          pct: g.weight && max && g.unit === units ? `${Math.round((100 * g.weight) / max)}% of max` : "",
+        }));
         const rpes = rows.map((r) => r.rpe).filter((r): r is number => r != null);
         const effort = b.rpe ?? (rpes.length ? Math.round(rpes.reduce((a, c) => a + c, 0) / rpes.length) : null);
         items.set(name, [...(items.get(name) ?? []), {
