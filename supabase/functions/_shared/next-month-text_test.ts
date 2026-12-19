@@ -11,7 +11,7 @@ Deno.test("a quarterly member is NOT told to wait for renewal: every 30 days wit
   const t = nextMonthLine("quarterly");
   assertEquals(t, NEXT_MONTH_QUARTERLY);
   assertMatch(t, /do NOT wait for renewal/);
-  assertMatch(t, /every 30 days/);
+  assertMatch(t, /each time another 30 days of the paid quarter have passed/);
 });
 
 Deno.test("an unknown cadence adds no line, so nothing is asserted about this athlete", () => {

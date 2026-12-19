@@ -68,3 +68,11 @@ Deno.test("the briefing is asked for no predicted duration, limiter or worked-ou
   assert(fn.includes("OUTPUT RULES (these OVERRIDE any conflicting instruction above):\n${BRIEFING_NUMBERS_RULE}"));
   assert(!read("./profile-on-file.ts").includes("suggest appropriate weights"));
 });
+
+// Owner, 2026-12-19 (C3): the Coach's instructions promise no time the server does not supply.
+Deno.test("the Coach's instructions say what releases the next days or month, and promise no time", () => {
+  const tracks = read("./engine-tracks.ts"), next = read("./next-month-text.ts");
+  for (const gone of ["usually within the hour", "usually within a day", "day 30, day 60"]) assert(!tracks.includes(gone) && !next.includes(gone), gone);
+  assert(tracks.includes("give no time for it"));
+  assert(next.includes("state neither, and say what releases it"));
+});

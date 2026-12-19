@@ -16,8 +16,8 @@ export const NEXT_MONTH_MONTHLY =
   "NEXT MONTH for this athlete: they pay MONTHLY. A new month is built when their subscription renews, one per payment.";
 export const NEXT_MONTH_QUARTERLY =
   "NEXT MONTH for this athlete: they pay QUARTERLY. They do NOT wait for renewal: one payment covers three months, released " +
-  "one at a time — the first at payment, then one every 30 days from the start of the paid quarter (day 30, day 60). A daily " +
-  "job builds it, usually within a day of falling due.";
+  "one at a time: the first at payment, then one each time another 30 days of the paid quarter have passed. Each is built " +
+  "after it falls due. You are not given the date it falls due or how long the build takes: state neither, and say what releases it.";
 
 /** The line for the coach's context. "" when the cadence is not known: the
  *  standing instructions then give both rules. */
