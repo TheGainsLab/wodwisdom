@@ -143,7 +143,7 @@ Deno.test("4. THEIR ENGINE says of a time trial only what it alone does: the pac
   // Earlier time trials are not listed again here: like any session type, they are counted and averaged.
   assert(!text.includes("before it") && !text.includes("244 ("), text);
   const counted = lines.find((l) => l.startsWith("- Time Trial on c2 row erg:") || l.startsWith("- time trial on c2 row erg:")) ?? "";
-  assert(counted.includes("2 sessions; no target; best pace 251.4 meters/min; average pace 247.7 meters/min"), text);
+  assert(counted.includes("2 sessions; no target saved on any of them; best pace 251.4 meters/min; average pace 247.7 meters/min"), text);
 });
 
 Deno.test("5. a program writer is given THEIR ENGINE, the coach's own section, in place of the one-line note", () => {

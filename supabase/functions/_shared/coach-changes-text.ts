@@ -52,7 +52,8 @@ export function coachChangesText(
       out.push(`${head} They tapped Undo on ${localDate(c.resolved_at)}: the block was put back as it was before this change.`);
       continue;
     }
-    out.push(`${head} In force. Before this change the block was:`);
+    // What is recorded: it was applied, and no Undo is recorded for it (D95).
+    out.push(`${head} Applied; no Undo is recorded for it. Before this change the block was:`);
     const original = (c.original ?? null) as (BlockRow & { movements?: MovementRow[] }) | null;
     if (original) for (const line of formatBlock(original, original.movements ?? []).split("\n")) out.push(`    ${line}`);
   }

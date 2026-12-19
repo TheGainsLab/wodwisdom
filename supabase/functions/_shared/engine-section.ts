@@ -137,10 +137,6 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
   // The time trial of the month they are in. The first day of every month of
   // every track is a time trial (counted over all nine tracks, 2026-12-14),
   // and the sequencer never replaces one.
-  const here = currentDay != null ? catalog.days.find((d) => d.program_sequence_order === currentDay) : undefined;
-  const monthTrial = here?.month != null ? catalog.days.find((d) => d.month === here.month) : undefined;
-  if (monthTrial) out.push(`The time trial of the month they are in is Day ${monthTrial.program_sequence_order}. It is 10 minutes and can be done on any machine.`);
-
   // ── The days ahead ────────────────────────────────────────────────────────
   const ahead = currentDay != null ? catalog.days.filter((d) => d.program_sequence_order >= currentDay) : [];
   const written = new Map((engine.sequencedDays as unknown as Array<Day & { id: string }>).map((d) => [d.id, d]));
@@ -151,6 +147,20 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     const own = o && typeof o.engine_workout_id === "string" ? written.get(o.engine_workout_id) : undefined;
     return { day: own ?? (d.engine_workout_day_number != null ? catalogDay.get(d.engine_workout_day_number) : undefined), sequenced: !!own, reason: own ? str(o!.reason) : null };
   };
+  // The time trial of the month they are in: the first day of that month,
+  // said only when the day stored there IS a time trial (D95). When it was
+  // read and is something else, or was not read, nothing is said.
+  const here = currentDay != null ? catalog.days.find((d) => d.program_sequence_order === currentDay) : undefined;
+  const monthFirst = here?.month != null ? catalog.days.find((d) => d.month === here.month) : undefined;
+  const storedTrials = catalog.monthFirstTrialDayNumbers ? new Set(catalog.monthFirstTrialDayNumbers) : null;
+  // A day the sequencer wrote for that position is the day stored there; else the catalog day.
+  const monthFirstIsTrial = (d: (typeof catalog.days)[number]) => {
+    const written = dayAt(d);
+    if (written.sequenced) return written.day?.day_type === "time_trial";
+    return storedTrials != null && d.engine_workout_day_number != null && storedTrials.has(d.engine_workout_day_number);
+  };
+  const monthTrial = monthFirst && monthFirstIsTrial(monthFirst) ? monthFirst : undefined;
+  if (monthTrial) out.push(`The time trial of the month they are in is Day ${monthTrial.program_sequence_order}. It is 10 minutes and can be done on any machine.`);
   const nextTrial = ahead.find((d) => dayAt(d).day?.day_type === "time_trial");
   if (nextTrial) out.push(`Next scheduled time trial: Day ${nextTrial.program_sequence_order}.`);
   // Only the next ENGINE_POSITIONS_AHEAD days are read: beyond them, said (D94).
@@ -172,7 +182,7 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     const hasTarget = rows.some((s) => num(s.target_pace) != null);
     // The same working the day's targets use (engine-rolling): never a stored copy.
     const average = rollingRatio(rows as RollingSession[], type, modality, rollingCutoff(p));
-    if (!hasTarget) bits.push("no target");
+    if (!hasTarget) bits.push("no target saved on any of them");
     else if (NO_ROLLING_TYPES.has(type)) bits.push("target set from the time trial alone");
     else if (average != null) bits.push(`last-five average ${average.toFixed(2)}`);
     for (const units of [...new Set(rows.map((s) => str(s.units)).filter((u): u is string => !!u))]) {

@@ -106,6 +106,9 @@ Deno.serve(async (req) => {
         ...sessionShape(dayRows(workout, null), workout.set_rest_seconds),
         ...(input.interval_scores ? { interval_scores: input.interval_scores } : {}),
         scored_from: SCORED_FROM_ROWS,
+        // Which stored workout this session was: saved here, where it is
+        // known, so no reader has to work it out afterwards (D95).
+        workout_id: workout.id,
       },
       completed: true,
       program_version: day.version,

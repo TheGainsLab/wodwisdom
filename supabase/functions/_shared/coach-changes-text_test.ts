@@ -42,7 +42,7 @@ const change = (over: Record<string, unknown>) => ({
 Deno.test("1. a change in force: when, which block, what they asked, and the block as it was before", () => {
   const text = coachChangesText([change({})], DAYS, BLOCKS, "America/New_York");
   const lines = text.split("\n");
-  assertEquals(lines[0], `- 2026-12-10, Week 1 Day 3 Metcon. They asked: "ok. can we change that Air Bike to rowing? My bike is broken". In force. Before this change the block was:`);
+  assertEquals(lines[0], `- 2026-12-10, Week 1 Day 3 Metcon. They asked: "ok. can we change that Air Bike to rowing? My bike is broken". Applied; no Undo is recorded for it. Before this change the block was:`);
   assert(text.includes("EMOM 12"), text);
   for (const m of ["Power Clean", "135lbs", "Burpee", "Air Bike", "12 cal"]) assert(text.includes(m), `${m} missing:\n${text}`);
   // What the block holds now is in THEIR PROGRAM: it is not written here.

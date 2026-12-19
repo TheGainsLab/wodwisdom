@@ -149,7 +149,9 @@ export function savedRequestsForCoach(notes: CoachNote[], at: NoteReaderPosition
   const lines = savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true });
   const recurring = recurringNotes(notes);
   return lines + (recurring.length > 0
-    ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (${r.times} weeks)`).join("; ")} — a standing preference.`
+    // What is saved, as it is saved: the same words, on how many different
+    // dates. Nobody said it is a preference that stands, so the text does not (D95).
+    ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (saved on ${r.times} different dates)`).join("; ")}.`
     : "");
 }
 

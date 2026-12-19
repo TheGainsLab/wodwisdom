@@ -670,6 +670,14 @@ export type EngineSessionLink = EngineSessionRow & {
 /** A day the sequencer wrote for the member, at a position of their program. */
 export interface EngineSequencedDayLink { program_version: string; sequence_position: number; engine_workout_id: string; created_at: string }
 
+/** The workout a session was saved against, as the session itself says
+ *  (workout_data.workout_id, written by engine-session-save). null on a
+ *  session saved before it was kept. */
+export function savedWorkoutIdOf(session: { workout_data?: unknown }): string | null {
+  const id = (session.workout_data as { workout_id?: unknown } | null | undefined)?.workout_id;
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
 /**
  * The stored workout a logged Engine session was. A day the sequencer wrote
  * for that position before the session was saved; with none, the catalog day
@@ -684,6 +692,12 @@ export function engineWorkoutOfSession(
   workoutsById: Map<string, CatalogEngineDay>,
   catalogByDay: Map<number, CatalogEngineDay>,
 ): CatalogEngineDay | null {
+  // The session says which workout it was (saved with it since 2026-12-19,
+  // D95): that is the answer, read back as saved. Nothing is worked out.
+  const savedId = savedWorkoutIdOf(session);
+  if (savedId) return workoutsById.get(savedId) ?? null;
+  // A session saved before then does not say. What follows works it out, for
+  // those older sessions only.
   const written = sequenced
     .filter((o) => o.program_version === session.program_version && o.sequence_position === session.sequence_position && o.created_at <= session.created_at)
     .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
@@ -700,7 +714,7 @@ async function withEngineWorkouts(supa: SupabaseClient, userId: string, sessions
     await supa.from("engine_user_day_overrides").select("program_version, sequence_position, engine_workout_id, created_at").eq("user_id", userId),
     "engine_user_day_overrides",
   ) ?? []) as EngineSequencedDayLink[];
-  const ids = [...new Set(sequenced.map((o) => o.engine_workout_id))];
+  const ids = [...new Set([...sequenced.map((o) => o.engine_workout_id), ...sessions.map(savedWorkoutIdOf).filter((id): id is string => !!id)])];
   const dayNumbers = [...new Set(sessions.map((s) => s.program_day_number).filter((n): n is number => typeof n === "number"))];
   const [writtenRes, catalogRes] = await Promise.all([
     supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).in("id", ids),
@@ -1116,6 +1130,9 @@ export interface EngineProgramRows {
   daysAhead: Rows;
   /** Every day type's name. */
   dayTypes: Array<{ id: string; name: string }>;
+  /** Of the catalog days that open a month of their program, the day numbers
+   *  stored as a time trial. Not set on rows read before it was kept. */
+  monthFirstTrialDayNumbers?: number[];
 }
 const NO_ENGINE_PROGRAM: EngineProgramRows = { programs: [], days: [], daysAhead: [], dayTypes: [] };
 /** The Engine catalog rows for a member on `track`, whose next session is at `currentDay`. */
@@ -1129,8 +1146,15 @@ export async function pullEngineProgram(supa: SupabaseClient, track: string | nu
   ]);
   const ahead = days.filter((d) => d.program_sequence_order >= currentDay).slice(0, ENGINE_POSITIONS_AHEAD);
   const dayNumbers = [...new Set(ahead.map((d) => d.engine_workout_day_number).filter((n): n is number => typeof n === "number"))];
-  const aheadRes = await supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).eq("program_type", "main_5day").in("day_number", dayNumbers);
+  // The day that opens each month of their program: which of them are stored as time trials.
+  const firstOfMonth = new Map<number, number>();
+  for (const d of days) if (d.month != null && d.engine_workout_day_number != null && !firstOfMonth.has(d.month)) firstOfMonth.set(d.month, d.engine_workout_day_number);
+  const [aheadRes, monthTrials] = await Promise.all([
+    supa.from("engine_workouts").select(SEQUENCED_DAY_COLUMNS).eq("program_type", "main_5day").in("day_number", dayNumbers),
+    pullTimeTrialDayNumbers(supa, [...new Set(firstOfMonth.values())]),
+  ]);
   return {
+    monthFirstTrialDayNumbers: [...monthTrials],
     programs: (must(programsRes, "engine_programs") ?? []) as EngineProgramRows["programs"],
     days,
     daysAhead: (must(aheadRes, "engine_workouts") ?? []) as unknown as Rows,

@@ -130,7 +130,9 @@ function getMetconTypeLabel(text: string): string {
   const t = text.toUpperCase();
   if (/AMRAP|AS MANY ROUNDS/.test(t)) return "AMRAP";
   if (/EMOM|E\d+MOM/.test(t)) return "EMOM";
-  return "For Time";
+  if (/FOR TIME/.test(t)) return "For Time";
+  // The text names no format: none is given. It is not called "For Time" (D95).
+  return "Metcon";
 }
 
 /** A block's or a log's own text, whole, on one line: nothing is cut (D94). */
