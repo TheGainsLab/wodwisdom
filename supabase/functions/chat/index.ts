@@ -1486,7 +1486,7 @@ Deno.serve(async (req) => {
                 continue;
               }
               if (!editTool || !editContext) {
-                answer("There are no written, untrained days to change right now. Say so plainly; do not send the athlete anywhere else.", true);
+                answer("Changes cannot be made from this chat, so NOTHING was changed. Tell the athlete nothing was changed; give no reason of your own and do not send them anywhere else.", true);
                 continue;
               }
               const input = tu.input as { title?: string; days?: unknown; keep?: string; request?: string; request_to_keep?: string; standing_request?: string };

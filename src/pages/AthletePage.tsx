@@ -22,8 +22,11 @@ import {
 } from '../lib/profileFormRules';
 import { NO_SAVE_EFFECT, type SaveEffectNotes } from '../lib/profileSaveEffect';
 
-/** The session length the slider shows before the athlete touches it — and what is saved if they never do. */
+/** The session length the slider starts on. It is a real value from the start, not a blank shown as 60
+ *  (owner, 2026-12-19, D108): what the member sees is what is sent and saved. */
 const DEFAULT_SESSION_LENGTH_MINUTES = 60;
+/** A stored session length as the form holds it; none stored yet is the slider's start. */
+const sessionLengthText = (stored: number | null | undefined): string => String(stored ?? DEFAULT_SESSION_LENGTH_MINUTES);
 
 // ============================================================
 // Defensive shape normalizers for LLM-emitted v2 output.
@@ -786,7 +789,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // Tier 3 — training context
   const [daysPerWeek, setDaysPerWeek] = useState<string>('');
   const daysCheck = checkDaysPerWeek(daysPerWeek);
-  const [sessionLengthMinutes, setSessionLengthMinutes] = useState<string>('');
+  const [sessionLengthMinutes, setSessionLengthMinutes] = useState<string>(String(DEFAULT_SESSION_LENGTH_MINUTES));
   const [injuriesConstraints, setInjuriesConstraints] = useState<string>('');
   const [goal, setGoal] = useState<string>('');
   // Tier 3 card chrome: equipment collapse + which text box has focus (drives
@@ -1085,7 +1088,7 @@ export default function AthletePage({ session }: { session: Session }) {
         setGender((d.gender as 'male' | 'female') || '');
         setTdeeOverride(d.tdee_override != null ? String(d.tdee_override) : '');
         setDaysPerWeek(d.days_per_week != null ? String(d.days_per_week) : '');
-        setSessionLengthMinutes(d.session_length_minutes != null ? String(d.session_length_minutes) : '');
+        setSessionLengthMinutes(sessionLengthText(d.session_length_minutes));
         // "None" is the sentinel we save for "no constraints" (Tier-3 completion
         // + the generator both want a definite value). Show it as an EMPTY box so
         // the field reads "leave blank if none" consistently on reload.
@@ -1093,7 +1096,7 @@ export default function AthletePage({ session }: { session: Session }) {
         setGoal(d.goal || '');
         setSavedSched({
           days: d.days_per_week != null ? String(d.days_per_week) : '',
-          len: d.session_length_minutes != null ? String(d.session_length_minutes) : '',
+          len: sessionLengthText(d.session_length_minutes),
         });
         setSavedGoal(d.goal || '');
         {
@@ -1105,7 +1108,7 @@ export default function AthletePage({ session }: { session: Session }) {
         // every draft as its `base` (see the draft effect and saveProfile).
         serverBaseRef.current = {
           days: d.days_per_week != null ? String(d.days_per_week) : '',
-          len: d.session_length_minutes != null ? String(d.session_length_minutes) : '',
+          len: sessionLengthText(d.session_length_minutes),
           goal: d.goal || '',
           injuries: d.injuries_constraints && d.injuries_constraints !== 'None' ? d.injuries_constraints : '',
           equipment: (d.equipment as Record<string, boolean> | null) ?? {},
@@ -1130,7 +1133,7 @@ export default function AthletePage({ session }: { session: Session }) {
             const restore = draftFieldsToRestore(dr, serverBaseRef.current);
             let dirtied = false;
             if (restore.days !== undefined) { setDaysPerWeek(restore.days); dirtied = true; }
-            if (restore.len !== undefined) { setSessionLengthMinutes(restore.len); dirtied = true; }
+            if (restore.len !== undefined) { setSessionLengthMinutes(restore.len || String(DEFAULT_SESSION_LENGTH_MINUTES)); dirtied = true; }
             if (restore.goal !== undefined) { setGoal(restore.goal); dirtied = true; }
             if (restore.injuries !== undefined) { setInjuriesConstraints(restore.injuries); dirtied = true; }
             if (restore.equipment !== undefined) { setEquipment(restore.equipment); dirtied = true; }
@@ -1505,7 +1508,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // row itself, with its own working (lift levels, "None" for an empty injury
   // box, "none" for unrated skills, the goal copied into the Engine goal) and
   // no check behind it. A field outside its limits is refused with the reason.
-  const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean; intake?: Record<string, string> }): Promise<ProfileSteps | false> => {
+  const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean; intake?: Record<string, string>; section?: 'schedule' }): Promise<ProfileSteps | false> => {
     setSaving(true);
     setError('');
     setSaveEffect(NO_SAVE_EFFECT);
@@ -1523,6 +1526,8 @@ export default function AthletePage({ session }: { session: Session }) {
       // true = this save also says "that is all my numbers" (completes Step 2).
       review: overrides?.review === true,
       ...(overrides?.intake ? { intake_answers: overrides.intake } : {}),
+      // The Save button of the schedule card: days per week must be filled in.
+      ...(overrides?.section ? { section: overrides.section } : {}),
     };
 
     type Said = {
@@ -1606,7 +1611,7 @@ export default function AthletePage({ session }: { session: Session }) {
     // What is stored now — the base of any draft typed after this save.
     serverBaseRef.current = {
       days: stored.days_per_week != null ? String(stored.days_per_week) : '',
-      len: stored.session_length_minutes != null ? String(stored.session_length_minutes) : '',
+      len: sessionLengthText(stored.session_length_minutes),
       goal: stored.goal ?? '',
       injuries: stored.injuries_constraints && stored.injuries_constraints !== 'None' ? stored.injuries_constraints : '',
       equipment: stored.equipment ?? {},
@@ -2374,7 +2379,7 @@ export default function AthletePage({ session }: { session: Session }) {
                           const inSync = savedSched.days !== '' && savedSched.days === daysPerWeek && savedSched.len === sessionLengthMinutes;
                           return daysPerWeek ? (
                             <div style={{ fontSize: 14, color: inSync ? '#2ec486' : 'var(--text-dim)', fontWeight: 600 }}>
-                              {inSync ? '✓ ' : ''}{daysPerWeek} days · {sessionLengthMinutes || '60'} min{inSync ? '' : ' — unsaved'}
+                              {inSync ? '✓ ' : ''}{daysPerWeek} days · {sessionLengthMinutes} min{inSync ? '' : ' — unsaved'}
                             </div>
                           ) : (
                             <div style={{ fontSize: 14, color: 'var(--text-dim)', fontWeight: 600 }}>
@@ -2427,12 +2432,12 @@ export default function AthletePage({ session }: { session: Session }) {
                         max={120}
                         step={15}
                         aria-label="Session length in minutes"
-                        value={sessionLengthMinutes ? parseInt(sessionLengthMinutes, 10) : DEFAULT_SESSION_LENGTH_MINUTES}
+                        value={parseInt(sessionLengthMinutes, 10)}
                         onChange={e => { setSessionLengthMinutes(e.target.value); markDirty(); }}
                         style={{ flex: 1, maxWidth: 260, accentColor: 'var(--accent)' }}
                       />
                       <span style={{ fontSize: 15, fontWeight: 600, fontVariantNumeric: 'tabular-nums', minWidth: 110 }}>
-                        {`${sessionLengthMinutes || DEFAULT_SESSION_LENGTH_MINUTES} min`}
+                        {`${sessionLengthMinutes} min`}
                       </span>
                     </div>
                     <button
@@ -2441,9 +2446,10 @@ export default function AthletePage({ session }: { session: Session }) {
                       disabled={saving}
                       onClick={async () => {
                         setSaveNote(null);
-                        if (!(await saveProfile())) return;
-                        if (daysPerWeek.trim() === '') setSaveNote({ at: 'sched', text: 'Saved. Add your training days per week before building a program.' });
-                        else setSchedExpanded(false);
+                        // The schedule is not saved without days per week: the server
+                        // refuses it and says so (owner, 2026-12-19, D108).
+                        if (!(await saveProfile({ section: 'schedule' }))) return;
+                        setSchedExpanded(false);
                       }}
                       style={{ marginTop: 16, padding: '8px 16px', fontSize: 13 }}
                     >

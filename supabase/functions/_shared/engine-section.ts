@@ -67,7 +67,8 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
       `Program: ${name}.` +
         (currentDay != null ? ` Their next session is Day ${currentDay}${total ? ` of ${total}` : ""}${at ? ` (Month ${at.month}, Week ${at.week_number})` : ""}.` : ""),
     );
-    if (name !== "Year of the Engine") out.push(`"Year of the Engine" is the product they pay for; "${name}" is the program they chose inside it.`);
+    // What they pay for is in their account lines, not here (owner, 2026-12-19, C5).
+    if (name !== "Year of the Engine") out.push(`"${name}" is the program they chose inside Year of the Engine.`);
     const unlocked = num(p.engine_months_unlocked);
     if (unlocked != null) {
       const through = catalog.days.filter((d) => d.month != null && d.month <= unlocked).at(-1)?.program_sequence_order;

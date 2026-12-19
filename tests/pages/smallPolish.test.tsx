@@ -94,13 +94,17 @@ describe('Profile, Step 3: a required field left blank', () => {
     return page;
   };
 
-  it('training days blank: saved, the section stays open, and the line says what to add', async () => {
+  // Owner, 2026-12-19: the schedule cannot be saved without days per week.
+  it('training days blank: not saved, the section stays open, and the member is told what to enter', async () => {
     const page = await openStep3();
     fireEvent.click(await waitFor(() => page.getByText('Days per week and session length')));
+    // The session length is 60 from the start, as a real value.
+    expect(page.container.textContent).toMatch(/60 min/);
     const saves = await waitFor(() => { const b = page.getAllByRole('button', { name: 'Save' }); expect(b.length).toBeGreaterThan(0); return b; });
     fireEvent.click(saves[0]);
-    await waitFor(() => expect(note()).toEqual(['Saved. Add your training days per week before building a program.']));
-    expect(page.fake.writes.some((w) => w.table === 'athlete_profiles' && w.op === 'upsert')).toBe(true);
+    await waitFor(() => expect(page.container.textContent).toMatch(/Training days per week: enter a whole number from 2 to 6 before saving your schedule\./));
+    expect(page.fake.writes.some((w) => w.table === 'athlete_profiles' && w.op === 'upsert')).toBe(false);
+    expect(page.getAllByRole('button', { name: 'Save' }).length).toBeGreaterThan(0);
     expectNoCrash(page);
   });
 

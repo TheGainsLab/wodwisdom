@@ -15,7 +15,7 @@
  * OPENAI_API_KEY = undefined at module-init and skips the RAG path entirely.
  */
 
-import { assert, assertEquals, assertObjectMatch } from "jsr:@std/assert";
+import { assert, assertEquals, assertObjectMatch, assertRejects } from "jsr:@std/assert";
 
 import {
   ALL_FIXTURES,
@@ -487,14 +487,13 @@ Deno.test("buildWriterPayload: days_per_week clamped high (8 → 6)", async () =
   }
 });
 
-Deno.test("buildWriterPayload: days_per_week null → defaults to 5", async () => {
+Deno.test("buildWriterPayload: days_per_week null → no program is built (owner, 2026-12-19: nothing is assumed)", async () => {
   installFetchStub(null);
   try {
     const supa = makeStubSupa({
       profileRow: { ...FIXTURE_BEGINNER_FITNESS.profileRow, days_per_week: null },
     });
-    const payload = await buildWriterPayload(supa, "u");
-    assertEquals(payload.training_context.days_per_week, 5);
+    await assertRejects(() => buildWriterPayload(supa, "u"), Error, "days per week is not on file");
   } finally {
     restoreFetch();
   }
