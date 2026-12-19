@@ -103,7 +103,7 @@ Deno.test("where their numbers stand: every comparison the member's numbers allo
   assertEquals(standingsText(null), "");
   // Every reader of the member's text reads the section, straight after the profile.
   assertEquals(BUILDER_SECTIONS.slice(0, 2), ["profile", "standings"]);
-  assertEquals(COACH_SECTIONS.slice(0, 2), ["profile", "standings"]);
+  assertEquals(COACH_SECTIONS.slice(0, 3), ["profile", "loads", "standings"]);
   assert(STANDINGS_TITLE.startsWith("WHERE THEIR NUMBERS STAND"));
 });
 

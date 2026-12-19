@@ -163,6 +163,25 @@ function capText(seconds: number): string {
   return `cap ${min} min${sec ? ` ${sec} s` : ""}`;
 }
 
+/** The minutes the plan gave a block; null when it gave none. */
+export function plannedMinutes(b: BlockRow): number | null {
+  const bi = (b.block_intent ?? {}) as Record<string, unknown>;
+  return typeof bi.target_minutes === "number" && bi.target_minutes > 0 ? bi.target_minutes : null;
+}
+
+/** A day's planned minutes added up here, so no reader adds them (owner,
+ *  2026-12-18). Only blocks the plan gave minutes to are in it: a metcon has
+ *  none, its length is its time domain, and a range is not turned into one
+ *  number. "" when no block of the day has planned minutes. */
+export function plannedTotalLine(blocks: BlockRow[]): string {
+  const timed = blocks.map(plannedMinutes).filter((m): m is number => m != null);
+  if (timed.length === 0) return "";
+  const total = timed.reduce((a, b) => a + b, 0);
+  const without = blocks.length - timed.length;
+  return `PLANNED TOTAL: ${total} min across the ${timed.length} block${timed.length === 1 ? "" : "s"} the plan gave minutes to` +
+    (without > 0 ? `; ${without} block${without === 1 ? " has" : "s have"} no planned minutes and ${without === 1 ? "is" : "are"} not in it.` : ".");
+}
+
 /** What the plan said a block is for, on one line. "" when it said nothing.
  *  Reads only what the planner and composer stated; nothing is inferred. */
 export function planLine(b: BlockRow): string {
@@ -179,7 +198,7 @@ export function planLine(b: BlockRow): string {
   if (scheme) bits.push(scheme);
   // The minutes the plan gave this block (a metcon has none: its length is
   // its time domain). Absent on a day planned without a session length.
-  const minutes = typeof bi.target_minutes === "number" && bi.target_minutes > 0 ? bi.target_minutes : null;
+  const minutes = plannedMinutes(b);
   if (minutes != null) bits.push(`planned ${minutes} min`);
   return bits.join(" · ");
 }
@@ -233,12 +252,17 @@ export function v3DaysFromRows(blocks: BlockRow[], movements: MovementRow[]): Ma
     movsByBlock.set(m.block_id, arr);
   }
   const sectionsByDay = new Map<string, string[]>();
+  const blocksByDay = new Map<string, BlockRow[]>();
   for (const b of blocks) {
     const arr = sectionsByDay.get(b.program_workout_id!) ?? [];
     arr.push(formatBlock(b, movsByBlock.get(b.id) ?? []));
     sectionsByDay.set(b.program_workout_id!, arr);
+    blocksByDay.set(b.program_workout_id!, [...(blocksByDay.get(b.program_workout_id!) ?? []), b]);
   }
-  for (const [id, sections] of sectionsByDay) out.set(id, sections.join("\n\n"));
+  for (const [id, sections] of sectionsByDay) {
+    const total = plannedTotalLine(blocksByDay.get(id) ?? []);
+    out.set(id, [...sections, ...(total ? [total] : [])].join("\n\n"));
+  }
   return out;
 }
 

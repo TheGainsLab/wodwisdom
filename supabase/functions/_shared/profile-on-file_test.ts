@@ -156,7 +156,7 @@ Deno.test("one profile text for every AI: the coach's block and the writers' fil
 Deno.test("the profile text is facts only: what to do with it is said in the instructions, not in the text", () => {
   const block = memberProfileText(MEMBER);
   for (const told of ["in this chat", "what do you have on file", "Personalize", "suggest appropriate"]) assert(!block.includes(told), told);
-  assert(MEMBER_PROFILE_RULES.includes("what do you have on file") && MEMBER_PROFILE_RULES.includes("Personalize advice"));
+  assert(MEMBER_PROFILE_RULES.includes("what do you have on file") && MEMBER_PROFILE_RULES.includes("A weight for them comes from their program or from THEIR LOADS and from nowhere else") && !MEMBER_PROFILE_RULES.includes("suggest appropriate weights"));
   assert(MEMBER_PROFILE_RULES_BRIEFING.includes("Personalize advice") && !MEMBER_PROFILE_RULES_BRIEFING.includes("in this chat"));
   const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
   assert(chat.includes('(has("profile") ? MEMBER_PROFILE_RULES : "") +'));
