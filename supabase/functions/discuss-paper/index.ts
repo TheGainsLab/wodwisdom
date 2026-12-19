@@ -50,6 +50,8 @@ import { MODELS } from "../_shared/model-profiles.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import { loadAccountStatus } from "../_shared/account-status-load.ts";
+import { pullResearchThread } from "../_shared/member-record.ts";
+import { savedTurns } from "../_shared/research-thread.ts";
 import { RESEARCH_LIBRARY_SLUG, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
 
 export const FUNCTION_VERSION = "2026-10-21.1";
@@ -60,7 +62,6 @@ const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY_RESEARCH") ?? Deno.env.get("ANTHROPIC_API_KEY");
 
 const MAX_TOKENS = 1024;
-const MAX_HISTORY_TURNS = 10;
 const MAX_QUESTION_CHARS = 2000;
 // Library mode: how many papers the router may hand the answering model.
 // The router is told to over-include borderline papers up to this cap —
@@ -299,14 +300,18 @@ Deno.serve(async (req) => {
     const inPapers = new Set(papers.map((p) => p.slug));
     const index = catalogOf(published.filter((r) => !inPapers.has(r.slug)));
 
-    // History is client-supplied display state; the server-stored thread is
-    // canonical for persistence, but the model sees what the member sees.
-    const history = Array.isArray(body.history)
-      ? body.history
-          .filter((m: Json) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-          .slice(-MAX_HISTORY_TURNS)
-          .map((m: Json) => ({ role: m.role, content: m.content.slice(0, 4000) }))
-      : [];
+    // The conversation so far is the saved thread, read here (owner,
+    // 2026-12-19). What the browser sends as "history" is not read. If the
+    // thread cannot be read the question is not answered: an answer written
+    // without the earlier turns would not be the conversation they are in.
+    let savedThread: unknown[];
+    try {
+      savedThread = await pullResearchThread(supa, user.id, libraryMode ? LIBRARY_SLUG : slug);
+    } catch (e) {
+      console.error(JSON.stringify({ tag: "history_read_failed", fn: "discuss-paper", user: user.id, effect: "question not answered", error: (e as Error).message }));
+      return json({ error: "We couldn't load your conversation. Please try again.", code: "HISTORY_UNAVAILABLE" }, 503);
+    }
+    const history = savedTurns(savedThread);
 
     const claudeResp = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",

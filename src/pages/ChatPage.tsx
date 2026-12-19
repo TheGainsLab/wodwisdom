@@ -117,11 +117,13 @@ export default function ChatPage({ session }: { session: Session }) {
 
   const isPaywalled = meter?.tier === 'free' && usedUp(meter);
 
-  const maybeAppendNudge = async (assistantIdx: number, question: string, answer: string) => {
-    if (!answer || answer.startsWith('Error:')) return;
+  // The server reads the saved question and answer itself, by the id of the
+  // saved message (owner, 2026-12-19): this page sends no text of either.
+  const maybeAppendNudge = async (assistantIdx: number, messageId: string | undefined) => {
+    if (!messageId) return;
     try {
       const { data, error } = await supabase.functions.invoke('chat-nudge-classify', {
-        body: { question, answer },
+        body: { message_id: messageId },
       });
       if (error || !data || !data.should_nudge) return;
       const sections = (data.missing_relevant_sections || []) as ProfileSection[];
@@ -151,7 +153,7 @@ export default function ChatPage({ session }: { session: Session }) {
       const resp = await fetch(CHAT_ENDPOINT, {
         method: 'POST',
         headers: await getAuthHeaders(),
-        body: JSON.stringify({ question, history: [...messages, userMsg].slice(-10) }),
+        body: JSON.stringify({ question, first_on_screen: messages.length === 0 }),
       });
 
       const contentType = resp.headers.get('Content-Type') || '';
@@ -175,7 +177,7 @@ export default function ChatPage({ session }: { session: Session }) {
             : m
         ));
         if (data.usage) setAnswered(meterOfUsage(data.usage));
-        maybeAppendNudge(assistantIdx, question, data.answer);
+        maybeAppendNudge(assistantIdx, data.message_id);
       } else {
         // Handle streaming SSE response
         const reader = resp.body!.getReader();
@@ -188,6 +190,7 @@ export default function ChatPage({ session }: { session: Session }) {
         // finalized, the card lands, and the wrap-up streams into a FRESH
         // bubble — so the index the deltas write to can move mid-stream.
         let currentIdx = assistantIdx;
+        let savedMessageId: string | undefined;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -287,6 +290,7 @@ export default function ChatPage({ session }: { session: Session }) {
                     ? { ...m, content: accumulatedContent, sources, message_id: event.message_id, bookmarked: false, rating: null, streaming: false }
                     : m
                 ));
+                savedMessageId = event.message_id;
                 if (event.usage) setAnswered(meterOfUsage(event.usage));
               }
 
@@ -306,7 +310,7 @@ export default function ChatPage({ session }: { session: Session }) {
           i === currentIdx && m.streaming ? { ...m, sources, streaming: false } : m
         ));
 
-        maybeAppendNudge(assistantIdx, question, accumulatedContent);
+        maybeAppendNudge(assistantIdx, savedMessageId);
       }
 
     } catch (err: any) {

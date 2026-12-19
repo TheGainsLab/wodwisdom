@@ -31,7 +31,7 @@ import { useEntitlements } from '../hooks/useEntitlements';
 import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, AlertTriangle, Share2, Lock } from 'lucide-react';
 import { workRowAt, type BreakdownBlock, type BreakdownRow } from '../lib/engineBreakdown';
 import { describeWorkout } from '../lib/engineStructure';
-import { noTimeTrialAnswer, noTrialCase } from '../../supabase/functions/_shared/engine-no-time-trial.ts';
+import { ENGINE_MACHINES, ENGINE_SCORE_UNITS } from '../../supabase/functions/_shared/engine-machine-names.ts';
 import { heartRateProblem } from '../lib/engineHeartRate';
 import { outputProblem } from '../lib/engineOutputCheck';
 import { readEngineTimer, saveEngineTimer, clearEngineTimer } from '../lib/engineTimerStore';
@@ -135,35 +135,9 @@ const CATEGORY_LABELS: Record<string, string> = {
   Running: 'Run',
 };
 
-const MODALITIES: Modality[] = [
-  { value: 'c2_row_erg', label: 'C2 Rowing Erg', category: 'Rowing' },
-  { value: 'rogue_row_erg', label: 'Rogue Rowing Erg', category: 'Rowing' },
-  { value: 'c2_bike_erg', label: 'C2 Bike Erg', category: 'Cycling' },
-  { value: 'echo_bike', label: 'Echo Bike', category: 'Cycling' },
-  { value: 'assault_bike', label: 'Assault Bike', category: 'Cycling' },
-  { value: 'airdyne_bike', label: 'AirDyne Bike', category: 'Cycling' },
-  { value: 'other_bike', label: 'Other Bike', category: 'Cycling' },
-  { value: 'outdoor_bike_ride', label: 'Outdoor Ride', category: 'Cycling' },
-  { value: 'c2_ski_erg', label: 'C2 Ski Erg', category: 'Ski' },
-  { value: 'assault_runner', label: 'Assault Runner Treadmill', category: 'Treadmill' },
-  { value: 'trueform_treadmill', label: 'TrueForm Treadmill', category: 'Treadmill' },
-  { value: 'motorized_treadmill', label: 'Motorized Treadmill', category: 'Treadmill' },
-  { value: 'outdoor_run', label: 'Outdoor Run', category: 'Running' },
-  { value: 'road_run', label: 'Road Run', category: 'Running' },
-  { value: 'track_run', label: 'Track Run', category: 'Running' },
-  { value: 'trail_run', label: 'Trail Run', category: 'Running' },
-  { value: 'trueform', label: 'True Form', category: 'Running' },
-  { value: 'assault_runner_run', label: 'Assault Runner', category: 'Running' },
-  { value: 'other_treadmill', label: 'Other Treadmill', category: 'Running' },
-];
+const MODALITIES: Modality[] = ENGINE_MACHINES;
 
-const SCORE_UNITS = [
-  { value: 'cal', label: 'Calories' },
-  { value: 'watts', label: 'Watts' },
-  { value: 'meters', label: 'Meters' },
-  { value: 'kilometers', label: 'Kilometers' },
-  { value: 'miles', label: 'Miles' },
-];
+const SCORE_UNITS = ENGINE_SCORE_UNITS;
 
 /** What engine-session-save answers. */
 interface SaveAnswer {
@@ -1147,37 +1121,12 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const overallProgress = totalDur > 0 ? totalElapsed / totalDur : 0;
   const isTimeTrial = workout?.day_type === 'time_trial';
 
-  /** "Pace this". With a time trial on this machine and unit, the coach is
-   *  asked. With none, there is no target to pace from, so the member gets
-   *  the app's own fixed answer (engine-no-time-trial.ts): it says no time
-   *  trial is recorded, encourages one, and gives the day's effort by feel.
-   *  The AI is not asked (2026-12-14: two new members were paced on Day 3 as
-   *  if a target existed). A time-trial day is all-out and needs no target. */
-  const handlePaceThis = async () => {
-    // Only the machine and unit picked go to the Coach: the server works the targets out for it.
-    const coachState = { modality, units: selectedUnit };
-    const ask = () => navigate(`/engine/training/${dayNumber}/review`, { state: { autoQuestion: 'How should I pace this?', ...coachState } });
-    if (!modality || !selectedUnit || isTimeTrial || hasMatchingBaseline) return ask();
-    let trials: EngineTimeTrial[];
-    try {
-      trials = await loadTimeTrialBaselines();
-    } catch {
-      return ask();
-    }
-    const which = noTrialCase(trials, modality, selectedUnit);
-    if (!which) return ask();
-    const machineLabel = (value: string) => MODALITIES.find((m) => m.value === value)?.label ?? value.replace(/_/g, ' ');
-    const unitLabel = (value: string) => (SCORE_UNITS.find((u) => u.value === value)?.label ?? value).toLowerCase();
-    const answer = noTimeTrialAnswer({
-      which,
-      machine: machineLabel(modality),
-      units: unitLabel(selectedUnit),
-      otherMachine: which.kind === 'other_machine' ? machineLabel(which.modality) : undefined,
-      otherUnits: which.kind === 'other_unit' ? unitLabel(which.units) : undefined,
-      trialDay: timeTrialPosition,
-      dayType: workout?.day_type ?? null,
-    });
-    navigate(`/engine/training/${dayNumber}/review`, { state: { paceWithoutTrial: { answer, trialDay: timeTrialPosition }, ...coachState } });
+  /** "Pace this": the question goes to the server with the machine and unit
+   *  picked. With no time trial on them the server answers in the app's own
+   *  fixed words and the AI is not asked (engine-pace-without-trial.ts);
+   *  which case the member is in is the server's to decide (owner, 2026-12-19). */
+  const handlePaceThis = () => {
+    navigate(`/engine/training/${dayNumber}/review`, { state: { autoQuestion: 'How should I pace this?', modality, units: selectedUnit } });
   };
 
   // ── Block preview data ──

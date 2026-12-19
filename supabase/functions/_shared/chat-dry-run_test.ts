@@ -45,6 +45,7 @@ Deno.test("a dry run skips every save the chat makes", () => {
     ["refreshChangedMetconsInBackground(\n", "if (!dryRun) refreshChangedMetconsInBackground("],
     ['.from("coach_notes")\n                  .insert({', "if (keepIt && horizon && !dryRun) {"],
     ['.from("chat_messages")\n            .insert({', "const { data: msgRow } = dryRun ? { data: null } : await supa"],
+    ['.insert({ user_id: user.id, question, answer: fixed.answer,', "const { data: saved, error: saveErr } = dryRun ? { data: null, error: null } : await supa"],
     ['supa.rpc("increment_usage"', 'if (!dryRun) await supa.rpc("increment_usage"'],
     ['supa.from("engine_coach_cache").upsert({', "if (cacheKey && fullAnswer && !dryRun) {"],
   ];
@@ -54,7 +55,7 @@ Deno.test("a dry run skips every save the chat makes", () => {
   }
   // Nothing was added without a guard: these are all the writes in the file.
   const writes = (chat.match(/\.(insert|upsert|delete)\(|\.update\(\{|supa\.rpc\("increment_usage"/g) ?? []).length;
-  assertEquals(writes, 9, "a save was added to the chat function: guard it for the dry run and count it here");
+  assertEquals(writes, 10, "a save was added to the chat function: guard it for the dry run and count it here");
   // The athlete's file is built without saving a new version of it.
   assert(chat.includes("{ readOnly: dryRun }"));
   assert(read("./build-writer-payload.ts").includes("if (!options.readOnly) {\n      const persisted = await persistAthleteModel("));

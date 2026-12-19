@@ -1449,6 +1449,35 @@ export async function pullMessageIsMine(supa: SupabaseClient, userId: string, me
   const row = must(await supa.from("chat_messages").select("id").eq("id", messageId).eq("user_id", userId).maybeSingle(), "chat_messages");
   return row != null;
 }
+// ── The Engine catalog (the same for every member) ─────────────────────────
+
+/** One day of the Engine catalog by its day number, with the columns asked
+ *  for. null when the catalog has no such day. A failed read throws. */
+export async function pullEngineCatalogDay(supa: SupabaseClient, dayNumber: number, columns: string): Promise<Record<string, unknown> | null> {
+  // The catalog is program_type 'main_5day': every program maps into it.
+  return must(await supa.from("engine_workouts").select(columns).eq("program_type", "main_5day").eq("day_number", dayNumber).maybeSingle(), "engine_workouts") as Record<string, unknown> | null;
+}
+/** Which of these catalog day numbers are time-trial days. A failed read throws. */
+export async function pullTimeTrialDayNumbers(supa: SupabaseClient, dayNumbers: number[]): Promise<Set<number>> {
+  if (dayNumbers.length === 0) return new Set();
+  const rows = (must(await supa.from("engine_workouts").select("day_number").eq("program_type", "main_5day").eq("day_type", "time_trial").in("day_number", dayNumbers), "engine_workouts (time trial days)") ?? []) as Array<{ day_number: number }>;
+  return new Set(rows.map((r) => r.day_number));
+}
+
+/** One saved exchange with the Coach, the member's own, by the id of the
+ *  saved message: the question and the answer as stored. null when there is
+ *  no such message of theirs. A failed read throws. */
+export async function pullSavedExchange(supa: SupabaseClient, userId: string, messageId: string): Promise<{ question: string; answer: string } | null> {
+  const row = must(await supa.from("chat_messages").select("question, answer").eq("id", messageId).eq("user_id", userId).maybeSingle(), "chat_messages") as { question: string | null; answer: string | null } | null;
+  return row ? { question: row.question ?? "", answer: row.answer ?? "" } : null;
+}
+/** The saved messages of one research thread of the member's (a paper's, or
+ *  the library's), oldest first, as stored. [] when they have none. A failed
+ *  read throws. */
+export async function pullResearchThread(supa: SupabaseClient, userId: string, slug: string): Promise<unknown[]> {
+  const row = must(await supa.from("knowledge_conversations").select("messages").eq("user_id", userId).eq("slug", slug).maybeSingle(), "knowledge_conversations") as { messages: unknown } | null;
+  return Array.isArray(row?.messages) ? row!.messages as unknown[] : [];
+}
 /** The member's bookmarks on one chat answer (none, or one). */
 export async function pullBookmarkIds(supa: SupabaseClient, userId: string, messageId: string): Promise<string[]> {
   const rows = (must(await supa.from("bookmarks").select("id").eq("user_id", userId).eq("message_id", messageId), "bookmarks") ?? []) as Array<{ id: string }>;

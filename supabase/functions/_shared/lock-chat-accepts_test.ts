@@ -23,11 +23,12 @@ const ALLOWED = [
   "engine_sequence_position", // which Engine day is open
   "engine_modality", // the machine they just picked
   "engine_units", // the unit they just picked
+  "first_on_screen", // yes or no: is this the first message on the screen (decides the saved quick answers); no conversation is sent
 ];
 
 /** STILL TO FIX. Each goes when the server supplies it instead. */
 const TO_REMOVE = [
-  "history", // the conversation, from the browser's memory: the server will read its own saved messages
+  "history", // never read: only counted, for the same yes or no, from app copies not yet reloaded (the pages stopped sending it 2026-12-19)
   "engine_program_day", // the old name for the open Engine day, kept for app copies not yet reloaded
 ];
 

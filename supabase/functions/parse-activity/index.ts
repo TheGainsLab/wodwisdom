@@ -52,7 +52,8 @@ const SYSTEM_PROMPT =
   `- activity_type: one of ${JSON.stringify(ACTIVITY_TYPES)} — for conditioning this is the modality ` +
   `(echo/assault/any bike → "ride", erg row → "row", ski erg → "ski"); "test" when it is a deliberate max-effort benchmark test\n` +
   `- duration_minutes: number | null — how long they worked. For a metcon, do NOT put the score here.\n` +
-  `- rpe: number 1-10 | null (map effort words: easy/zone 2≈4, moderate≈6, hard≈8, max≈10 — only when effort is described)\n` +
+  `- rpe: number 1-10 | null — ONLY a number the athlete gave for effort ("RPE 7", "8/10"). An effort word alone ` +
+  `("easy", "hard", "zone 2") is NOT a number: leave rpe null and keep their word in the summary.\n` +
   `- avg_hr: number | null, peak_hr: number | null\n` +
   `- summary: one short line restating the activity (e.g. "Echo bike, 60 min zone 2, 489 cal")\n` +
   `- calories: number | null — total calories for erg/machine work. Erg calories ALWAYS go here, never in distance.\n` +

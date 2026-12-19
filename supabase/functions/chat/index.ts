@@ -36,6 +36,7 @@ import {
   sameWork,
 } from "../_shared/block-edit.ts";
 import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES, PICKED_NAME } from "../_shared/engine-chat-context.ts";
+import { PACE_THIS_QUESTION, paceWithoutTrial } from "../_shared/engine-pace-without-trial.ts";
 import { ENGINE_WORKS_RULES, engineDayKindsText, engineStateLine, engineTracksText, HOW_THE_ENGINE_WORKS, loadEngineTracks } from "../_shared/engine-tracks.ts";
 import { buildRecordTrackRecommendationTool, loadTrackRecommendation, saveTrackRecommendation, TRACK_RECOMMENDATION_RULES, TRACK_RECOMMENDATION_TOOL, trackRecommendationLine } from "../_shared/engine-track-advice.ts";
 import { ANSWER_LENGTH_CLASSIFIER_FIELD, type AnswerLength, answerLengthDirective, answerLengthOf, answerMaxTokens, DEFAULT_ANSWER_LENGTH, lengthEchoFilter, sentenceHold, stripLengthEcho, trimToLastSentence } from "../_shared/answer-length.ts";
@@ -389,10 +390,14 @@ Deno.serve(async (req) => {
 
     // THE CONVERSATION SO FAR, from the stored messages (2026-12-15): their
     // latest exchanges with the Coach on every screen, from the last two hours
-    // (a fresh chat starts clean; a follow-up carries over). What the browser sends
-    // as "history" is not read: only whether it sent any earlier turn, which
-    // says if this is the first tap on the screen (the saved quick answers).
-    const firstOnScreen = !(Array.isArray(body.history) && body.history.length > 1);
+    // (a fresh chat starts clean; a follow-up carries over). The browser sends
+    // no conversation (owner, 2026-12-19): only whether this is the first
+    // message on its screen, which decides the saved quick answers. A copy of
+    // the app from before that date still sends its turns; they are counted
+    // for the same yes or no and never read.
+    const firstOnScreen = typeof body.first_on_screen === "boolean"
+      ? body.first_on_screen
+      : !(Array.isArray(body.history) && body.history.length > 1);
     let history: { role: string; content: string }[];
     try {
       history = await pullConversation(supa, user.id, HISTORY_MESSAGES, new Date(Date.now() - HISTORY_WINDOW_MINUTES * 60_000).toISOString());
@@ -453,6 +458,43 @@ Deno.serve(async (req) => {
       } catch (err) {
         console.error("[chat] Engine day targets failed:", err);
         engineTargetsUnread = true;
+      }
+    }
+
+    // "Pace this" with no time trial on the machine and unit picked (owner,
+    // 2026-12-19): the app's own fixed answer, worked out here from their
+    // record, and the AI is not asked. The exchange is saved like any other,
+    // so a follow-up to the Coach carries it. It uses none of their
+    // questions. A read that fails falls through to the Coach, who is told
+    // the same facts.
+    if (
+      engineCoachingMode && engineSeq != null && pickedModality && pickedUnits && firstOnScreen &&
+      (question || "").trim().toLowerCase() === PACE_THIS_QUESTION && athleteProfile?.engine_program_version
+    ) {
+      let fixed: Awaited<ReturnType<typeof paceWithoutTrial>> = null;
+      try {
+        fixed = await paceWithoutTrial(supa, record.sections.engine_detail!.data, athleteProfile.engine_program_version, engineSeq, pickedModality, pickedUnits);
+      } catch (err) {
+        console.error(JSON.stringify({ tag: "pace_without_trial_failed", fn: "chat", user: user.id, effect: "the Coach is asked instead", error: (err as Error).message }));
+      }
+      if (fixed) {
+        const { data: saved, error: saveErr } = dryRun ? { data: null, error: null } : await supa
+          .from("chat_messages")
+          .insert({ user_id: user.id, question, answer: fixed.answer, sources: [], input_tokens: 0, output_tokens: 0, context_type: "engine_day", context_id: null, context_day: engineSeq })
+          .select("id")
+          .single();
+        if (saveErr) console.error(JSON.stringify({ tag: "pace_without_trial_not_saved", fn: "chat", user: user.id, effect: "answer shown; a follow-up will not carry it", error: saveErr.message }));
+        const enc = new TextEncoder();
+        const answer = fixed.answer, trialDay = fixed.trialDay;
+        const fixedStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "sources", sources: [] })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "delta", text: answer })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "done", message_id: saved?.id, pace_without_trial: { trial_day: trialDay }, usage: usageOf(status.coach) })}\n\n`));
+            controller.close();
+          },
+        });
+        return new Response(fixedStream, { headers: { ...cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
       }
     }
 
@@ -1063,8 +1105,9 @@ Deno.serve(async (req) => {
       : k === "program" || k === "last_month_metcons" ? shouldFetchProgram
       : k === "did" || k === "logged" ? shouldFetchHistory
       : k === "outside" ? shouldFetchActivities
-      // Skipped for small talk about the app, where it is noise.
-      : k === "competition" ? !isMeta
+      // Their competition results are in the file on every question, whatever
+      // the question was labelled (owner, 2026-12-19): the label is the AI's
+      // reading of the question, and a wrong one used to hide their results.
       : k === "evaluation" ? userTier !== "free_trial"
       // The Engine is theirs to hear about when they pay for it and are on a program.
       : k === "engine" ? (userTier === "engine" || userTier === "all_access") && !!athleteProfile?.engine_program_version

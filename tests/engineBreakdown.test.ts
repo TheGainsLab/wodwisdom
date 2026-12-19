@@ -40,11 +40,11 @@ test('the day page draws the server\'s rows and hands the coach only the machine
   const details = page.slice(page.indexOf('className="engine-breakdown-toggle"'), page.indexOf('{/* Workout History'));
   assert.ok(details.includes('Workout Details') && details.includes('engine-breakdown-row'));
   assert.ok(!details.includes('goalFor('), 'Workout Details computes a target');
-  // Four ways into the coach: Warm-up, AI Coach, and the two "Pace this" takes.
+  // Three ways into the coach: Warm-up, AI Coach and "Pace this" (one take
+  // since 2026-12-19: the server decides whether a time trial is on record).
   // Each carries the machine and unit, and no target or rows of the page's own.
   const navs = page.match(/navigate\(`\/engine\/training\/\$\{dayNumber\}\/review`[^\n]*/g) ?? [];
-  assert.equal(navs.length, 4);
-  assert.ok(page.includes('const coachState = { modality, units: selectedUnit };'));
+  assert.equal(navs.length, 3);
   for (const n of navs) {
     assert.ok(n.includes('modality, units: selectedUnit') || n.includes('...coachState'), n.slice(0, 80));
     assert.ok(!n.includes('screenTargets') && !n.includes('targetPace'), n.slice(0, 80));

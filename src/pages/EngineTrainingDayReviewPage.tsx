@@ -24,7 +24,6 @@ import { PACE_BY_FEEL_QUESTION } from '../../supabase/functions/_shared/engine-n
 
 /** "Pace this" pressed with no time trial on the machine and unit picked: the
  *  app's fixed answer, and the time-trial day it points to (EngineTrainingDayPage). */
-interface PaceWithoutTrial { answer: string; trialDay: number | null }
 
 interface CoachMessage {
   role: 'user' | 'assistant';
@@ -36,16 +35,14 @@ interface CoachMessage {
   card?: { kind: 'profile'; data: ProfileProposalData } | { kind: 'note'; data: NoteProposalData };
 }
 
-function CoachChat({ engineProgramDay, autoQuestion, modality, units, paceWithoutTrial }: { engineProgramDay: number; autoQuestion?: string; modality?: string; units?: string; paceWithoutTrial?: PaceWithoutTrial | null }) {
+function CoachChat({ engineProgramDay, autoQuestion, modality, units }: { engineProgramDay: number; autoQuestion?: string; modality?: string; units?: string }) {
   const navigate = useNavigate();
-  // With no time trial, "Pace this" is answered by the app, not the AI: the
-  // question and the fixed answer open the chat, so a follow-up to the coach
-  // carries both.
-  const [messages, setMessages] = useState<CoachMessage[]>(() => paceWithoutTrial
-    ? [{ role: 'user', content: 'How should I pace this?' }, { role: 'assistant', content: paceWithoutTrial.answer }]
-    : []);
-  // The two choices under the fixed answer, until one is taken or a question is typed.
-  const [showTrialChoices, setShowTrialChoices] = useState(!!paceWithoutTrial);
+  const [messages, setMessages] = useState<CoachMessage[]>([]);
+  // With no time trial, "Pace this" is answered by the server in the app's
+  // fixed words, not by the AI. It says so with the answer and names the
+  // time-trial day; the two choices show under it until one is taken or a
+  // question is typed. This page works out neither.
+  const [trialChoices, setTrialChoices] = useState<{ trialDay: number | null } | null>(null);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -60,7 +57,7 @@ function CoachChat({ engineProgramDay, autoQuestion, modality, units, paceWithou
     if (!question || isLoading) return;
 
     const userMsg: CoachMessage = { role: 'user', content: question };
-    setShowTrialChoices(false);
+    setTrialChoices(null);
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
     setIsLoading(true);
@@ -71,7 +68,8 @@ function CoachChat({ engineProgramDay, autoQuestion, modality, units, paceWithou
         headers: await getAuthHeaders(),
         body: JSON.stringify({
           question,
-          history: [...messages, userMsg].filter((m) => !m.card).map(({ role, content }) => ({ role, content })).slice(-10),
+          // The server reads the conversation from its own saved messages.
+          first_on_screen: messages.length === 0,
           // Sequence identity: the scoped position. (engine_program_day is
           // the legacy field name pre-refactor bundles used for catalog days;
           // this bundle sends only the sequence.)
@@ -147,6 +145,8 @@ function CoachChat({ engineProgramDay, autoQuestion, modality, units, paceWithou
                 else if (updated[updated.length - 1]?.streaming) updated.pop();
                 return updated;
               });
+              // The server's own answer for a member with no time trial: it names the time-trial day.
+              if (event.pace_without_trial) setTrialChoices({ trialDay: typeof event.pace_without_trial.trial_day === 'number' ? event.pace_without_trial.trial_day : null });
             }
           } catch {
             // ignore malformed SSE lines
@@ -200,15 +200,15 @@ function CoachChat({ engineProgramDay, autoQuestion, modality, units, paceWithou
         </div>
       )}
 
-      {showTrialChoices && paceWithoutTrial && (
+      {trialChoices && (
         <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-          {paceWithoutTrial.trialDay != null && (
+          {trialChoices.trialDay != null && (
             <button
               className="engine-btn engine-btn-primary"
-              onClick={() => navigate(`/engine/training/${paceWithoutTrial.trialDay}`)}
+              onClick={() => navigate(`/engine/training/${trialChoices.trialDay}`)}
               style={{ flex: 1, minWidth: 180 }}
             >
-              Do the time trial (Day {paceWithoutTrial.trialDay})
+              Do the time trial (Day {trialChoices.trialDay})
             </button>
           )}
           <button
@@ -279,7 +279,7 @@ export default function EngineTrainingDayReviewPage({ session: _session }: { ses
   const { dayNumber } = useParams<{ dayNumber: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const navState = location.state as { autoQuestion?: string; modality?: string; units?: string; paceWithoutTrial?: PaceWithoutTrial | null } | null;
+  const navState = location.state as { autoQuestion?: string; modality?: string; units?: string } | null;
   const autoQuestion = navState?.autoQuestion;
   const selectedModality = navState?.modality;
   const selectedUnits = navState?.units;
@@ -411,7 +411,7 @@ export default function EngineTrainingDayReviewPage({ session: _session }: { ses
                   )}
                 </div>
 
-                <CoachChat engineProgramDay={programDay} autoQuestion={autoQuestion} modality={selectedModality} units={selectedUnits} paceWithoutTrial={navState?.paceWithoutTrial ?? null} />
+                <CoachChat engineProgramDay={programDay} autoQuestion={autoQuestion} modality={selectedModality} units={selectedUnits} />
               </>
             )}
           </div>

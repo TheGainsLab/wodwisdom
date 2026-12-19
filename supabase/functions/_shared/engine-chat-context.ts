@@ -16,7 +16,7 @@ import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
 import { ENGINE_EFFORT_LINES, noTrialCase } from "./engine-no-time-trial.ts";
 import { SCREEN_TARGETS_RULES, screenTargetsBlock } from "./engine-screen-targets.ts";
-import type { EngineDetailRows } from "./member-record.ts";
+import { type EngineDetailRows, pullEngineCatalogDay, pullTimeTrialDayNumbers } from "./member-record.ts";
 
 type Row = Record<string, unknown>;
 
@@ -51,6 +51,43 @@ export const ENGINE_DAY_RULES =
 const DAY_COLUMNS = "day_type, phase, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params";
 
 /**
+ * The day at one position of the member's program, as their day page shows
+ * it: the sequencer's day when one is in force, else the catalog day. null
+ * when the program has no day there or the day has no stored workout.
+ */
+export async function engineDayOnPage(supa: SupabaseClient, engine: EngineDetailRows, programVersion: string, scopedSeq: number) {
+  const at = engine.program.days.find((d) => d.program_sequence_order === scopedSeq);
+  if (!at) return null;
+  const override = (engine.dayOverrides as Row[]).find((o) => o.program_version === programVersion && o.sequence_position === scopedSeq);
+  const written = override ? (engine.sequencedDays as Row[]).find((d) => d.id === override.engine_workout_id) : undefined;
+  const workout = (written ?? await pullEngineCatalogDay(supa, at.engine_workout_day_number, DAY_COLUMNS)) as (CatalogEngineDay & Row) | null | undefined;
+  if (!workout) return null;
+  return { at, override, written, workout };
+}
+
+/**
+ * The position of the time-trial day in one month of the member's program:
+ * the day they are sent to for a time trial. Found by the day's kind in the
+ * catalog, never by its place in the month. null when the month has none.
+ * One working for the Coach's text and the fixed "Pace this" answer.
+ */
+export async function timeTrialDayOfMonth(supa: SupabaseClient, engine: EngineDetailRows, month: number): Promise<number | null> {
+  const days = engine.program.days.filter((d) => d.month === month);
+  if (days.length === 0) return null;
+  const trials = await pullTimeTrialDayNumbers(supa, days.map((d) => d.engine_workout_day_number));
+  const first = days.slice().sort((a, b) => a.program_sequence_order - b.program_sequence_order)
+    .find((d) => trials.has(d.engine_workout_day_number));
+  return first?.program_sequence_order ?? null;
+}
+
+/** The time trials in force, as the no-time-trial cases read them. */
+export function trialsInForce(engine: EngineDetailRows): { modality: string; units: string | null }[] {
+  return (engine.timeTrials as Row[])
+    .filter((t) => t.is_current === true && Number(t.calculated_rpm) > 0 && typeof t.modality === "string")
+    .map((t) => ({ modality: String(t.modality), units: typeof t.units === "string" ? t.units : null }));
+}
+
+/**
  * The day page the member has open, as text: which day it is and whether it
  * is the day they are on, the session as their page shows it, what its day
  * type trains, the machine they picked and the targets on the screen.
@@ -78,17 +115,9 @@ export async function buildEngineDayOnScreen(
   // True when those rows could not be read for this exchange.
   targetsUnread = false,
 ): Promise<string> {
-  const at = engine.program.days.find((d) => d.program_sequence_order === scopedSeq);
-  if (!at) return "";
-
-  // The day page shows the sequencer's day when one is in force, else the
-  // catalog day. The chat reads the same way.
-  const override = (engine.dayOverrides as Row[]).find((o) => o.program_version === programVersion && o.sequence_position === scopedSeq);
-  const written = override ? (engine.sequencedDays as Row[]).find((d) => d.id === override.engine_workout_id) : undefined;
-  const workout = (written ?? (await supa.from("engine_workouts").select(DAY_COLUMNS)
-    // The catalog is program_type 'main_5day': every program maps into it.
-    .eq("program_type", "main_5day").eq("day_number", at.engine_workout_day_number).maybeSingle()).data) as (CatalogEngineDay & Row) | null | undefined;
-  if (!workout) return "";
+  const page = await engineDayOnPage(supa, engine, programVersion, scopedSeq);
+  if (!page) return "";
+  const { at, override, written, workout } = page;
 
   const { data: dayType } = await supa.from("engine_day_types").select("name, coaching_intent").eq("id", workout.day_type).maybeSingle();
 
@@ -130,19 +159,18 @@ export async function buildEngineDayOnScreen(
   // percentages or "—", and nothing told the coach there was no target: two
   // new members were paced on Day 3 as if one existed.
   if (selectedModality && selectedUnits && workout.day_type !== "time_trial") {
-    const trials = (engine.timeTrials as Row[])
-      .filter((t) => t.is_current === true && Number(t.calculated_rpm) > 0 && typeof t.modality === "string")
-      .map((t) => ({ modality: String(t.modality), units: typeof t.units === "string" ? t.units : null }));
+    const trials = trialsInForce(engine);
     const which = noTrialCase(trials, selectedModality, selectedUnits);
     if (which) {
       const machine = selectedModality.replace(/_/g, " ");
+      // Read before anything is added, so a failed read adds nothing half-said.
+      const trialDay = await timeTrialDayOfMonth(supa, engine, at.month);
       parts.push(
         `\nNO TIME TRIAL is recorded on ${machine} in ${selectedUnits}, so this day has NO personal target for them. ` +
         (which.kind === "none" ? "They have no time trial on any machine."
           : which.kind === "other_unit" ? `Their only time trial on ${machine} is in ${which.units}; a pace in one unit does not convert reliably to another.`
           : `They have a time trial on ${which.modality.replace(/_/g, " ")}, not on ${machine}; each machine measures output differently, so a pace on one does not carry over to another.`),
       );
-      const trialDay = engine.program.days.find((d) => d.month === at.month)?.program_sequence_order;
       if (trialDay != null) parts.push(`The time trial of this month is Day ${trialDay}: 10 minutes, on the machine and in the unit they pick.`);
       const feel = ENGINE_EFFORT_LINES[workout.day_type];
       if (feel) parts.push(`Without a target, this kind of day is paced by feel (the app's own words): ${feel}`);
