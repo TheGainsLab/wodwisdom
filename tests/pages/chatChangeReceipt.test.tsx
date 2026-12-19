@@ -81,11 +81,12 @@ describe('The change receipt', () => {
   });
 
   it('Chat tab: a request for next week changes no block; the receipt is the saved request, and Undo removes it', async () => {
-    const calls = coachReplies({ type: 'change_applied', title: 'Easier next week', scope: 'next_week', note_id: 'n7', kept: 'next_week', items: [] });
+    const calls = coachReplies({ type: 'change_applied', title: 'Easier next week', scope: 'next_week', note_id: 'n7', kept: 'next_week', kept_request: 'Keep next week lighter: I am travelling.', items: [] });
     const page = await openPage({ data: { userId: USER, tables: member() }, path: '/chat', route: '/chat', element: (s) => <ChatPage session={s} /> });
     const box = await waitFor(() => page.container.querySelector('textarea') as HTMLElement, { timeout: 4000 });
     const receipt = await ask(page, box, () => page.container.querySelector('.send-btn') as HTMLElement);
-    expect(receipt.textContent).toContain('✓ Saved for next week');
+    // The exact sentence saved is shown, next to Undo (owner, 2026-12-19).
+    expect(receipt.textContent).toContain('✓ Saved for next week: “Keep next week lighter: I am travelling.”');
     for (const gone of ['Save', 'Not now', 'Apply']) expect(page.queryByText(gone)).toBeNull();
     fireEvent.click(page.getByText('Undo'));
     await waitFor(() => expect(receipt.textContent).toContain('Undone'));

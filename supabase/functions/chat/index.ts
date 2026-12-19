@@ -36,6 +36,7 @@ import {
   sameWork,
 } from "../_shared/block-edit.ts";
 import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES, PICKED_NAME } from "../_shared/engine-chat-context.ts";
+import { blockChangeLine } from "../_shared/change-report.ts";
 import { PACE_THIS_QUESTION, paceWithoutTrial } from "../_shared/engine-pace-without-trial.ts";
 import { ENGINE_WORKS_RULES, engineDayKindsText, engineStateLine, engineTracksText, HOW_THE_ENGINE_WORKS, loadEngineTracks } from "../_shared/engine-tracks.ts";
 import { buildRecordTrackRecommendationTool, loadTrackRecommendation, saveTrackRecommendation, TRACK_RECOMMENDATION_RULES, TRACK_RECOMMENDATION_TOOL, trackRecommendationLine } from "../_shared/engine-track-advice.ts";
@@ -1811,7 +1812,7 @@ Deno.serve(async (req) => {
               // of the app loaded before this release ignores the event and
               // shows the coach's sentence alone; the change is saved either way.
               controller.enqueue(
-                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope: null, days: days.map((d) => ({ week: runningWeek(d), day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null })}\n\n`)
+                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope: null, days: days.map((d) => ({ week: runningWeek(d), day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null, kept_request: noteId ? request : null })}\n\n`)
               );
               // A dry run sends back everything a real change would have
               // saved: the request, the days read, every block the writer
@@ -1839,19 +1840,40 @@ Deno.serve(async (req) => {
                 : noteId
                   ? ` Weeks not written yet: the request is saved ("${request}") ${horizon === "next_week" ? "for the next week that is written, once" : horizon === "this_month" ? `for the rest of Month ${editPosition?.month ?? ""}, and stops when the next month is built` : "until they remove it"}.`
                   : " Weeks not written yet: NOT saved (no request_to_keep was given, or it could not be saved). Do not say later weeks will follow it.";
-              // The coach reports from this and nothing else: what the writer
-              // changed, block by block, in the writer's own words.
+              // What each saved block holds now, read back from the saved
+              // blocks (owner, 2026-12-19). The coach reports from the server's
+              // own line of what differs, never from the writer's sentence
+              // about its own change. A dry run saved nothing: it compares
+              // with what would have been saved.
+              const nowOf = new Map<string, BlockPrescription>();
+              let readBack = true;
+              if (dryRun) for (const c of saved) nowOf.set(c.block_id, c.block);
+              else if (saved.length > 0) {
+                try {
+                  const again = await loadDaysBlocks(supa, [...new Set(saved.map((c) => c.day.id))]);
+                  for (const blocks of again.values()) for (const b of blocks) nowOf.set(b.id, b.original);
+                } catch (err) {
+                  readBack = false;
+                  console.error(JSON.stringify({ tag: "change_read_back_failed", fn: "chat", user: userId, effect: "the Coach says the change is saved and names the blocks, without saying what they hold", error: (err as Error).message }));
+                }
+              }
+              const changeOf = (c: ChangedBlock): string => {
+                const now = nowOf.get(c.block_id);
+                return now ? blockChangeLine(c.original, now, editContext!.units) : "saved; what it holds now could not be read back";
+              };
+              const unread = saved.some((c) => !nowOf.has(c.block_id)) || !readBack;
               answer(
                 "SAVED." +
                 (days.length ? ` The writer read: ${days.map(dayName).join(", ")}.` : "") +
                 (saved.length
-                  ? ` CHANGED — ${saved.map((c) => `${whereOf(c.day, c.block.block_type)}: ${c.what || `now ${(c.block.movements ?? []).map((m) => m.movement).join(", ")}`}`).join(" | ")}.`
+                  ? ` CHANGED (the saved blocks, compared with what they held before) — ${saved.map((c) => `${whereOf(c.day, c.block.block_type)}: ${changeOf(c)}`).join(" | ")}.`
                   : " No written block was changed.") +
                 (untouched.length ? ` NOTHING the request touches on: ${untouched.join("; ")}.` : "") +
                 (failedDays.length ? ` NOT changed (the writer could not be reached): ${failedDays.join(", ")}.` : "") +
                 (notSaved.length ? ` NOT changed (could not be saved): ${notSaved.join("; ")}.` : "") +
                 keptLine +
                 (loweredLines.length ? ` WEIGHTS LOWERED to the athlete's max: ${loweredLines.join(" | ")}.` : "") +
+                (unread ? " For a block marked 'could not be read back': say it was changed and saved, and that the day page shows it; do not describe what it holds." : "") +
                 " Tell the athlete in one or two plain sentences what is now different and for how long, from THIS report and nothing else, naming the days. Say nothing changed on a day or in a block that is not under CHANGED. NEVER say a block is 'as it was', 'restored' or 'as originally written'; say what it holds now. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads" +
                 (loweredLines.length ? ", except: add one short line for each weight under WEIGHTS LOWERED, as written there (e.g. \"Back squat set to 285, your max is 287.\")." : "."),
               );

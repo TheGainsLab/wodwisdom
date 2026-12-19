@@ -100,7 +100,8 @@ function formatDistance(m: DayTextMovement): string {
   return `${rounds}${m.distance}${m.distance_unit ?? ""}`;
 }
 
-function movementLine(m: DayTextMovement, units: "lbs" | "kg"): string {
+/** One written movement as the stored text has it: "Back Squat — 5×5 · 225lbs". */
+export function movementLine(m: DayTextMovement, units: "lbs" | "kg"): string {
   const parts: string[] = [];
   // A distance movement's work is its distance; reps mean nothing there.
   const hasDistance = m.distance != null || (Array.isArray(m.distance_scheme) && m.distance_scheme.length > 0);
@@ -117,17 +118,23 @@ function movementLine(m: DayTextMovement, units: "lbs" | "kg"): string {
   return `${m.movement}${scheme}${scaling}`;
 }
 
+/** A block's header as the stored text has it: its label, its scheme, its cap. */
+export function blockHeaderParts(b: Pick<DayTextBlock, "block_label" | "block_scheme" | "time_cap_seconds">): string[] {
+  const header: string[] = [];
+  if (b.block_label) header.push(b.block_label);
+  if (b.block_scheme) header.push(b.block_scheme);
+  // The cap is left out when the scheme already states the length (AMRAP/EMOM).
+  if (b.time_cap_seconds && !/\b(amrap|emom)\b/i.test(b.block_scheme ?? "")) header.push(`cap ${Math.round(b.time_cap_seconds / 60)} min`);
+  return header;
+}
+
 /** The written day as plain text: one section per block, in page order.
  *  `units` is the member's unit, for a written weight that has none. */
 export function dayText(blocks: readonly DayTextBlock[], units: "lbs" | "kg"): string {
   const sections: string[] = [];
   for (const b of blocks) {
     const type = b.block_type ?? "other";
-    const header: string[] = [];
-    if (b.block_label) header.push(b.block_label);
-    if (b.block_scheme) header.push(b.block_scheme);
-    // The cap is left out when the scheme already states the length (AMRAP/EMOM).
-    if (b.time_cap_seconds && !/\b(amrap|emom)\b/i.test(b.block_scheme ?? "")) header.push(`cap ${Math.round(b.time_cap_seconds / 60)} min`);
+    const header = blockHeaderParts(b);
     const lines = [`${BLOCK_DISPLAY[type] ?? type}:${header.length ? " " + header.join(" — ") : ""}`];
     for (const m of b.movements) lines.push(`  ${movementLine(m, units)}`);
     sections.push(lines.join("\n"));

@@ -312,8 +312,8 @@ Deno.test("a change is saved at once, the answer to the coach says exactly what 
   assert(handler.includes("await applyBlockProposal(supa, c.block_id,"));
   assert(handler.includes('.update({ outcome: "accepted"'));
   assert(handler.includes('type: "change_applied", title, scope: null, days: days.map((d) => ({ week: runningWeek(d), day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null'));
-  // The coach is answered with what the writer says it changed, block by block, and told to report from that alone.
-  assert(handler.includes("` CHANGED — ${saved.map((c) =>"));
+  // The coach is answered with what the SERVER finds differs in each saved block (owner, 2026-12-19), and told to report from that alone.
+  assert(handler.includes("` CHANGED (the saved blocks, compared with what they held before) — ${saved.map((c) =>"));
   assert(handler.includes("from THIS report and nothing else"));
   assert(handler.includes("Say nothing changed on a day or in a block that is not under CHANGED."));
   assert(handler.includes('"SAVED." +'));
