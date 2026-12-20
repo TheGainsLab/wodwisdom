@@ -77,7 +77,13 @@ Deno.test("only the fields a member edits by hand are accepted, and a new name c
   const read = (p: unknown) => { const r = readMovementPatch(p); return "fields" in r ? r.fields : r.problem; };
   assertEquals(read({ movement: "  Push Up " }), { movement: "Push Up", counts_toward: null });
   assertEquals(read({ sets: 4 }), { sets: 4 });
-  assertEquals(read({ reps: null, rep_scheme: [21, 15, 9] }), { reps: null, rep_scheme: [21, 15, 9] });
+  // A typed scheme: the total is summed here, whatever the browser sent with it.
+  assertEquals(read({ reps: null, rep_scheme: [21, 15, 9] }), { reps: 45, rep_scheme: [21, 15, 9] });
+  assertEquals(read({ rep_scheme: [21, 15, 9] }), { reps: 45, rep_scheme: [21, 15, 9] });
+  assertEquals(read({ reps: 10, rep_scheme: null }), { reps: 10, rep_scheme: null });
+  // A typed weight or unit is no longer a percentage of a max: the percentage is cleared here.
+  assertEquals(read({ weight: 100 }), { weight: 100, target_pct_1rm: null });
+  assertEquals(read({ weight_unit: "kg" }), { weight_unit: "kg", target_pct_1rm: null });
   assertEquals(read({ weight: 100, target_pct_1rm: null }), { weight: 100, target_pct_1rm: null });
   assertEquals(read({ movement: "  " }), W.name);
   assertEquals(read({ sets: 2.5 }), W.field);

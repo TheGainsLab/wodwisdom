@@ -70,7 +70,8 @@ export interface CompetitionShareCardData {
   /** "Top X%" placement — set ONLY when the athlete is top-25% worldwide. */
   placementTopX: number | null;
   /** Personalized power; null when there's no power read for this workout. */
-  power: { watts: number; wPerKg: number | null } | null;
+  /** Both as the server wrote them ("1,234", "3.0"): nothing is rounded here. */
+  power: { wattsText: string; wPerKgText: string | null } | null;
 }
 
 /** A Year of the Engine session card (anonymous; no percentile, no power). */
@@ -93,7 +94,7 @@ export type ShareCardData = CompetitionShareCardData | EngineShareCardData;
 
 export function buildShareCardData(
   entry: CompetitionWorkoutEntry,
-  read: { power: { watts: number; w_per_kg: number | null } | null; share_top_percent: number | null } | null,
+  read: { power: { watts_text: string; w_per_kg_text: string | null } | null; share_top_percent: number | null } | null,
   athleteName: string | null | undefined,
 ): CompetitionShareCardData {
   const r = entry.result;
@@ -111,7 +112,7 @@ export function buildShareCardData(
     athleteName: truncateName(athleteName ?? 'Athlete'),
     brandUrl: BRAND_URL,
     placementTopX,
-    power: power ? { watts: power.watts, wPerKg: power.w_per_kg } : null,
+    power: power ? { wattsText: power.watts_text, wPerKgText: power.w_per_kg_text } : null,
   };
 }
 
@@ -124,19 +125,16 @@ export const ENGINE_SPINE = 'Paced to my fitness — built from my own time tria
  * miss (below target → null).
  */
 export function buildEngineShareCardData(
-  session: Pick<EngineWorkoutSession, 'day_type' | 'modality' | 'units' | 'total_output' | 'actual_pace' | 'performance_ratio'> & { sequence_position?: number | null; program_day_number?: number | null },
-  opts: { dayTypeLabel: string; isPR: boolean },
+  session: Pick<EngineWorkoutSession, 'day_type' | 'modality' | 'units' | 'total_output' | 'actual_pace'> & { sequence_position?: number | null; program_day_number?: number | null },
+  /** targetLine: the server's line against the target ("12% above target", "Held target", or none). */
+  opts: { dayTypeLabel: string; isPR: boolean; targetLine: string | null },
 ): EngineShareCardData {
   const isRate = (session.units ?? '') === 'watts';
-  const ratio = session.performance_ratio;
   const dtl = session.day_type ? prettyLabel(opts.dayTypeLabel) : 'Engine';
 
   // PR is scoped to this day type (best pace on this kind of session), so name it
   // explicitly — a fast short day never reads as beating a long endurance day.
-  let accent: string | null = null;
-  if (opts.isPR) accent = `${dtl} PR`;
-  else if (ratio != null && ratio >= 1.05) accent = `${Math.round((ratio - 1) * 100)}% above target`;
-  else if (ratio != null && ratio >= 0.95) accent = 'Held target';
+  const accent: string | null = opts.isPR ? `${dtl} PR` : opts.targetLine;
 
   return {
     kind: 'engine',
@@ -159,7 +157,7 @@ function prettyLabel(s: string): string {
 
 /** Power variant when we have a W/kg value — that's the hero (competition only). */
 export function isPowerVariant(data: ShareCardData): boolean {
-  return data.kind === 'competition' && data.power != null && data.power.wPerKg != null;
+  return data.kind === 'competition' && data.power != null && data.power.wPerKgText != null;
 }
 
 /** PNG filename, e.g. gains-2024-Workout-24-1-story.png / gains-engine-day-42-story.png */
@@ -181,8 +179,8 @@ export function cardShareText(data: ShareCardData): { title: string; text: strin
   }
   const lead = `${data.eventLabel} ${data.workoutName}`;
   const stat =
-    isPowerVariant(data) && data.power?.wPerKg != null
-      ? `${data.power.wPerKg.toFixed(1)} W/kg`
+    isPowerVariant(data) && data.power?.wPerKgText != null
+      ? `${data.power.wPerKgText} W/kg`
       : data.score;
   return { title: 'My power score', text: `${lead} — ${stat} · ${BRAND_URL}` };
 }

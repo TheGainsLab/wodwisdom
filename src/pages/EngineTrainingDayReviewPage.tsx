@@ -5,7 +5,7 @@ import { supabase, CHAT_ENDPOINT, getAuthHeaders } from '../lib/supabase';
 import Nav from '../components/Nav';
 import { formatMarkdown } from '../lib/formatMarkdown';
 /** What this page reads of the server's answer for the day (engine-day-open). */
-interface SavedSession { id: string; position: number; day_type: string; modality: string | null; units: string | null; total_output: number; actual_pace: number | null; performance_ratio: number | null; is_pr: boolean }
+interface SavedSession { id: string; position: number; day_type: string; modality: string | null; units: string | null; total_output: number; actual_pace: number | null; performance_ratio: number | null; is_pr: boolean; target_line: string | null }
 interface DayOpened { day_type_name: string | null; saved: SavedSession | null }
 import { buildEngineShareCardData } from '../lib/shareCard';
 import ShareCardModal from '../components/competitionHistory/ShareCardModal';
@@ -393,6 +393,7 @@ export default function EngineTrainingDayReviewPage({ session: _session }: { ses
           data={buildEngineShareCardData({ ...completedSession, sequence_position: completedSession.position }, {
             dayTypeLabel: dayTypeName || completedSession.day_type || 'Engine',
             isPR: completedSession.is_pr,
+            targetLine: completedSession.target_line,
           })}
           cacheId={completedSession.id}
           onClose={() => setShowShare(false)}

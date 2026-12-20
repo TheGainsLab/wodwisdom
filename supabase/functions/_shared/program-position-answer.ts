@@ -26,6 +26,7 @@
  *    page within the hour after (weekly-fill.ts has the rule itself).
  */
 
+import { noteReadBy } from "./note-readers.ts";
 import { countsTowardDay } from "./day-block-count.ts";
 import { type SavedBlock, TRAINED_LOG_STATUSES, trainedDayLogs } from "./day-trained-rule.ts";
 
@@ -56,6 +57,8 @@ export interface PositionInput {
   job: { job_id: string; week: number | null; month: number | null } | null;
   /** Every note of the member's; the ones past their expiry are left out here. */
   notes: PositionNote[];
+  /** Who reads a "tell your coach" note for this member: their Engine access and whether AI Sequencing is on. */
+  noteReaders?: { hasEngine: boolean; aiSequencing: boolean };
   /** Given the next day's id, its written blocks in order (for the one-line summary). */
   nextBlocks?: (dayId: string) => PositionNextBlock[];
   now: Date;
@@ -64,6 +67,14 @@ export interface PositionInput {
 /** A sentence about when a week arrives. `text` holds "{date}" where the date
  *  goes; `by` is that moment. The page writes the date in the member's own
  *  language and time zone, which only their device knows. */
+/** The Home card for a member with nothing next. Earlier days left untrained:
+ *  it does not say every day is logged. No week left to write: it says
+ *  nothing about a next week. */
+export function upToDateCard(daysLeftBehind: number, weekStillToWrite: boolean): { title: string; body: string } {
+  const first = daysLeftBehind > 0 ? "You have trained to the end of what is written." : "Every written day has training logged.";
+  return { title: "You're up to date", body: weekStillToWrite ? `${first} Your next week is written from what you logged and what you tell your coach.` : first };
+}
+
 export interface Arrival { text: string; by: string | null }
 
 export interface PositionAnswer {
@@ -84,6 +95,9 @@ export interface PositionAnswer {
   days_left_behind: number;
   /** The next day, or null when nothing written is left to train from the week they are in. */
   next: { day_id: string; month: number; running_week: number; name: string; summary: string | null } | null;
+  /** With nothing next: the Home card's words. The line about the next week
+   *  is said only when a week is still to be written (build 20). */
+  up_to_date: { title: string; body: string } | null;
   /** When the next unwritten week arrives; null when every week is written. */
   next_arrival: Arrival | null;
   writing: { job_id: string; month: number; week: number } | null;
@@ -91,6 +105,8 @@ export interface PositionAnswer {
   job_id: string | null;
   /** "3 notes for your coach"; null with none. */
   notes_line: string | null;
+  /** Who reads a note written on this program, in words (note-readers.ts); null when it was not read. */
+  notes_read_by: string | null;
   months: Array<{ month: number; logged_line: string }>;
   weeks: Array<{
     month: number;
@@ -413,6 +429,7 @@ export function positionAnswer(input: PositionInput): PositionAnswer {
     }
   }
 
+  const leftBehind = daysLeftBehind(days, trained);
   return {
     program_id: program.id,
     opens_day_page: isV3,
@@ -422,7 +439,7 @@ export function positionAnswer(input: PositionInput): PositionAnswer {
     written_weeks_line: writtenWeeksLine(days),
     first_month_unfinished: days.some((d) => monthOf(d) === 1 && isOutline(d)),
     written_weeks_word: days.some((d) => monthOf(d) === 1 && !isOutline(d) && d.week_num > 1) ? "them" : "it",
-    days_left_behind: daysLeftBehind(days, trained),
+    days_left_behind: leftBehind,
     next: next
       ? {
         day_id: next.id,
@@ -432,10 +449,13 @@ export function positionAnswer(input: PositionInput): PositionAnswer {
         summary: isV3 && input.nextBlocks ? daySummary(input.nextBlocks(next.id)) : null,
       }
       : null,
+    up_to_date: next ? null : upToDateCard(leftBehind, next_arrival != null),
     next_arrival,
     writing,
     job_id: input.job?.job_id ?? null,
     notes_line: notes.length > 0 ? `${plural(notes.length, "note")} for your coach` : null,
+    // A program is on the page, so AI Programming reads the note.
+    notes_read_by: input.noteReaders ? noteReadBy({ hasProgramming: true, ...input.noteReaders }) : null,
     months: monthAnswers,
     weeks: weekAnswers,
     days: dayAnswers,

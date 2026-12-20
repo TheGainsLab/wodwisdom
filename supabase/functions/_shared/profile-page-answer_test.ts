@@ -106,5 +106,12 @@ Deno.test("units and basics: as saved; nothing is put in place of a missing one"
   assertEquals([answer().units, answer().needs_basics], ["lbs", false]);
   assertEquals([answer({ profile: null }).units, answer({ profile: null }).needs_basics], [null, true]);
   assertEquals(answer({ profile: { ...FULL, units: "kg", age: null } }).needs_basics, true);
+  // What Home, the program list and the banner ask (build 20).
+  assertEquals([answer().has_profile_data, answer({ profile: null }).has_profile_data], [true, false]);
+  assertEquals(answer({ profile: { ...FULL, lifts: {}, skills: {}, conditioning: {} } }).has_profile_data, false);
+  assertEquals(answer().has_evaluation, false);
+  assertEquals(answer({ evaluations: [{ id: "e", created_at: "2026-12-01T00:00:00Z", status: "pending", visible: true }] }).has_evaluation, false);
+  assertEquals(answer({ evaluations: [done("e", "2026-12-01T00:00:00Z")] }).has_evaluation, true);
+  assertEquals([answer({ features: ["engine"] }).engine_only, answer({ features: ["engine", "programming"] }).engine_only, answer({ features: ["engine"], role: "admin" }).engine_only, answer().engine_only], [true, false, false, false]);
   assertEquals([injuryBoxText("None"), injuryBoxText(" None "), injuryBoxText("Left knee"), injuryBoxText(null)], ["", "", "Left knee", ""]);
 });

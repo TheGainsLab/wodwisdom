@@ -2,7 +2,7 @@
  * training-overview — the Training Log's Overview figures and its
  * add-training list, worked out on the server (stage 4c-2).
  *
- * Body: { want: "overview" | "pool" }
+ * Body: { want: "overview" | "pool" | "programs" }
  *
  * "overview" returns OverviewAnswer (training-overview-answer.ts):
  *   counts    sessions done, all time and in the last 30 days, with the
@@ -28,9 +28,9 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { pullCalendarRows, pullLoggedWeights, pullMemberTimezone, pullPoolRows, pullProgramList } from "../_shared/member-record.ts";
+import { pullCalendarRows, pullLoggedWeights, pullMemberTimezone, pullPoolRows, pullProgramDayMonths, pullProgramList } from "../_shared/member-record.ts";
 import { memberDay } from "../_shared/account-status.ts";
-import { last7StrengthBlockIds, overviewAnswer, poolAnswer } from "../_shared/training-overview-answer.ts";
+import { last7StrengthBlockIds, overviewAnswer, poolAnswer, programCounts } from "../_shared/training-overview-answer.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -48,7 +48,13 @@ Deno.serve(async (req) => {
     if (authErr || !user) return json({ error: "Unauthorized" }, 401);
 
     const body = await req.json().catch(() => ({})) as { want?: unknown };
-    if (body.want !== "overview" && body.want !== "pool") return json({ error: "Missing want" }, 400);
+    if (body.want !== "overview" && body.want !== "pool" && body.want !== "programs") return json({ error: "Missing want" }, 400);
+
+    // The program list's counts: workouts per program and per month (build 20).
+    if (body.want === "programs") {
+      const ids = (await pullProgramList(supa, user.id)).map((p) => p.id);
+      return json({ programs: programCounts(ids, await pullProgramDayMonths(supa, ids)) });
+    }
 
     const [rows, programs] = await Promise.all([pullCalendarRows(supa, user.id), pullProgramList(supa, user.id)]);
 

@@ -29,7 +29,7 @@ const HISTORY = normalizeCompetitionHistory([entry('A', 2024), entry('B', 2019)]
 const row = (id: string, year: number, time_length = 'short') =>
   ({ key: `competed:${id}`, competition_workout_id: id, year, stage: 'open', workout_name: id, logged: false, time_length });
 const read = (watts: number, w: number, top: number | null, words: string) => ({
-  power: { watts, w_per_kg: w, basis: 'your_bodyweight', basis_words: words },
+  power: { watts, w_per_kg: w, watts_text: watts.toLocaleString('en-US'), w_per_kg_text: w.toFixed(1), basis: 'your_bodyweight', basis_words: words },
   top1_age_division_w_per_kg: top, at_or_above_top1: false, athletes_beaten: 4321, share_top_percent: 20,
 });
 const view = (keys: string[], avg: number | null) => ({ workouts: keys.length, average_w_per_kg: avg, ranked: keys, oldest_first: [...keys].reverse() });
@@ -89,7 +89,7 @@ describe('Power tab: the server works it out', () => {
   it('the share card carries the server\'s power and Top X%', () => {
     const e = HISTORY.byId.A;
     const card = buildShareCardData(e, ANSWER.power.results['competed:A'], 'Sam');
-    expect([card.power, card.placementTopX]).toEqual([{ watts: 1234, wPerKg: 4.2 }, 20]);
+    expect([card.power, card.placementTopX]).toEqual([{ wattsText: '1,234', wPerKgText: '4.2' }, 20]);
     expect(buildShareCardData(e, null, 'Sam').power).toBeNull();
   });
 });

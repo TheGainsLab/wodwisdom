@@ -25,7 +25,9 @@ Deno.test("the browser has no copy of the rule: no file of its own, and no page 
 
 Deno.test("the four screens that show a step take it from the server's answer", () => {
   for (const f of ["src/pages/HomePage.tsx", "src/pages/ProgramsListPage.tsx", "src/components/ProfileBanner.tsx"]) {
-    assert(read(f)!.includes("fetchProfileSteps("), f);
+    // Since build 20 they read the whole profile answer, which carries the steps.
+    assert(read(f)!.includes("fetchProfilePage("), f);
+    assert(!read(f)!.includes('from("profile_evaluations")') && !read(f)!.includes("from('profile_evaluations')"), f);
   }
   // The profile page reads the steps with the rest of its answer (build 19).
   assert(read("src/pages/AthletePage.tsx")!.includes("fetchProfilePage("));

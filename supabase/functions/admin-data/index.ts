@@ -1,3 +1,5 @@
+import { pullLinkedCompetition, pullProfileRow, pullScoredMetconBlocks } from "../_shared/member-record.ts";
+import { cohortGridSource, gridAnswer, trainingGridSource } from "../_shared/competition-summary.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 
@@ -68,6 +70,29 @@ Deno.serve(async (req) => {
           topUsers,
           chunks: { journal: journalCount, science: scienceCount },
         });
+      }
+
+      // One member's performance grids, worked out here (build 20): their
+      // logged program metcons, and their official results by cohort
+      // percentile. The admin page shows the answer; it works nothing out.
+      case "get_performance_grids": {
+        const targetId = typeof params.user_id === "string" ? params.user_id : "";
+        if (!targetId) return json({ error: "user_id required" }, 400);
+        const training = gridAnswer(trainingGridSource(await pullScoredMetconBlocks(supa, targetId)));
+        const profileRow = await pullProfileRow(supa, targetId);
+        let competition: ReturnType<typeof gridAnswer> | null = null;
+        // "unlinked", "ready", or "error" when the competition service did not answer.
+        let competition_state = "unlinked";
+        if (profileRow?.competition_athlete_id) {
+          try {
+            const bundle = await pullLinkedCompetition(profileRow.competition_athlete_id);
+            competition = gridAnswer(cohortGridSource(bundle?.all_results ?? []));
+            competition_state = "ready";
+          } catch (_e) {
+            competition_state = "error";
+          }
+        }
+        return json({ training, competition, competition_state });
       }
 
       case "get_users": {

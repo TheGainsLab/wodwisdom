@@ -11,7 +11,7 @@ import { BUCKET_COLOR, BUCKET_LABEL, BUCKET_ORDER, SELECTED_COLOR } from '../lib
  *  When onSelect is provided, the whole column is a click target; the selected
  *  bar keeps full color + a ring while the rest dim. */
 export function WkgBarChart({
-  items, valueLabel = 'W/kg', onSelect, selectedKey, referenceValue,
+  items, valueLabel = 'W/kg', onSelect, selectedKey, referenceValue, peakValue,
 }: {
   items: Array<{ key: string; label: string; subLabel?: string; value: number; bucket?: string }>;
   valueLabel?: string;
@@ -20,6 +20,8 @@ export function WkgBarChart({
   /** Athlete's average — drawn as a dashed reference line so every bar
    *  reads as above/below their own baseline (no axis chrome needed). */
   referenceValue?: number | null;
+  /** The athlete's highest figure, from the server: the label on the right. */
+  peakValue?: number | null;
 }) {
   if (items.length === 0) {
     return (
@@ -28,7 +30,9 @@ export function WkgBarChart({
       </div>
     );
   }
-  const maxVal = items.reduce((m, it) => Math.max(m, it.value), 0);
+  // Drawing only: the tallest bar fills the chart's height. The peak that is
+  // WRITTEN (the label) is the server's figure, peakValue.
+  const maxVal = Math.max(0, ...items.map((it) => it.value));
   const first = items[0];
   const last = items[items.length - 1];
   const clickable = !!onSelect;
@@ -39,7 +43,7 @@ export function WkgBarChart({
       {/* Magnitude anchors: your average on the left, the peak on the right. */}
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: 10, color: 'var(--text-muted)', fontFamily: "'JetBrains Mono', monospace" }}>
         <span>{ref != null ? `avg ${ref.toFixed(2)} ${valueLabel}` : ''}</span>
-        <span>{maxVal > 0 ? `peak ${maxVal.toFixed(2)} ${valueLabel}` : ''}</span>
+        <span>{peakValue != null && peakValue > 0 ? `peak ${peakValue.toFixed(2)} ${valueLabel}` : ''}</span>
       </div>
       <div style={{ position: 'relative' }}>
       {ref != null && (

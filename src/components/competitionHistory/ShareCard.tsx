@@ -37,10 +37,6 @@ function Logo({ size }: { size: number }) {
   );
 }
 
-function fmtWatts(w: number): string {
-  return Math.round(w).toLocaleString();
-}
-
 export default function ShareCard({ data, format }: { data: ShareCardData; format: ShareCardFormat }) {
   const { width, height } = CARD_DIMENSIONS[format];
 
@@ -91,7 +87,7 @@ function StoryCard({ data, powerVariant, root }: { data: CompetitionShareCardDat
         {powerVariant ? (
           <>
             <div style={{ fontSize: 300, fontWeight: 500, lineHeight: 0.95, color: WHITE }}>
-              {data.power!.wPerKg!.toFixed(1)}
+              {data.power!.wPerKgText}
             </div>
             <div style={{ fontSize: 44, color: LABEL, marginTop: 12 }}>watts per kilogram</div>
           </>
@@ -112,7 +108,7 @@ function StoryCard({ data, powerVariant, root }: { data: CompetitionShareCardDat
       {powerVariant ? (
         <div style={{ display: 'flex', gap: 96 }}>
           <Stat label="Score" value={data.score} />
-          {data.power!.watts != null && <Stat label="Output" value={`${fmtWatts(data.power!.watts)} W`} />}
+          <Stat label="Output" value={`${data.power!.wattsText} W`} />
         </div>
       ) : (
         <div />
@@ -160,7 +156,7 @@ function SquareCard({ data, powerVariant, root }: { data: CompetitionShareCardDa
         {powerVariant ? (
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 20 }}>
             <span style={{ fontSize: 200, fontWeight: 500, lineHeight: 0.95, color: WHITE }}>
-              {data.power!.wPerKg!.toFixed(1)}
+              {data.power!.wPerKgText}
             </span>
             <span style={{ fontSize: 44, color: LABEL }}>W/kg</span>
           </div>
@@ -180,7 +176,7 @@ function SquareCard({ data, powerVariant, root }: { data: CompetitionShareCardDa
           {powerVariant && (
             <>
               <Stat label="Score" value={data.score} />
-              {data.power!.watts != null && <Stat label="Output" value={`${fmtWatts(data.power!.watts)} W`} />}
+              <Stat label="Output" value={`${data.power!.wattsText} W`} />
             </>
           )}
         </div>

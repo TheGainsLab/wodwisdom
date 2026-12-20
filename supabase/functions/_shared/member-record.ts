@@ -416,6 +416,15 @@ export async function pullProgramList(supa: SupabaseClient, userId: string): Pro
     supa.from("programs").select("id, name, created_at, archived_at").eq("user_id", userId).order("id").range(from, to));
 }
 
+/** Every day row of these programs, with its month and whether it is written yet. */
+export async function pullProgramDayMonths(supa: SupabaseClient, programIds: string[]): Promise<Array<{ program_id: string; month_number: number | null; status: string | null }>> {
+  if (programIds.length === 0) return [];
+  const reads = await Promise.all(inGroupsOf(programIds, 50).map((ids) =>
+    everyRow<{ program_id: string; month_number: number | null; status: string | null }>("program_workouts", (from, to) =>
+      supa.from("program_workouts").select("id, program_id, month_number, status").in("program_id", ids).order("id").range(from, to))));
+  return reads.flat();
+}
+
 /** The logged sets of these blocks: a set marked not done is left out. */
 export async function pullLoggedWeights(supa: SupabaseClient, blockIds: string[]): Promise<Array<{ block_id: string; movement: string; weight: number | null; weight_unit: string | null }>> {
   const reads = await Promise.all(inGroupsOf(blockIds, 50).map((ids) =>
@@ -900,6 +909,34 @@ export async function pullLinkedCompetition(competitionAthleteId: unknown): Prom
   // "not linked" (owner, 2026-12-18, D64): every reader is told so.
   if (!bundle) throw new Error("the competition service did not answer for a linked member");
   return bundle;
+}
+
+/** A member's logged program metcons that carry a percentile, newest first,
+ *  each with the movements logged against it (by block, or for older rows
+ *  with no block id, by the block's label). For the admin's view of a member. */
+export async function pullScoredMetconBlocks(supa: SupabaseClient, userId: string): Promise<Array<{ workout_date: string; block_label: string | null; time_domain: string | null; percentile: number; movements: string[] }>> {
+  const logs = await everyRow<{ id: string; workout_date: string }>("workout_logs", (from, to) =>
+    supa.from("workout_logs").select("id, workout_date").eq("user_id", userId).order("id").range(from, to));
+  if (logs.length === 0) return [];
+  const dateOf = new Map(logs.map((l) => [l.id, l.workout_date]));
+  const groups = inGroupsOf(logs.map((l) => l.id), 50);
+  const blocks = (await Promise.all(groups.map((ids) =>
+    everyRow<{ id: string; log_id: string; block_label: string | null; time_domain: string | null; percentile: number | string }>("workout_log_blocks", (from, to) =>
+      supa.from("workout_log_blocks").select("id, log_id, block_label, time_domain, percentile").in("log_id", ids).eq("block_type", "metcon").not("percentile", "is", null).order("id").range(from, to))))).flat();
+  if (blocks.length === 0) return [];
+  const entries = (await Promise.all(inGroupsOf([...new Set(blocks.map((b) => b.log_id))], 50).map((ids) =>
+    everyRow<{ log_id: string; block_id: string | null; block_label: string | null; movement: string | null }>("workout_log_entries", (from, to) =>
+      supa.from("workout_log_entries").select("id, log_id, block_id, block_label, movement").in("log_id", ids).not("movement", "is", null).order("id").range(from, to))))).flat();
+  return blocks
+    .map((b) => ({
+      workout_date: dateOf.get(b.log_id) as string,
+      block_label: b.block_label,
+      time_domain: b.time_domain,
+      percentile: Number(b.percentile),
+      movements: [...new Set(entries.filter((e) => e.log_id === b.log_id && (e.block_id === b.id || (e.block_id == null && e.block_label === b.block_label))).map((e) => e.movement as string))],
+    }))
+    .filter((b) => Number.isFinite(b.percentile))
+    .sort((x, y) => y.workout_date.localeCompare(x.workout_date));
 }
 
 /** Competition workouts the member logged by hand, newest first (latest 50). */

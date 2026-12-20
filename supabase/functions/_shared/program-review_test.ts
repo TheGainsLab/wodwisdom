@@ -45,6 +45,10 @@ Deno.test("attendance counts the days trained of the days written, week by week,
   ]);
   assertEquals([r.from, r.to], ["2026-11-02", "2026-11-09"]);
   assertEquals(r.strength.items.map((i) => i.sessions.length), [1]); // month 2's squat is not in month 1
+  // Every count the page shows beside a list is counted here, not by the page (build 20).
+  assertEquals(r.counts.weeks, { "1": 1, "2": 1 });
+  assertEquals([r.counts.strength.items, r.counts.metcons, r.counts.outside], [r.strength.items.length, r.metcons.length, r.outside.length]);
+  assertEquals(Object.values(r.counts.strength.sessions), [1]);
 });
 
 Deno.test("a day whose blocks were saved with nothing done is not trained, and its note is not shown", () => {

@@ -3,7 +3,7 @@
 // that is not stored. And the page: it expands nothing and looks nothing up.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { dayLayout, lengthWords } from "./engine-day-layout.ts";
-import { dayOpened } from "./engine-day-opened.ts";
+import { dayOpened, targetLine } from "./engine-day-opened.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import type { OpenEngineDay } from "./engine-day-load.ts";
 
@@ -127,7 +127,9 @@ Deno.test("the saved session and whether it is a best are the server's", () => {
   assertEquals(at([]).day_type_name, "Threshold");
   assertEquals(at([]).saved, null);
   // The only one of its kind on this machine and unit: a best.
-  assertEquals(at([s({})]).saved, { id: "s", position: 21, day_type: "threshold", modality: "c2_row_erg", units: "meters", total_output: 5000, actual_pace: 250, performance_ratio: 1.02, is_pr: true });
+  assertEquals(at([s({})]).saved, { id: "s", position: 21, day_type: "threshold", modality: "c2_row_erg", units: "meters", total_output: 5000, actual_pace: 250, performance_ratio: 1.02, target_line: "Held target", is_pr: true });
+  // The share card's line against the target: a miss is never printed.
+  assertEquals([targetLine(1.12), targetLine(1.05), targetLine(1.049), targetLine(0.95), targetLine(0.949), targetLine(null)], ["12% above target", "5% above target", "Held target", "Held target", null, null]);
   // A faster one elsewhere, of the same kind, machine and unit: not a best. Equal is not a best either.
   assertEquals(at([s({}), s({ id: "o", sequence_position: 9, actual_pace: 260 })]).saved?.is_pr, false);
   assertEquals(at([s({}), s({ id: "o", sequence_position: 9, actual_pace: 250 })]).saved?.is_pr, false);

@@ -21,11 +21,12 @@
  *   a date sent by the page is not used.
  *   otherwise        → { saved: false, problem, field }     a typed value is unusable
  *                      { saved: false, question }           the number looks like a slip; send again with confirmed: true
- *                      { saved: true, session, is_pr, current_day, work_seconds, target_output, percent_of_target, verdict, problems }
+ *                      { saved: true, session, is_pr, current_day, work_seconds, target_output, percent_of_target, verdict, target_line, problems }
  *
  * Deploy: supabase functions deploy engine-session-save --no-verify-jwt
  */
 
+import { targetLine } from "../_shared/engine-day-opened.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { machineTargets, openEngineDay } from "../_shared/engine-day-load.ts";
@@ -153,7 +154,7 @@ Deno.serve(async (req) => {
       else currentDay = next;
     }
 
-    return json({ saved: true, session, is_pr: isPr, current_day: currentDay, work_seconds: score.work_seconds, target_output: score.target_output, percent_of_target: score.performance_ratio == null ? null : Math.round(score.performance_ratio * 100), verdict: resultVerdict(score.performance_ratio), problems });
+    return json({ saved: true, session, is_pr: isPr, current_day: currentDay, work_seconds: score.work_seconds, target_output: score.target_output, percent_of_target: score.performance_ratio == null ? null : Math.round(score.performance_ratio * 100), verdict: resultVerdict(score.performance_ratio), target_line: targetLine(score.performance_ratio), problems });
   } catch (e) {
     console.error("[engine-session-save]", e);
     return json({ error: e instanceof Error ? e.message : String(e) }, 500);

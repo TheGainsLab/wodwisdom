@@ -50,6 +50,8 @@ interface BundleSummary {
   overall_competitive_tier: 'open_only' | 'qualifier' | 'regionals' | 'games_athlete';
   seasons_competed: number;
   latest_percentile: number;
+  /** The percentile as shown, written by the server. */
+  latest_percentile_text?: string | null;
   trend: BundleTrend;
   consistency: number | null;
 }
@@ -59,6 +61,8 @@ interface BundleRecentResult {
   movements: string[];
   raw_score: number;
   percentile: number;
+  /** The percentile as shown, written by the server. */
+  percentile_text?: string | null;
   time_domain: 'short' | 'medium' | 'long' | null;
   scoring_unit: 'time' | 'reps' | 'load_lbs' | 'distance';
   workout_label: string;
@@ -681,8 +685,8 @@ function CompetitionHistoryScreens({
             )}
             <div style={{ fontSize: 13, color: 'var(--text-dim)', marginTop: 4 }}>
               {TIER_LABEL[pendingBundle.competition_summary.overall_competitive_tier]} ·{' '}
-              {pendingBundle.competition_summary.seasons_competed} season{pendingBundle.competition_summary.seasons_competed === 1 ? '' : 's'} ·{' '}
-              latest {pendingBundle.competition_summary.latest_percentile.toFixed(1)} pct
+              {pendingBundle.competition_summary.seasons_competed} season{pendingBundle.competition_summary.seasons_competed === 1 ? '' : 's'} ·
+              {pendingBundle.competition_summary.latest_percentile_text ? ` · latest ${pendingBundle.competition_summary.latest_percentile_text} pct` : ''}
             </div>
           </div>
 
@@ -772,7 +776,7 @@ function CompetitionHistoryScreens({
                             <div key={i} style={{ fontSize: 12, padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 6 }}>
                               <div style={{ fontWeight: 600 }}>{r.workout_label}</div>
                               <div style={{ color: 'var(--text-dim)', marginTop: 2 }}>
-                                rank {r.rank} · {r.percentile.toFixed(1)} pct · {r.raw_score} {r.scoring_unit}
+                                rank {r.rank}{r.percentile_text ? ` · ${r.percentile_text} pct` : ''} · {r.raw_score} {r.scoring_unit}
                                 {r.time_domain ? ` · ${r.time_domain} time` : ''}
                               </div>
                               <div style={{ color: 'var(--text-dim)', marginTop: 2 }}>{moves}</div>

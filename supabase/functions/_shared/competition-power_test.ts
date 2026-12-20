@@ -18,13 +18,13 @@ const competed = (id: string, over: Record<string, unknown> = {}, result: Record
 Deno.test("with a bodyweight on file the work is rescaled to it; the time worked does not change", () => {
   // 84,000 J in 300 s at 84 kg. At 42 kg the body part halves: 63,000 J / 300 s = 210 W = 5.0 W/kg.
   const a = powerAnswer([competed("a")], [], [], 42);
-  assertEquals(a.results["competed:a"].power, { watts: 210, w_per_kg: 5, basis: "your_bodyweight", basis_words: "at your bodyweight" });
+  assertEquals(a.results["competed:a"].power, { watts: 210, w_per_kg: 5, watts_text: "210", w_per_kg_text: "5.0", basis: "your_bodyweight", basis_words: "at your bodyweight" });
   assertEquals(a.bodyweight_on_file, true);
 });
 
 Deno.test("no bodyweight on file: the service's figure, labelled as standard body mass, nothing estimated", () => {
   const a = powerAnswer([competed("a"), competed("b", { division: 2 })], [], [], null);
-  assertEquals(a.results["competed:a"].power, { watts: 280, w_per_kg: 3.3, basis: "standard_body_mass", basis_words: "at standard body mass (84 kg)" });
+  assertEquals(a.results["competed:a"].power, { watts: 280, w_per_kg: 3.3, watts_text: "280", w_per_kg_text: "3.3", basis: "standard_body_mass", basis_words: "at standard body mass (84 kg)" });
   assertEquals(a.results["competed:b"].power?.basis_words, "at standard body mass (64 kg)");
   assertEquals(a.bodyweight_on_file, false);
 });
@@ -68,7 +68,7 @@ const logged = (id: string, over: Record<string, unknown> = {}) => ({
 Deno.test("a logged result shows the power stored when it was logged; its time length is the service's label, unchanged", () => {
   const a = powerAnswer([], [logged("w1"), logged("not-in-catalog")], CATALOG, 80);
   assertEquals(a.results["logged:w1"], {
-    power: { watts: 200, w_per_kg: 2.5, basis: "as_logged", basis_words: "as logged" },
+    power: { watts: 200, w_per_kg: 2.5, watts_text: "200", w_per_kg_text: "2.5", basis: "as_logged", basis_words: "as logged" },
     top1_age_division_w_per_kg: null, at_or_above_top1: false, athletes_beaten: 60, share_top_percent: null,
   });
   assertEquals(a.rows["logged:w1"], { key: "logged:w1", competition_workout_id: "w1", year: 2020, stage: "open", workout_name: "20.2", logged: true, time_length: "mid" });
@@ -89,8 +89,8 @@ Deno.test("views: counts, average, ranked and oldest first, per time length", ()
     competed("no-power", {}, { avg_power_watts: null, avg_w_per_kg: null }),
   ], [], [], null);
   assertEquals([a.total_workouts, a.with_power], [4, 3]);
-  assertEquals(a.views.any, { workouts: 3, average_w_per_kg: 3, ranked: ["competed:old-high", "competed:long", "competed:new-low"], oldest_first: ["competed:old-high", "competed:long", "competed:new-low"] });
-  assertEquals(a.views.short, { workouts: 2, average_w_per_kg: 3, ranked: ["competed:old-high", "competed:new-low"], oldest_first: ["competed:old-high", "competed:new-low"] });
-  assertEquals(a.views.medium, { workouts: 0, average_w_per_kg: null, ranked: [], oldest_first: [] });
+  assertEquals(a.views.any, { workouts: 3, average_w_per_kg: 3, peak_w_per_kg: 4, ranked: ["competed:old-high", "competed:long", "competed:new-low"], oldest_first: ["competed:old-high", "competed:long", "competed:new-low"] });
+  assertEquals(a.views.short, { workouts: 2, average_w_per_kg: 3, peak_w_per_kg: 4, ranked: ["competed:old-high", "competed:new-low"], oldest_first: ["competed:old-high", "competed:new-low"] });
+  assertEquals(a.views.medium, { workouts: 0, average_w_per_kg: null, peak_w_per_kg: null, ranked: [], oldest_first: [] });
   assertEquals(a.results["competed:no-power"].power, null);
 });

@@ -27,6 +27,12 @@ Deno.test("attendance counts the days completed of the days in the month, week b
     ],
   });
   assertEquals([r.from, r.to], ["2026-11-02", "2026-11-12"]);
+  // Every count the page shows is counted here, not by the page (build 20).
+  assertEquals(r.counts.weeks, { "1": 2, "2": 1 });
+  assertEquals(r.counts.machines, r.machines.length);
+  assertEquals(r.counts.time_trials, r.timeTrials.length);
+  assertEquals(r.counts.sessions, r.types.reduce((n, t) => n + t.sessions.length, 0));
+  assertEquals(Object.keys(r.counts.types).sort(), r.types.map((t) => t.name).sort());
 });
 
 Deno.test("machines are listed with their session counts, most-used first, and no total of work", () => {

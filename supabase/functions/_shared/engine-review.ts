@@ -67,6 +67,17 @@ export interface EngineReview {
   timeTrials: EngineReviewSession[];
   /** Most-trained first; time trials are not among them. */
   types: Array<{ name: string; sessions: EngineReviewSession[] }>;
+  /** Every count the page shows beside a list, counted here (build 20). */
+  counts: {
+    /** Days completed in each week, by week number. */
+    weeks: Record<string, number>;
+    machines: number;
+    time_trials: number;
+    /** Sessions across the types of day (time trials are not among them). */
+    sessions: number;
+    /** Sessions per type of day, by its name. */
+    types: Record<string, number>;
+  };
 }
 
 // ── The counting ─────────────────────────────────────────────────────────────
@@ -192,6 +203,7 @@ export function engineReview(month: number, mapping: EngineMappingRow[], session
   }
 
   const weekNums = [...new Set(days.map((d) => d.week_number ?? 1))].sort((a, b) => a - b);
+  const timeTrials = mine.filter((s) => s.day_type === TIME_TRIAL).map(sessionOf);
   return {
     month,
     from: mine[0]?.date ?? null,
@@ -205,8 +217,15 @@ export function engineReview(month: number, mapping: EngineMappingRow[], session
       })),
     },
     machines: [...machineCount.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, sessions: count })),
-    timeTrials: mine.filter((s) => s.day_type === TIME_TRIAL).map(sessionOf),
+    timeTrials,
     types: [...byType.entries()].sort((a, b) => b[1].length - a[1].length).map(([name, list]) => ({ name, sessions: list })),
+    counts: {
+      weeks: Object.fromEntries(weekNums.map((week) => [String(week), days.filter((d) => (d.week_number ?? 1) === week && done.has(d.program_sequence_order)).length])),
+      machines: machineCount.size,
+      time_trials: timeTrials.length,
+      sessions: [...byType.values()].reduce((n, list) => n + list.length, 0),
+      types: Object.fromEntries([...byType.entries()].map(([name, list]) => [name, list.length])),
+    },
   };
 }
 

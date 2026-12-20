@@ -154,6 +154,8 @@ interface SaveAnswer {
   percent_of_target?: number | null;
   /** How the session went against its target: the server's call, shown as a colour. */
   verdict?: 'above' | 'on' | 'below' | null;
+  /** The share card's line against the target, in the server's words. */
+  target_line?: string | null;
 }
 /** The server's working from the scores typed for the separate parts. */
 interface PartsAnswer { total: number | null; fade: { first: number; last: number; text: string } | null }
@@ -332,6 +334,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // Completed-session summary (vs-target + PR) + share card.
   const [completedSession, setCompletedSession] = useState<EngineWorkoutSession | null>(null);
   const [completedIsPR, setCompletedIsPR] = useState(false);
+  const [completedTargetLine, setCompletedTargetLine] = useState<string | null>(null);
   // The day's target as an output, from the server's answer to the save.
   const [completedTargetOutput, setCompletedTargetOutput] = useState<number | null>(null);
   const [completedPercent, setCompletedPercent] = useState<number | null>(null);
@@ -853,6 +856,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
       }
       setCompletedSession(answer.session ?? null);
       setCompletedIsPR(answer.is_pr === true);
+      setCompletedTargetLine(answer.target_line ?? null);
       setCompletedTargetOutput(answer.target_output ?? null);
       setCompletedPercent(answer.percent_of_target ?? null);
       setCompletedVerdict(answer.verdict ?? null);
@@ -1927,6 +1931,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
             data={buildEngineShareCardData(completedSession, {
               dayTypeLabel: completedSession.day_type ?? 'Engine',
               isPR: completedIsPR,
+              targetLine: completedTargetLine,
             })}
             cacheId={completedSession.id}
             onClose={() => setShowShare(false)}

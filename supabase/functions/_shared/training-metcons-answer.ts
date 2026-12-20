@@ -68,6 +68,8 @@ export interface MetconsAnswer {
   rx: number;
   with_power: number;
   avg_wkg: number | null;
+  /** The highest W/kg among the bars; null with none. */
+  peak_wkg: number | null;
   /** Shortest first. */
   bars: Array<{ id: string; duration_seconds: number; wkg: number; bucket: string | null }>;
   buckets: Array<{ bucket: MetconDomain; n: number; nWithPower: number; avgWkg: number | null }>;
@@ -155,6 +157,7 @@ export function metconsAnswer(input: {
     rx: done.filter((d) => d.item.rx).length,
     with_power: withPower.length,
     avg_wkg: mean(withPower.map((d) => d.item.wkg as number)),
+    peak_wkg: bars.length > 0 ? Math.max(...bars.map((b) => b.wkg)) : null,
     bars,
     buckets,
     history: done.map((d) => d.item),

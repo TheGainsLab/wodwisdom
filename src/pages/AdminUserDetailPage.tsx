@@ -5,7 +5,10 @@ import { supabase } from '../lib/supabase';
 import Nav from '../components/Nav';
 import { TimelineRow, type TimelineEvent } from '../components/admin/timelineEvents';
 import { PerformanceGrid, SkillCostTable } from '../components/PerformanceGrid';
-import { computeGrid, computeSkillCost, hasBarbellEquipment, hasBarbellMovementNames, skillsInMovementNames, type GridSourceRow } from '../lib/performanceGrid';
+import type { SummaryAnswer } from '../../supabase/functions/_shared/competition-summary-answer.ts';
+
+/** One performance grid as the server worked it out. */
+type GridShown = Pick<SummaryAnswer, 'grid_workouts' | 'columns' | 'grid' | 'weakest_column' | 'skills'>;
 
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4MB
@@ -849,27 +852,15 @@ function CompetitionSection({ userId }: { userId: string }) {
   const [state, setState] = useState<'loading' | 'unlinked' | 'error' | 'ready'>('loading');
   const [label, setLabel] = useState<string | null>(null);
   const [bundle, setBundle] = useState<any>(null);
-  // Training-side feed: scored logged metcon blocks (admin RPC). Loads in
-  // parallel with the competition bundle; null = still loading.
-  const [trainingSource, setTrainingSource] = useState<GridSourceRow[] | null>(null);
+  // Both grids (logged program metcons, and official results by cohort
+  // percentile) are worked out by the server; this page shows them. null =
+  // still loading or not read.
+  const [grids, setGrids] = useState<{ training: GridShown; competition: GridShown | null } | null>(null);
 
   useEffect(() => {
     (async () => {
-      const { data, error } = await supabase.rpc('admin_user_metcon_blocks', { target_user_id: userId });
-      if (error || !Array.isArray(data)) { setTrainingSource([]); return; }
-      setTrainingSource(data
-        .filter((r: any) => typeof r.percentile === 'number' || typeof r.percentile === 'string')
-        .map((r: any): GridSourceRow => {
-          const movements: string[] = Array.isArray(r.movements) ? r.movements : [];
-          const bucket = r.time_domain;
-          return {
-            timeDomain: bucket === 'short' || bucket === 'medium' || bucket === 'long' ? bucket : null,
-            percentile: Number(r.percentile),
-            hasBarbell: hasBarbellMovementNames(movements),
-            skills: skillsInMovementNames(movements),
-            label: `${r.workout_date}${r.block_label ? ` · ${r.block_label}` : ''}`,
-          };
-        }));
+      const { data, error } = await supabase.functions.invoke('admin-data', { body: { action: 'get_performance_grids', user_id: userId } });
+      setGrids(error || !data?.training ? null : { training: data.training, competition: data.competition ?? null });
     })();
   }, [userId]);
 
@@ -893,39 +884,14 @@ function CompetitionSection({ userId }: { userId: string }) {
     })();
   }, [userId]);
 
-  const trainingRows = trainingSource ?? [];
-  const trainingScored = trainingRows.filter((r) => r.timeDomain !== null).length;
-  const trainingGrid = computeGrid(trainingRows);
-  const trainingSkills = computeSkillCost(trainingRows);
+  const trainingScored = grids?.training.grid_workouts ?? 0;
   if (state === 'unlinked' && trainingScored === 0) return null;
 
   const tierLabel: Record<string, string> = {
     open_only: 'Open', qualifier: 'Quarterfinals', regionals: 'Semifinals/Regionals', games_athlete: 'Games',
   };
   const summary = bundle?.competition_summary;
-  // Raw scored events -> the duration x barbell grid + skill-cost table.
-  // Movement-affinity chips and the closable-gaps line are retired (founder
-  // call, 2026-10-03): dominance taxonomy was unverifiable; the grid keeps
-  // only clock buckets and equipment/skill presence, counts on every cell.
-  const stageLabel: Record<string, string> = {
-    open: 'Open', quarterfinals: 'QF', semifinals: 'Semis', regional: 'Regionals', games: 'Games',
-  };
-  const gridSource: GridSourceRow[] = (bundle?.all_results ?? [])
-    .filter((r: any) => r?.result?.valid && typeof r.result.cohort_percentile === 'number')
-    .map((r: any): GridSourceRow => {
-      const bucket = r.workout?.time_domain?.bucket;
-      const movements: any[] = Array.isArray(r.workout?.movements) ? r.workout.movements : [];
-      return {
-        timeDomain: bucket === 'short' || bucket === 'medium' || bucket === 'long' ? bucket : null,
-        percentile: r.result.cohort_percentile,
-        hasBarbell: hasBarbellEquipment(movements.map((m) => (Array.isArray(m?.equipment) ? m.equipment : []))),
-        skills: skillsInMovementNames(movements.map((m) => String(m?.name ?? ''))),
-        label: `${r.year} ${stageLabel[r.stage] ?? r.stage} · ${r.workout_name}`,
-      };
-    });
-  const gridRows = computeGrid(gridSource);
-  const skillRows = computeSkillCost(gridSource);
-  const scoredCount = gridSource.filter((r) => r.timeDomain !== null).length;
+  const scoredCount = grids?.competition?.grid_workouts ?? 0;
 
   return (
     <>
@@ -960,9 +926,10 @@ function CompetitionSection({ userId }: { userId: string }) {
                 <PerformanceGrid
                   title="In competition"
                   subtitle={`Cohort percentile · events — ${summary?.seasons_competed ?? '?'} season${summary?.seasons_competed === 1 ? '' : 's'}, ${scoredCount} scored events`}
-                  rows={gridRows}
+                  rows={grids!.competition!.grid}
+                  weakest={grids!.competition!.weakest_column}
                 />
-                <SkillCostTable rows={skillRows} overallLabel="their overall" />
+                <SkillCostTable rows={grids!.competition!.skills} overallLabel="their overall" />
               </>
             ) : (
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Linked, but no scored events came back.</div>
@@ -977,9 +944,10 @@ function CompetitionSection({ userId }: { userId: string }) {
             <PerformanceGrid
               title="In training"
               subtitle={`Open-field percentile · logged program metcons — ${trainingScored} scored`}
-              rows={trainingGrid}
+              rows={grids!.training.grid}
+              weakest={grids!.training.weakest_column}
             />
-            <SkillCostTable rows={trainingSkills} overallLabel="their training overall" />
+            <SkillCostTable rows={grids!.training.skills} overallLabel="their training overall" />
           </div>
         )}
       </div>

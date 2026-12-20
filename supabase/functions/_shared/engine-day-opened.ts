@@ -28,6 +28,13 @@ export interface HistoryRow {
   effort: number | null;
 }
 
+/** The share card's line against the target. Never prints a miss. */
+export function targetLine(ratio: number | null): string | null {
+  if (ratio == null) return null;
+  if (ratio >= 1.05) return `${Math.round((ratio - 1) * 100)}% above target`;
+  return ratio >= 0.95 ? "Held target" : null;
+}
+
 /** The session saved on this day, as the share card shows it. */
 export interface SavedSession {
   id: string;
@@ -38,6 +45,10 @@ export interface SavedSession {
   total_output: number;
   actual_pace: number | null;
   performance_ratio: number | null;
+  /** Against the day's target, as the share card says it: "12% above target"
+   *  from 5% over, "Held target" within 5% under, otherwise nothing (a miss
+   *  is never printed). Null with no ratio saved. */
+  target_line: string | null;
   /** True when its pace is above every other session the member has saved of
    *  this kind of day on this machine in this unit, or it is the only one. */
   is_pr: boolean;
@@ -99,6 +110,7 @@ export function savedSession(sessions: SessionRead[], position: number, version:
     total_output: total,
     actual_pace: pace,
     performance_ratio: numOrNull(s.performance_ratio),
+    target_line: targetLine(numOrNull(s.performance_ratio)),
     is_pr: others != null && pace != null && others.every((o) => pace > o),
   };
 }
