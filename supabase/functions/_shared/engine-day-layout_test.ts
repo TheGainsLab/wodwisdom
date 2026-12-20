@@ -42,13 +42,14 @@ Deno.test("two blocks: block rest between them, each line numbered", () => {
   assertEquals(l.summary.map((s) => s.label), ["Block 1", "Block 2"]);
 });
 
-Deno.test("work that grows each round: the work time is what the timer plays", () => {
-  // The page's own sum counted growth only on days marked "increasing"; two
-  // catalog days grow without that mark and showed 12 minutes for 30 played.
+Deno.test("the lines say what the timer plays: constant work, and the last rest that is played", () => {
+  // Owner, 2026-12-20: on a descending devour day the rest shortens and the
+  // work stays the same. Day 409 as stored also held a 180 s work increment.
   const l = dayLayout(day({ day_type: "descending_devour" }, { rounds: 4, workDuration: 180, restDuration: 180, workProgression: "consistent", workDurationIncrement: 180, restDurationIncrement: -60 }));
-  assertEquals(l.parts.filter((p) => p.type === "work").map((p) => p.duration), [180, 360, 540, 720]);
-  assertEquals(l.work_seconds, 1800);
-  assertEquals(l.summary[0].text, "4 rounds · 3min → 12min work / 3min → 0s rest");
+  assertEquals(l.parts.filter((p) => p.type === "work").map((p) => p.duration), [180, 180, 180, 180]);
+  assertEquals(l.work_seconds, 720);
+  // Three rests are played, 3 min, 2 min, 1 min: the line ended at "0s", a rest nobody takes.
+  assertEquals(l.summary[0].text, "4 rounds · 3min work / 3min → 1min rest");
 });
 
 Deno.test("nothing stands in for what is not stored", () => {
@@ -95,6 +96,25 @@ Deno.test("the day opened: month, lock, next day, time trial and the A day are t
   const b = (pace: number | null) => dayOpened({ position: 21, profile: { engine_months_unlocked: 2 }, place, day: opened({ rocketA: { position: 17, pace } }) }).rocket_a;
   assertEquals(b(null), { position: 17, raced: false });
   assertEquals(b(31.5), { position: 17, raced: true });
+});
+
+Deno.test("work grows only on a day marked increasing: days 409 and 419 play constant work", () => {
+  // Day 409 as stored: work marked consistent, rest decreasing, and a stray 180 s work increment.
+  const d409 = day({ day_type: "descending_devour" }, { rounds: 4, workDuration: 180, restDuration: 180, workProgression: "consistent", restProgression: "decreasing", workDurationIncrement: 180, restDurationIncrement: -60, paceRange: [0.9, 0.9] });
+  const l = dayLayout(d409);
+  assertEquals(l.parts.filter((p) => p.type === "work").map((p) => p.duration), [180, 180, 180, 180]);
+  assertEquals(l.parts.filter((p) => p.type === "rest").map((p) => p.duration), [180, 120, 60]);
+  assertEquals([l.work_seconds, l.work_minutes], [720, 12]);
+  assert(!JSON.stringify([l.header, l.structure, l.summary]).includes("→ 12"), JSON.stringify(l.summary));
+  // A day marked increasing still grows.
+  const grows = dayLayout(day({ day_type: "devour" }, { rounds: 4, workDuration: 120, restDuration: 120, workProgression: "increasing", workDurationIncrement: 120, paceRange: [0.85, 0.85] }));
+  assertEquals(grows.parts.filter((p) => p.type === "work").map((p) => p.duration), [120, 240, 360, 480]);
+  // One rule, used by the timer, the rows, the lines and the score.
+  for (const f of ["engine-block-resolve.ts", "engine-day-layout.ts", "engine-day-rows.ts", "engine-structure.ts", "engine-session.ts"]) {
+    const src = read("./" + f);
+    assert(src.includes("workIncrement("), f);
+    assert(!src.includes("bp.workDurationIncrement ?? 0"), f);
+  }
 });
 
 Deno.test("the saved session and whether it is a best are the server's", () => {

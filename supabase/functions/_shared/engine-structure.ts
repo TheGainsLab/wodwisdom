@@ -13,7 +13,7 @@
  * resolver (engine-block-resolve), itself pure.
  */
 
-import { blockCountOf, burstEverySeconds, restSeconds } from "./engine-block-resolve.ts";
+import { blockCountOf, burstEverySeconds, restSeconds, workIncrement } from "./engine-block-resolve.ts";
 
 /** What is read of a day. */
 export interface StructuredDay {
@@ -109,10 +109,11 @@ function describeBlock(bp: BlockParamsLite, isTimeTrial: boolean): BlockDescript
   }
 
   // Intervals, possibly with work/rest changing each round.
-  const workInc = bp.workDurationIncrement ?? 0;
+  const workInc = workIncrement(bp);
   const restInc = bp.restDurationIncrement ?? 0;
   const workEnd = Math.max(0, work + (rounds - 1) * workInc);
-  const restEnd = Math.max(0, restDur + (rounds - 1) * restInc);
+  // The last rest played is the one before the final round: none follows it.
+  const restEnd = Math.max(0, restDur + Math.max(0, rounds - 2) * restInc);
   const w = workInc ? `${clock(work)} → ${clock(workEnd)}` : clock(work);
   const r = restDur <= 0 ? '' : restInc ? `${clock(restDur)} → ${clock(restEnd)}` : clock(restDur);
   if (rounds <= 1) {

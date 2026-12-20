@@ -20,7 +20,7 @@
  * Pure. No reads.
  */
 
-import { blockCountOf, burstEverySeconds, type CatalogEngineDay, restSeconds } from "./engine-block-resolve.ts";
+import { blockCountOf, burstEverySeconds, type CatalogEngineDay, restSeconds, workIncrement } from "./engine-block-resolve.ts";
 import type { DayTargets, SegmentTarget } from "./engine-targets.ts";
 
 interface RowParams {
@@ -334,7 +334,7 @@ export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayR
       rows.push(work("work", "WORK", workDur * rounds, isMax ? null : "Work", 0, isMax ? "Max Effort" : (pace || "—")));
     } else {
       // Intervals: one row per round, rest between rounds.
-      const workInc = bp.workDurationIncrement ?? 0;
+      const workInc = workIncrement(bp);
       const restInc = bp.restDurationIncrement ?? 0;
       const isMax = bp.paceRange === "max_effort";
       for (let r = 0; r < rounds; r++) {

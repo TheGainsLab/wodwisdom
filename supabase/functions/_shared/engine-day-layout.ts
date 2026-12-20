@@ -11,7 +11,7 @@
  * Pure. No I/O.
  */
 
-import { blockCountOf, type CatalogEngineDay, resolveSegments, restSeconds, sessionSeconds } from "./engine-block-resolve.ts";
+import { blockCountOf, type CatalogEngineDay, resolveSegments, restSeconds, sessionSeconds, workIncrement } from "./engine-block-resolve.ts";
 import { describeWorkout } from "./engine-structure.ts";
 
 /** One part the timer plays, in the shape the day page holds. */
@@ -54,7 +54,7 @@ export function lengthWords(seconds: number): string {
 interface SummaryParams {
   rounds?: unknown; workDuration?: unknown; restDuration?: number | number[] | string;
   workDurationOptions?: number[]; restDurationOptions?: number[];
-  workDurationIncrement?: number; restDurationIncrement?: number;
+  workDurationIncrement?: number; restDurationIncrement?: number; workProgression?: string;
 }
 
 const stored = (v: unknown): number => typeof v === "number" ? v : Array.isArray(v) && typeof v[0] === "number" ? v[0] : 0;
@@ -65,10 +65,11 @@ function summaryLine(bp: SummaryParams): string | null {
   // No number stands in for a missing one: a block with no rounds or no work has no line.
   if (!work || !rounds) return null;
   const rest = restSeconds(bp.restDuration, work) || (bp.restDurationOptions?.[0] ?? 0);
-  const workInc = bp.workDurationIncrement ?? 0;
+  const workInc = workIncrement(bp);
   const restInc = bp.restDurationIncrement ?? 0;
   const lastWork = Math.max(0, work + (rounds - 1) * workInc);
-  const lastRest = Math.max(0, rest + (rounds - 1) * restInc);
+  // The last rest played is the one before the final round: none follows it.
+  const lastRest = Math.max(0, rest + Math.max(0, rounds - 2) * restInc);
   const workText = workInc ? `${lengthWords(work)} → ${lengthWords(lastWork)} work` : `${lengthWords(work)} work`;
   const restText = rest <= 0 ? "" : restInc ? ` / ${lengthWords(rest)} → ${lengthWords(lastRest)} rest` : ` / ${lengthWords(rest)} rest`;
   return `${rounds} ${rounds === 1 ? "round" : "rounds"} · ${workText}${restText}`;

@@ -110,6 +110,14 @@ export const REST_RULES: Record<string, number> = {
   one_point_five_to_three_times_work: 2.25,
 };
 
+/** Seconds added to the work each round. Only a day marked
+ *  workProgression "increasing" grows: a number left on a day marked
+ *  "consistent" (catalog days 409 and 419 held one) is not played. The one
+ *  rule for the timer, the day's rows, its lines and its score. */
+export function workIncrement(bp: { workProgression?: unknown; workDurationIncrement?: unknown }): number {
+  return bp.workProgression === "increasing" && typeof bp.workDurationIncrement === "number" ? bp.workDurationIncrement : 0;
+}
+
 /** The rest of a block, in seconds. A stored number is the rest. A rule is
  *  read only on a day saved before rules were turned into seconds at save
  *  (the prepared statement 20261219120000 rewrites those days). No rest stored
@@ -277,7 +285,7 @@ export function resolveSegments(day: CatalogEngineDay): ResolvedSegment[] {
     } else if (bp.workProgression === "continuous" && bp.paceProgression !== "increasing") {
       segments.push(seg("work", workDur * rounds, b, 0, "Work", bp.paceRange));
     } else {
-      const workInc = bp.workDurationIncrement ?? 0;
+      const workInc = workIncrement(bp);
       const restInc = bp.restDurationIncrement ?? 0;
       for (let r = 0; r < rounds; r++) {
         const roundWorkDur = Math.max(0, workDur + r * workInc);

@@ -10,6 +10,7 @@
  * Pure. Reads nothing, writes nothing.
  */
 
+import { workIncrement } from "./engine-block-resolve.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { type DayRowBlock, isRateUnit, paceDisplay } from "./engine-day-rows.ts";
 
@@ -33,8 +34,7 @@ export function workSeconds(day: CatalogEngineDay): number {
     // Flux and polarized: workDuration is the whole continuous time.
     if (progression === "alternating_paces" || progression === "continuous_with_bursts" || progression === "progressive_flux_intensity") total += work;
     // Work that lengthens each round.
-    else if (progression === "increasing" && typeof raw.workDurationIncrement === "number" && raw.workDurationIncrement !== 0) total += rounds * work + raw.workDurationIncrement * (rounds * (rounds - 1)) / 2;
-    else total += rounds * work;
+    else total += rounds * work + workIncrement(raw) * (rounds * (rounds - 1)) / 2;
   }
   return total;
 }
