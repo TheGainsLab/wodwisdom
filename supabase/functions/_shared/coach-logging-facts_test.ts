@@ -96,10 +96,11 @@ Deno.test("the coaches are no longer told to work within, or never re-litigate, 
   const state = await read("./coach-state.ts");
   assertNotMatch(state, /never re-litigate the coach's priorities/);
   assertNotMatch(state, /THE ATHLETE'S CURRENT COACHING PLAN/);
-  // The one rule still asks the coach to explain what is programmed and why:
-  // it now reads the plan of each block in the program text itself.
+  // The one rule still asks the coach to explain what is programmed, and why
+  // only where the plan states a reason (owner, 2026-12-18).
   const chat = await read("../chat/index.ts");
-  assertMatch(chat, /explain WHAT is programmed and WHY/);
+  assertMatch(chat, /explain WHAT is programmed and, where their program states a reason \(a Plan or Purpose line\), that reason in the plan's own words/);
+  assertMatch(chat, /Where the plan states no reason, say it does not state one; never supply a reason of your own\./);
 });
 
 Deno.test("asked sincerely, the coach says it is the AI Coach", async () => {

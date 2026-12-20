@@ -21,6 +21,10 @@ import type { EngineDetailRows } from "./member-record.ts";
 type Row = Record<string, unknown>;
 
 /** What the coach does with THEIR ENGINE (the section holds facts only). */
+/** A machine or unit name as the Engine day page sends it: a short name of
+ *  letters, digits, spaces, underscores and slashes. */
+export const PICKED_NAME = /^[A-Za-z0-9_ /]{1,40}$/;
+
 export const ENGINE_SECTION_RULES =
   "\n\nUSING THEIR ENGINE: Use it to ground Engine questions — trends, readiness, time trials, summaries and insights on recent sessions. " +
   // Founder, 2026-12-16: the Coach never works a target out. A day's targets are

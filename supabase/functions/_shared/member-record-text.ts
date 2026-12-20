@@ -39,6 +39,7 @@
  *
  * It reads nothing from the database and saves nothing.
  */
+import { LIFT_LOADS_TITLE, liftLoadsText } from "./lift-loads.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
 import { activeNotes, type CoachNote, type NoteReaderPosition, recurringNotes, savedRequestsText } from "./coach-notes.ts";
@@ -49,7 +50,7 @@ import { trainedDayLogs } from "./day-trained.ts";
 import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-activities.ts";
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
-import { weekLabel } from "./program-position-answer.ts";
+import { nextWeekLine, weekLabel } from "./program-position-answer.ts";
 import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { engineSectionText } from "./engine-section.ts";
@@ -79,7 +80,7 @@ export interface MemberText {
 export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "engine", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
-export const COACH_SECTIONS = ["profile", "standings", "saved_requests", "position", "schedule", "program", "program_day", "coach_changes", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
+export const COACH_SECTIONS = ["profile", "loads", "standings", "saved_requests", "position", "schedule", "program", "program_day", "coach_changes", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
 
 /** Pure: the named sections of a member's text, in reading order, as one text. */
 export function sectionsText(file: MemberText, keys: readonly string[]): string {
@@ -243,7 +244,11 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   const saved = from("their saved requests", [r.saved_requests], () =>
     input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now) : savedRequestsSection(r.saved_requests.data, at, now));
 
-  const trained = from("which days are trained", [r.program, r.trained], () => view?.facts ?? "");
+  // When the next week arrives: the program page's own sentence, so the
+  // coach quotes a date and never works one out (owner, 2026-12-18).
+  const nextWeek = r.month_plans.status === "failed" ? "" : nextWeekLine(days, r.month_plans.data, r.recent_training.data?.timezone || "UTC", now);
+  const trained = from("which days are trained", [r.program, r.trained], () =>
+    [view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\n"));
 
   // The month the record was read for: the newest, or for the coach the
   // month the member is in.
@@ -329,6 +334,9 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     // words the coach and the briefing read. Until 2026-12-06 the file wrote
     // the profile its own, older way, in two sections.
     { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: memberProfileText(profile as MemberProfileRow | null) },
+    // Every percentage of a lift on file, worked out by the server so the
+    // coach quotes a load and never multiplies one out (owner, 2026-12-18).
+    { key: "loads", title: LIFT_LOADS_TITLE, text: liftLoadsText(profile as { lifts?: Record<string, unknown> | null; units?: string | null } | null) },
     // Their numbers against the reference standards (standings.ts): the one
     // place these lines are written, for every reader (2026-12-09).
     { key: "standings", title: STANDINGS_TITLE, text: standingsText(profile as RawProfileRow | null) },
