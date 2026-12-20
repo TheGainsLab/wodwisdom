@@ -370,7 +370,7 @@
   "src/pages/EngineDashboardPage.tsx": 3,
   "src/pages/EngineLeaderboardPage.tsx": 5,
   "src/pages/EngineTaxonomyPage.tsx": 1,
-  "src/pages/EngineTrainingDayPage.tsx": 43,
+  "src/pages/EngineTrainingDayPage.tsx": 38,
   "src/pages/EngineTrainingDayReviewPage.tsx": 8,
   "src/pages/ExamplesPage.tsx": 2,
   "src/pages/HistoryPage.tsx": 6,

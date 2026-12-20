@@ -150,3 +150,29 @@ Deno.test("the day opened: done on this pass, and the history read for each sess
   const page = read("../../../src/pages/EngineTrainingDayPage.tsx");
   for (const gone of ["ECHO_BIKE_TABLE", "ergSplit", "echoRpm", "baselineSummary", "loadTimeTrialBaselines", "getSessionsByDayType", "getWorkoutSessionByDay", "workRowAt", "toFixed(1)} {s.units"]) assert(!page.includes(gone), gone);
 });
+
+import { partsSummary, resultVerdict } from "./engine-session.ts";
+
+Deno.test("the parts typed: the total and the first-to-last change are the server's working", () => {
+  // Every part filled: the sum; for watts, the average. One decimal.
+  assertEquals(partsSummary([28, 32, 36.25], "cal"), { total: 96.3, fade: { first: 28, last: 36.25, text: "+29%" } });
+  assertEquals(partsSummary([300, 280, 260], "watts").total, 280);
+  // A part not filled: no total, and the change is between the first and last that are.
+  assertEquals(partsSummary([30, null, 24], "cal"), { total: null, fade: { first: 30, last: 24, text: "-20%" } });
+  assertEquals(partsSummary([30, null, null], "cal"), { total: null, fade: null });
+  assertEquals(partsSummary([], "cal"), { total: null, fade: null });
+  assertEquals(partsSummary("x", "cal"), { total: null, fade: null });
+  // A first score of zero has no change to state.
+  assertEquals(partsSummary([0, 10], "cal").fade, null);
+});
+
+Deno.test("the colour of the result line is the server's call; the session's date is the member's own", () => {
+  assertEquals([resultVerdict(1.05), resultVerdict(1.049), resultVerdict(0.95), resultVerdict(0.949), resultVerdict(null)], ["above", "on", "on", "below", null]);
+  const page = read("../../../src/pages/EngineTrainingDayPage.tsx");
+  for (const gone of ["ratio >= 1.05", "localDateString", "sum / nums.length", "fadePct"]) assert(!page.includes(gone), gone);
+  assert(page.includes("body: { parts: true, units: selectedUnit, interval_scores: scores }"));
+  const save = read("../engine-session-save/index.ts");
+  assert(save.includes("date: memberDay(zoneRead.timezone).date,") && !save.includes("sessionDate(") && !save.includes("body.date"));
+  assert(save.includes("new MemberZoneError().message"));
+  assert(!save.includes("engine_current_day as number | null) ?? 1"));
+});

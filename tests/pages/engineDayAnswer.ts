@@ -10,7 +10,7 @@ import { dashboardAnswer, dashboardSlots } from '../../supabase/functions/_share
 import { restartAtFor } from '../../supabase/functions/_shared/engine-restart.ts';
 import { dayOpened } from '../../supabase/functions/_shared/engine-day-opened.ts';
 import { baselineLine, dayRows, paceMap, partGoals } from '../../supabase/functions/_shared/engine-day-rows.ts';
-import { readSessionInput, scoreSession } from '../../supabase/functions/_shared/engine-session.ts';
+import { partsSummary, readSessionInput, resultVerdict, scoreSession } from '../../supabase/functions/_shared/engine-session.ts';
 import { dayTargets } from '../../supabase/functions/_shared/engine-targets.ts';
 
 type Row = Record<string, unknown>;
@@ -69,6 +69,7 @@ export function engineSessionSave(tables: Record<string, Row[]>, rollingRatio: n
   const saved: Row[] = [];
   const answer = (sent: unknown) => {
     const body = (sent ?? {}) as Row;
+    if (body.parts === true) return partsSummary(body.interval_scores, body.units as string);
     const position = body.position as number, modality = body.modality as string, units = body.units as string;
     const map = (tables.engine_program_mapping ?? []).find((m) => m.program_sequence_order === position);
     // deno-lint-ignore no-explicit-any
@@ -88,14 +89,14 @@ export function engineSessionSave(tables: Record<string, Row[]>, rollingRatio: n
     if (score.question && body.confirmed !== true) return { saved: false, question: score.question };
     const earlier = (tables.engine_workout_sessions ?? []).filter((x) => x.day_type === day.day_type && x.modality === modality && x.units === units).map((x) => Number(x.actual_pace));
     const session = {
-      id: `saved${saved.length + 1}`, user_id: 'u', date: body.date, sequence_position: position, day_type: day.day_type, modality, units,
+      id: `saved${saved.length + 1}`, user_id: 'u', date: new Date().toISOString().slice(0, 10), sequence_position: position, day_type: day.day_type, modality, units,
       target_pace: score.target_pace, actual_pace: score.pace, calculated_rpm: score.pace, total_output: read.input.output, performance_ratio: score.performance_ratio,
       average_heart_rate: read.input.average_heart_rate, peak_heart_rate: read.input.peak_heart_rate, perceived_exertion: read.input.perceived_exertion, completed: true,
     };
     saved.push(session);
     return {
       saved: true, session, is_pr: day.day_type !== 'time_trial' && (earlier.length === 0 || score.pace > Math.max(...earlier)),
-      target_output: score.target_output, percent_of_target: score.performance_ratio == null ? null : Math.round(score.performance_ratio * 100), work_seconds: score.work_seconds, problems: [],
+      target_output: score.target_output, percent_of_target: score.performance_ratio == null ? null : Math.round(score.performance_ratio * 100), work_seconds: score.work_seconds, problems: [], verdict: resultVerdict(score.performance_ratio),
     };
   };
   return { answer, saved };

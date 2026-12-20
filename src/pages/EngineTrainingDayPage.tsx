@@ -12,7 +12,6 @@ import {
 import { buildEngineShareCardData } from '../lib/shareCard';
 import ShareCardModal from '../components/competitionHistory/ShareCardModal';
 import FiberSpectrum from '../components/engine/FiberSpectrum';
-import { localDateString } from '../lib/localDate';
 import EnginePaywall from '../components/engine/EnginePaywall';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, AlertTriangle, Share2, Lock } from 'lucide-react';
@@ -153,7 +152,11 @@ interface SaveAnswer {
   is_pr?: boolean;
   target_output?: number | null;
   percent_of_target?: number | null;
+  /** How the session went against its target: the server's call, shown as a colour. */
+  verdict?: 'above' | 'on' | 'below' | null;
 }
+/** The server's working from the scores typed for the separate parts. */
+interface PartsAnswer { total: number | null; fade: { first: number; last: number; text: string } | null }
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -332,6 +335,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // The day's target as an output, from the server's answer to the save.
   const [completedTargetOutput, setCompletedTargetOutput] = useState<number | null>(null);
   const [completedPercent, setCompletedPercent] = useState<number | null>(null);
+  const [completedVerdict, setCompletedVerdict] = useState<'above' | 'on' | 'below' | null>(null);
   const [showShare, setShowShare] = useState(false);
 
   // ── Timer engine (wall-clock derived) ──
@@ -745,20 +749,34 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     const next = [...intervalScores];
     next[idx] = value;
     setIntervalScores(next);
-    const parsed = next.map(v => (v.trim() === '' ? null : parseFloat(v)));
-    const allFilled = next.length > 0 && parsed.every(v => v != null && Number.isFinite(v));
-    if (allFilled) {
-      const nums = parsed as number[];
-      const sum = nums.reduce((a, b) => a + b, 0);
-      const total = isRateUnit(selectedUnit) ? sum / nums.length : sum;
-      setLogOutput(String(Math.round(total * 10) / 10));
-      setTotalIsAuto(true);
-    } else if (totalIsAuto) {
-      // Un-filling a round retracts the derived total (it no longer holds).
-      setLogOutput('');
-      setTotalIsAuto(false);
-    }
   };
+
+  // The total of the parts and the change from first to last are the server's
+  // working (owner, 2026-12-19: the typing is here, the working out is not).
+  // What was typed is sent as it is; the answer fills the total when every
+  // part has a score, and takes a filled-in total back when one is cleared.
+  const [partsAnswer, setPartsAnswer] = useState<PartsAnswer | null>(null);
+  useEffect(() => {
+    if (stage !== 'logging' || !selectedUnit) return;
+    const scores = intervalScores.map(v => (v.trim() === '' ? null : parseFloat(v)));
+    if (!scores.some(v => v != null)) {
+      setPartsAnswer(null);
+      if (totalIsAuto) { setLogOutput(''); setTotalIsAuto(false); }
+      return;
+    }
+    let stale = false;
+    const timer = setTimeout(async () => {
+      const { data, error } = await supabase.functions.invoke('engine-session-save', { body: { parts: true, units: selectedUnit, interval_scores: scores } });
+      if (stale || error || !data) return;
+      const answer = data as PartsAnswer;
+      setPartsAnswer(answer);
+      if (answer.total != null) { setLogOutput(String(answer.total)); setTotalIsAuto(true); }
+      else if (totalIsAuto) { setLogOutput(''); setTotalIsAuto(false); }
+    }, 400);
+    return () => { stale = true; clearTimeout(timer); };
+    // totalIsAuto is read, not a trigger: it changes as a result of this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intervalScores, stage, selectedUnit]);
 
   // Weighted target pace across all work segments (matches mobile app) — the
   // number the save flow records as target_pace AND the number handed to the
@@ -817,7 +835,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
           peak_heart_rate: logPeakHR.trim() === '' ? null : Number(logPeakHR),
           perceived_exertion: logRPE,
           interval_scores: parsedIntervalScores,
-          date: localDateString(),
           elapsed_seconds: totalElapsed,
           confirmed: !!outputQuestion,
         },
@@ -838,6 +855,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
       setCompletedIsPR(answer.is_pr === true);
       setCompletedTargetOutput(answer.target_output ?? null);
       setCompletedPercent(answer.percent_of_target ?? null);
+      setCompletedVerdict(answer.verdict ?? null);
 
       // Continuum Phase 2: fold this session into the athlete's curve now, so
       // tomorrow's target reflects it (the daily tick is the safety net).
@@ -1654,12 +1672,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                 if (!last || last.blockIndex !== s.blockIndex) groups.push({ blockIndex: s.blockIndex, globalIdxs: [i] });
                 else last.globalIdxs.push(i);
               });
-              const filled = intervalScores
-                .map(v => (v.trim() === '' ? null : parseFloat(v)))
-                .filter((v): v is number => v != null && Number.isFinite(v));
-              const fadePct = filled.length >= 2 && filled[0] > 0
-                ? Math.round(((filled[filled.length - 1] - filled[0]) / filled[0]) * 100)
-                : null;
+              const fade = partsAnswer?.fade ?? null;
               return (
                 <div>
                   <button
@@ -1701,9 +1714,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                           </div>
                         </div>
                       ))}
-                      {fadePct != null && (
+                      {fade != null && (
                         <div style={{ fontSize: 12.5, color: 'var(--text-dim)', marginTop: 10, fontVariantNumeric: 'tabular-nums' }}>
-                          First → last round: <span style={{ color: 'var(--text)', fontWeight: 600 }}>{filled[0]} → {filled[filled.length - 1]} {selectedUnit}</span> ({fadePct >= 0 ? '+' : ''}{fadePct}%)
+                          First → last round: <span style={{ color: 'var(--text)', fontWeight: 600 }}>{fade.first} → {fade.last} {selectedUnit}</span> ({fade.text})
                         </div>
                       )}
                       <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '12px 0 0', lineHeight: 1.5 }}>
@@ -1867,7 +1880,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                   </>
                 );
               }
-              const color = ratio >= 1.05 ? '#4ade80' : ratio >= 0.95 ? 'var(--text)' : '#facc15';
+              const color = completedVerdict === 'above' ? '#4ade80' : completedVerdict === 'below' ? '#facc15' : 'var(--text)';
               return (
                 <>
                   <div style={{ fontSize: 14, fontWeight: 600, color, marginTop: 4 }}>
