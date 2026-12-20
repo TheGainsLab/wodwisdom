@@ -20,6 +20,11 @@ export interface ReviewBlock {
   prescription?: string;
   time_domain: string;
   cues_and_faults: ReviewBlockCue[];
+  /** The place (sort order) of the day's block this coaching is for, as the
+   *  server paired it (review-pairing.ts); null when it could not be known. */
+  block_order?: number | null;
+  /** Each written movement's faults, as the server matched them. */
+  movement_faults?: Record<string, string[]>;
 }
 
 export interface WorkoutReview {
@@ -56,10 +61,11 @@ export const CHEVRON_DOWN = (
   </svg>
 );
 
-/** Find the review's coaching for a given day block, matched by block_type. */
-export function coachingForBlockType(review: WorkoutReview | null, blockType: string): ReviewBlock | null {
+/** The review's coaching for a day's block: the one the server paired with
+ *  the block at this place. */
+export function coachingForBlock(review: WorkoutReview | null, sortOrder: number): ReviewBlock | null {
   if (!review?.blocks) return null;
-  return review.blocks.find(b => b.block_type === blockType) ?? null;
+  return review.blocks.find(b => b.block_order === sortOrder) ?? null;
 }
 
 // ---------------------------------------------------------------------------

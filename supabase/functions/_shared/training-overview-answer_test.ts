@@ -137,3 +137,27 @@ Deno.test("add-training list: a day leaves once anything is logged on it, or it 
   assertEquals(a.engine_scheduled_ids, ["e1"]);
   assertEquals(a.programs, [{ id: "p1", name: "Plan" }]);
 });
+
+Deno.test("add-training list, Engine days: the unlocked days of their program, in order, not ones already on the calendar", () => {
+  const input = {
+    programs: [], days: [], logs: [], blocks: [], written: [], scheduledDayIds: [],
+    scheduledEngineIds: ["e2"],
+    engineDayNumbers: [1, 1, null],
+    engine: {
+      days: [
+        { program_sequence_order: 3, engine_workout_day_number: 30, month: 2 },
+        { program_sequence_order: 2, engine_workout_day_number: 2, month: 1 },
+        { program_sequence_order: 1, engine_workout_day_number: 1, month: 1 },
+        { program_sequence_order: 4, engine_workout_day_number: 4, month: null },
+        { program_sequence_order: 5, engine_workout_day_number: 99, month: 1 },
+      ],
+      catalog: [{ id: "e1", day_number: 1, day_type: "endurance" }, { id: "e2", day_number: 2, day_type: "threshold" }, { id: "e30", day_number: 30, day_type: "time_trial" }, { id: "e4", day_number: 4, day_type: "endurance" }],
+      monthsUnlocked: 1,
+    },
+  };
+  // Month 2 is locked, day 2 is on the calendar, one has no month, one has no catalog day.
+  assertEquals(poolAnswer(input).engine_days, [{ id: "e1", position: 1, day_number: 1, month: 1, day_type: "endurance", done: 2 }]);
+  // No saved count of unlocked months: nothing is assumed open.
+  assertEquals(poolAnswer({ ...input, engine: { ...input.engine, monthsUnlocked: null } }).engine_days, []);
+  assertEquals(poolAnswer({ ...input, engine: null }).engine_days, []);
+});

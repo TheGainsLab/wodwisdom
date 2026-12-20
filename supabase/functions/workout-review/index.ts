@@ -1,3 +1,4 @@
+import { type PairingDayBlock, pairReviewWithDay } from "../_shared/review-pairing.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { searchChunks, deduplicateChunks, formatChunksAsContext } from "../_shared/rag.ts";
 import { callClaude, warmClaudeCache } from "../_shared/call-claude.ts";
@@ -280,6 +281,9 @@ async function runReview(
     // The day's blocks, as text, rebuilt from the structured rows
     // (program_blocks_v2 + program_movements_v2).
     let blockRows: { block_type: string; block_text: string; block_order: number }[] = [];
+    // The day's blocks with their movements' names: each piece of coaching is
+    // given the place of the block it was written for (review-pairing.ts).
+    const pairingDay: PairingDayBlock[] = [];
 
     if (blockRows.length === 0 && sourceId) {
       // The day's blocks and movements come from the member record's read
@@ -343,6 +347,8 @@ async function runReview(
           if (b.block_notes) lines.push(b.block_notes);
           const blockMovs = movsByBlock.get(b.id) ?? [];
           for (const m of blockMovs) lines.push(fmtMv(m));
+          // deno-lint-ignore no-explicit-any
+          pairingDay.push({ sort_order: b.sort_order ?? idx, block_type: b.block_type ?? null, movements: blockMovs.map((m: any) => String(m.movement ?? "")).filter(Boolean) });
           // Capture typed structure for the Coach per-block calls (Step 9).
           const bi = (b.block_intent ?? null) as { day_intent?: string; focus?: string; scheme?: string } | null;
           if (bi?.day_intent && !v3DayIntent) v3DayIntent = bi.day_intent;
@@ -377,8 +383,11 @@ async function runReview(
     }
 
     const blockTextByType: Record<string, string> = {};
+    // The block whose text is reviewed for a type, by its place in the day.
+    const blockOrderByType: Record<string, number> = {};
     for (const b of blockRows) {
       blockTextByType[b.block_type] = b.block_text;
+      blockOrderByType[b.block_type] = b.block_order;
     }
 
     const fullWorkoutText = blockRows.length > 0
@@ -474,17 +483,18 @@ async function runReview(
       const parsed = parseJSON(raw);
       if (parsed?.block_type) {
         parsed.prescription = blockTextByType[t] || "";
+        if (sourceId && blockOrderByType[t] != null) parsed.block_order = blockOrderByType[t];
         blocks.push(parsed);
       } else {
         console.error(`[workout-review] ${t} coaching dropped — unparseable response (${raw.length} chars)`);
       }
     }
 
-    const review = {
+    const review = pairReviewWithDay({
       intent: intentParsed?.intent || resultMap["intent"] || "Unable to parse intent.",
       blocks,
       sources,
-    };
+    }, pairingDay);
 
     await supa
       .from("workout_reviews")
@@ -624,7 +634,18 @@ Deno.serve(async (req) => {
         .maybeSingle();
 
       if (cached?.review) {
-        return new Response(JSON.stringify({ review: cached.review, cached: true }), {
+        // A briefing saved before 2026-12-20 does not carry which block each
+        // piece of coaching is for: it is worked out here from the day as it
+        // stands (the text matched, so the day is the one that was reviewed).
+        const dayNow = await pullDayBlocks(supa, [String(source_id)], "id, block_type, sort_order", "block_id, movement, sort_order")
+          .catch(() => ({ blocks: [], movements: [] }));
+        // deno-lint-ignore no-explicit-any
+        const pairing: PairingDayBlock[] = (dayNow.blocks as any[]).map((b) => ({
+          sort_order: b.sort_order, block_type: b.block_type ?? null,
+          // deno-lint-ignore no-explicit-any
+          movements: (dayNow.movements as any[]).filter((m) => m.block_id === b.id).sort((x, y) => (x.sort_order ?? 0) - (y.sort_order ?? 0)).map((m) => String(m.movement ?? "")).filter(Boolean),
+        }));
+        return new Response(JSON.stringify({ review: pairReviewWithDay(cached.review, pairing), cached: true }), {
           status: 200,
           headers: { ...cors, "Content-Type": "application/json" },
         });

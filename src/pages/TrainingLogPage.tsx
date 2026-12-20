@@ -14,10 +14,9 @@ import MetconsTab from '../components/MetconsTab';
 import WorkoutCalendar from '../components/WorkoutCalendar';
 import { Sparkline } from '../components/progress/ProgressCards';
 import { useEntitlements } from '../hooks/useEntitlements';
-import { loadUserProgress, getWorkoutsForProgram, getProgramMapping, getProgramRestartAt, isCurrentPassSession, saveSessionEffort } from '../lib/engineService';
+import { loadUserProgress, getProgramRestartAt, isCurrentPassSession, saveSessionEffort } from '../lib/engineService';
 import { listActivities, deleteActivity, activityImageUrl, type AthleteActivity } from '../lib/activitiesService';
 import { scheduleProgramDay, scheduleEngineDay, unschedule } from '../lib/trainingSchedule';
-import { localDateString } from '../lib/localDate';
 import { formatMovementName } from '../lib/movementName';
 
 
@@ -31,17 +30,7 @@ interface WorkoutLog {
   source_id: string | null;
 }
 
-interface ScheduledEntry {
-  id: string;
-  scheduled_date: string;
-  program_id: string;
-  program_workout_id: string;
-  week_num: number;
-  day_num: number;
-  program_name: string;
-  /** A past calendar entry of an archived program: shown, view only. */
-  archived: boolean;
-}
+type ScheduledEntry = CalendarAnswer['schedule']['program'][number];
 
 // A completed Engine session, surfaced on the calendar as a completed day.
 interface EngineSession {
@@ -63,26 +52,9 @@ interface EngineSession {
   created_at: string | null;
 }
 
-// A scheduled (future) Engine day on the calendar. engine_workout_id points at
-// the catalog row; we surface it by character (day_type), never day number.
-interface EngineSchedEntry {
-  id: string;
-  scheduled_date: string;
-  engine_workout_id: string;
-  day_type: string | null;
-  day_number: number | null;
-  // Sequence position of this catalog day in the user's CURRENT program
-  // (earliest occurrence); null when the day isn't in their program.
-  sequence_position: number | null;
-}
-
-// PostgREST to-one embed for training_schedule → engine_workouts.
-interface EngineSchedJoinRow {
-  id: string;
-  scheduled_date: string;
-  engine_workout_id: string;
-  engine_workouts: { day_type: string | null; day_number: number | null } | null;
-}
+// A scheduled Engine day on the calendar, as the server sends it: which day of
+// their program it is comes with it (null when that was not saved).
+type EngineSchedEntry = CalendarAnswer['schedule']['engine'][number];
 
 // Calendar-first add: a schedulable program day (once-and-done → completed +
 // already-scheduled days excluded from the pool).
@@ -97,28 +69,8 @@ interface ProgramPoolDay {
   summary?: string;
 }
 
-// Calendar-first add: a schedulable Engine day (repeatable pool → completed days
-// stay, tagged with doneCount).
-interface EnginePoolDay {
-  id: string;
-  /** Which day of their program this is; sent with the day when it is scheduled. */
-  position: number | null;
-  day_number: number;
-  month: number;
-  day_type: string;
-  doneCount: number;
-}
-
-// A time-trial result. Time-trial sessions keep their metrics here, keyed by
-// date + modality, rather than on the engine_workout_sessions row.
-interface EngineTimeTrial {
-  id: string;
-  date: string;
-  modality: string;
-  total_output: number | null;
-  calculated_rpm: number | null;
-  units: string | null;
-}
+// Calendar-first add: an Engine day that can be scheduled, as the server sends it.
+type EnginePoolDay = PoolAnswer['engine_days'][number];
 
 /** "rocket_races_a" → "Rocket Races A"; null/empty → "Engine". */
 function formatEngineDayType(dayType: string | null): string {
@@ -127,19 +79,6 @@ function formatEngineDayType(dayType: string | null): string {
     .split('_')
     .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
     .join(' ');
-}
-
-// PostgREST to-one embed shape for the training_schedule → program_workouts → programs join.
-interface SchedJoinRow {
-  id: string;
-  scheduled_date: string;
-  program_workout_id: string;
-  program_workouts: {
-    program_id: string;
-    week_num: number;
-    day_num: number;
-    programs: { name: string; archived_at?: string | null } | null;
-  } | null;
 }
 
 // Compact read-only preview shapes (a subset of program_blocks_v2/movements_v2).
@@ -275,13 +214,6 @@ const fmtShortDate = (d: string) =>
   new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 
-function getMetconTypeLabel(text: string): string {
-  const t = text.toUpperCase();
-  if (/AMRAP|AS MANY ROUNDS/.test(t)) return 'AMRAP';
-  if (/EMOM|E\d+MOM/.test(t)) return 'EMOM';
-  return 'For Time';
-}
-
 /** Total work — kJ above 1000 J, raw J below. */
 function formatJoules(j: number): string {
   return j >= 1000 ? `${Math.round(j / 1000)} kJ` : `${Math.round(j)} J`;
@@ -310,9 +242,9 @@ function formatPreviewMovement(m: PreviewMovementRow): string {
   else if (m.sets != null && m.reps != null) parts.push(`${m.sets}×${m.reps}`);
   else if (m.sets != null) parts.push(`${m.sets} sets`);
   else if (m.reps != null) parts.push(`${m.reps} reps`);
-  if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? 'lb'}`);
+  if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? ''}`);
   if (m.time_seconds != null) parts.push(`${m.time_seconds}s`);
-  if (m.distance != null) parts.push(`${m.distance}${m.distance_unit ?? 'm'}`);
+  if (m.distance != null) parts.push(`${m.distance}${m.distance_unit ?? ''}`);
   return parts.length ? `${m.movement} — ${parts.join(' · ')}` : m.movement;
 }
 
@@ -395,7 +327,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
 
   const [navOpen, setNavOpen] = useState(false);
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
-  const [scheduled, setScheduled] = useState<ScheduledEntry[]>([]);
   // The calendar as the server works it out (training-calendar): which
   // dates are trained, each session's label, whether it can be edited and
   // where. null until it answers and when it could not be read: nothing is
@@ -410,8 +341,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   }, []);
   const [engineSessions, setEngineSessions] = useState<EngineSession[]>([]);
   const [activities, setActivities] = useState<AthleteActivity[]>([]);
-  const [engineScheduled, setEngineScheduled] = useState<EngineSchedEntry[]>([]);
-  const [engineTimeTrials, setEngineTimeTrials] = useState<EngineTimeTrial[]>([]);
   // ── Calendar-first add (tap a today-forward date → schedule a day) ──
   const [addOpen, setAddOpen] = useState(false);
   const [poolLoading, setPoolLoading] = useState(false);
@@ -430,10 +359,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   //    it feeds no pacing or progression — so it's the one session field the
   //    athlete can correct in place. Performance data stays immutable. ──
   const [rpeEditId, setRpeEditId] = useState<string | null>(null);
-  const [rpeDraft, setRpeDraft] = useState<number>(7);
+  // No number is chosen for them: the picker starts at the saved one, or empty.
+  const [rpeDraft, setRpeDraft] = useState<number | null>(null);
   const [rpeSaving, setRpeSaving] = useState(false);
   const saveRpe = async (id: string) => {
     setRpeSaving(true);
+    if (rpeDraft == null) return;
     const error = await saveSessionEffort(id, rpeDraft).then(() => null, (e) => e);
     setRpeSaving(false);
     if (!error) {
@@ -481,13 +412,14 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // with no workouts logged has only the Calendar (founder, 2026-12-13);
   // Engine Analytics is theirs. Scheduling and starting program days still
   // need programming (hasProgramming).
-  const showAnalytics = hasProgramming || logs.length > 0;
+  // Whether it is theirs is the server's answer (training-calendar).
+  const showAnalytics = calendar?.analytics_open === true;
   // Never leave anyone stranded on the hidden Analytics section. Wait for
   // entitlements and the logs to load first — otherwise showAnalytics is
   // briefly false on mount and clobbers ?view=analytics.
   useEffect(() => {
-    if (!entLoading && !loading && !showAnalytics && view !== 'calendar') setView('calendar');
-  }, [entLoading, loading, showAnalytics, view]);
+    if (!entLoading && !loading && calendar != null && !showAnalytics && view !== 'calendar') setView('calendar');
+  }, [entLoading, loading, calendar, showAnalytics, view]);
   const [strengthSearch, setStrengthSearch] = useState('');
   const [expandedLiftGroups, setExpandedLiftGroups] = useState<Set<string>>(new Set());
   const [skillsSearch, setSkillsSearch] = useState('');
@@ -696,70 +628,10 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     }
   };
 
-  // Forward-looking scheduled days (both sources) for the calendar overlay.
-  // Re-run after a calendar-first add/remove so the grid + day-detail update.
-  const fetchSchedules = useCallback(async () => {
-    const [{ data: sched }, { data: engSched }] = await Promise.all([
-      supabase
-        .from('training_schedule')
-        .select('id, scheduled_date, program_workout_id, program_workouts!inner(program_id, week_num, day_num, programs!inner(name, archived_at))')
-        .eq('user_id', session.user.id)
-        .not('program_workout_id', 'is', null),
-      supabase
-        .from('training_schedule')
-        .select('id, scheduled_date, engine_workout_id, engine_workouts!inner(day_type, day_number)')
-        .eq('user_id', session.user.id)
-        .not('engine_workout_id', 'is', null),
-    ]);
-    const schedRows: ScheduledEntry[] = ((sched as unknown as SchedJoinRow[]) || [])
-      .map((s) => {
-        const pw = s.program_workouts;
-        if (!pw) return null;
-        return {
-          id: s.id,
-          scheduled_date: s.scheduled_date,
-          program_id: pw.program_id,
-          program_workout_id: s.program_workout_id,
-          week_num: pw.week_num,
-          day_num: pw.day_num,
-          program_name: pw.programs?.name ?? 'Program',
-          archived: !!pw.programs?.archived_at,
-        };
-      })
-      .filter((r): r is ScheduledEntry => r !== null);
-    setScheduled(schedRows);
-    // Sequence-identity: routes address program positions, so resolve each
-    // scheduled catalog day to its (earliest) position in the user's current
-    // program. Days outside the program get no position (no Open link).
-    let seqByCatalog = new Map<number, number>();
-    try {
-      const progress = await loadUserProgress();
-      if (progress?.engine_program_version) {
-        const mapping = await getProgramMapping(progress.engine_program_version);
-        for (const m of mapping) {
-          if (!seqByCatalog.has(m.engine_workout_day_number)) {
-            seqByCatalog.set(m.engine_workout_day_number, m.program_sequence_order);
-          }
-        }
-      }
-    } catch {
-      seqByCatalog = new Map();
-    }
-    const engSchedRows: EngineSchedEntry[] = ((engSched as unknown as EngineSchedJoinRow[]) || []).map((s) => ({
-      id: s.id,
-      scheduled_date: s.scheduled_date,
-      engine_workout_id: s.engine_workout_id,
-      day_type: s.engine_workouts?.day_type ?? null,
-      day_number: s.engine_workouts?.day_number ?? null,
-      sequence_position: s.engine_workouts?.day_number != null
-        ? (seqByCatalog.get(s.engine_workouts.day_number) ?? null)
-        : null,
-    }));
-    setEngineScheduled(engSchedRows);
-    // Which of these rows show, and on which dates, is the server's answer.
-    await fetchCalendar();
-    return { schedRows, engSchedRows };
-  }, [session.user.id, fetchCalendar]);
+  // What is on the calendar. Re-read after an add or a removal.
+  // The rows, their names and each Engine day's number are the server's
+  // answer (training-calendar).
+  const fetchSchedules = fetchCalendar;
 
   // Lazy-load the schedulable pools the first time the Add panel opens.
   //  - Program: once-and-done → drop completed + already-scheduled days.
@@ -778,18 +650,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         setProgramPool(answer.program_days);
         if (answer.programs.length) setSelProgramId((prev) => prev ?? answer.programs[0].id);
       }
-      if (hasEngineAccess) {
-        const p = await loadUserProgress();
-        if (p?.engine_program_version) {
-          const wk = await getWorkoutsForProgram(p.engine_program_version);
-          const unlocked = p.engine_months_unlocked ?? 1;
-          const scheduledEngineIds = new Set(answer.engine_scheduled_ids);
-          const pool: EnginePoolDay[] = wk
-            .filter((w) => (w.month ?? 1) <= unlocked && !scheduledEngineIds.has(w.id))
-            .map((w) => ({ id: w.id, position: w.sequence_position ?? null, day_number: w.day_number, month: w.month ?? 1, day_type: w.day_type, doneCount: answer.engine_done[String(w.day_number)] ?? 0 }));
-          setEnginePool(pool);
-        }
-      }
+      // Which Engine days can be scheduled is the server's answer too.
+      if (hasEngineAccess) setEnginePool(answer.engine_days);
       setPoolLoaded(true);
     } catch {
       // Not loaded: say so, and let the next open try again. An empty list
@@ -865,16 +727,6 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       // Athlete-logged outside activities (advisory context) on the same calendar.
       listActivities(400).then(setActivities).catch(() => {});
 
-      // Time-trial results live in their own table; merged onto the matching
-      // (date, modality) session card since time-trial sessions store no
-      // top-level metrics.
-      const { data: ttRows } = await supabase
-        .from('engine_time_trials')
-        .select('id, date, modality, total_output, calculated_rpm, units')
-        .eq('user_id', session.user.id)
-        .limit(400);
-      setEngineTimeTrials((ttRows as EngineTimeTrial[]) || []);
-
       if (logRows.length > 0) {
         const logIds = logRows.map(l => l.id);
         const [{ data: blocks }, { data: entries }] = await Promise.all([
@@ -916,20 +768,17 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   // ── Derived data for overview tab ──
 
   // The schedule rows the server's calendar shows (a future day of an
-  // archived program is not one of them).
-  const shownScheduleIds = useMemo(
-    () => new Set(Object.values(calendar?.dates ?? {}).flatMap((d) => d.schedule_ids)),
-    [calendar],
-  );
+  // archived program is not one of them), ready to show.
+  const scheduled = useMemo(() => calendar?.schedule.program ?? [], [calendar]);
+  const engineScheduled = useMemo(() => calendar?.schedule.engine ?? [], [calendar]);
   const scheduledByDate = useMemo(() => {
     const map: Record<string, ScheduledEntry[]> = {};
     for (const s of scheduled) {
-      if (!shownScheduleIds.has(s.id)) continue;
       if (!map[s.scheduled_date]) map[s.scheduled_date] = [];
       map[s.scheduled_date].push(s);
     }
     return map;
-  }, [scheduled, shownScheduleIds]);
+  }, [scheduled]);
 
   const engineByDate = useMemo(() => {
     const map: Record<string, EngineSession[]> = {};
@@ -943,25 +792,17 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const engineScheduledByDate = useMemo(() => {
     const map: Record<string, EngineSchedEntry[]> = {};
     for (const s of engineScheduled) {
-      if (!shownScheduleIds.has(s.id)) continue;
       if (!map[s.scheduled_date]) map[s.scheduled_date] = [];
       map[s.scheduled_date].push(s);
     }
     return map;
-  }, [engineScheduled, shownScheduleIds]);
-
-  // "YYYY-MM-DD__modality" → time trial, to backfill metrics on time-trial cards.
-  const timeTrialByKey = useMemo(() => {
-    const map: Record<string, EngineTimeTrial> = {};
-    for (const t of engineTimeTrials) map[`${t.date}__${t.modality}`] = t;
-    return map;
-  }, [engineTimeTrials]);
+  }, [engineScheduled]);
 
   // Journal core: a workout's blocks can land on different calendar days.
   // Which session and which of its blocks belong to each date, which
   // sessions have work in them and which blocks, are the server's answer
   // (training-calendar). The page only matches them to the rows it shows.
-  const { logBlocksByDate, trainedLogIds } = useMemo(() => {
+  const { logBlocksByDate } = useMemo(() => {
     const byDate = new Map<string, Map<string, WorkoutLogBlock[]>>();
     const blockById = new Map<string, WorkoutLogBlock>();
     for (const list of Object.values(blocksByLog)) for (const b of list) blockById.set(b.id, b);
@@ -973,8 +814,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
         byDate.get(date)!.set(s.log_id, s.block_ids.map((id) => blockById.get(id)).filter((b): b is WorkoutLogBlock => !!b));
       }
     }
-    const trainedLogs = new Set(Object.entries(calendar?.sessions ?? {}).filter(([, v]) => v.trained).map(([id]) => id));
-    return { logBlocksByDate: byDate, trainedLogIds: trainedLogs };
+    return { logBlocksByDate: byDate };
   }, [calendar, logs, blocksByLog]);
 
   // source_id (program_workout_id) → its scheduled entry, for day-detail labels.
@@ -1020,15 +860,16 @@ export default function TrainingLogPage({ session }: { session: Session }) {
     const map: Record<string, 'scheduled' | 'trained' | 'both'> = {};
     const outside = new Set<string>();
     for (const [d, cell] of Object.entries(calendar?.dates ?? {})) {
-      if (cell.trained) map[d] = cell.scheduled ? 'both' : 'trained';
-      else if (cell.scheduled) map[d] = 'scheduled';
+      if (cell.mark) map[d] = cell.mark;
       if (cell.outside) outside.add(d);
     }
     return { dayStatus: map, outsideDates: outside };
   }, [calendar]);
 
   // Today (local) — calendar-first add is offered for today-forward dates only.
-  const todayStr = localDateString();
+  // The member's own date, from the server. Until it has answered nothing is
+  // offered for today or a later date.
+  const todayStr = calendar?.today ?? null;
   // Collapse the Add panel + any open previews whenever the selected date changes.
   useEffect(() => { setAddOpen(false); setScheduleError(null); setPreviewOpen(new Set()); }, [selectedDate]);
   // While the day sheet is open: lock background scroll + Escape closes it.
@@ -1050,7 +891,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
 
   // ── Sessions insights ──
   // Recent workouts lists the same logs: those with work in them.
-  const trainedLogs = useMemo(() => logs.filter(l => trainedLogIds.has(l.id)), [logs, trainedLogIds]);
+  // Which sessions, and in what order, is the server's answer.
+  const trainedLogs = useMemo(() => (calendar?.recent_log_ids ?? []).map((id) => logById.get(id)).filter((l): l is WorkoutLog => !!l), [calendar, logById]);
 
   // ── Helpers ──
 
@@ -1060,7 +902,9 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   };
 
   const getBlockLabel = (block: WorkoutLogBlock) => {
-    if (block.block_type === 'metcon') return getMetconTypeLabel(block.block_text);
+    // A metcon's kind is the format saved on the written block (the server's
+    // answer); with none saved it is only a metcon.
+    if (block.block_type === 'metcon') return calendar?.blocks[block.id]?.metcon_format ?? 'Metcon';
     return BLOCK_TYPE_LABELS[block.block_type] || block.block_type;
   };
 
@@ -1146,6 +990,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                     type="button"
                     className="wc-day-scheduled-open"
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    disabled={todayStr == null}
                     onClick={() => navigate(`/log-activity?date=${todayStr}`)}
                   >
                     <Plus size={14} /> Add External Activity
@@ -1159,6 +1004,8 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 <WorkoutCalendar
                   workoutCounts={workoutCounts}
                   dayStatus={dayStatus}
+                  scheduledInMonth={calendar?.scheduled_in_month}
+                  today={todayStr}
                   outsideDates={outsideDates}
                   allowFuture
                   selectedDate={selectedDate}
@@ -1197,7 +1044,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                 {/* Day sheet — slides up over the calendar for any populated
                     date, plus today-forward empty dates so they can be scheduled.
                     Backdrop tap / Escape / ✕ dismiss it; clicks inside don't. */}
-                {selectedDate && (logBlocksByDate.has(selectedDate) || scheduledByDate[selectedDate] || engineByDate[selectedDate] || engineScheduledByDate[selectedDate] || activitiesByDate[selectedDate] || selectedDate >= todayStr) && (
+                {selectedDate && (logBlocksByDate.has(selectedDate) || scheduledByDate[selectedDate] || engineByDate[selectedDate] || engineScheduledByDate[selectedDate] || activitiesByDate[selectedDate] || (todayStr != null && selectedDate >= todayStr)) && (
                   <div className="day-sheet-backdrop" onClick={() => setSelectedDate(null)}>
                   <div className="day-sheet" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
                     <div className="day-sheet-handle" />
@@ -1215,7 +1062,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                         <div className="wc-day-scheduled">
                           <div className="wc-day-scheduled-label">
                             <Calendar size={13} />
-                            {s.archived ? 'Archived' : 'Scheduled'} · {s.program_name} · Wk {s.week_num} Day {s.day_num}
+                            {s.archived ? 'Archived' : 'Scheduled'}{s.program_name ? ` · ${s.program_name}` : ''} · Wk {s.week_num} Day {s.day_num}
                           </div>
                           {!s.archived && (
                             <button type="button" className="wc-day-ghost-btn wc-day-ghost-btn--icon" onClick={() => handleUnschedule(s.id)} aria-label="Remove from calendar"><X size={13} /></button>
@@ -1234,22 +1081,23 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                       <div key={s.id} className="wc-day-scheduled">
                         <div className="wc-day-scheduled-label">
                           <Calendar size={13} />
-                          Scheduled · Engine · {formatEngineDayType(s.day_type)}{s.sequence_position != null ? ` Day ${s.sequence_position}` : ''}
+                          Scheduled · Engine · {formatEngineDayType(s.day_type)}{s.position != null ? ` Day ${s.position}` : ''}
                         </div>
                         <div style={{ display: 'flex', gap: 6 }}>
-                          {s.sequence_position != null && (
-                            <button type="button" className="wc-day-scheduled-open" onClick={() => navigate(`/engine/training/${s.sequence_position}`)}>Open</button>
+                          {s.position != null && (
+                            <button type="button" className="wc-day-scheduled-open" onClick={() => navigate(`/engine/training/${s.position}`)}>Open</button>
                           )}
                           <button type="button" className="wc-day-scheduled-open" onClick={() => handleUnschedule(s.id)} aria-label="Remove from calendar"><X size={13} /></button>
                         </div>
                       </div>
                     ))}
                     {(engineByDate[selectedDate] || []).map(e => {
-                      // Time-trial sessions store metrics in engine_time_trials; backfill from there.
-                      const tt = e.modality ? timeTrialByKey[`${e.date}__${e.modality}`] : undefined;
-                      const output = e.total_output ?? tt?.total_output ?? null;
-                      const pace = e.actual_pace ?? tt?.calculated_rpm ?? null;
-                      const units = e.units ?? tt?.units ?? null;
+                      // The session's figures are the server's answer (a time
+                      // trial keeps its own on another row; the server joins them).
+                      const figures = calendar?.engine_sessions[e.id];
+                      const output = figures?.output ?? null;
+                      const pace = figures?.pace ?? null;
+                      const units = figures?.units ?? null;
                       const u = units ? ` ${units}` : '';
                       const stats: { label: string; value: string }[] = [];
                       if (units === 'watts') {
@@ -1288,16 +1136,17 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                 {rpeEditId === e.id ? (
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                                     <select
-                                      value={rpeDraft}
-                                      onChange={ev => setRpeDraft(Number(ev.target.value))}
+                                      value={rpeDraft ?? ''}
+                                      onChange={ev => setRpeDraft(ev.target.value === '' ? null : Number(ev.target.value))}
                                       disabled={rpeSaving}
                                       style={{ fontSize: 13, padding: '2px 4px', background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 6 }}
                                     >
+                                      {rpeDraft == null && <option value="">Choose</option>}
                                       {Array.from({ length: 10 }, (_, i) => i + 1).map(n => (
                                         <option key={n} value={n}>{n}</option>
                                       ))}
                                     </select>
-                                    <button type="button" className="wc-day-ghost-btn" onClick={() => saveRpe(e.id)} disabled={rpeSaving}>
+                                    <button type="button" className="wc-day-ghost-btn" onClick={() => saveRpe(e.id)} disabled={rpeSaving || rpeDraft == null}>
                                       {rpeSaving ? 'Saving…' : 'Save'}
                                     </button>
                                     <button type="button" className="wc-day-ghost-btn" onClick={() => setRpeEditId(null)} disabled={rpeSaving}>
@@ -1306,12 +1155,12 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                   </span>
                                 ) : (
                                   <span className="wc-engine-stat-value">
-                                    {e.perceived_exertion != null ? e.perceived_exertion : '—'}
+                                    {e.perceived_exertion != null ? e.perceived_exertion : 'not recorded'}
                                     <button
                                       type="button"
                                       className="wc-day-ghost-btn"
                                       style={{ marginLeft: 8 }}
-                                      onClick={() => { setRpeDraft(e.perceived_exertion ?? 7); setRpeEditId(e.id); }}
+                                      onClick={() => { setRpeDraft(e.perceived_exertion ?? null); setRpeEditId(e.id); }}
                                       aria-label="Edit RPE"
                                     >
                                       edit
@@ -1371,7 +1220,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                       // owning workout + Done/In-progress; note its scheduled date
                       // when a block was done on a different day than planned.
                       const groupLabel = sched
-                        ? `${sched.program_name} · Wk ${sched.week_num} Day ${sched.day_num}`
+                        ? `${sched.program_name ? `${sched.program_name} · ` : ''}Wk ${sched.week_num} Day ${sched.day_num}`
                         : (TYPE_LABELS[log.workout_type] || log.workout_type);
                       const schedNote = sched && sched.scheduled_date !== selectedDate
                         ? `Scheduled ${new Date(sched.scheduled_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
@@ -1456,7 +1305,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                       {entry.reps_completed != null && <span> x{entry.reps_completed} reps</span>}
                                       {entry.hold_seconds != null && <span> {entry.hold_seconds}s hold</span>}
                                       {entry.weight != null && <span> @{entry.weight}{entry.weight_unit}</span>}
-                                      {entry.distance != null && <span> {entry.distance}{entry.distance_unit || 'm'}</span>}
+                                      {entry.distance != null && <span> {entry.distance}{entry.distance_unit ?? ''}</span>}
                                       {entry.rpe != null && <span> RPE {entry.rpe}</span>}
                                       {entry.scaling_note && <span style={{ fontStyle: 'italic' }}> ({entry.scaling_note})</span>}
                                     </div>
@@ -1481,7 +1330,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
 
                     {/* Past dates: outside-activity logging only (training
                         can't be scheduled backward, but it can be recorded). */}
-                    {hasAccess && selectedDate < todayStr && (
+                    {hasAccess && todayStr != null && selectedDate < todayStr && (
                       <div style={{ marginTop: 12, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
                         <button
                           type="button"
@@ -1495,9 +1344,10 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                     )}
                     {/* Calendar-first add — today-forward only. Program days
                         are once-and-done; Engine days are a repeatable pool. */}
-                    {selectedDate >= todayStr && (() => {
-                      const programTaken = !!scheduledByDate[selectedDate];
-                      const engineTaken = !!engineScheduledByDate[selectedDate];
+                    {todayStr != null && selectedDate >= todayStr && (() => {
+                      // One program day and one Engine day to a date: which are taken is the server's answer.
+                      const programTaken = calendar?.dates[selectedDate]?.program_taken === true;
+                      const engineTaken = calendar?.dates[selectedDate]?.engine_taken === true;
                       const canEngine = hasEngineAccess;
                       const programDays = programPool.filter(d => d.program_id === selProgramId);
                       const programNames = Array.from(new Map(programPool.map(d => [d.program_id, d.program_name])).entries());
@@ -1513,7 +1363,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                               >
                                 <Plus size={14} /> Add training
                               </button>
-                              {hasAccess && selectedDate <= todayStr && (
+                              {hasAccess && todayStr != null && selectedDate <= todayStr && (
                                 <button
                                   type="button"
                                   className="wc-day-scheduled-open"
@@ -1583,7 +1433,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                           {enginePool.map(d => (
                                             <button key={d.id} type="button" className="day-schedule-qp-item" onClick={() => handleScheduleEngine(d.id, selectedDate, d.position)}>
                                               <span>{formatEngineDayType(d.day_type)} Day {d.day_number}</span>
-                                              {d.doneCount > 0 && <span className="day-schedule-qp-taken">done {d.doneCount}×</span>}
+                                              {d.done > 0 && <span className="day-schedule-qp-taken">done {d.done}×</span>}
                                             </button>
                                           ))}
                                         </div>
@@ -1839,81 +1689,21 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                             );
                                           })()}
 
-                                          {block.block_type === 'strength' && blockEntries.length > 0 && (() => {
-                                            // One-line top-set per movement. Full per-set detail + edit
-                                            // lives on the Strength tab — strength's single home.
-                                            const lbsOf = (w: number, u: string) => u === 'kg' ? w * 2.20462 : w;
-                                            const tops = new Map<string, { weight: number; reps: number | null; unit: string }>();
-                                            for (const e of blockEntries) {
-                                              if (e.weight == null || e.weight <= 0) continue;
-                                              const cur = tops.get(e.movement);
-                                              if (!cur || lbsOf(e.weight, e.weight_unit) > lbsOf(cur.weight, cur.unit)) {
-                                                tops.set(e.movement, { weight: e.weight, reps: e.reps, unit: e.weight_unit });
-                                              }
-                                            }
-                                            if (tops.size === 0) return null;
-                                            return (
-                                              <div style={{ paddingLeft: 8, marginTop: 8, fontSize: 13, color: 'var(--text-dim)' }}>
-                                                {[...tops.entries()].map(([m, top], i) => (
-                                                  <span key={m}>
-                                                    {i > 0 && <span style={{ color: 'var(--text-muted)' }}> · </span>}
-                                                    <span style={{ fontWeight: 600, color: 'var(--text)' }}>{formatMovementName(m)}</span>
-                                                    {' '}{top.weight}{top.unit}{top.reps != null ? ` x${top.reps}` : ''}
-                                                  </span>
-                                                ))}
-                                              </div>
-                                            );
-                                          })()}
-
-                                          {isSkills && blockEntries.length > 0 && (
+                                          {/* One line per movement, as the server worked it out
+                                              (training-calendar): the heaviest set of each strength or
+                                              accessory movement, each skill's sets, reps and hold. Full
+                                              detail and editing live on that kind's own tab. */}
+                                          {(block.block_type === 'strength' || isSkills || block.block_type === 'accessory') && (calendar?.blocks[block.id]?.lines?.length ?? 0) > 0 && (
                                             <div style={{ paddingLeft: 8, marginTop: 8, fontSize: 13, color: 'var(--text-dim)' }}>
-                                              {blockEntries.map((entry, ei) => {
-                                                const effReps = entry.reps_completed ?? entry.reps;
-                                                const parts: string[] = [];
-                                                if (entry.sets != null) parts.push(`${entry.sets} set${entry.sets !== 1 ? 's' : ''}`);
-                                                if (effReps != null) parts.push(`x${effReps}`);
-                                                if (entry.hold_seconds != null) parts.push(`${entry.hold_seconds}s hold`);
-                                                const detail = parts.length > 0 ? parts.join(' ') : 'practiced';
-                                                return (
-                                                  <span key={entry.id}>
-                                                    {ei > 0 && <span style={{ color: 'var(--text-muted)' }}> · </span>}
-                                                    <span style={{ fontWeight: 600, color: 'var(--text)' }}>{formatMovementName(entry.movement)}</span>
-                                                    {' '}{detail}
-                                                  </span>
-                                                );
-                                              })}
+                                              {calendar!.blocks[block.id].lines!.map((line, li) => (
+                                                <span key={li}>
+                                                  {li > 0 && <span style={{ color: 'var(--text-muted)' }}> · </span>}
+                                                  <span style={{ fontWeight: 600, color: 'var(--text)' }}>{formatMovementName(line.movement)}</span>
+                                                  {line.detail ? ` ${line.detail}` : ''}
+                                                </span>
+                                              ))}
                                             </div>
                                           )}
-
-                                          {block.block_type === 'accessory' && blockEntries.length > 0 && (() => {
-                                            // One-line top-set per movement. Full detail + edit
-                                            // lives on the Accessory tab — accessory's single home.
-                                            const lbsOf = (w: number, u: string) => u === 'kg' ? w * 2.20462 : w;
-                                            const tops = new Map<string, { weight: number | null; reps: number | null; unit: string }>();
-                                            for (const e of blockEntries) {
-                                              const cur = tops.get(e.movement);
-                                              if (e.weight != null && e.weight > 0) {
-                                                if (!cur || cur.weight == null || lbsOf(e.weight, e.weight_unit) > lbsOf(cur.weight, cur.unit)) {
-                                                  tops.set(e.movement, { weight: e.weight, reps: e.reps, unit: e.weight_unit });
-                                                }
-                                              } else if (!cur) {
-                                                tops.set(e.movement, { weight: null, reps: e.reps, unit: '' });
-                                              }
-                                            }
-                                            if (tops.size === 0) return null;
-                                            return (
-                                              <div style={{ paddingLeft: 8, marginTop: 8, fontSize: 13, color: 'var(--text-dim)' }}>
-                                                {[...tops.entries()].map(([m, top], i) => (
-                                                  <span key={m}>
-                                                    {i > 0 && <span style={{ color: 'var(--text-muted)' }}> · </span>}
-                                                    <span style={{ fontWeight: 600, color: 'var(--text)' }}>{formatMovementName(m)}</span>
-                                                    {top.weight != null ? ` ${top.weight}${top.unit}` : ''}
-                                                    {top.reps != null ? ` x${top.reps}` : ''}
-                                                  </span>
-                                                ))}
-                                              </div>
-                                            );
-                                          })()}
 
                                           {block.block_type === 'metcon' && blockEntries.length > 0 && (
                                             <div style={{ paddingLeft: 8, marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -1932,7 +1722,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
                                                   {formatMovementName(entry.movement)}
                                                   {entry.reps != null && ` x${entry.reps}`}
                                                   {entry.weight != null && ` @${entry.weight}${entry.weight_unit}`}
-                                                  {entry.distance != null && ` ${entry.distance}${entry.distance_unit || 'm'}`}
+                                                  {entry.distance != null && ` ${entry.distance}${entry.distance_unit ?? ''}`}
                                                   {entry.scaling_note && ` (${entry.scaling_note})`}
                                                 </span>
                                                 )
