@@ -15,7 +15,7 @@ import EngineDashboardPage from '../../src/pages/EngineDashboardPage';
 import ErrorBoundary from '../../src/components/ErrorBoundary';
 import { EntitlementsProvider } from '../../src/hooks/useEntitlements';
 import { fakeSupabase } from './fakeSupabase';
-import { engineDashboard } from './engineDayAnswer';
+import { engineDashboard, engineDayTargets } from './engineDayAnswer';
 import { holder } from './holder';
 import { USER } from './ids';
 
@@ -55,7 +55,9 @@ function Where() {
 
 describe('Engine: a time trial on a new machine is the time-trial day done again', () => {
   it('the day page still warns there is no time trial on this machine, and the button opens the month\'s time-trial day', async () => {
-    holder.fake = fakeSupabase({ userId: USER, tables: tables([]) });
+    // Whether there is a time trial on the machine picked is the server's answer.
+    const rows = tables([]);
+    holder.fake = fakeSupabase({ userId: USER, tables: rows, functions: { 'engine-day-targets': engineDayTargets(rows) } });
     const view = render(
       <MemoryRouter initialEntries={['/engine/training/3']}>
         <EntitlementsProvider userId={USER}>

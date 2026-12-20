@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ListChecks, Loader2, Play, Sparkles, Target } from 'lucide-react';
 import {
-  loadPrograms,
-  loadSharedGoal,
-  saveEngineGoal,
-  saveProgramVersion,
-  type EngineProgram,
+  loadProgramOptions,
+  startEngineByDays,
+  type ProgramOptions,
 } from '../../lib/engineService';
 import ProgramSelection from './ProgramSelection';
 import { GOAL_BOX_MAX_CHARS } from '../../lib/profileFormRules';
@@ -32,15 +30,16 @@ import { GOAL_BOX_MAX_CHARS } from '../../lib/profileFormRules';
  *     program (position 1), turns the sequencer on and saves the goal.
  */
 
-const MAIN_BY_CADENCE: Record<number, string> = { 3: 'main_3day', 4: 'main_4day', 5: 'main_5day' };
-
 interface Props {
-  /** Called after the program + goal are saved; receives the program id. */
-  onDone: (programId: string) => void;
+  /** Called after the program + goal are saved; receives the program id and the day the server started it on. */
+  onDone: (programId: string, day: number | null) => void;
 }
 
 export default function EngineSetup({ onDone }: Props) {
-  const [programs, setPrograms] = useState<EngineProgram[]>([]);
+  // The days-a-week choices and the program behind each: the server's list.
+  const [cadenceOptions, setCadenceOptions] = useState<ProgramOptions['cadences']>([]);
+  // The program is set but the goal was not saved: said before moving on.
+  const [goalProblem, setGoalProblem] = useState<{ text: string; programId: string; day: number | null } | null>(null);
   const [loading, setLoading] = useState(true);
   // Which screen: the choice, the track list, or days-and-goal.
   const [mode, setMode] = useState<'choose' | 'track' | 'sequencer'>('choose');
@@ -53,35 +52,24 @@ export default function EngineSetup({ onDone }: Props) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([
-      loadPrograms().then(setPrograms),
-      loadSharedGoal().then((g) => { setGoal(g); setGoalFromProfile(g.trim().length > 0); }).catch(() => {}),
-    ])
+    loadProgramOptions()
+      .then((o) => { setCadenceOptions(o.cadences); setGoal(o.engine_goal); setGoalFromProfile(o.engine_goal.trim().length > 0); })
       .catch(() => setError('Could not load Engine programs. Please try again.'))
       .finally(() => setLoading(false));
   }, []);
 
-  // The cadence choices are the main_* programs that exist and are active.
-  const cadenceOptions = useMemo(() => {
-    const byId = new Map(programs.map((p) => [p.id, p]));
-    return [3, 4, 5]
-      .map((d) => ({ days: d, program: byId.get(MAIN_BY_CADENCE[d]) }))
-      .filter((o): o is { days: number; program: EngineProgram } => !!o.program);
-  }, [programs]);
-
-  const chosen = cadence != null ? cadenceOptions.find((o) => o.days === cadence)?.program ?? null : null;
+  const chosen = cadence != null ? cadenceOptions.find((o) => o.days === cadence) ?? null : null;
 
   const start = async () => {
     if (!chosen) return;
     setError('');
     setSaving(true);
     try {
-      // They chose to have the Engine build their days: the program and the
-      // sequencer are saved together.
-      await saveProgramVersion(chosen.id, true);
-      // Best-effort: the goal must never block the start (blank is a no-op).
-      await saveEngineGoal(goal).catch(() => {});
-      onDone(chosen.id);
+      // They chose to have the Engine build their days: the server picks the
+      // program for that many days, turns the sequencer on and saves the goal.
+      const done = await startEngineByDays(chosen.days, goal);
+      if (done.goal_error) { setGoalProblem({ text: done.goal_error, programId: done.program_id, day: done.day }); setSaving(false); return; }
+      onDone(done.program_id, done.day);
     } catch {
       setError('Could not save your setup. Please try again.');
       setSaving(false);
@@ -92,6 +80,19 @@ export default function EngineSetup({ onDone }: Props) {
     return (
       <div className="engine-page" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Loader2 size={24} className="spin" style={{ color: 'var(--text-dim)' }} />
+      </div>
+    );
+  }
+
+  if (goalProblem) {
+    return (
+      <div className="engine-page" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
+        <div className="engine-card" style={{ maxWidth: 560, width: '100%' }}>
+          <div className="engine-section">
+            <p style={{ fontSize: 14, lineHeight: 1.6 }}>{goalProblem.text}</p>
+            <button className="engine-btn engine-btn-primary" onClick={() => onDone(goalProblem.programId, goalProblem.day)}>Continue</button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -167,9 +168,11 @@ export default function EngineSetup({ onDone }: Props) {
                   style={{ flex: 1, minWidth: 90, flexDirection: 'column', gap: 2, padding: '12px 10px' }}
                 >
                   <span style={{ fontSize: 18, fontWeight: 700 }}>{o.days}</span>
-                  <span style={{ fontSize: 11, fontWeight: 500, opacity: 0.8 }}>
-                    {Math.round(o.program.total_days / (o.program.total_months || 36))} sessions / month
-                  </span>
+                  {o.sessions_per_month != null && (
+                    <span style={{ fontSize: 11, fontWeight: 500, opacity: 0.8 }}>
+                      {o.sessions_per_month} sessions / month
+                    </span>
+                  )}
                 </button>
               ))}
             </div>

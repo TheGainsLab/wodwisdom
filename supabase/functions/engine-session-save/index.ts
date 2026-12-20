@@ -10,13 +10,18 @@
  * POST (member's own token):
  *   { position, workout_id?, modality, units, total_output,
  *     average_heart_rate?, peak_heart_rate?, perceived_exertion?,
- *     interval_scores?, date?, elapsed_seconds?, confirmed?, check? }
+ *     interval_scores?, elapsed_seconds?, confirmed?, check?, parts? }
  *
  *   check: true      → nothing is saved; answers { pace_text, work_seconds }
  *                      for the form's pace line.
+ *   parts: true      → nothing is saved; answers { total, fade } from
+ *                      interval_scores: the total of the parts typed and the
+ *                      change from first to last.
+ *   The session's date is the member's own date from their saved time zone;
+ *   a date sent by the page is not used.
  *   otherwise        → { saved: false, problem, field }     a typed value is unusable
  *                      { saved: false, question }           the number looks like a slip; send again with confirmed: true
- *                      { saved: true, session, is_pr, current_day, work_seconds, target_output, percent_of_target, problems }
+ *                      { saved: true, session, is_pr, current_day, work_seconds, target_output, percent_of_target, verdict, problems }
  *
  * Deploy: supabase functions deploy engine-session-save --no-verify-jwt
  */
@@ -26,21 +31,12 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import { machineTargets, openEngineDay } from "../_shared/engine-day-load.ts";
 import { dayRows } from "../_shared/engine-day-rows.ts";
 import { SCORED_FROM_ROWS } from "../_shared/engine-rolling.ts";
-import { pullEngineProgramDays } from "../_shared/member-record.ts";
-import { readSessionInput, scoreSession, sessionShape } from "../_shared/engine-session.ts";
+import { memberDay, MemberZoneError } from "../_shared/account-status.ts";
+import { pullEngineProgramDays, pullMemberTimezone } from "../_shared/member-record.ts";
+import { partsSummary, readSessionInput, resultVerdict, scoreSession, sessionShape } from "../_shared/engine-session.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-
-/** The member's own date for the session: theirs when it is a real date within a day of now, else today's. */
-function sessionDate(given: unknown): string {
-  const today = new Date();
-  if (typeof given === "string" && /^\d{4}-\d{2}-\d{2}$/.test(given)) {
-    const t = Date.parse(`${given}T12:00:00Z`);
-    if (Number.isFinite(t) && Math.abs(t - today.getTime()) <= 36 * 3600 * 1000) return given;
-  }
-  return today.toISOString().slice(0, 10);
-}
 
 Deno.serve(async (req) => {
   const cors = getCorsHeaders(req);
@@ -58,6 +54,9 @@ Deno.serve(async (req) => {
     const position = typeof body.position === "number" && Number.isInteger(body.position) && body.position > 0 ? body.position : null;
     const modality = typeof body.modality === "string" && body.modality ? body.modality : null;
     const units = typeof body.units === "string" && body.units ? body.units : null;
+    // The scores typed for the separate parts: their total and the change from
+    // first to last, worked out here as they are typed. Reads nothing, saves nothing.
+    if (body.parts === true && units) return json(partsSummary(body.interval_scores, units));
     if (position == null || !modality || !units) return json({ error: "position, modality and units are required" }, 400);
 
     const day = await openEngineDay(supa, user.id, { position });
@@ -83,9 +82,18 @@ Deno.serve(async (req) => {
     const programDays = await pullEngineProgramDays(supa, day.version);
     const programDay = programDays.find((d) => d.program_sequence_order === position)?.engine_workout_day_number ?? position;
 
+    // The session's date is today's date where the member is, from their saved
+    // time zone (owner, 2026-12-16, D96). A date sent by the page is not used:
+    // it was the phone's own date. With no zone on file nothing is saved.
+    const zoneRead = await pullMemberTimezone(supa, user.id);
+    if (!zoneRead.ok) {
+      console.error(JSON.stringify({ tag: "timezone_read_failed", fn: "engine-session-save", user: user.id, error: zoneRead.error }));
+      return json({ error: new MemberZoneError().message });
+    }
+
     const { data: session, error: saveErr } = await supa.from("engine_workout_sessions").insert({
       user_id: user.id,
-      date: sessionDate(body.date),
+      date: memberDay(zoneRead.timezone).date,
       program_day: programDay,
       program_day_number: programDay,
       sequence_position: position,
@@ -136,15 +144,16 @@ Deno.serve(async (req) => {
     }
 
     // The member moves on when they trained at or past the day they were on, never past the program's last day.
-    let currentDay = (day.profile?.engine_current_day as number | null) ?? 1;
-    if (position >= currentDay) {
+    // No day stands in for one that is not stored: with none on file the member is placed after the day just trained.
+    let currentDay = typeof day.profile?.engine_current_day === "number" ? day.profile.engine_current_day : null;
+    if (currentDay == null || position >= currentDay) {
       const next = programDays.length > 0 ? Math.min(position + 1, programDays.length) : position + 1;
       const { error: moveErr } = await supa.from("athlete_profiles").update({ engine_current_day: next }).eq("user_id", user.id);
       if (moveErr) { console.error("[engine-session-save] next day:", moveErr); problems.push("next_day"); }
       else currentDay = next;
     }
 
-    return json({ saved: true, session, is_pr: isPr, current_day: currentDay, work_seconds: score.work_seconds, target_output: score.target_output, percent_of_target: score.performance_ratio == null ? null : Math.round(score.performance_ratio * 100), problems });
+    return json({ saved: true, session, is_pr: isPr, current_day: currentDay, work_seconds: score.work_seconds, target_output: score.target_output, percent_of_target: score.performance_ratio == null ? null : Math.round(score.performance_ratio * 100), verdict: resultVerdict(score.performance_ratio), problems });
   } catch (e) {
     console.error("[engine-session-save]", e);
     return json({ error: e instanceof Error ? e.message : String(e) }, 500);

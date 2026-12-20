@@ -260,6 +260,9 @@ verify_jwt = false
 [functions.engine-day-targets]
 verify_jwt = true
 
+[functions.engine-day-open]
+verify_jwt = true
+
 [functions.month-in-review]
 # A member's finished months in review, counted from their own logs. Checks
 # the signed-in user itself as well.

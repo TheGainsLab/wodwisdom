@@ -10,6 +10,7 @@
  * Pure. Reads nothing, writes nothing.
  */
 
+import { workIncrement } from "./engine-block-resolve.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { type DayRowBlock, isRateUnit, paceDisplay } from "./engine-day-rows.ts";
 
@@ -33,8 +34,7 @@ export function workSeconds(day: CatalogEngineDay): number {
     // Flux and polarized: workDuration is the whole continuous time.
     if (progression === "alternating_paces" || progression === "continuous_with_bursts" || progression === "progressive_flux_intensity") total += work;
     // Work that lengthens each round.
-    else if (progression === "increasing" && typeof raw.workDurationIncrement === "number" && raw.workDurationIncrement !== 0) total += rounds * work + raw.workDurationIncrement * (rounds * (rounds - 1)) / 2;
-    else total += rounds * work;
+    else total += rounds * work + workIncrement(raw) * (rounds * (rounds - 1)) / 2;
   }
   return total;
 }
@@ -126,6 +126,42 @@ export function sessionShape(rows: DayRowBlock[], blockRestSeconds: number | nul
 }
 
 export interface SessionInput { output: number; average_heart_rate: number | null; peak_heart_rate: number | null; perceived_exertion: number | null; interval_scores: Array<number | null> | null }
+
+/** What the form shows from the scores typed for the separate parts. */
+export interface PartsSummary {
+  /** The session total from the parts, when every part has a score: their sum, or their average for a rate (watts). Null until every part is filled. */
+  total: number | null;
+  /** "First → last round" as the form states it: the two scores and the change between them. Null with fewer than two scores. */
+  fade: { first: number; last: number; text: string } | null;
+}
+
+/** The total and the first-to-last change from the scores typed for each
+ *  part (owner, 2026-12-19: the typing is on the phone, the working out is
+ *  here). `scores` has one slot per work part; a slot not filled is null. */
+export function partsSummary(scores: unknown, units: string): PartsSummary {
+  const slots = Array.isArray(scores) ? scores.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null)) : [];
+  const filled = slots.filter((v): v is number => v != null);
+  let total: number | null = null;
+  if (slots.length > 0 && filled.length === slots.length) {
+    const sum = filled.reduce((a, b) => a + b, 0);
+    total = Math.round((isRateUnit(units) ? sum / filled.length : sum) * 10) / 10;
+  }
+  let fade: PartsSummary["fade"] = null;
+  if (filled.length >= 2 && filled[0] > 0) {
+    const first = filled[0], last = filled[filled.length - 1];
+    const percent = Math.round(((last - first) / first) * 100);
+    fade = { first, last, text: `${percent >= 0 ? "+" : ""}${percent}%` };
+  }
+  return { total, fade };
+}
+
+/** How a session went against its target, for the colour of the result line:
+ *  5% or more over is "above", within 5% either way is "on", under that is "below". */
+export const VERDICT_BAND = 0.05;
+export function resultVerdict(ratio: number | null): "above" | "on" | "below" | null {
+  if (ratio == null || !Number.isFinite(ratio)) return null;
+  return ratio >= 1 + VERDICT_BAND ? "above" : ratio >= 1 - VERDICT_BAND ? "on" : "below";
+}
 
 /** Read what the member typed. A problem is a sentence for the form; nothing is saved with one. */
 export function readSessionInput(body: Record<string, unknown>, units: string): { input: SessionInput } | { problem: string; field: "output" | "average_heart_rate" | "peak_heart_rate" | "perceived_exertion" } {

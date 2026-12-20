@@ -4,7 +4,7 @@ import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, noteExpiry, SAVED_REQUEST
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
-import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullConversation, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullConversation, pullDayBlocks, pullProgramDay, pullSavedCoachAnswer } from "../_shared/member-record.ts";
 import { accountStatus, coachAccountLines, COACH_DAILY_LIMIT, HISTORY_MESSAGES, HISTORY_WINDOW_MINUTES, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
@@ -525,30 +525,24 @@ Deno.serve(async (req) => {
     const chipKey = (engineCoachingMode && engineSeq != null && !isBrowsingOtherDay && firstOnScreen && !engineTargetsUnread)
       ? (ENGINE_CHIP_KEYS[(question || "").trim().toLowerCase()] ?? null)
       : null;
-    const cacheKey = chipKey
-      ? (engineDayLines.length > 0 ? `${chipKey}@s${screenTargetsKey(engineDayLines)}` : chipKey)
+    // A saved answer is reused only for the same targets and the same profile:
+    // a change to either gives a new key, so the old answer is not served again
+    // (owner, 2026-12-19, C4). With no stamp on the profile nothing is reused or saved.
+    const profileStamp = typeof athleteProfile?.updated_at === "string" && athleteProfile.updated_at !== "" ? athleteProfile.updated_at : null;
+    const cacheKey = chipKey && profileStamp
+      ? `${engineDayLines.length > 0 ? `${chipKey}@s${screenTargetsKey(engineDayLines)}` : chipKey}@p${screenTargetsKey([profileStamp])}`
       : null;
     const cacheModality = typeof engine_modality === "string" ? engine_modality : "";
     const cacheUnits = typeof engine_units === "string" ? engine_units : "";
     if (cacheKey) {
-      const { data: cached } = await supa
-        .from("engine_coach_cache")
-        .select("answer")
-        .eq("user_id", user.id)
-        // Column keeps its historical name; values are sequence positions
-        // post-migration (old catalog-keyed rows were truncated with it).
-        .eq("engine_program_day", engineSeq)
-        .eq("modality", cacheModality)
-        .eq("units", cacheUnits)
-        .eq("question_key", cacheKey)
-        .maybeSingle();
-      if (cached?.answer) {
+      const cached = await pullSavedCoachAnswer(supa, user.id, engineSeq as number, cacheModality, cacheUnits, cacheKey);
+      if (cached) {
         const enc = new TextEncoder();
         const usagePayload = usageOf(status.coach);
         const hitStream = new ReadableStream({
           start(controller) {
             controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "sources", sources: [] })}\n\n`));
-            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "delta", text: cached.answer })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "delta", text: cached })}\n\n`));
             controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "done", cached: true, usage: usagePayload })}\n\n`));
             controller.close();
           },

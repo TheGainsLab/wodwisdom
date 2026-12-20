@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Zap, Activity, Shuffle, Loader2, Check, RotateCcw, Target } from 'lucide-react';
 import {
-  loadPrograms,
-  loadUserProgress,
+  loadProgramOptions,
   saveEngineGoal,
   saveProgramVersion,
   switchProgram,
   restartProgram,
-  type EngineProgram,
+  type ProgramOption,
 } from '../../lib/engineService';
 import { goalToSaveOnProgramPick } from '../../lib/engineGoalRules';
 import { GOAL_BOX_MAX_CHARS } from '../../lib/profileFormRules';
 
 interface Props {
-  /** Called after a program is saved. */
-  onSelected: (version: string) => void;
+  /** Called after a program is saved; at a first choice, with the day the server started it on. */
+  onSelected: (version: string, day: number | null) => void;
   /** If set, this is a switch (not initial pick) — shows confirmation. */
   currentProgram?: string | null;
   /** Set by the Engine setup when a new subscriber chose to follow a track:
@@ -32,10 +31,9 @@ function programIcon(id: string) {
 }
 
 /** The three main cadences — the only choices while the sequencer is on. */
-const CADENCE_IDS = new Set(['main_3day', 'main_4day', 'main_5day']);
 
 export default function ProgramSelection({ onSelected, currentProgram, trackSetup = false, onBack }: Props) {
-  const [programs, setPrograms] = useState<EngineProgram[]>([]);
+  const [programs, setPrograms] = useState<ProgramOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -54,13 +52,17 @@ export default function ProgramSelection({ onSelected, currentProgram, trackSetu
   // week. With it OFF (Settings opt-out) the full track list shows.
   const [sequencing, setSequencing] = useState(false);
   const isSwitching = currentProgram != null;
+  // The programs behind the days-a-week choices: the server's list.
+  const [cadenceIds, setCadenceIds] = useState<string[]>([]);
+  // Said to the member: a save that failed, or a goal that was not saved with the program.
+  const [problem, setProblem] = useState<{ text: string; then?: () => void } | null>(null);
 
   const restart = async () => {
     if (!currentProgram) return;
     setSaving(true);
     try {
       await restartProgram(currentProgram);
-      onSelected(currentProgram);
+      onSelected(currentProgram, null);
     } catch {
       // user can retry
     }
@@ -69,10 +71,9 @@ export default function ProgramSelection({ onSelected, currentProgram, trackSetu
   };
 
   useEffect(() => {
-    Promise.all([
-      loadPrograms().then(setPrograms),
-      loadUserProgress().then((p) => { setGoal(p?.engine_goal ?? ''); setSequencing(!trackSetup && !!p?.engine_ai_sequencing); }).catch(() => {}),
-    ])
+    // The programs, which is the member's and which is recommended: the server's list.
+    loadProgramOptions()
+      .then((o) => { setPrograms(o.programs); setCadenceIds(o.cadences.map((c) => c.program_id)); setGoal(o.engine_goal); setSequencing(!trackSetup && o.engine_ai_sequencing); })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
@@ -86,23 +87,40 @@ export default function ProgramSelection({ onSelected, currentProgram, trackSetu
 
     setSaving(true);
     try {
+      let day: number | null = null;
       if (isSwitching) {
         await switchProgram(programId);
       } else {
         // A track pick at setup always means the sequencer is off.
-        await saveProgramVersion(programId, trackSetup ? false : undefined);
+        day = (await saveProgramVersion(programId, trackSetup ? false : undefined)).day;
       }
-      // Best-effort: the goal riding along must never block the program pick.
-      // Untouched box = no goal write at all (see goalEdited above).
+      // The goal riding along never blocks the program pick, and a goal that
+      // was not saved is said. Untouched box = no goal write at all (see goalEdited above).
       const goalToSave = trackSetup ? null : goalToSaveOnProgramPick(goal, goalEdited);
-      if (goalToSave != null) await saveEngineGoal(goalToSave).catch(() => {});
-      onSelected(programId);
-    } catch {
-      // user can retry
+      const goalSaved = goalToSave == null ? true : await saveEngineGoal(goalToSave).then(() => true, () => false);
+      if (goalSaved) onSelected(programId, day);
+      else setProblem({ text: 'Your program is set. Your goal could not be saved: add it from the Engine page.', then: () => onSelected(programId, day) });
+    } catch (e) {
+      setProblem({ text: e instanceof Error && e.message ? e.message : 'That could not be saved. Please try again.' });
     }
     setSaving(false);
     setConfirmId(null);
   };
+
+  if (problem) {
+    return (
+      <div className="engine-page" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
+        <div className="engine-card" style={{ maxWidth: 560, width: '100%' }}>
+          <div className="engine-section">
+            <p style={{ fontSize: 14, lineHeight: 1.6 }}>{problem.text}</p>
+            <button className="engine-btn engine-btn-primary" onClick={() => { const next = problem.then; setProblem(null); next?.(); }}>
+              {problem.then ? 'Continue' : 'Back'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -136,10 +154,10 @@ export default function ProgramSelection({ onSelected, currentProgram, trackSetu
           <hr className="engine-divider" />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {(sequencing
-              ? programs.filter((p) => CADENCE_IDS.has(p.id)).sort((a, b) => a.days_per_week - b.days_per_week)
+              ? programs.filter((p) => cadenceIds.includes(p.id)).sort((a, b) => a.days_per_week - b.days_per_week)
               : programs
             ).map((prog) => {
-              const isCurrent = prog.id === currentProgram;
+              const isCurrent = prog.current;
               const isConfirming = confirmId === prog.id;
 
               return (
@@ -177,7 +195,7 @@ export default function ProgramSelection({ onSelected, currentProgram, trackSetu
                         <Check size={12} /> Current
                       </span>
                     )}
-                    {prog.sort_order === 1 && !isSwitching && (
+                    {prog.recommended && (
                       <span className="engine-badge engine-badge--strength">Recommended</span>
                     )}
                   </div>

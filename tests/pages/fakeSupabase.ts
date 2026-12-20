@@ -4,8 +4,12 @@
  * its data and renders exactly as it would for a member with that data.
  *
  * Deliberately permissive: an unknown table returns no rows, an unknown
- * function returns nothing. A page must survive that too.
+ * function returns nothing. A page must survive that too. One function is
+ * answered without being asked for: engine-day-open, worked out from the
+ * test's own tables by the server's code, since no Engine day opens without it.
  */
+import { engineDayOpen } from './engineDayAnswer';
+
 type Row = Record<string, unknown>;
 export interface FakeData {
   userId: string;
@@ -87,7 +91,7 @@ export function fakeSupabase(d: FakeData) {
       from: (table: string) => builder(d.tables[table] ?? [], writes, table, () => failUpserts.has(table)),
       rpc: (name: string) => Promise.resolve({ data: d.rpc?.[name] ?? null, error: null }),
       // An answer may be fixed, or a function of what the page sent (a stand-in for the server function).
-      functions: { invoke: (name: string, opts?: { body?: unknown }) => { const a = d.functions?.[name]; return Promise.resolve({ data: (typeof a === 'function' ? (a as (body: unknown, ctx: unknown) => unknown)(opts?.body, { writes, failing: (t: string) => failUpserts.has(t) }) : a) ?? null, error: null }); } },
+      functions: { invoke: (name: string, opts?: { body?: unknown }) => { const a = d.functions?.[name] ?? (name === 'engine-day-open' ? engineDayOpen(d.tables) : undefined); return Promise.resolve({ data: (typeof a === 'function' ? (a as (body: unknown, ctx: unknown) => unknown)(opts?.body, { writes, failing: (t: string) => failUpserts.has(t) }) : a) ?? null, error: null }); } },
       auth: {
         getSession: () => Promise.resolve({ data: { session }, error: null }),
         getUser: () => Promise.resolve({ data: { user: session.user }, error: null }),
