@@ -110,3 +110,43 @@ Deno.test("the day page expands nothing and looks nothing up", () => {
   const load = read("./engine-day-load.ts");
   assert(!load.includes('?? "main_5day"') && !load.includes("engine_current_day as number | null) ?? 1"));
 });
+
+import { baselineLine, partGoals } from "./engine-day-rows.ts";
+
+Deno.test("the baseline line is written by the server, for the machine the trial is on", () => {
+  assertEquals(baselineLine({ total_output: 2550, calculated_rpm: 255, units: "meters" }, "c2_row_erg"),
+    { total: "2550 meters", pace: "255.0 meters/min", extra: "1:58/500m", figures: "2550 meters · 255.0 meters/min · 1:58/500m" });
+  assertEquals(baselineLine({ total_output: 121, calculated_rpm: 12.1, units: "cal" }, "echo_bike")?.figures, "121 cal · 12.1 cal/min · ≈60 RPM");
+  // Watts are already a pace: the figure is said once.
+  assertEquals(baselineLine({ total_output: 243, calculated_rpm: 243, units: "watts" }, "echo_bike")?.figures, "243 watts · ≈60 RPM");
+  // A machine with no reading of its own has none; a trial with no unit or no pace has no line.
+  assertEquals(baselineLine({ total_output: 100, calculated_rpm: 10, units: "cal" }, "assault_bike")?.extra, null);
+  assertEquals(baselineLine({ total_output: 100, calculated_rpm: 10, units: null }, "echo_bike"), null);
+  assertEquals(baselineLine({ total_output: 100, calculated_rpm: null, units: "cal" }, "echo_bike"), null);
+});
+
+Deno.test("the live goal of each timer part is the goal of the same Workout Details row", () => {
+  const row = (kind: "work" | "rest", durationSeconds: number, goal: number | null) => ({ key: "k", kind, label: "", durationSeconds, goal, text: null, goal_text: null, goal_main: null, goal_sub: null });
+  const rows = [{ blockIdx: 0, pace: "", rows: [row("work", 60, 28), row("rest", 30, null), row("work", 60, 32.5)] }, { blockIdx: 1, pace: "", rows: [row("work", 120, null), row("work", 90, 40)] }];
+  const part = (type: string, block_index: number, duration_seconds: number) => ({ type, block_index, duration_seconds });
+  assertEquals(partGoals([part("work", 0, 60), part("rest", 0, 30), part("work", 0, 60), part("block-rest", 0, 120), part("work", 1, 120), part("work", 1, 60)], rows, "cal"),
+    ["Goal: ~28 cal", null, "Goal: ~32.5 cal", null, null, null]); // the last part's length disagrees with its row: no goal rather than another part's
+});
+
+Deno.test("the day opened: done on this pass, and the history read for each session's own machine", () => {
+  const s = (over: Any) => ({ id: "s", date: "2026-12-01", created_at: "2026-12-01T10:00:00Z", program_version: "main_3day", sequence_position: 5, day_type: "time_trial", modality: "c2_row_erg", units: "meters", actual_pace: 255, perceived_exertion: 7, ...over });
+  const sessions = [s({ id: "a", sequence_position: 21 }), s({ id: "b", modality: "echo_bike", units: "cal", actual_pace: 12.1, perceived_exertion: null }), s({ id: "c", day_type: "interval" }), ...Array.from({ length: 11 }, (_, i) => s({ id: `x${i}`, actual_pace: null }))];
+  const a = dayOpened({ position: 21, profile: { engine_months_unlocked: 2 }, place, day: opened({ sessions }) });
+  assertEquals(a.done, true);
+  assertEquals([a.history?.count, a.history?.rows.length, a.history?.more], [13, 10, 3]);
+  assertEquals(a.history?.rows[0], { id: "a", date: "2026-12-01", machine: "C2 Rowing Erg", pace_text: "255.0 meters/min · 1:58/500m", effort: 7 });
+  assertEquals(a.history?.rows[1].pace_text, "12.1 cal/min · ≈60 RPM");
+  assertEquals(a.history?.rows[2].pace_text, null);
+  // A session before the member restarted the program, or in another program, is not "done".
+  const before = dayOpened({ position: 21, profile: { engine_months_unlocked: 2, engine_restarts: { main_3day: "2026-12-10T00:00:00Z" } }, place, day: opened({ sessions }) });
+  assertEquals(before.done, false);
+  assertEquals(dayOpened({ position: 21, profile: { engine_months_unlocked: 2 }, place, day: opened({ sessions: [s({ sequence_position: 21, program_version: "main_5day" })] }) }).done, false);
+
+  const page = read("../../../src/pages/EngineTrainingDayPage.tsx");
+  for (const gone of ["ECHO_BIKE_TABLE", "ergSplit", "echoRpm", "baselineSummary", "loadTimeTrialBaselines", "getSessionsByDayType", "getWorkoutSessionByDay", "workRowAt", "toFixed(1)} {s.units"]) assert(!page.includes(gone), gone);
+});

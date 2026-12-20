@@ -1,28 +1,16 @@
 // The Engine day's "Workout Details" rows are built by the server
 // (supabase/functions/_shared/engine-day-rows.ts, tested there) and drawn by
-// the day page. The browser keeps only the shape of a row and the lookup the
-// live timer uses, tested here.
+// the day page. The browser keeps only the shape of a row.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { workRowAt, type BreakdownBlock, type BreakdownRow } from '../src/lib/engineBreakdown.ts';
 
-const work = (label: string, goal: number | null): BreakdownRow => ({ key: label, kind: 'work', label, durationSeconds: 60, goal, text: null, goal_text: goal == null ? null : `~${goal} cal`, goal_main: null, goal_sub: null });
-const rest: BreakdownRow = { key: 'rest', kind: 'rest', label: 'REST', durationSeconds: 60, goal: null, text: null, goal_text: null, goal_main: null, goal_sub: null };
-
-test('the live timer shows the goal of the same row Workout Details showed', () => {
-  const rows: BreakdownBlock[] = [
-    { blockIdx: 0, pace: '70–90%', rows: [work('R1', 28), rest, work('R2', 32), rest, work('R3', 36)] },
-    { blockIdx: 2, pace: '70%', rows: [work('WORK', 70), work('FLUX', 16), work('WORK', 70), work('FLUX', 18)] },
-  ];
-  // The n-th work part of a block is the n-th work row: rest rows are not counted.
-  assert.deepEqual([0, 1, 2].map((n) => workRowAt(rows, 0, n)?.goal), [28, 32, 36]);
-  assert.deepEqual([0, 1, 2, 3].map((n) => workRowAt(rows, 2, n)?.label), ['WORK', 'FLUX', 'WORK', 'FLUX']);
-  assert.deepEqual([1, 3].map((n) => workRowAt(rows, 2, n)?.goal), [16, 18]);
-  assert.equal(workRowAt(rows, 2, 4), null);
-  assert.equal(workRowAt(rows, 1, 0), null);
+test('the live timer shows the goal the server wrote for the part; the browser looks nothing up', () => {
   const page = readFileSync(new URL('../src/pages/EngineTrainingDayPage.tsx', import.meta.url), 'utf8');
-  assert.ok(page.includes('const row = workRowAt(breakdownFor(), seg.blockIndex, nthWork);'));
+  assert.ok(page.includes("machineAnswer?.part_goals?.[segIndex]"));
+  assert.ok(!page.includes('workRowAt'));
+  const lib = readFileSync(new URL('../src/lib/engineBreakdown.ts', import.meta.url), 'utf8');
+  assert.ok(!lib.includes('export function'));
 });
 
 test('the browser builds no rows and does no sums on them', () => {

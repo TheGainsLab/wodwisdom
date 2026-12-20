@@ -6,7 +6,7 @@
  * and the day page draws them as they arrive (founder, 2026-12-16: every
  * figure about a member is worked out once, on the server). The AI Coach is
  * given the same rows by the same function. This file holds only the shape of
- * a row and the lookup the live timer uses. Until then this file built the
+ * a row. Until then this file built the
  * rows in the browser from the page's own sums.
  */
 
@@ -38,14 +38,4 @@ export interface BreakdownBlock {
   /** The pace badge beside "Block N" ("MAX", "85%", "80–90%"), or "". */
   pace: string;
   rows: BreakdownRow[];
-}
-
-/**
- * The row for the n-th work part of a block (0-based, counting work parts
- * only). The live timer uses it so the goal it shows during a part is the goal
- * Workout Details showed for that part.
- */
-export function workRowAt(breakdown: BreakdownBlock[], blockIdx: number, nthWork: number): BreakdownRow | null {
-  const block = breakdown.find((b) => b.blockIdx === blockIdx);
-  return block?.rows.filter((r) => r.kind === 'work')[nthWork] ?? null;
 }

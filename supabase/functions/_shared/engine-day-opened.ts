@@ -9,7 +9,24 @@
 
 import type { OpenEngineDay } from "./engine-day-load.ts";
 import { dayLayout, type DayLayout } from "./engine-day-layout.ts";
+import { paceDisplay } from "./engine-day-rows.ts";
+import { engineMachineLabel } from "./engine-machine-names.ts";
+import { isCurrentPassSession, restartAtFor } from "./engine-restart.ts";
 import type { EngineDayPlace } from "./member-record.ts";
+
+/** How many past sessions of the day's type the day screen lists. */
+export const HISTORY_SHOWN = 10;
+
+/** One past session of this day's type, as the day screen lists it. */
+export interface HistoryRow {
+  id: string;
+  date: string;
+  /** The machine it was done on, named. */
+  machine: string;
+  /** The pace held, read for the machine it was done on: "255.0 meters/min · 1:58/500m". Null when no pace is stored. */
+  pace_text: string | null;
+  effort: number | null;
+}
 
 export interface DayOpened {
   position: number;
@@ -33,7 +50,13 @@ export interface DayOpened {
   time_trial_position: number | null;
   /** Rocket Races B only: the A day before it, and whether it has been raced. */
   rocket_a: { position: number; raced: boolean } | null;
+  /** Whether a session is saved on this day in the member's current pass through the program. */
+  done: boolean;
+  /** The member's past sessions of this day's type, on any machine, newest first. */
+  history: { count: number; rows: HistoryRow[]; more: number } | null;
 }
+
+interface SessionRead { id?: string; date?: string; created_at?: string | null; program_version?: string | null; sequence_position?: number | null; day_type?: string | null; modality?: string | null; units?: string | null; actual_pace?: number | string | null; perceived_exertion?: number | null }
 
 export function dayOpened(input: { position: number; profile: Record<string, unknown> | null; place: EngineDayPlace; day: OpenEngineDay | null }): DayOpened {
   const { position, profile, place, day } = input;
@@ -41,6 +64,9 @@ export function dayOpened(input: { position: number; profile: Record<string, unk
   const monthsUnlocked = stored(profile?.engine_months_unlocked);
   const locked = place.month != null && (monthsUnlocked == null || place.month > monthsUnlocked);
   const shown = !locked && day != null;
+  const sessions = (day?.sessions ?? []) as unknown as SessionRead[];
+  const restartAt = day ? restartAtFor(profile?.engine_restarts, day.version) : null;
+  const ofType = shown ? sessions.filter((s) => s.day_type === day.workout.day_type) : [];
   return {
     position,
     current_day: stored(profile?.engine_current_day),
@@ -55,5 +81,22 @@ export function dayOpened(input: { position: number; profile: Record<string, unk
     next: place.next,
     time_trial_position: place.timeTrialPosition,
     rocket_a: shown && day.rocketA ? { position: day.rocketA.position, raced: day.rocketA.pace != null } : null,
+    done: day != null && sessions.some((s) => s.sequence_position === position && isCurrentPassSession(s, day.version, restartAt)),
+    history: shown ? {
+      count: ofType.length,
+      rows: ofType.slice(0, HISTORY_SHOWN).map((s) => {
+        const pace = s.actual_pace != null ? Number(s.actual_pace) : null;
+        return {
+          id: String(s.id ?? ""),
+          date: String(s.date ?? ""),
+          machine: s.modality ? engineMachineLabel(s.modality) : "—",
+          // Read for the machine the session was done on. The page read it for
+          // the machine picked today, so a row from the rower could show a bike's RPM.
+          pace_text: pace != null && Number.isFinite(pace) && s.units ? paceDisplay(pace, s.units, s.modality) : null,
+          effort: typeof s.perceived_exertion === "number" ? s.perceived_exertion : null,
+        };
+      }),
+      more: ofType.length > HISTORY_SHOWN ? ofType.length - HISTORY_SHOWN : 0,
+    } : null,
   };
 }

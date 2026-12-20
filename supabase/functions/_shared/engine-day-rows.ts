@@ -181,6 +181,51 @@ export function paceDisplay(rate: number, unit: string, modality: string | null 
   return `${rate.toFixed(1)} ${unit}/min${extra ? ` · ${extra}` : ""}`;
 }
 
+/** A time trial as the day screen states it beside the targets it drives. */
+export interface BaselineLine {
+  /** "2550 meters" */
+  total: string;
+  /** "255.0 meters/min"; for watts the figure itself, "301 watts". */
+  pace: string;
+  /** The machine's own reading of that pace: "1:58/500m", "≈66 RPM". Null when the machine has none. */
+  extra: string | null;
+  /** All of it on one line: "2550 meters · 255.0 meters/min · 1:58/500m". */
+  figures: string;
+}
+
+/** The baseline line for one current time trial. Null when the trial has no pace stored. */
+export function baselineLine(trial: { total_output: number | null; calculated_rpm: number | null; units: string | null }, modality: string | null | undefined): BaselineLine | null {
+  // The trial's own unit: nothing stands in for one that is not stored.
+  if (!trial.units || trial.total_output == null) return null;
+  const total = `${trial.total_output} ${trial.units}`;
+  if (isRateUnit(trial.units)) {
+    const extra = echoRpm(Number(trial.total_output), "watts", modality);
+    return { total, pace: total, extra, figures: [total, extra].filter(Boolean).join(" · ") };
+  }
+  const rate = trial.calculated_rpm != null ? Number(trial.calculated_rpm) : null;
+  if (rate == null || !(rate > 0)) return null;
+  const pace = `${rate.toFixed(1)} ${trial.units}/min`;
+  const extra = trial.units === "meters" ? ergSplit(rate, modality) : trial.units === "cal" ? echoRpm(rate, "cal_min", modality) : null;
+  return { total, pace, extra, figures: [total, pace, extra].filter(Boolean).join(" · ") };
+}
+
+/** The goal the live timer shows during each part the timer plays, in the
+ *  timer's order: the goal "Workout Details" shows for that part. Work parts
+ *  run in the same order as the rows, so the n-th work part of a block is its
+ *  n-th work row. Where the two disagree on the part's length no goal is
+ *  shown rather than another part's. Null on rests and on parts with no target. */
+export function partGoals(parts: Array<{ type: string; block_index: number; duration_seconds: number }>, rows: DayRowBlock[], units: string): Array<string | null> {
+  const seen = new Map<number, number>();
+  return parts.map((p) => {
+    if (p.type !== "work") return null;
+    const nth = seen.get(p.block_index) ?? 0;
+    seen.set(p.block_index, nth + 1);
+    const row = rows.find((b) => b.blockIdx === p.block_index)?.rows.filter((r) => r.kind === "work")[nth] ?? null;
+    if (!row || row.durationSeconds !== p.duration_seconds || row.goal == null) return null;
+    return `Goal: ~${Number.isInteger(row.goal) ? row.goal : row.goal.toFixed(1)} ${units}`;
+  });
+}
+
 // ── The rows ────────────────────────────────────────────────────────────────
 
 /** The machine the rows are for, and the target pace of each work part. */

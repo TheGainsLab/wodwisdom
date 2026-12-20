@@ -373,20 +373,6 @@ export function engineModalityLabel(modality: string | null | undefined): string
   return MODALITY_LABELS[modality] ?? modality.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/** Load completed sessions filtered by day type (e.g. all past anaerobic days). */
-export async function getSessionsByDayType(
-  dayType: string
-): Promise<EngineWorkoutSession[]> {
-  const { data, error } = await supabase
-    .from('engine_workout_sessions')
-    .select('*')
-    .eq('completed', true)
-    .eq('day_type', dayType)
-    .order('date', { ascending: false });
-
-  if (error) throw error;
-  return data ?? [];
-}
 
 /**
  * Best PACE (calculated_rpm) for a (day_type, modality, units) — used for the
@@ -464,28 +450,6 @@ export async function getWorkoutSessionByDay(
 
 // ─── Time trials ─────────────────────────────────────────────────────
 
-/** Load current time trial baselines, optionally filtered by modality and units. */
-export async function loadTimeTrialBaselines(
-  modality?: string,
-  units?: string
-): Promise<EngineTimeTrial[]> {
-  let query = supabase
-    .from('engine_time_trials')
-    .select('*')
-    .eq('is_current', true)
-    .order('date', { ascending: false });
-
-  if (modality) {
-    query = query.eq('modality', modality);
-  }
-  if (units) {
-    query = query.eq('units', units);
-  }
-
-  const { data, error } = await query;
-  if (error) throw error;
-  return data ?? [];
-}
 
 // ─── Modality preferences ────────────────────────────────────────────
 

@@ -5,10 +5,11 @@
  * rows the real function would send for that workout and those time trials.
  */
 import { analyticsAnswer } from '../../supabase/functions/_shared/engine-analytics-answer.ts';
+import { resolveSegments } from '../../supabase/functions/_shared/engine-block-resolve.ts';
 import { dashboardAnswer, dashboardSlots } from '../../supabase/functions/_shared/engine-dashboard-answer.ts';
 import { restartAtFor } from '../../supabase/functions/_shared/engine-restart.ts';
 import { dayOpened } from '../../supabase/functions/_shared/engine-day-opened.ts';
-import { dayRows, paceMap } from '../../supabase/functions/_shared/engine-day-rows.ts';
+import { baselineLine, dayRows, paceMap, partGoals } from '../../supabase/functions/_shared/engine-day-rows.ts';
 import { readSessionInput, scoreSession } from '../../supabase/functions/_shared/engine-session.ts';
 import { dayTargets } from '../../supabase/functions/_shared/engine-targets.ts';
 
@@ -20,18 +21,42 @@ export function engineDayAnswer(workout: Row, trials: Row[], rollingRatio: numbe
   const machines = trials.filter((t) => t.is_current && t.calculated_rpm != null).map((t) => {
     const targets = dayTargets(day, { trialPace: Number(t.calculated_rpm), machineCurve: null, kEffort: null, athleteCurve: null, rollingRatio, isGenerated: String(workout.program_type).startsWith('gen:'), deliveredFloor: null });
     const mode = 'legacy' as const;
+    const rows = dayRows(day, { modality: t.modality as string, units: (t.units as string | null) ?? '', paceOf: paceMap(targets, mode) });
     return {
       modality: t.modality as string,
       units: (t.units as string | null) ?? null,
       mode,
       trial: { id: t.id as string, pace: Number(t.calculated_rpm), date: t.date as string },
-      rows: dayRows(day, { modality: t.modality as string, units: (t.units as string | null) ?? '', paceOf: paceMap(targets, mode) }),
+      rows,
+      baseline: baselineLine(t as never, t.modality as string),
+      part_goals: partGoals(resolveSegments(day), rows, (t.units as string | null) ?? ''),
     };
   });
   return {
     workout: { id: workout.id },
     day: { rows: dayRows(day, null), block_rest_seconds: (workout.set_rest_seconds as number | null) ?? null },
     machines,
+  };
+}
+
+/**
+ * The engine-day-targets function for a page test, over the test's tables:
+ * the day asked for, every machine the member has a time trial on, and the
+ * machine asked for whether or not it has one (as the real function answers).
+ */
+export function engineDayTargets(tables: Record<string, Row[]>) {
+  return (body: unknown) => {
+    const asked = (body ?? {}) as { workout_id?: string; modality?: string; units?: string };
+    const workout = (tables.engine_workouts ?? []).find((w) => w.id === asked.workout_id);
+    if (!workout) return { error: 'no workout for that day' };
+    const answer = engineDayAnswer(workout, tables.engine_time_trials ?? []);
+    if (asked.modality && !answer.machines.some((m) => m.modality === asked.modality && (m.units ?? '') === (asked.units ?? ''))) {
+      // deno-lint-ignore no-explicit-any
+      const rows = dayRows(workout as any, { modality: asked.modality, units: asked.units ?? '', paceOf: new Map() });
+      // deno-lint-ignore no-explicit-any
+      answer.machines.push({ modality: asked.modality, units: asked.units ?? null, mode: 'legacy', trial: null as never, rows, baseline: null, part_goals: partGoals(resolveSegments(workout as any), rows, asked.units ?? '') });
+    }
+    return JSON.parse(JSON.stringify(answer));
   };
 }
 

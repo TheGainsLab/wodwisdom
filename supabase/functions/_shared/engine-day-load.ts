@@ -8,10 +8,10 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import type { CatalogEngineDay } from "./engine-block-resolve.ts";
+import { type CatalogEngineDay, resolveSegments } from "./engine-block-resolve.ts";
 import { type EngineCurve, type PdCurvePoint } from "./engine-continuum.ts";
 import { CATALOG_PROGRAM } from "./engine-continuum-io.ts";
-import { dayRows, type DayRowBlock, paceMap, rowLines } from "./engine-day-rows.ts";
+import { type BaselineLine, baselineLine, dayRows, type DayRowBlock, paceMap, partGoals, rowLines } from "./engine-day-rows.ts";
 import { resetCutoff } from "./engine-reset.ts";
 import { restartAtFor } from "./engine-restart.ts";
 import { rollingCutoff, rollingRatio, type RollingSession } from "./engine-rolling.ts";
@@ -21,7 +21,7 @@ import { pullEngineSessions, pullProfileRow } from "./member-record.ts";
 const SNAPSHOT_VERSION = 1;
 
 export interface WorkoutRow extends CatalogEngineDay { id: string; program_type: string }
-export interface TrialRow { id: string; modality: string; units: string | null; calculated_rpm: number | null; date: string }
+export interface TrialRow { id: string; modality: string; units: string | null; calculated_rpm: number | null; total_output: number | null; date: string }
 
 async function loadDay(supa: SupabaseClient, userId: string, body: { workout_id?: string; position?: number }, version: string, currentDay: number): Promise<{ workout: WorkoutRow | null; position: number | null }> {
   const SEL = "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params";
@@ -111,7 +111,7 @@ export async function openEngineDay(supa: SupabaseClient, userId: string, body: 
   const { workout, position } = await loadDay(supa, userId, body, version, currentDay);
   if (!workout) return { error: "no workout for that day", position };
 
-  const { data: trials, error: trialsErr } = await supa.from("engine_time_trials").select("id, modality, units, calculated_rpm, date").eq("user_id", userId).eq("is_current", true).order("date", { ascending: false });
+  const { data: trials, error: trialsErr } = await supa.from("engine_time_trials").select("id, modality, units, calculated_rpm, total_output, date").eq("user_id", userId).eq("is_current", true).order("date", { ascending: false });
   if (trialsErr) throw new Error(`time trials could not be read: ${trialsErr.message}`);
 
   // Rocket Races B re-races the preceding A's intervals at A's actual pace
@@ -153,6 +153,10 @@ export interface MachineTargets {
   rows: DayRowBlock[];
   /** The same rows as text: what the Coach is given. */
   lines: string[];
+  /** The time trial these targets come from, as the screen states it. Null with no time trial on this machine and unit. */
+  baseline: BaselineLine | null;
+  /** The goal the live timer shows during each part it plays, in the timer's order (engine-day-layout parts). */
+  part_goals: Array<string | null>;
 }
 
 /** The day's targets on one machine and unit. */
@@ -215,5 +219,7 @@ export async function machineTargets(supa: SupabaseClient, day: OpenEngineDay, m
     modality, units, mode, trial: shownTrial,
     machineCurve: machineCurve != null, kEffort, deliveredFloor, recentSessions: (recent ?? []).length, athleteCurve: athleteCurve != null,
     targets, snapshot, averageTarget: weight > 0 ? sum / weight : null, rows, lines: rowLines(rows, workout.set_rest_seconds),
+    baseline: trial ? baselineLine(trial, modality) : null,
+    part_goals: partGoals(resolveSegments(workout), rows, units ?? ""),
   };
 }

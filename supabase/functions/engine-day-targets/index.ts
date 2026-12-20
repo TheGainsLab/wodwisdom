@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
       asked = all.find((x) => x.modality === modality && (x.units ?? "") === (units ?? "")) ?? null;
       extra = {
         day: { rows: dayRows(workout, null), block_rest_seconds: workout.set_rest_seconds ?? null },
-        machines: all.map((m) => ({ modality: m.modality, units: m.units, mode: m.mode, trial: m.trial, snapshot: m.snapshot, rows: m.rows })),
+        machines: all.map((m) => ({ modality: m.modality, units: m.units, mode: m.mode, trial: m.trial, snapshot: m.snapshot, rows: m.rows, baseline: m.baseline, part_goals: m.part_goals })),
       };
       if (!modality) return json({ user_id: userId, workout: { id: workout.id, day_type: workout.day_type, program_type: workout.program_type, day_number: workout.day_number, position }, flag: day.flag, ...extra });
     }

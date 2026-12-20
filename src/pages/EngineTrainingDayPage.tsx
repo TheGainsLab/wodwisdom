@@ -5,13 +5,9 @@ import { supabase } from '../lib/supabase';
 import type { Session } from '@supabase/supabase-js';
 import Nav from '../components/Nav';
 import {
-  loadTimeTrialBaselines,
   loadModalityPreference,
   saveModalityPreference,
-  getWorkoutSessionByDay,
-  getSessionsByDayType,
   type EngineWorkoutSession,
-  type EngineTimeTrial,
 } from '../lib/engineService';
 import { buildEngineShareCardData } from '../lib/shareCard';
 import ShareCardModal from '../components/competitionHistory/ShareCardModal';
@@ -20,7 +16,7 @@ import { localDateString } from '../lib/localDate';
 import EnginePaywall from '../components/engine/EnginePaywall';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, AlertTriangle, Share2, Lock } from 'lucide-react';
-import { workRowAt, type BreakdownBlock, type BreakdownRow } from '../lib/engineBreakdown';
+import type { BreakdownBlock, BreakdownRow } from '../lib/engineBreakdown';
 import { ENGINE_MACHINES, ENGINE_SCORE_UNITS } from '../../supabase/functions/_shared/engine-machine-names.ts';
 import { heartRateProblem } from '../lib/engineHeartRate';
 import { outputProblem } from '../lib/engineOutputCheck';
@@ -74,7 +70,11 @@ interface DayOpenedAnswer {
   next: { position: number; day_type: string | null } | null;
   time_trial_position: number | null;
   rocket_a: { position: number; raced: boolean } | null;
+  done: boolean;
+  history: DayHistory | null;
 }
+/** The member's past sessions of this day's type, as the server lists them. */
+interface DayHistory { count: number; rows: Array<{ id: string; date: string; machine: string; pace_text: string | null; effort: number | null }>; more: number }
 
 // ── The day's targets come from the server (engine-day-targets) ──
 // Founder, 2026-12-16: every figure about a member is worked out once, on the
@@ -107,6 +107,10 @@ interface MachineAnswer {
   mode: 'curve' | 'legacy';
   snapshot?: TargetSnapshot;
   rows: BreakdownBlock[];
+  /** The time trial the targets come from, written out by the server. Null with no time trial on this machine and unit. */
+  baseline: { total: string; pace: string; extra: string | null; figures: string } | null;
+  /** The goal the live timer shows during each part, in the timer's order. */
+  part_goals?: Array<string | null>;
 }
 interface DayTargetsResponse {
   error?: string;
@@ -158,26 +162,6 @@ interface SaveAnswer {
  * (e.g. 222W) is already the pace, so it must NOT be divided by duration the
  * way cal / meters / km / miles are. All other units accumulate over time.
  */
-/** Baseline summary shared by the setup line and the preview stat card.
- *  `pace` is the per-minute rate (or the raw figure for rate units like
- *  watts, which already are a pace); `extra` is the modality-specific
- *  equivalence (erg split, Echo Bike RPM) when one applies. */
-function baselineSummary(bl: EngineTimeTrial, modalityValue: string | null | undefined): { total: string; pace: string; extra: string | null } {
-  const units = bl.units ?? 'cal';
-  const total = `${bl.total_output} ${units}`;
-  if (isRateUnit(units)) {
-    return { total, pace: total, extra: echoRpm(bl.total_output ?? NaN, 'watts', modalityValue) };
-  }
-  const rpm = bl.calculated_rpm;
-  const pace = rpm ? `${rpm.toFixed(1)} ${units}/min` : '';
-  const extra = rpm
-    ? units === 'meters' ? ergSplit(rpm, modalityValue)
-    : units === 'cal' ? echoRpm(rpm, 'cal_min', modalityValue)
-    : null
-    : null;
-  return { total, pace, extra };
-}
-
 function isRateUnit(unit: string): boolean {
   return unit === 'watts';
 }
@@ -199,64 +183,6 @@ function formatDuration(seconds: number): string {
   if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}min`;
   if (seconds >= 60) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
   return `${seconds}s`;
-}
-
-/**
- * Concept2-style split pace, matched to the machine's own monitor convention:
- * rower and ski erg display /500m, the C2 BikeErg displays /1000m. Convert
- * meters-per-minute so the athlete can match the erg screen without
- * mid-workout math. Fan bikes, treadmills, and runs get no split — those
- * machines don't think in erg splits. Only meaningful for the 'meters' unit.
- */
-function ergSplit(metersPerMin: number, modalityValue: string | null | undefined): string | null {
-  if (!Number.isFinite(metersPerMin) || metersPerMin <= 0) return null;
-  const category = MODALITIES.find((mo) => mo.value === modalityValue)?.category;
-  const splitMeters =
-    category === 'Rowing' || category === 'Ski' ? 500
-    : modalityValue === 'c2_bike_erg' ? 1000
-    : null;
-  if (!splitMeters) return null;
-  const sec = (splitMeters / metersPerMin) * 60;
-  let m = Math.floor(sec / 60);
-  let s = Math.round(sec % 60);
-  if (s === 60) { m += 1; s = 0; }
-  return `${m}:${String(s).padStart(2, '0')}/${splitMeters}m`;
-}
-
-/**
- * Rogue's published Echo Bike conversion curve: [cadence RPM, watts, cal/min].
- * RPM is the number the Echo monitor shows biggest, so targets in calories or
- * watts also show the ≈RPM to hold. Echo Bike ONLY — Assault/AirDyne monitors
- * calibrate differently. Outside the table (40-90 RPM) nothing is shown; the
- * curve is too steep to extrapolate honestly.
- */
-const ECHO_BIKE_TABLE: Array<[number, number, number]> = [
-  [40, 92, 4.6], [41, 97, 4.9], [42, 102, 5.1], [43, 107, 5.3], [44, 113, 5.6],
-  [45, 119, 6.0], [46, 125, 6.2], [47, 131, 6.5], [48, 138, 6.9], [49, 145, 7.2],
-  [50, 152, 7.6], [51, 160, 8.0], [52, 167, 8.3], [53, 176, 8.8], [54, 184, 9.2],
-  [55, 193, 9.6], [56, 202, 10.1], [57, 212, 10.6], [58, 222, 11.1], [59, 232, 11.6],
-  [60, 243, 12.1], [61, 254, 12.7], [62, 266, 13.3], [63, 278, 13.9], [64, 290, 14.5],
-  [65, 303, 15.1], [66, 316, 15.8], [67, 330, 16.5], [68, 344, 17.2], [69, 358, 17.9],
-  [70, 373, 18.6], [71, 389, 19.4], [72, 404, 20.2], [73, 421, 21.0], [74, 438, 21.9],
-  [75, 455, 22.7], [76, 473, 23.6], [77, 491, 24.5], [78, 510, 25.5], [79, 529, 26.4],
-  [80, 549, 27.4], [81, 569, 28.4], [82, 590, 29.5], [83, 612, 30.6], [84, 634, 31.7],
-  [85, 656, 32.8], [86, 680, 34.0], [87, 703, 35.1], [88, 728, 36.4], [89, 753, 37.6],
-  [90, 778, 38.9],
-];
-
-/** ≈RPM for an Echo Bike pace in watts or cal/min; null off-table or off-machine. */
-function echoRpm(value: number, kind: 'watts' | 'cal_min', modalityValue: string | null | undefined): string | null {
-  if (modalityValue !== 'echo_bike' || !Number.isFinite(value)) return null;
-  const col = kind === 'watts' ? 1 : 2;
-  const t = ECHO_BIKE_TABLE;
-  if (value < t[0][col] || value > t[t.length - 1][col]) return null;
-  for (let i = 1; i < t.length; i++) {
-    if (value <= t[i][col]) {
-      const frac = (value - t[i - 1][col]) / ((t[i][col] - t[i - 1][col]) || 1);
-      return `\u2248${Math.round(t[i - 1][0] + frac * (t[i][0] - t[i - 1][0]))} RPM`;
-    }
-  }
-  return null;
 }
 
 /**
@@ -316,9 +242,8 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const [modality, setModality] = useState('');
   const [expandedCategory, setExpandedCategory] = useState('');
   const [selectedUnit, setSelectedUnit] = useState('');
-  const [baseline, setBaseline] = useState<EngineTimeTrial | null>(null);
   const [previousSession, setPreviousSession] = useState<boolean>(false);
-  const [dayTypeHistory, setDayTypeHistory] = useState<EngineWorkoutSession[]>([]);
+  const [dayHistory, setDayHistory] = useState<DayHistory | null>(null);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [breakdownExpanded, setBreakdownExpanded] = useState(false);
   const [currentDay, setCurrentDay] = useState<number | null>(null);
@@ -451,10 +376,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
       try {
         // The server opens the day: which day sits at this position, its
         // month, whether it is locked, what comes next, and the day laid out.
-        const [opened, prevSession] = await Promise.all([
-          supabase.functions.invoke('engine-day-open', { body: { position: dayNumber } }),
-          getWorkoutSessionByDay(dayNumber),
-        ]);
+        const opened = await supabase.functions.invoke('engine-day-open', { body: { position: dayNumber } });
         const answer = opened.data as DayOpenedAnswer | null;
         if (opened.error || !answer || answer.error) throw new Error(opened.error?.message ?? answer?.error ?? 'the day could not be opened');
         // No program chosen yet: setup lives on the Engine dashboard.
@@ -465,7 +387,8 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         setCurrentDay(answer.current_day);
         setMonthsUnlocked(answer.months_unlocked);
         setMonthLocked(answer.locked);
-        setPreviousSession(!!prevSession);
+        setPreviousSession(answer.done === true);
+        setDayHistory(answer.history);
         setDayMonth(answer.month);
         setNextDay(answer.next);
         setTimeTrialPosition(answer.time_trial_position);
@@ -477,13 +400,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         setWorkout(wk);
         setLayout(dayLayout);
         setDayReason(answer.reason);
-
-        // Load workout history for this day type
-        if (wk?.day_type) {
-          getSessionsByDayType(wk.day_type)
-            .then(sessions => setDayTypeHistory(sessions))
-            .catch(() => { setDayTypeHistory([]); setLoadError('Failed to load workout history'); });
-        }
 
         // Try to load saved modality + unit preference
         const pref = await loadModalityPreference('last_selected').catch(() => { setLoadError('Failed to load preferences'); return null; });
@@ -537,22 +453,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     })();
   }, [dayNumber]);
 
-  // Load baseline + metrics when modality/unit change
-  useEffect(() => {
-    if (!modality || !selectedUnit) {
-      setBaseline(null);
-      return;
-    }
-    (async () => {
-      try {
-        const bl = await loadTimeTrialBaselines(modality, selectedUnit).then(arr => arr[0] ?? null);
-        setBaseline(bl);
-      } catch {
-        setBaseline(null);
-      }
-    })();
-  }, [modality, selectedUnit, workout?.day_type]);
-
   // Ask the server for this day. One answer carries every machine the athlete
   // has a time trial on, so switching machine shows rows already here; a
   // machine not in the answer (none picked when it was asked, or no trial on
@@ -587,6 +487,12 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // An answer for another day (the member moved on before the new one arrived) is not this day's.
   const dayAnswer = dayTargets?.workout_id === workout?.id ? dayTargets : null;
   const machineAnswer = machineIn(dayAnswer, modality, selectedUnit);
+  // Whether there is a time trial on the machine and unit picked is the
+  // server's answer. Until it arrives the page says neither "baseline" nor
+  // "no baseline".
+  const baselineKnown = machineAnswer != null;
+  const baseline = machineAnswer?.baseline ?? null;
+  const hasMatchingBaseline = baseline != null;
 
   /** The Workout Details rows, as the server sent them: for the machine
    *  picked, or the day's lengths and labels while none is. */
@@ -766,7 +672,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     setStage('preview');
   };
 
-  const hasMatchingBaseline = !!(baseline && baseline.units === selectedUnit);
 
   const handleStartWorkout = () => {
     if (!workout) return;
@@ -1087,10 +992,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               {/* Baseline note — one quiet line tied to the modality/unit
                   selection. The full figure lives on the preview beside the
                   targets it drives. */}
-              {hasMatchingBaseline && baseline && (() => {
-                const { total, pace, extra } = baselineSummary(baseline, modality);
+              {baseline && (() => {
                 const unitLabel = SCORE_UNITS.find(u => u.value === selectedUnit)?.label;
-                const figures = [total, pace !== total ? pace : null, extra].filter(Boolean).join(' · ');
+                const figures = baseline.figures;
                 return (
                   <div style={{ fontSize: 13, color: 'var(--text-dim)', textAlign: 'center', lineHeight: 1.5 }}>
                     {isTimeTrial ? 'Current baseline' : 'Baseline'} for <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{selectedMod?.label} · {unitLabel}</strong>
@@ -1100,7 +1004,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               })()}
 
               {/* Baseline warning */}
-              {modality && selectedUnit && !hasMatchingBaseline && !isTimeTrial && (
+              {modality && selectedUnit && baselineKnown && !hasMatchingBaseline && !isTimeTrial && (
                 <div style={{
                   display: 'flex', alignItems: 'flex-start', gap: 10,
                   background: 'rgba(234,179,8,.08)', border: '1px solid rgba(234,179,8,.25)',
@@ -1122,7 +1026,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                 </div>
               )}
 
-              {modality && selectedUnit && isTimeTrial && !hasMatchingBaseline && (
+              {modality && selectedUnit && isTimeTrial && baselineKnown && !hasMatchingBaseline && (
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', padding: '8px 0' }}>
                   This time trial will set your first baseline for {selectedMod?.label} in {SCORE_UNITS.find(u => u.value === selectedUnit)?.label}.
                 </div>
@@ -1195,8 +1099,8 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                   <div className="engine-stat-label">Blocks</div>
                 </div>
                 {/* Baseline the interval targets below are computed from. */}
-                {hasMatchingBaseline && baseline && (() => {
-                  const { pace, extra } = baselineSummary(baseline, modality);
+                {baseline && (() => {
+                  const { pace, extra } = baseline;
                   const modLabel = MODALITIES.find(m => m.value === modality)?.label ?? 'Baseline';
                   return (
                     <div className="engine-stat engine-stat--span">
@@ -1303,7 +1207,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               </div>
 
               {/* Workout History — past sessions of same day type */}
-              {dayTypeHistory.length > 0 && (
+              {dayHistory != null && dayHistory.count > 0 && (
                 <div className="engine-collapsible-card">
                   <button
                     onClick={() => setHistoryExpanded(!historyExpanded)}
@@ -1316,13 +1220,12 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                         transition: 'transform 0.2s',
                       }}
                     />
-                    Workout History ({dayTypeHistory.length})
+                    Workout History ({dayHistory.count})
                   </button>
 
                   {historyExpanded && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-                      {dayTypeHistory.slice(0, 10).map(s => {
-                        const modLabel = MODALITIES.find(m => m.value === s.modality)?.label ?? s.modality ?? '—';
+                      {dayHistory.rows.map(s => {
                         return (
                           <div
                             key={s.id}
@@ -1342,27 +1245,27 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                                 {new Date(s.date + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                               </span>
                               <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                                {modLabel}
+                                {s.machine}
                               </span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 12, textAlign: 'right' }}>
-                              {s.actual_pace != null && (
+                              {s.pace_text != null && (
                                 <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                                  {Number(s.actual_pace).toFixed(1)} {s.units ?? ''}/min{(s.units === 'meters' ? ergSplit(Number(s.actual_pace), modality) : s.units === 'cal' ? echoRpm(Number(s.actual_pace), 'cal_min', modality) : null) ? ` · ${s.units === 'meters' ? ergSplit(Number(s.actual_pace), modality) : echoRpm(Number(s.actual_pace), 'cal_min', modality)}` : ''}
+                                  {s.pace_text}
                                 </span>
                               )}
-                              {s.perceived_exertion != null && (
+                              {s.effort != null && (
                                 <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                                  RPE {s.perceived_exertion}
+                                  RPE {s.effort}
                                 </span>
                               )}
                             </div>
                           </div>
                         );
                       })}
-                      {dayTypeHistory.length > 10 && (
+                      {dayHistory.more > 0 && (
                         <div style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', padding: 4 }}>
-                          +{dayTypeHistory.length - 10} more sessions
+                          +{dayHistory.more} more sessions
                         </div>
                       )}
                     </div>
@@ -1582,18 +1485,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         ).length
       : 0;
 
-    // Calculate per-interval goal for current segment
-    let currentGoal: number | null = null;
-    if (seg && seg.type === 'work' && workout) {
-      // The goal for this part is the one Workout Details showed for it:
-      // the same row. Work parts run in the same order as the rows, so the
-      // n-th work part of the block is the n-th work row. If the two ever
-      // disagree on the part's length, no goal is shown rather than another
-      // part's.
-      const nthWork = segments.slice(0, segIndex).filter((x) => x.type === 'work' && x.blockIndex === seg.blockIndex).length;
-      const row = workRowAt(breakdownFor(), seg.blockIndex, nthWork);
-      if (row && row.durationSeconds === seg.duration) currentGoal = row.goal;
-    }
+    // The goal for this part, as the server wrote it for the machine picked:
+    // the one Workout Details shows for the same part.
+    const currentGoal = seg && seg.type === 'work' ? machineAnswer?.part_goals?.[segIndex] ?? null : null;
 
     return (
       <div className="engine-page" style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -1623,7 +1517,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
 
           {currentGoal != null ? (
             <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--accent)', marginTop: 8 }}>
-              Goal: ~{currentGoal % 1 === 0 ? currentGoal : currentGoal.toFixed(1)} {selectedUnit}
+              {currentGoal}
             </div>
           ) : seg?.intensity ? (
             <div style={{ fontSize: 16, fontWeight: 600, color: timerColor, marginTop: 8 }}>
