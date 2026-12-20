@@ -9,7 +9,6 @@ import { inferTimeDomain } from "../_shared/time-domain.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { insertLogEntries } from "../_shared/log-counts-toward.ts";
 import { ARCHIVED_PROGRAM_ERROR, isLogOfArchivedProgram, isProgramDayArchived } from "../_shared/program-archive.ts";
-import { computeMetconPower, type MetconBlockInput } from "../_shared/metcon-workcalc.ts";
 import { computeCardioPower } from "../_shared/cardio-power.ts";
 import { hashWorkoutText } from "../_shared/signature-hash.ts";
 import { SCORE_ENGINE_CODE_VERSION } from "../_shared/compute-block-benchmark.ts";
@@ -21,7 +20,6 @@ import { loadMemberProfile } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
 
 const WORKOUT_TYPES = ["for_time", "amrap", "emom", "strength", "other"] as const;
 const WEIGHT_UNITS = ["lbs", "kg"] as const;
@@ -543,61 +541,13 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Background: compute metcon power (joules/watts) per metcon block and
-    // write it onto the block row. Best-effort — never affects the response.
-    if (ANTHROPIC_API_KEY && insertedBlocks.length > 0) {
-      const apiKey = ANTHROPIC_API_KEY;
-      const task = (async () => {
-        for (let bi = 0; bi < blocks.length; bi++) {
-          const block = blocks[bi];
-          const blockId = insertedBlocks[bi]?.id;
-          if (!blockId || block.type !== "metcon") continue;
-          const metconInput: MetconBlockInput = {
-            block_scheme: block.block_scheme ?? null,
-            block_text: block.text ?? null,
-            score: block.score ?? null,
-            capped: block.capped ?? null,
-            capped_reps: block.capped_reps ?? null,
-            time_cap_seconds: block.time_cap_seconds ?? null,
-            movements: (block.entries ?? [])
-              .filter((e) => e.movement?.trim())
-              .map((e) => {
-                // A calorie movement logs its count in `reps` with
-                // distance_unit='cal' as the only flag. Route it to
-                // `calories` — work-calc's monostructural path needs the
-                // calorie key; reps_total on a monostructural movement
-                // computes nothing.
-                const isCal = (e.distance_unit as string | null) === "cal";
-                return {
-                  movement: e.movement.trim(),
-                  reps: isCal ? null : (e.reps ?? null),
-                  weight: e.weight ?? null,
-                  weight_unit: e.weight_unit ?? null,
-                  distance: isCal ? null : (e.distance ?? null),
-                  distance_unit: isCal ? null : (e.distance_unit ?? null),
-                  calories: isCal ? (e.reps ?? e.distance ?? null) : null,
-                };
-              }),
-          };
-          try {
-            const power = await computeMetconPower(metconInput, athlete, apiKey);
-            if (power) {
-              await supa
-                .from("workout_log_blocks")
-                .update({
-                  joules: power.joules,
-                  avg_power_watts: power.avg_power_watts,
-                  avg_w_per_kg: power.avg_w_per_kg,
-                  body_mass_kg: power.body_mass_kg,
-                })
-                .eq("id", blockId);
-            }
-          } catch (e) {
-            console.error(`[log-workout] metcon power failed for block ${blockId}:`, e);
-          }
-        }
-      })();
-      EdgeRuntime.waitUntil(task);
+    // A workout typed in here has no saved format for code to read its shape
+    // from, and no AI reads one for a stored figure (owner, 2026-12-20): it
+    // has no power, and the reason is stored so the member can be told.
+    const typedMetcons = blocks.map((block, bi) => (block.type === "metcon" ? insertedBlocks[bi]?.id : null)).filter((id): id is string => !!id);
+    if (typedMetcons.length > 0) {
+      const { error: whyErr } = await supa.from("workout_log_blocks").update({ power_skip_reason: "no_saved_format" }).in("id", typedMetcons);
+      if (whyErr) console.error(`[log-workout] power reason not stored:`, whyErr.message);
     }
 
     // Background: every scored metcon gets a signature (ruling 2026-11-05).

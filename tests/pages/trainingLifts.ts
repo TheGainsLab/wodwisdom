@@ -5,7 +5,8 @@
 import { LIFT_WINDOWS, type LiftWindow, strengthAnswer } from '../../supabase/functions/_shared/training-strength-answer.ts';
 import { accessoryAnswer } from '../../supabase/functions/_shared/training-accessory-answer.ts';
 import { cardioAnswer, skillsAnswer } from '../../supabase/functions/_shared/training-skills-answer.ts';
-import { metconsAnswer } from '../../supabase/functions/_shared/training-metcons-answer.ts';
+import { metconsAnswer, powerNotice } from '../../supabase/functions/_shared/training-metcons-answer.ts';
+import { normalizeGender } from '../../supabase/functions/_shared/metcon-workcalc.ts';
 
 type Row = Record<string, unknown>;
 
@@ -31,7 +32,8 @@ export function trainingLifts(tables: Record<string, Row[]>, userId: string) {
         avg_w_per_kg: null, joules: null, work_seconds: null, notes: null, performed_date: null, sort_order: null, ...b,
       }));
       const blockIds = new Set(blocks.map((b) => b.id));
-      const bw = Number(((tables.athlete_profiles ?? []).find(own) ?? {}).bodyweight);
+      const prof = ((tables.athlete_profiles ?? []).find(own) ?? {}) as Row;
+      const bw = Number(prof.bodyweight);
       return JSON.parse(JSON.stringify({
         ...metconsAnswer({
           logs: mine as never, blocks: blocks as never,
@@ -39,6 +41,7 @@ export function trainingLifts(tables: Record<string, Row[]>, userId: string) {
             .map((e) => ({ faults_observed: null, sort_order: null, ...e })) as never,
         }),
         bodyweight_on_file: Number.isFinite(bw) && bw > 0,
+        power_notice: powerNotice({ bodyweight: Number.isFinite(bw) && bw > 0, gender: normalizeGender((prof.gender as string | null) ?? null) != null }),
       }));
     }
     if (body.want !== 'strength' && body.want !== 'accessory' && body.want !== 'skills') return { error: 'Missing want' };

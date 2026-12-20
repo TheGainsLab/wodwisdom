@@ -145,7 +145,7 @@ Deno.serve(async (req) => {
           joules = result.total_joules;
           watts = result.watts;
           wPerKg = result.w_per_kg;
-          bodyMassKgUsed = result.body_mass_kg_used > 0 ? result.body_mass_kg_used : bodyMassKg;
+          bodyMassKgUsed = result.body_mass_kg_used != null && result.body_mass_kg_used > 0 ? result.body_mass_kg_used : bodyMassKg;
         }
       }
     } else {

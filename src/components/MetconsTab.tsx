@@ -21,7 +21,7 @@ import { BUCKET_COLOR, BUCKET_LABEL } from '../lib/powerBuckets';
 
 interface Props {
   /** The server's answer, with whether a bodyweight is on the profile. */
-  answer: MetconsAnswer & { bodyweight_on_file: boolean };
+  answer: MetconsAnswer & { power_notice: string | null };
 }
 
 const SECTION_BG = 'var(--surface2)';
@@ -207,9 +207,9 @@ export default function MetconsTab({ answer }: Props) {
                 : undefined}
             />
           </div>
-          {!answer.bodyweight_on_file && (
+          {answer.power_notice && (
             <div style={{ marginTop: 10, fontSize: 11, color: 'var(--text-muted)', fontStyle: 'italic' }}>
-              Add bodyweight to your profile for personalized W/kg. Currently using a cohort estimate.
+              {answer.power_notice}
             </div>
           )}
         </div>
@@ -293,6 +293,11 @@ export default function MetconsTab({ answer }: Props) {
                       </span>
                     )}
                   </div>
+                  {b.power_note && (
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', fontStyle: 'italic', marginBottom: 4 }}>
+                      {b.power_note}
+                    </div>
+                  )}
                   <div style={{ fontSize: 12, color: 'var(--text-dim)', whiteSpace: 'pre-wrap' }}>
                     {b.text}
                   </div>

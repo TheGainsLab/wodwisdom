@@ -21,7 +21,9 @@
  *   - duration is the stored work time, and for a result saved before work
  *     time was stored, joules over watts;
  *   - a movement line marked not done is left out;
- *   - a figure worked out on the default bodyweight is marked (stage 4d-2).
+ *   - a figure worked out on the default bodyweight is marked (stage 4d-2);
+ *     none is since 2026-12-20: with no bodyweight on file no power is stored;
+ *   - a metcon with no power carries the line that says why.
  * Scaled results stay in every figure, with the Rx count shown beside the
  * total. A capped result counts as completed.
  *
@@ -40,6 +42,9 @@ export interface MetconBlock {
   avg_power_watts: number | string | null; avg_w_per_kg: number | string | null; joules: number | string | null;
   work_seconds: number | string | null; notes: string | null; performed_date: string | null; sort_order: number | null;
   body_mass_was_default?: boolean | null;
+  /** Why no power was stored at the save (metcon-workcalc.ts); null when
+   *  power was stored, or the save predates the reason being kept. */
+  power_skip_reason?: string | null;
 }
 /** One logged movement line of a metcon (a line marked not done is not read). */
 export interface MetconLine { id: string; block_id: string | null; movement: string | null; faults_observed: string[] | null; sort_order: number | null }
@@ -58,6 +63,9 @@ export interface MetconItem {
   /** True when that figure used the service's default bodyweight (84 kg
    *  men, 64 kg women) because none was on file at the save. */
   default_bodyweight: boolean;
+  /** With no power: the one line that tells the member why, from the reason
+   *  stored at the save. Null with power, or with no reason stored. */
+  power_note: string | null;
   work_seconds: number | null;
   notes: string | null;
   faults: Array<{ movement: string; faults: string[] }>;
@@ -75,6 +83,35 @@ export interface MetconsAnswer {
   buckets: Array<{ bucket: MetconDomain; n: number; nWithPower: number; avgWkg: number | null }>;
   /** Newest first. */
   history: MetconItem[];
+}
+
+/** The member's line for each stored reason a metcon has no power (owner,
+ *  2026-12-20: no power is stored without a bodyweight on file, and none
+ *  where code cannot read the workout's saved format; the member is told
+ *  why). One wording, used by every consumer. */
+const FORMAT_NOTE = "No power: this workout's format is not one power is worked out for.";
+const POWER_NOTES: Record<string, string> = {
+  no_bodyweight: "No power: add your bodyweight to your profile.",
+  no_gender: "No power: add your gender to your profile.",
+  capped: "No power: the workout was capped.",
+  no_saved_format: FORMAT_NOTE,
+  format_not_covered: FORMAT_NOTE,
+  not_read: FORMAT_NOTE,
+  unsure: FORMAT_NOTE,
+};
+const OTHER_NOTE = "No power: it could not be worked out for this workout.";
+export function powerNote(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  return POWER_NOTES[reason] ?? OTHER_NOTE;
+}
+
+/** The line above the member's metcons when their profile lacks what power
+ *  needs; null when both are on file. */
+export function powerNotice(profile: { bodyweight: boolean; gender: boolean }): string | null {
+  if (!profile.bodyweight && !profile.gender) return "Add your bodyweight and gender to your profile: power is not worked out without them.";
+  if (!profile.bodyweight) return "Add your bodyweight to your profile: power is not worked out without it.";
+  if (!profile.gender) return "Add your gender to your profile: power is not worked out without it.";
+  return null;
 }
 
 const num = (v: number | string | null | undefined): number | null => {
@@ -124,6 +161,7 @@ export function metconsAnswer(input: {
         time_domain: b.time_domain,
         wkg: positive(b.avg_w_per_kg),
         default_bodyweight: b.body_mass_was_default === true,
+        power_note: positive(b.avg_w_per_kg) == null ? powerNote(b.power_skip_reason) : null,
         work_seconds: positive(b.work_seconds),
         notes: b.notes,
         faults: lines.filter((l) => l.movement && l.faults_observed && l.faults_observed.length > 0)
