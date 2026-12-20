@@ -181,7 +181,6 @@
   "supabase/functions/job-reaper/index.ts rpc:reap_signature_drafts call": 1,
   "supabase/functions/label-movements/index.ts rpc:apply_movement_label call": 1,
   "supabase/functions/label-movements/index.ts rpc:unlabelled_movement_names call": 2,
-  "supabase/functions/lifecycle-nudges/index.ts profile_evaluations read": 1,
   "supabase/functions/lifecycle-nudges/index.ts rpc:eval_followup_candidates call": 1,
   "supabase/functions/log-workout/index.ts workout_log_blocks read": 1,
   "supabase/functions/log-workout/index.ts workout_logs read": 1,
