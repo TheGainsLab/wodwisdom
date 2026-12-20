@@ -177,7 +177,7 @@ interface SkeletonLike {
  *  2026-11-27 have no typed field: their line reads "medium · build,
  *  sustained · aerobic_capacity" or, older still, "long aerobic chipper
  *  (18-22 min)". Gym classes write minutes here too. */
-export function parseSlotTimeDomain(focus: string): MetconTimeDomain {
+export function parseSlotTimeDomain(focus: string): MetconTimeDomain | null {
   const f = focus.toLowerCase();
   const m = focus.match(/\((\d+)(?:\s*[-–—]\s*(\d+))?\s*min/i);
   if (m) {
@@ -185,8 +185,11 @@ export function parseSlotTimeDomain(focus: string): MetconTimeDomain {
     return timeDomainForMinutes(upper);
   }
   if (/\bshort\b/.test(f)) return "short";
+  if (/\bmedium\b/.test(f)) return "medium";
   if (/\blong\b/.test(f)) return "long";
-  return "medium";
+  // The line says none: there is none. "medium" is not put in its place
+  // (D109). No stored plan has such a line (626 metcon days, 2026-12-20).
+  return null;
 }
 
 const isDomain = (v: unknown): v is MetconTimeDomain => v === "short" || v === "medium" || v === "long";
@@ -221,9 +224,13 @@ export function normalizeMetconTimeDomains<T extends SkeletonLike>(skeleton: T):
   return skeleton;
 }
 
+export const WEEK_ROLE_NOT_GIVEN = "not given by the plan";
+
 /** The week's role, from the planner's weekly_intent. */
 export function weekRoleOf(weeklyIntent: string | null | undefined): string {
-  return (weeklyIntent ?? "").trim() || "build";
+  // What the planner wrote. With nothing written the composer is told so:
+  // "build" is not put in its place (D109; no stored week lacks one).
+  return (weeklyIntent ?? "").trim() || WEEK_ROLE_NOT_GIVEN;
 }
 
 /** The month's metcon slots from the plan: one per day that has a metcon
@@ -239,10 +246,15 @@ export function deriveMetconSlots(skeleton: SkeletonLike): MetconSlot[] {
       const accessory = (day.accessory_focus ?? "").trim()
         ? [(day.accessory_focus ?? "").trim()]
         : (day.block_intents ?? []).filter((b) => b.block_type === "accessory").map((b) => b.focus);
+      // The plan's own check sends back a metcon with no time domain
+      // (v3-skeleton-audits.ts). One that still has none is not composed as
+      // "medium": the stage fails and the job is tried again.
+      const time_domain = metconTimeDomainOfDay(day);
+      if (!time_domain) throw new Error(`Week ${wk.week_num} Day ${day.day_num}: the plan gives the metcon no time domain`);
       slots.push({
         week_num: wk.week_num,
         day_num: day.day_num,
-        time_domain: metconTimeDomainOfDay(day) ?? "medium",
+        time_domain,
         week_role: weekRoleOf(wk.weekly_intent),
         day_context: {
           primary_lift: day.primary_lift,

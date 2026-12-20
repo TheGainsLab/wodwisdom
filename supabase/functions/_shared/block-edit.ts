@@ -102,6 +102,9 @@ export interface ProgramPosition {
 /** Pure: the program's current month and its written and unwritten weeks. */
 export function programPosition(programId: string, rows: OpenDayRow[]): ProgramPosition | null {
   if (rows.length === 0) return null;
+  // The month they are in is the latest month written. month_number is 1 in
+  // the database itself when a row is saved without one (its column default);
+  // no row is without one (checked 2026-12-20).
   const month = Math.max(1, ...rows.map((r) => r.month_number ?? 1));
   const inMonth = rows.filter((r) => (r.month_number ?? 1) === month);
   const weeks = (rs: OpenDayRow[]) => [...new Set(rs.map((r) => r.week_num))].sort((a, b) => a - b);

@@ -320,7 +320,10 @@ export function programReview(input: ProgramReviewInput): ProgramReview {
   for (const b of blocks.filter((x) => x.block_type === "metcon" && (x.score ?? "").trim() !== "")) {
     const dayId = logs.get(b.log_id)?.source_id ?? "";
     const dayMetcons = writtenBlocks.filter((w) => w.program_workout_id === dayId && w.block_type === "metcon");
-    const writtenBlock = dayMetcons.find((w) => (w.block_label ?? "") === (b.block_label ?? "")) ?? dayMetcons[0] ?? null;
+    // The written metcon with the logged one's label. With no such label,
+    // the day's only written metcon; where the day has more than one, which
+    // it was is not on file and none is picked (it was: the first).
+    const writtenBlock = dayMetcons.find((w) => (w.block_label ?? "") === (b.block_label ?? "")) ?? (dayMetcons.length === 1 ? dayMetcons[0] : null);
     const asWritten = b.rx === true && writtenBlock != null;
     metcons.push({
       date: dateOf(b),

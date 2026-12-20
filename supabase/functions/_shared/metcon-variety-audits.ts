@@ -115,17 +115,33 @@ export function repairComposerEmission(
       repairs.push(`${loc}: no valid movement rows — piece dropped (slot coverage will flag it)`);
       continue;
     }
+    // The tool requires each of these. A piece without one is not given a
+    // value in its place (it was: week 0, day 0, "amrap", 0 minutes, an empty
+    // note, not monostructural): it is dropped, its slot is then uncovered,
+    // and the composer is sent back for it.
+    const lacks = [
+      typeof piece.week_num === "number" ? "" : "week_num",
+      typeof piece.day_num === "number" ? "" : "day_num",
+      typeof piece.format === "string" ? "" : "format",
+      typeof piece.stated_duration_minutes === "number" ? "" : "stated_duration_minutes",
+      typeof piece.stimulus_note === "string" ? "" : "stimulus_note",
+      typeof piece.monostructural === "boolean" ? "" : "monostructural",
+    ].filter(Boolean);
+    if (lacks.length) {
+      repairs.push(`${loc}: ${lacks.join(", ")} missing — piece dropped (slot coverage will flag it)`);
+      continue;
+    }
     pieces.push({
-      week_num: typeof piece.week_num === "number" ? piece.week_num : 0,
-      day_num: typeof piece.day_num === "number" ? piece.day_num : 0,
-      format: (typeof piece.format === "string" ? piece.format : "amrap") as ComposedMetcon["format"],
+      week_num: piece.week_num as number,
+      day_num: piece.day_num as number,
+      format: piece.format as ComposedMetcon["format"],
       // The typed format and the clock, as emitted. A piece with no usable
       // format is kept: the form check names it and it goes back once.
       ...(piece.scheme_format && typeof piece.scheme_format === "object" ? { scheme_format: piece.scheme_format as ComposedMetcon["scheme_format"] } : {}),
       ...(typeof piece.time_cap_seconds === "number" ? { time_cap_seconds: piece.time_cap_seconds } : {}),
-      stated_duration_minutes: typeof piece.stated_duration_minutes === "number" ? piece.stated_duration_minutes : 0,
-      stimulus_note: typeof piece.stimulus_note === "string" ? piece.stimulus_note : "",
-      monostructural: piece.monostructural === true,
+      stated_duration_minutes: piece.stated_duration_minutes as number,
+      stimulus_note: piece.stimulus_note as string,
+      monostructural: piece.monostructural as boolean,
       movements,
     });
   }
