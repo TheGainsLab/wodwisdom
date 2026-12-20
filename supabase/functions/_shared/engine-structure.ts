@@ -125,6 +125,14 @@ function describeBlock(bp: BlockParamsLite, isTimeTrial: boolean): BlockDescript
   };
 }
 
+/** The day's structure in one line, in the day screen's own words: each
+ *  block's `long` line, numbered when there is more than one. The Coach is
+ *  given this line, so a member and the Coach read the same words (D47). */
+export function structureLine(workout: StructuredDay): string {
+  const blocks = describeWorkout(workout).blocks;
+  return blocks.map((b, i) => (blocks.length > 1 ? `Block ${i + 1}: ${b.long}` : b.long)).join("; ");
+}
+
 export function describeWorkout(workout: StructuredDay): WorkoutStructure {
   const raw = [workout.block_1_params, workout.block_2_params, workout.block_3_params, workout.block_4_params];
   const count = blockCountOf(workout);

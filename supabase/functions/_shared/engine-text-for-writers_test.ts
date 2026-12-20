@@ -77,10 +77,10 @@ const session = (over: Any = {}): Any => ({
 
 Deno.test("1. a logged session's length is its work time, from the stored workout", () => {
   const line = formatEngineSession({ ...session(), workout: EQUAL });
-  assert(line.includes("C2 Row Erg the day as given: 15:00 of work, 5 x (3:00 Work @ 80–110%, 1:00 Rest), 3487 meters"), line);
+  assert(line.includes("C2 Row Erg the day as given: 15:00 of work, 5 rounds · 3:00 work / 1:00 rest (segment by segment: 5 x (3:00 Work @ 80–110%, 1:00 Rest)), 3487 meters"), line);
   assert(!line.includes("19min") && !/\d+min\b/.test(line), line);
   assertEquals(describeEngineDayWork(MIXED), "8:40 of work");
-  assert(formatEngineSession({ ...session({ day_type: "atomic" }), workout: MIXED }).includes("the day as given: 8:40 of work, 5 x (0:08 Max Effort"));
+  assert(formatEngineSession({ ...session({ day_type: "atomic" }), workout: MIXED }).includes("(segment by segment: 5 x (0:08 Max Effort"));
 });
 
 Deno.test("2. a session that points at no stored workout has no length written", () => {

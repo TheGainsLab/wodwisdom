@@ -120,8 +120,8 @@ Deno.test("4. a session type with no target says so", () => {
 
 Deno.test("5. the days ahead, and the next time trial", () => {
   // The day the sequencer wrote is the one written, with what their day page says.
-  assert(TEXT.includes(`- Day 19 (Month 2, Week 7): Hybrid Anaerobic — 4 x (1:00 Work @ 110–115%, 2:15 Rest); 4:00 of work; 10 minutes 45 seconds in total (work plus rest). Written for them by the AI sequencer; their day page says: "Efforts of a minute or two are where you have the most room."`), TEXT);
-  assert(TEXT.includes("- Day 20 (Month 2, Week 7): Devour — 4 x (3:00 Work @ 92–96%, 1:00 Rest); 12:00 of work"), TEXT);
+  assert(TEXT.includes(`- Day 19 (Month 2, Week 7): Hybrid Anaerobic — 4 rounds · 1:00 work / 2:15 rest (segment by segment: 4 x (1:00 Work @ 110–115%, 2:15 Rest)); 4:00 of work; 10 minutes 45 seconds in total (work plus rest). Written for them by the AI sequencer; their day page says: "Efforts of a minute or two are where you have the most room."`), TEXT);
+  assert(TEXT.includes("- Day 20 (Month 2, Week 7): Devour — 4 rounds · 3:00 work / 1:00 rest (segment by segment: 4 x (3:00 Work @ 92–96%, 1:00 Rest)); 12:00 of work"), TEXT);
   // Each day's length is summed from the session itself, work plus rest (2026-12-14).
   assert(TEXT.includes("12:00 of work; 15 minutes in total (work plus rest)"), TEXT);
   assert(TEXT.includes("Next scheduled time trial: Day 21."), TEXT);
