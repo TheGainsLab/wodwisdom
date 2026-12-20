@@ -1219,6 +1219,49 @@ export async function pullEngineProgramDays(supa: SupabaseClient, track: string)
     .eq("engine_program_id", track).order("program_sequence_order").limit(2000);
   return (must(res, "engine_program_mapping") ?? []) as EngineProgramDay[];
 }
+/** Where one position of the member's Engine program sits: its month, how
+ *  long the program is, what type of day comes next, where the month's time
+ *  trial is, and the sequencer's line for the day when it wrote one. The day
+ *  screen used to look each of these up in the browser (owner, 2026-12-19, C1). */
+export interface EngineDayPlace {
+  /** False when the program has no day at this position. */
+  inProgram: boolean;
+  month: number | null;
+  programLength: number;
+  next: { position: number; day_type: string | null } | null;
+  timeTrialPosition: number | null;
+  reason: string | null;
+}
+export async function pullEngineDayPlace(supa: SupabaseClient, userId: string, track: string, position: number): Promise<EngineDayPlace> {
+  const days = await pullEngineProgramDays(supa, track);
+  const here = days.find((d) => d.program_sequence_order === position) ?? null;
+  const after = days.find((d) => d.program_sequence_order === position + 1) ?? null;
+  const inMonth = here?.month != null ? days.filter((d) => d.month === here.month) : [];
+  const catalogDays = [...new Set([...inMonth.map((d) => d.engine_workout_day_number), after?.engine_workout_day_number ?? null].filter((n): n is number => n != null))];
+  const [written, catalog] = await Promise.all([
+    supa.from("engine_user_day_overrides").select("sequence_position, reason, engine_workouts(day_type)")
+      .eq("user_id", userId).eq("program_version", track).is("archived_at", null).in("sequence_position", [position, position + 1]),
+    catalogDays.length
+      ? supa.from("engine_workouts").select("day_number, day_type").eq("program_type", "main_5day").in("day_number", catalogDays)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  const overrides = (must(written, "engine_user_day_overrides") ?? []) as unknown as Array<{ sequence_position: number; reason: string | null; engine_workouts: { day_type: string } | { day_type: string }[] | null }>;
+  const typeOfCatalog = new Map(((must(catalog as { data: Rows | null; error: { message?: string } | null }, "engine_workouts") ?? []) as unknown as Array<{ day_number: number; day_type: string }>).map((w) => [w.day_number, w.day_type]));
+  const writtenAt = (pos: number) => overrides.find((o) => o.sequence_position === pos) ?? null;
+  const writtenType = (pos: number): string | null => {
+    const w = writtenAt(pos)?.engine_workouts;
+    return (Array.isArray(w) ? w[0]?.day_type : w?.day_type) ?? null;
+  };
+  const said = writtenAt(position)?.reason;
+  return {
+    inProgram: here != null,
+    month: here?.month ?? null,
+    programLength: days.length,
+    next: after ? { position: position + 1, day_type: writtenType(position + 1) ?? (after.engine_workout_day_number != null ? typeOfCatalog.get(after.engine_workout_day_number) ?? null : null) } : null,
+    timeTrialPosition: inMonth.find((d) => d.engine_workout_day_number != null && typeOfCatalog.get(d.engine_workout_day_number) === "time_trial")?.program_sequence_order ?? null,
+    reason: typeof said === "string" && said.trim() !== "" ? said.trim() : null,
+  };
+}
 /** Whether `programId` is an Engine program a member may be on today. */
 export async function pullEngineProgramIsActive(supa: SupabaseClient, programId: string): Promise<boolean> {
   const res = await supa.from("engine_programs").select("id").eq("id", programId).eq("is_active", true).limit(1);

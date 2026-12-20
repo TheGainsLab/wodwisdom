@@ -44,10 +44,9 @@ async function loadDay(supa: SupabaseClient, userId: string, body: { workout_id?
   return { workout: (data as WorkoutRow | null) ?? null, position };
 }
 
-/** The preceding Rocket Races A session's actual pace, or null. Mirrors the day
- *  page's findPrecedingRocketRacesA: a 30-position window, effective type per
+/** The preceding Rocket Races A session's actual pace, or null. A 30-position window, effective type per
  *  position = override ?? catalogue, nearest A wins. */
-async function findPrecedingRocketA(supa: SupabaseClient, userId: string, version: string, position: number, restartAt: string | null): Promise<{ position: number; pace: number } | null> {
+async function findPrecedingRocketA(supa: SupabaseClient, userId: string, version: string, position: number, restartAt: string | null): Promise<{ position: number; pace: number | null } | null> {
   const { data: map } = await supa.from("engine_program_mapping").select("engine_workout_day_number, program_sequence_order")
     .eq("engine_program_id", version).lt("program_sequence_order", position).order("program_sequence_order", { ascending: false }).limit(30);
   const window = (map ?? []) as Array<{ engine_workout_day_number: number; program_sequence_order: number }>;
@@ -71,7 +70,8 @@ async function findPrecedingRocketA(supa: SupabaseClient, userId: string, versio
     .eq("sequence_position", a.program_sequence_order).eq("completed", true).gt("created_at", restartAt ?? "1970-01-01T00:00:00Z")
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
   const pace = sess?.actual_pace != null ? Number(sess.actual_pace) : null;
-  return pace && pace > 0 ? { position: a.program_sequence_order, pace } : null;
+  // The A day is named whether or not it was raced: the B day's screen sends the member to it.
+  return { position: a.program_sequence_order, pace: pace && pace > 0 ? pace : null };
 }
 
 /** An Engine day as opened for one member: the day itself and what every machine's targets are worked out from. */
@@ -85,8 +85,8 @@ export interface OpenEngineDay {
   position: number | null;
   /** The member's current time trials, newest first. */
   trials: TrialRow[];
-  /** Rocket Races B only: the preceding A and the pace held in it. */
-  rocketA: { position: number; pace: number } | null;
+  /** Rocket Races B only: the preceding A, and the pace held in it (null when it has not been raced). */
+  rocketA: { position: number; pace: number | null } | null;
   /** Every completed session of the member, newest first (the member record's one read of them). */
   sessions: RollingSession[];
 }
@@ -98,8 +98,14 @@ export interface OpenEngineDay {
  */
 export async function openEngineDay(supa: SupabaseClient, userId: string, body: { workout_id?: string; position?: number }): Promise<OpenEngineDay | { error: string; position: number | null }> {
   const profile = await pullProfileRow(supa, userId) as Record<string, unknown> | null;
-  const version = (profile?.engine_program_version as string | null) ?? "main_5day";
-  const currentDay = (profile?.engine_current_day as number | null) ?? 1;
+  // No program or no day stands in for a missing one (owner, 2026-12-19): a
+  // member with no Engine program has no day, and "the day they are on" is
+  // only known when it is stored.
+  const version = typeof profile?.engine_program_version === "string" && profile.engine_program_version !== "" ? profile.engine_program_version : null;
+  if (!version) return { error: "no Engine program is chosen", position: null };
+  const storedDay = typeof profile?.engine_current_day === "number" ? profile.engine_current_day : null;
+  if (!body.workout_id && typeof body.position !== "number" && storedDay == null) return { error: "the day they are on is not on file", position: null };
+  const currentDay = storedDay ?? 0;
   const flag = profile?.engine_targets_v2 === true;
 
   const { workout, position } = await loadDay(supa, userId, body, version, currentDay);
@@ -188,7 +194,7 @@ export async function machineTargets(supa: SupabaseClient, day: OpenEngineDay, m
     isGenerated: String(workout.program_type).startsWith("gen:"),
     deliveredFloor,
   }, previousFromSnapshot((prevSess?.targets as Parameters<typeof previousFromSnapshot>[0]) ?? null));
-  if (day.rocketA) targets = applyRocketB(targets, day.rocketA.pace, trialPace);
+  if (day.rocketA?.pace != null) targets = applyRocketB(targets, day.rocketA.pace, trialPace);
 
   const mode: "curve" | "legacy" = day.flag ? "curve" : "legacy";
   const shownTrial = trial ? { id: trial.id, pace: Number(trial.calculated_rpm), date: trial.date } : null;

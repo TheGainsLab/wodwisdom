@@ -3,8 +3,8 @@
  * rounds, work and rest, flux and burst patterns, read straight off the day's
  * block params. It says nothing about pace: targets need a machine and a time
  * trial. Moved here from src/lib/engineStructure.ts (stage 3d, 2026-12-16) so
- * the server writes the month list's line; the day page still reads the same
- * code through src/lib/engineStructure.ts.
+ * the server writes the month list's line. Since 2026-12-20 the day page is
+ * sent its lines too (engine-day-layout.ts) and runs none of this code.
  *
  * Two forms per block: `long` for the day screen ("4 rounds · 3:00 work /
  * 1:30 rest") and `compact` for the month list ("4 × 3:00 / 1:30").

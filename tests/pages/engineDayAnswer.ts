@@ -7,6 +7,7 @@
 import { analyticsAnswer } from '../../supabase/functions/_shared/engine-analytics-answer.ts';
 import { dashboardAnswer, dashboardSlots } from '../../supabase/functions/_shared/engine-dashboard-answer.ts';
 import { restartAtFor } from '../../supabase/functions/_shared/engine-restart.ts';
+import { dayOpened } from '../../supabase/functions/_shared/engine-day-opened.ts';
 import { dayRows, paceMap } from '../../supabase/functions/_shared/engine-day-rows.ts';
 import { readSessionInput, scoreSession } from '../../supabase/functions/_shared/engine-session.ts';
 import { dayTargets } from '../../supabase/functions/_shared/engine-targets.ts';
@@ -116,4 +117,56 @@ export function engineDashboard(tables: Record<string, Row[]>) {
       sessions: sessions as never,
     }),
   }));
+}
+
+/**
+ * The engine-day-open function for a page test: the server's own working (the
+ * pure part, engine-day-opened.ts) over the test's tables. The fake answers
+ * with this unless a test gives its own answer.
+ */
+export function engineDayOpen(tables: Record<string, Row[]>) {
+  return (body: unknown) => {
+    const position = Number((body as { position?: number } | null)?.position);
+    const profile = (tables.athlete_profiles ?? [])[0] ?? null;
+    const track = (profile?.engine_program_version as string | null) || null;
+    if (!track) return { no_program: true };
+    const mapping = (tables.engine_program_mapping ?? []).filter((m) => m.engine_program_id === track)
+      .sort((a, b) => Number(a.program_sequence_order) - Number(b.program_sequence_order));
+    const at = (pos: number) => mapping.find((m) => m.program_sequence_order === pos) ?? null;
+    const days = tables.engine_workouts ?? [];
+    const catalog = (n: unknown) => days.find((d) => d.program_type === 'main_5day' && d.day_number === n) ?? null;
+    const written = (pos: number) => {
+      const o = (tables.engine_user_day_overrides ?? []).find((r) => r.program_version === track && r.sequence_position === pos && r.archived_at == null) ?? null;
+      const day = o ? days.find((d) => d.id === o.engine_workout_id) ?? null : null;
+      return day ? { day, reason: typeof o?.reason === 'string' && o.reason.trim() !== '' ? o.reason.trim() : null } : null;
+    };
+    const dayAt = (pos: number) => written(pos)?.day ?? (at(pos) ? catalog(at(pos)!.engine_workout_day_number) : null);
+    const here = at(position), after = at(position + 1);
+    const inMonth = here?.month != null ? mapping.filter((m) => m.month === here.month) : [];
+    const workout = here ? dayAt(position) : null;
+    // Rocket Races B: the nearest A before it, and the pace held in it.
+    let rocketA: { position: number; pace: number | null } | null = null;
+    if (workout?.day_type === 'rocket_races_b') {
+      const a = mapping.filter((m) => Number(m.program_sequence_order) < position).reverse().slice(0, 30).find((m) => dayAt(Number(m.program_sequence_order))?.day_type === 'rocket_races_a');
+      if (a) {
+        const raced = (tables.engine_workout_sessions ?? []).find((s) => s.completed === true && s.sequence_position === a.program_sequence_order && Number(s.actual_pace) > 0);
+        rocketA = { position: Number(a.program_sequence_order), pace: raced ? Number(raced.actual_pace) : null };
+      }
+    }
+    // Through JSON, as it travels from the server.
+    return JSON.parse(JSON.stringify(dayOpened({
+      position,
+      profile,
+      place: {
+        inProgram: here != null,
+        month: (here?.month as number | null) ?? null,
+        programLength: mapping.length,
+        next: after ? { position: position + 1, day_type: (dayAt(position + 1)?.day_type as string | null) ?? null } : null,
+        timeTrialPosition: (inMonth.find((m) => catalog(m.engine_workout_day_number)?.day_type === 'time_trial')?.program_sequence_order as number | null) ?? null,
+        reason: written(position)?.reason ?? null,
+      },
+      // deno-lint-ignore no-explicit-any
+      day: workout ? ({ workout, rocketA } as any) : null,
+    })));
+  };
 }

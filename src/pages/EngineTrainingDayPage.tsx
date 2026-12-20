@@ -5,22 +5,13 @@ import { supabase } from '../lib/supabase';
 import type { Session } from '@supabase/supabase-js';
 import Nav from '../components/Nav';
 import {
-  loadWorkoutForDay,
   loadTimeTrialBaselines,
-  timeTrialPositionInMonth,
   loadModalityPreference,
   saveModalityPreference,
-  loadDayOverride,
-  loadUserProgress,
   getWorkoutSessionByDay,
   getSessionsByDayType,
-  findPrecedingRocketRacesA,
-  getProgramMapping,
-  type EngineWorkout,
   type EngineWorkoutSession,
   type EngineTimeTrial,
-  calculateWorkDurationMinutes,
-  calculateWorkDurationSeconds,
 } from '../lib/engineService';
 import { buildEngineShareCardData } from '../lib/shareCard';
 import ShareCardModal from '../components/competitionHistory/ShareCardModal';
@@ -30,7 +21,6 @@ import EnginePaywall from '../components/engine/EnginePaywall';
 import { useEntitlements } from '../hooks/useEntitlements';
 import { ChevronLeft, ChevronRight, ChevronDown, Play, Pause, Square, Check, AlertTriangle, Share2, Lock } from 'lucide-react';
 import { workRowAt, type BreakdownBlock, type BreakdownRow } from '../lib/engineBreakdown';
-import { describeWorkout } from '../lib/engineStructure';
 import { ENGINE_MACHINES, ENGINE_SCORE_UNITS } from '../../supabase/functions/_shared/engine-machine-names.ts';
 import { heartRateProblem } from '../lib/engineHeartRate';
 import { outputProblem } from '../lib/engineOutputCheck';
@@ -40,34 +30,6 @@ import { readEngineTimer, saveEngineTimer, clearEngineTimer } from '../lib/engin
 
 type Stage = 'loading' | 'equipment' | 'preview' | 'ready' | 'countdown' | 'active' | 'finished' | 'logging' | 'complete';
 
-interface BlockParams {
-  rounds?: number | number[] | string;
-  paceRange?: number[] | string;
-  workDuration?: number | number[] | string;
-  restDuration?: number | number[] | string;
-  workProgression?: string;
-  total_intervals?: number;
-  work_to_rest_ratio?: number;
-  basePace?: number[];
-  burstTiming?: string;
-  burstDuration?: number;
-  burstIntensity?: string;
-  baseDuration?: number | number[];
-  fluxDuration?: number | number[];
-  fluxPaceRange?: number[];
-  fluxIntensity?: number;
-  workDurationOptions?: number[];
-  restDurationOptions?: number[];
-  workDurationIncrement?: number;
-  paceProgression?: string;
-  paceIncrement?: number;
-  restProgression?: string;
-  fluxProgression?: string;
-  fluxIncrement?: number;
-  fluxStartIntensity?: number;
-  restDurationIncrement?: number;
-}
-
 interface Segment {
   type: 'work' | 'rest' | 'block-rest';
   duration: number;
@@ -75,6 +37,43 @@ interface Segment {
   roundIndex: number;
   label: string;
   intensity: string;
+}
+
+// ── The day comes from the server laid out (engine-day-open) ──
+// Owner, 2026-12-19: the server sends the day fully laid out; this page runs
+// the clock and collects what the member types. It does not expand a day into
+// timer parts, apply a rest rule, add up work time, look a day up in the
+// program or decide whether a month is locked.
+interface LayoutLine { label: string | null; text: string }
+interface DayLayout {
+  parts: Segment[];
+  total_seconds: number;
+  work_seconds: number;
+  work_minutes: number;
+  block_count: number;
+  header: string;
+  structure: LayoutLine[];
+  summary: LayoutLine[];
+  time_trial_line: string | null;
+}
+/** The day as this page holds it: its id and type. Its lengths are in the layout. */
+interface OpenWorkout { id: string; day_type: string; set_rest_seconds: number | null }
+interface DayOpenedAnswer {
+  error?: string;
+  no_program?: boolean;
+  not_found?: boolean;
+  position: number;
+  current_day: number | null;
+  months_unlocked: number | null;
+  program_length: number;
+  month: number | null;
+  locked: boolean;
+  workout: OpenWorkout | null;
+  reason: string | null;
+  layout: DayLayout | null;
+  next: { position: number; day_type: string | null } | null;
+  time_trial_position: number | null;
+  rocket_a: { position: number; raced: boolean } | null;
 }
 
 // ── The day's targets come from the server (engine-day-targets) ──
@@ -277,45 +276,6 @@ function GoalWithPace({ row }: { row: BreakdownRow }) {
   );
 }
 
-function formatPace(pace: number[] | string | undefined): string {
-  if (!pace) return '';
-  if (pace === 'max_effort') return 'MAX';
-  if (Array.isArray(pace)) {
-    const [min, max] = pace;
-    if (min === max) return `${Math.round(min * 100)}%`;
-    return `${Math.round(min * 100)}–${Math.round(max * 100)}%`;
-  }
-  return String(pace);
-}
-
-function resolveNum(v: number | number[] | string | undefined, fallback = 0): number {
-  if (v === undefined || v === null) return fallback;
-  if (typeof v === 'number') return v;
-  if (Array.isArray(v) && typeof v[0] === 'number') return v[0];
-  return fallback;
-}
-
-function resolveRest(rest: number | number[] | string | undefined, workDur: number): number {
-  if (rest === undefined || rest === null) return 0;
-  if (typeof rest === 'number') return rest;
-  if (Array.isArray(rest)) return rest[0];
-  if (rest === 'equal_to_work') return workDur;
-  if (rest === 'five_times_work') return workDur * 5;
-  if (rest === 'half_work') return Math.round(workDur / 2);
-  if (rest === 'half_to_two_thirds_work') return Math.round(workDur * 0.58);
-  if (rest === 'double_work') return workDur * 2;
-  if (rest === 'one_third_work') return Math.round(workDur / 3);
-  if (rest === 'two_to_three_times_work') return Math.round(workDur * 2.5);
-  if (rest === 'one_to_one_point_five_times_work') return Math.round(workDur * 1.25);
-  if (rest === 'one_point_five_to_three_times_work') return Math.round(workDur * 2.25);
-  return 0;
-}
-
-function parseBurstTiming(timing: string): number {
-  const match = timing.match(/every_(\d+)_minutes/);
-  return match ? parseInt(match[1]) * 60 : 300;
-}
-
 function dayTypeBadge(dayType: string): string {
   switch (dayType) {
     case 'endurance': case 'endurance_long': case 'interval': case 'max_aerobic_power': case 'hybrid_aerobic': return 'engine-badge--endurance';
@@ -331,115 +291,6 @@ function titleCase(dayType: string): string {
   return dayType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function generateSegments(workout: EngineWorkout): Segment[] {
-  const segments: Segment[] = [];
-  const blockParams: (Record<string, unknown> | null)[] = [
-    workout.block_1_params,
-    workout.block_2_params,
-    workout.block_3_params,
-    workout.block_4_params,
-  ];
-  const blockCount = workout.block_count ?? 1;
-
-  for (let b = 0; b < blockCount; b++) {
-    const raw = blockParams[b];
-    if (!raw) continue;
-    const bp = raw as unknown as BlockParams;
-
-    const rounds = resolveNum(bp.rounds, 1);
-    const workDur = resolveNum(bp.workDuration, 0) || (bp.workDurationOptions?.[0] ?? 0);
-    const restDur = resolveRest(bp.restDuration, workDur) || (bp.restDurationOptions?.[0] ?? 0);
-
-    if (workDur === 0) continue;
-
-    // ── Flux (alternating paces) ──
-    if (bp.workProgression === 'alternating_paces' && bp.baseDuration && bp.fluxDuration) {
-      const baseDur = resolveNum(bp.baseDuration, 300);
-      const fluxDur = resolveNum(bp.fluxDuration, 60);
-      let remaining = workDur;
-      let round = 0;
-      while (remaining > 0) {
-        const bSeg = Math.min(baseDur, remaining);
-        segments.push({ type: 'work', duration: bSeg, blockIndex: b, roundIndex: round, label: 'Base', intensity: formatPace(bp.basePace) });
-        remaining -= bSeg;
-        if (remaining <= 0) break;
-        const fSeg = Math.min(fluxDur, remaining);
-        segments.push({ type: 'work', duration: fSeg, blockIndex: b, roundIndex: round, label: 'Flux', intensity: formatPace(bp.fluxPaceRange ?? bp.paceRange) });
-        remaining -= fSeg;
-        round++;
-      }
-
-    // ── Polarized (continuous with bursts) ──
-    } else if (bp.workProgression === 'continuous_with_bursts' && bp.burstTiming && bp.burstDuration) {
-      const burstInterval = parseBurstTiming(bp.burstTiming);
-      const burstDur = bp.burstDuration;
-      let remaining = workDur;
-      let round = 0;
-      while (remaining > 0) {
-        const baseSeg = Math.min(burstInterval, remaining);
-        segments.push({ type: 'work', duration: baseSeg, blockIndex: b, roundIndex: round, label: 'Base', intensity: formatPace(bp.basePace) });
-        remaining -= baseSeg;
-        if (remaining <= 0) break;
-        const bSeg = Math.min(burstDur, remaining);
-        segments.push({ type: 'work', duration: bSeg, blockIndex: b, roundIndex: round, label: 'BURST', intensity: 'MAX' });
-        remaining -= bSeg;
-        round++;
-      }
-
-    // ── Progressive flux intensity (Flux Stages) ──
-    } else if (bp.workProgression === 'progressive_flux_intensity' && bp.baseDuration && bp.fluxDuration) {
-      const baseDur = resolveNum(bp.baseDuration, 300);
-      const fluxDur = resolveNum(bp.fluxDuration, 60);
-      const startIntensity = bp.fluxStartIntensity ?? 0.75;
-      const increment = bp.fluxIncrement ?? 0.05;
-      let remaining = workDur;
-      let round = 0;
-      while (remaining > 0) {
-        const bSeg = Math.min(baseDur, remaining);
-        segments.push({ type: 'work', duration: bSeg, blockIndex: b, roundIndex: round, label: 'Base', intensity: formatPace(bp.basePace) });
-        remaining -= bSeg;
-        if (remaining <= 0) break;
-        const fSeg = Math.min(fluxDur, remaining);
-        const fluxIntensity = startIntensity + round * increment;
-        segments.push({ type: 'work', duration: fSeg, blockIndex: b, roundIndex: round, label: 'Flux', intensity: `${Math.round(fluxIntensity * 100)}%` });
-        remaining -= fSeg;
-        round++;
-      }
-
-    // ── Continuous (Atomic, Towers — single unbroken work block) ──
-    // When paceProgression is 'increasing', fall through to standard intervals path
-    // so each round gets its own pace target (intervals with 0 rest).
-    } else if (bp.workProgression === 'continuous' && bp.paceProgression !== 'increasing') {
-      segments.push({ type: 'work', duration: workDur * rounds, blockIndex: b, roundIndex: 0, label: 'Work', intensity: formatPace(bp.paceRange) });
-
-    // ── Standard / Increasing / Decreasing intervals ──
-    } else {
-      const workInc = bp.workDurationIncrement ?? 0;
-      const restInc = bp.restDurationIncrement ?? 0;
-      for (let r = 0; r < rounds; r++) {
-        const roundWorkDur = Math.max(0, workDur + r * workInc);
-        const roundRestDur = Math.max(0, restDur + r * restInc);
-        const label = bp.paceRange === 'max_effort' ? 'Max Effort' : 'Work';
-        segments.push({ type: 'work', duration: roundWorkDur, blockIndex: b, roundIndex: r, label, intensity: formatPace(bp.paceRange) });
-        if (roundRestDur > 0 && r < rounds - 1) {
-          segments.push({ type: 'rest', duration: roundRestDur, blockIndex: b, roundIndex: r, label: 'Rest', intensity: '' });
-        }
-      }
-    }
-
-    // Block rest between blocks
-    if (b < blockCount - 1 && workout.set_rest_seconds) {
-      segments.push({ type: 'block-rest', duration: workout.set_rest_seconds, blockIndex: b, roundIndex: 0, label: 'Block Rest', intensity: '' });
-    }
-  }
-
-  return segments;
-}
-
-function totalSegmentDuration(segs: Segment[]): number {
-  return segs.reduce((sum, s) => sum + s.duration, 0);
-}
-
 // ── Component ────────────────────────────────────────────────────────
 
 export default function EngineTrainingDayPage({ session }: { session: Session }) {
@@ -453,7 +304,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
 
   // ── Core state ──
   const [stage, setStage] = useState<Stage>('loading');
-  const [workout, setWorkout] = useState<EngineWorkout | null>(null);
+  const [workout, setWorkout] = useState<OpenWorkout | null>(null);
+  // The day laid out by the server: the timer's parts, the lengths and the lines that describe it.
+  const [layout, setLayout] = useState<DayLayout | null>(null);
   // The sequencer's "why today" line for generated days — quiet coach voice
   // on the preview, no AI labeling. Catalog days have none and show nothing.
   const [dayReason, setDayReason] = useState<string | null>(null);
@@ -468,18 +321,18 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const [dayTypeHistory, setDayTypeHistory] = useState<EngineWorkoutSession[]>([]);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [breakdownExpanded, setBreakdownExpanded] = useState(false);
-  const [currentDay, setCurrentDay] = useState(1);
-  // Program length in positions, for clamping advancement.
-  const [programLength, setProgramLength] = useState<number | null>(null);
-  // The next position's day type, for the finish screen's "Next: Day 4 · Time Trial".
-  const [nextDayType, setNextDayType] = useState<string | null>(null);
+  const [currentDay, setCurrentDay] = useState<number | null>(null);
+  // The day after this one and its type, for the finish screen's "Next: Day 4 · Time Trial". Null after the program's last day.
+  const [nextDay, setNextDay] = useState<{ position: number; day_type: string | null } | null>(null);
   // Month fence: this day's month (from the program mapping — it owns month
   // truth, not day/20) vs the user's paid entitlement. The route param is an
   // open entry point, so the fence must live here, not just on the dashboard.
   const [dayMonth, setDayMonth] = useState<number | null>(null);
-  const [monthsUnlocked, setMonthsUnlocked] = useState<number>(1);
+  const [monthsUnlocked, setMonthsUnlocked] = useState<number | null>(null);
+  // Whether this day's month is above the months the member has: the server's answer.
+  const [monthLocked, setMonthLocked] = useState(false);
   const [rocketADay, setRocketADay] = useState<number | null>(null);
-  const [rocketASession, setRocketASession] = useState<EngineWorkoutSession | null>(null);
+  const [rocketARaced, setRocketARaced] = useState(false);
   // The server's answer for this day: its rows, and the targets on every
   // machine the athlete has a time trial on. null until it arrives. When it
   // cannot be read the page says so and shows no target: it has no sums of
@@ -596,61 +449,40 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     setDayNotFound(false);
     (async () => {
       try {
-        // Sequence identity: dayNumber is the sequence position. Resolve the
-        // program + mapping first, then load content by the catalog day the
-        // mapping assigns to this position (AI override, keyed by position,
-        // wins over catalog content).
-        const [progress, prevSession] = await Promise.all([
-          loadUserProgress(),
+        // The server opens the day: which day sits at this position, its
+        // month, whether it is locked, what comes next, and the day laid out.
+        const [opened, prevSession] = await Promise.all([
+          supabase.functions.invoke('engine-day-open', { body: { position: dayNumber } }),
           getWorkoutSessionByDay(dayNumber),
         ]);
-        // No program chosen yet: setup lives on the Engine dashboard. A direct
-        // link to a day used to fall through to the 5-day program and let the
-        // athlete train and save sessions with no program set.
-        if (!progress?.engine_program_version) {
+        const answer = opened.data as DayOpenedAnswer | null;
+        if (opened.error || !answer || answer.error) throw new Error(opened.error?.message ?? answer?.error ?? 'the day could not be opened');
+        // No program chosen yet: setup lives on the Engine dashboard.
+        if (answer.no_program) {
           navigate('/engine', { replace: true });
           return;
         }
-        setCurrentDay(progress?.engine_current_day ?? 1);
-        setMonthsUnlocked(progress?.engine_months_unlocked ?? 1);
-        const version = progress.engine_program_version;
+        setCurrentDay(answer.current_day);
+        setMonthsUnlocked(answer.months_unlocked);
+        setMonthLocked(answer.locked);
         setPreviousSession(!!prevSession);
+        setDayMonth(answer.month);
+        setNextDay(answer.next);
+        setTimeTrialPosition(answer.time_trial_position);
+        setRocketADay(answer.rocket_a?.position ?? null);
+        setRocketARaced(answer.rocket_a?.raced === true);
 
-        const mapping = await getProgramMapping(version);
-        const mapRow = mapping.find((m) => m.program_sequence_order === dayNumber);
-        const catDay = mapRow?.engine_workout_day_number ?? null;
-        setDayMonth(mapRow?.month ?? null);
-        setProgramLength(mapping.length > 0 ? mapping.length : null);
-        // What comes next, named on the finish screen. Never holds the day up.
-        setNextDayType(null);
-        const nextRow = mapping.find((m) => m.program_sequence_order === dayNumber + 1);
-        if (nextRow) {
-          loadDayOverride(dayNumber + 1).catch(() => null)
-            .then((o) => o ?? (nextRow.engine_workout_day_number != null ? loadWorkoutForDay(nextRow.engine_workout_day_number) : null))
-            .then((w) => setNextDayType(w?.day_type ?? null))
-            .catch(() => {});
-        }
-        setTimeTrialPosition(mapRow?.month != null ? await timeTrialPositionInMonth(version, mapRow.month) : null);
-
-        const override = await loadDayOverride(dayNumber).catch(() => null);
-        const wk = override ?? (catDay != null ? await loadWorkoutForDay(catDay) : null);
-        setWorkout(wk ? { ...wk, sequence_position: dayNumber } : null);
-        setDayReason(override?.override_reason ?? null);
+        const wk = answer.workout;
+        const dayLayout = answer.layout;
+        setWorkout(wk);
+        setLayout(dayLayout);
+        setDayReason(answer.reason);
 
         // Load workout history for this day type
         if (wk?.day_type) {
           getSessionsByDayType(wk.day_type)
             .then(sessions => setDayTypeHistory(sessions))
             .catch(() => { setDayTypeHistory([]); setLoadError('Failed to load workout history'); });
-        }
-
-        // Load preceding Rocket Races A data for Rocket Races B days
-        if (wk?.day_type === 'rocket_races_b') {
-          const result = await findPrecedingRocketRacesA(dayNumber, version).catch(() => { setLoadError('Failed to load Rocket Races data'); return null; });
-          if (result) {
-            setRocketADay(result.partADay);
-            setRocketASession(result.session);
-          }
         }
 
         // Try to load saved modality + unit preference
@@ -664,9 +496,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         // A session left running on this device (see engineTimerStore).
         const saved = readEngineTimer(session.user.id);
         setOtherTimerDay(saved && saved.dayNumber !== dayNumber ? saved.dayNumber : null);
-        const savedSegs = wk && saved && saved.dayNumber === dayNumber && saved.workoutId === wk.id ? generateSegments(wk) : [];
+        const savedSegs = wk && dayLayout && saved && saved.dayNumber === dayNumber && saved.workoutId === wk.id ? dayLayout.parts : [];
         const resumable = saved != null && savedSegs.length > 0
-          && savedSegs.reduce((sum, sg) => sum + sg.duration, 0) === saved.totalSeconds;
+          && dayLayout?.total_seconds === saved.totalSeconds;
         if (saved && saved.dayNumber === dayNumber && !resumable) clearEngineTimer();
 
         if (wk && saved && resumable) {
@@ -692,6 +524,8 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         } else if (wk) {
           setStage('equipment');
           track('workout_viewed', { kind: 'engine' });
+        } else if (answer.locked) {
+          setStage('loading');
         } else {
           setStage('loading');
           setDayNotFound(true);
@@ -838,7 +672,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
       startedAt: startedAtRef.current,
       pausedAccum: pausedAccumRef.current,
       pausedAt: pausedAtRef.current,
-      totalSeconds: segmentsRef.current.reduce((sum, sg) => sum + sg.duration, 0),
+      totalSeconds: layout?.total_seconds ?? 0,
       dayTargets,
     });
   };
@@ -936,7 +770,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
 
   const handleStartWorkout = () => {
     if (!workout) return;
-    const segs = generateSegments(workout);
+    const segs = layout?.parts ?? [];
     if (segs.length === 0) {
       // Edge case: go straight to logging
       setStage('logging');
@@ -963,7 +797,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // workaround was Start Workout → immediately Skip to End.
   const handleLogWithoutTimer = () => {
     if (!workout) return;
-    const segs = generateSegments(workout);
+    const segs = layout?.parts ?? [];
     setSegments(segs);
     segmentsRef.current = segs;
     setIntervalScores(segs.filter(s => s.type === 'work').map(() => ''));
@@ -1025,7 +859,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // number the save flow records as target_pace AND the number handed to the
   // AI Coach as today's authoritative target. One implementation for both, so
   // the coach can never disagree with the app (the July '26 21-22-vs-18
-  // pacing contradiction). Pre-workout callers pass generateSegments(workout)
+  // pacing contradiction). Pre-workout callers pass the layout's parts
   // since the live segment state doesn't exist until the workout starts.
   /** The unit as the results form names it ("Meters"). */
   const outputUnitLabel = () => SCORE_UNITS.find(u => u.value === selectedUnit)?.label ?? selectedUnit;
@@ -1113,11 +947,10 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   };
 
   // ── Derived ──
-  // Month fence: locked when this day's mapped month exceeds paid entitlement.
-  const monthLocked = dayMonth != null && dayMonth > monthsUnlocked;
+  // Month fence: whether the day is locked is the server's answer (engine-day-open).
   const seg = segments[segIndex] ?? null;
   const segProgress = seg ? 1 - (timeLeft / seg.duration) : 0;
-  const totalDur = totalSegmentDuration(segments);
+  const totalDur = layout?.total_seconds ?? 0;
   const overallProgress = totalDur > 0 ? totalElapsed / totalDur : 0;
   const isTimeTrial = workout?.day_type === 'time_trial';
 
@@ -1128,17 +961,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   const handlePaceThis = () => {
     navigate(`/engine/training/${dayNumber}/review`, { state: { autoQuestion: 'How should I pace this?', modality, units: selectedUnit } });
   };
-
-  // ── Block preview data ──
-  function getBlocks(): { index: number; bp: BlockParams; }[] {
-    if (!workout) return [];
-    const raw = [workout.block_1_params, workout.block_2_params, workout.block_3_params, workout.block_4_params];
-    const result: { index: number; bp: BlockParams }[] = [];
-    for (let i = 0; i < (workout.block_count ?? 1); i++) {
-      if (raw[i]) result.push({ index: i, bp: raw[i] as unknown as BlockParams });
-    }
-    return result;
-  }
 
   // ── Render: Equipment Selection ──
 
@@ -1177,19 +999,18 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                   picked. An athlete browsing ahead used to see only the picker
                   and a Continue button and concluded the plan was hidden. Pace
                   targets still wait for the modality (they need its baseline). */}
-              {workout && (() => {
-                const st = describeWorkout(workout);
-                if (!st.blocks.length) return null;
+              {workout && layout && (() => {
+                if (!layout.structure.length) return null;
                 return (
                   <>
                     <div style={{ textAlign: 'center' }}>
                       <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>
-                        {calculateWorkDurationMinutes(workout)} min work{st.blockCount > 1 ? ` · ${st.blockCount} blocks` : ''}
+                        {layout.header}
                       </div>
-                      {st.blocks.map((b, i) => (
+                      {layout.structure.map((b, i) => (
                         <div key={i} style={{ fontSize: 14, color: 'var(--text-dim)', lineHeight: 1.6 }}>
-                          {st.blocks.length > 1 && <strong style={{ color: 'var(--text)', fontWeight: 600 }}>Block {i + 1}: </strong>}
-                          {b.long}
+                          {b.label && <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{b.label}: </strong>}
+                          {b.text}
                         </div>
                       ))}
                       {!isTimeTrial && (
@@ -1325,7 +1146,6 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
   // ── Render: Preview ──
 
   function renderPreview() {
-    const blocks = getBlocks();
     const breakdown = breakdownFor();
 
     return (
@@ -1342,8 +1162,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
             <div className="engine-section">
               {isTimeTrial && (
                 <p className="engine-subheader">
-                  All-out effort for {formatDuration(resolveNum(blocks[0]?.bp.workDuration, 600))}.
-                  Your result sets pace targets for future workouts.
+                  {layout?.time_trial_line ? `${layout.time_trial_line} ` : ''}Your result sets pace targets for future workouts.
                 </p>
               )}
 
@@ -1365,13 +1184,13 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               <div className={'engine-stats-row' + (hasMatchingBaseline ? ' engine-stats-row--3' : '')}>
                 <div className="engine-stat">
                   <div className="engine-stat-value" style={{ fontSize: 22 }}>
-                    {workout ? calculateWorkDurationMinutes(workout) : '—'}
+                    {layout ? layout.work_minutes : '—'}
                   </div>
                   <div className="engine-stat-label">Work Min</div>
                 </div>
                 <div className="engine-stat">
                   <div className="engine-stat-value" style={{ fontSize: 22 }}>
-                    {workout?.block_count ?? 1}
+                    {layout ? layout.block_count : '—'}
                   </div>
                   <div className="engine-stat-label">Blocks</div>
                 </div>
@@ -1392,34 +1211,12 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                   Workout Breakdown below lists every round but never summarizes it. */}
               {!isTimeTrial && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'center' }}>
-                  {blocks.map(({ index: blockIdx, bp }) => {
-                    const rounds = resolveNum(bp.rounds, 1);
-                    const workDur = resolveNum(bp.workDuration, 0) || (bp.workDurationOptions?.[0] ?? 0);
-                    const restDur = resolveRest(bp.restDuration, workDur) || (bp.restDurationOptions?.[0] ?? 0);
-                    if (!workDur) return null;
-
-                    // Work/rest can change each round (increasing/decreasing intervals);
-                    // show a start→end range so the line stays accurate, not just round 1.
-                    const workInc = bp.workDurationIncrement ?? 0;
-                    const restInc = bp.restDurationIncrement ?? 0;
-                    const finalWork = Math.max(0, workDur + (rounds - 1) * workInc);
-                    const finalRest = Math.max(0, restDur + (rounds - 1) * restInc);
-                    const workStr = workInc
-                      ? `${formatDuration(workDur)} → ${formatDuration(finalWork)} work`
-                      : `${formatDuration(workDur)} work`;
-                    const restStr = restDur <= 0
-                      ? ''
-                      : restInc
-                        ? ` / ${formatDuration(restDur)} → ${formatDuration(finalRest)} rest`
-                        : ` / ${formatDuration(restDur)} rest`;
-
-                    return (
-                      <div key={`summary-${blockIdx}`} style={{ fontSize: 14, color: 'var(--text-dim)' }}>
-                        {blocks.length > 1 && <strong style={{ color: 'var(--text)' }}>Block {blockIdx + 1}: </strong>}
-                        {rounds} {rounds === 1 ? 'round' : 'rounds'} · {workStr}{restStr}
-                      </div>
-                    );
-                  })}
+                  {(layout?.summary ?? []).map((line, i) => (
+                    <div key={`summary-${i}`} style={{ fontSize: 14, color: 'var(--text-dim)' }}>
+                      {line.label && <strong style={{ color: 'var(--text)' }}>{line.label}: </strong>}
+                      {line.text}
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -1573,10 +1370,10 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                 </div>
               )}
 
-              {workout?.day_type === 'rocket_races_b' && !rocketASession ? (
+              {workout?.day_type === 'rocket_races_b' && !rocketARaced ? (
                 <div className="engine-card" style={{ textAlign: 'center', padding: '20px', background: 'var(--bg-muted, #1a1a2e)' }}>
                   <p style={{ marginBottom: 12, color: 'var(--text-secondary)' }}>
-                    Complete <strong>Rocket Races A (Day {rocketADay ?? '?'})</strong> first to unlock pacing for this workout.
+                    Complete <strong>Rocket Races A{rocketADay != null ? ` (Day ${rocketADay})` : ''}</strong> first to unlock pacing for this workout.
                   </p>
                   {rocketADay && (
                     <button
@@ -1850,7 +1647,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         <div className="engine-grid">
           <div className="engine-stat" style={{ textAlign: 'center' }}>
             <div className="engine-stat-value" style={{ fontSize: 22, color: '#ffffff' }}>
-              {seg ? `${seg.blockIndex + 1}/${workout?.block_count ?? 1}` : '—'}
+              {seg && layout ? `${seg.blockIndex + 1}/${layout.block_count}` : '—'}
             </div>
             <div className="engine-stat-label">Block</div>
           </div>
@@ -2085,7 +1882,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
             {/* Duration summary — pace is per WORK minute (the workout's defined
                 work time), not the elapsed clock, so it matches the saved pace. */}
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text-dim)' }}>
-              <span>Work time: {formatTime((workout ? calculateWorkDurationSeconds(workout) : 0) || totalElapsed)}</span>
+              <span>Work time: {layout ? formatTime(layout.work_seconds) : '—'}</span>
               {paceLine && paceLine.output === logOutput && (
                 <span>Pace: {paceLine.text}</span>
               )}
@@ -2152,7 +1949,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               )}
               <div className="engine-stat" style={{ textAlign: 'center' }}>
                 <div className="engine-stat-value" style={{ fontSize: 22 }}>
-                  {formatTime((workout ? calculateWorkDurationSeconds(workout) : 0) || totalElapsed)}
+                  {layout ? formatTime(layout.work_seconds) : '—'}
                 </div>
                 <div className="engine-stat-label">Work time</div>
               </div>
@@ -2206,13 +2003,13 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               Back to Dashboard
             </button>
             {/* Named, and not offered after the program's last day. */}
-            {(programLength != null ? dayNumber < programLength : !!workout) && (
+            {nextDay && (
               <button
                 className="engine-btn engine-btn-secondary"
-                onClick={() => navigate(`/engine/training/${dayNumber + 1}`)}
+                onClick={() => navigate(`/engine/training/${nextDay.position}`)}
                 style={{ width: '100%' }}
               >
-                {`Next: Day ${dayNumber + 1}${nextDayType ? ` · ${titleCase(nextDayType)}` : ''}`} <ChevronRight size={16} />
+                {`Next: Day ${nextDay.position}${nextDay.day_type ? ` · ${titleCase(nextDay.day_type)}` : ''}`} <ChevronRight size={16} />
               </button>
             )}
           </div>
@@ -2254,7 +2051,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
             unlabeled non-current day reads as "the app lost track of me" (an
             athlete correctly on Day 3 opened Day 4, concluded the app was
             broken, and the day-scoped coach made it worse). */}
-        {hasAccess && !monthLocked && dayMonth != null && dayNumber !== currentDay && (
+        {hasAccess && !monthLocked && dayMonth != null && currentDay != null && dayNumber !== currentDay && (
           <div
             style={{
               margin: '10px 16px 0',
@@ -2294,8 +2091,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
               </div>
               <div className="engine-empty-title">Month {dayMonth} is locked</div>
               <div className="engine-empty-desc">
-                Day {dayNumber} is part of Month {dayMonth}. You have {monthsUnlocked}{' '}
-                {monthsUnlocked === 1 ? 'month' : 'months'} unlocked — the next month unlocks with your next
+                Day {dayNumber} is part of Month {dayMonth}.{monthsUnlocked != null ? ` You have ${monthsUnlocked} ${monthsUnlocked === 1 ? 'month' : 'months'} unlocked — the` : ' The'} next month unlocks with your next
                 monthly payment.
               </div>
               <button className="engine-btn engine-btn-primary" onClick={() => navigate('/engine')}>

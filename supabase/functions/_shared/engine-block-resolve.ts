@@ -184,6 +184,8 @@ function paceCenter(pace: number[] | string | undefined): number | null {
 function formatPace(pace: number[] | string | undefined): string {
   if (pace === "max_effort") return "MAX";
   if (Array.isArray(pace) && pace.length >= 2) {
+    // One figure when both ends are the same ("90%", not "90–90%"), as the day screen wrote it.
+    if (pace[0] === pace[1]) return `${Math.round(pace[0] * 100)}%`;
     return `${Math.round(pace[0] * 100)}–${Math.round(pace[1] * 100)}%`;
   }
   if (Array.isArray(pace) && pace.length === 1) return `${Math.round(pace[0] * 100)}%`;

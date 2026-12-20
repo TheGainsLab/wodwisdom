@@ -137,63 +137,8 @@ export interface EngineProgram {
   is_active: boolean;
 }
 
-// ─── Work duration calculation ────────────────────────────────────────
 
-/**
- * Calculate the total work-only duration (in seconds) for a workout,
- * summing across all blocks. This is the value used for pacing —
- * rest time is excluded.
- */
-export function calculateWorkDurationSeconds(workout: EngineWorkout): number {
-  const blockParams: (Record<string, unknown> | null)[] = [
-    workout.block_1_params,
-    workout.block_2_params,
-    workout.block_3_params,
-    workout.block_4_params,
-  ];
-  const blockCount = workout.block_count ?? 1;
-  let totalWork = 0;
 
-  for (let b = 0; b < blockCount; b++) {
-    const raw = blockParams[b];
-    if (!raw) continue;
-
-    const rounds = resolveNumParam(raw.rounds, 1);
-    const workDur = resolveNumParam(raw.workDuration, 0);
-    const workProg = raw.workProgression as string | undefined;
-
-    if (workDur === 0) continue;
-
-    // Flux & polarized: workDuration is the total continuous time (all work)
-    if (workProg === 'alternating_paces' || workProg === 'continuous_with_bursts' || workProg === 'progressive_flux_intensity') {
-      totalWork += workDur;
-
-    // Progressive: work duration increases each round
-    } else if (workProg === 'increasing' && typeof raw.workDurationIncrement === 'number' && raw.workDurationIncrement !== 0) {
-      const inc = raw.workDurationIncrement;
-      // round 0: workDur, round 1: workDur + inc, ..., round n-1: workDur + (n-1)*inc
-      totalWork += rounds * workDur + inc * (rounds * (rounds - 1)) / 2;
-
-    // Single or consistent: simple multiply
-    } else {
-      totalWork += rounds * workDur;
-    }
-  }
-
-  return totalWork;
-}
-
-/** Calculate work duration in minutes (rounded). */
-export function calculateWorkDurationMinutes(workout: EngineWorkout): number {
-  return Math.round(calculateWorkDurationSeconds(workout) / 60);
-}
-
-function resolveNumParam(v: unknown, fallback = 0): number {
-  if (v === undefined || v === null) return fallback;
-  if (typeof v === 'number') return v;
-  if (Array.isArray(v) && typeof v[0] === 'number') return v[0];
-  return fallback;
-}
 
 // ─── Workouts (read-only reference data) ─────────────────────────────
 
@@ -216,9 +161,9 @@ export async function loadWorkoutForDay(
   dayNumber: number,
   programType = 'main_5day'
 ): Promise<EngineWorkout | null> {
-  // Pure CATALOG content lookup (dayNumber = catalog day). Position-aware
-  // callers (day page / review page) check loadDayOverride(seq) first —
-  // sequence-identity: overrides key on positions, content on catalog days.
+  // Pure CATALOG content lookup (dayNumber = catalog day). The day screen does
+  // not use it: the server opens a day by position (engine-day-open), where a
+  // written day at that position comes before the catalog day.
   const { data, error } = await supabase
     .from('engine_workouts')
     .select('*')
@@ -230,46 +175,6 @@ export async function loadWorkoutForDay(
   return data;
 }
 
-/** Load the current user's generated workout at a SEQUENCE position, if any.
- *  Carries the sequencer's "why today" line (override_reason) — written for
- *  the athlete and shown on the day preview. */
-export async function loadDayOverride(
-  position: number
-): Promise<(EngineWorkout & { override_reason: string | null }) | null> {
-  const { data: auth } = await supabase.auth.getUser();
-  const uid = auth?.user?.id;
-  if (!uid) return null;
-  // Overrides are program-scoped: only serve content generated for the user's
-  // CURRENT program, never a different program's day at the same position.
-  const { data: prof } = await supabase
-    .from('athlete_profiles')
-    .select('engine_program_version')
-    .eq('user_id', uid)
-    .maybeSingle();
-  // No program chosen (never set up, or reset when access ended): no day to serve.
-  if (!prof?.engine_program_version) return null;
-  const version = prof.engine_program_version;
-  // LIVE rows only, and that is enforced by the table's row policy, not here
-  // (2026-11-21): a day archived by an Engine reset is invisible to the
-  // athlete's own session, so this app — and any older copy of it still open
-  // in a browser — can never be served one. Same for every override read below.
-  const { data: ov } = await supabase
-    .from('engine_user_day_overrides')
-    .select('engine_workout_id, reason')
-    .eq('user_id', uid)
-    .eq('program_version', version)
-    .eq('sequence_position', position)
-    .maybeSingle();
-  if (!ov?.engine_workout_id) return null;
-  const { data: w } = await supabase
-    .from('engine_workouts')
-    .select('*')
-    .eq('id', ov.engine_workout_id)
-    .maybeSingle();
-  if (!w) return null;
-  const reason = typeof ov.reason === 'string' && ov.reason.trim() !== '' ? ov.reason.trim() : null;
-  return { ...w, override_reason: reason };
-}
 
 /** Load all day type definitions. */
 export async function loadDayTypes(): Promise<EngineDayType[]> {
@@ -324,22 +229,6 @@ export async function getProgramMapping(
   return data ?? [];
 }
 
-/** The position of the time-trial day in one month of a program: the day a
- *  member is sent to when they want a time trial on a machine. null when the
- *  month has none. */
-export async function timeTrialPositionInMonth(programId: string, month: number): Promise<number | null> {
-  const days = (await getProgramMapping(programId)).filter((m) => m.month === month);
-  if (days.length === 0) return null;
-  const { data, error } = await supabase
-    .from('engine_workouts')
-    .select('day_number')
-    .eq('program_type', 'main_5day')
-    .eq('day_type', 'time_trial')
-    .in('day_number', days.map((m) => m.engine_workout_day_number));
-  if (error) throw error;
-  const trials = new Set((data ?? []).map((w) => w.day_number as number));
-  return days.find((m) => trials.has(m.engine_workout_day_number))?.program_sequence_order ?? null;
-}
 
 /**
  * SEQUENCE IDENTITY: engine_current_day, sessions' sequence_position, the
@@ -355,15 +244,6 @@ export async function timeTrialPositionInMonth(programId: string, month: number)
  * vo2max/hyrox programs that schedule one catalog day at up to 7 positions.
  */
 
-/** Number of sequence positions in a program (its length in days). */
-export async function getProgramLength(programId: string): Promise<number> {
-  const { count, error } = await supabase
-    .from('engine_program_mapping')
-    .select('id', { count: 'exact', head: true })
-    .eq('engine_program_id', programId);
-  if (error) throw error;
-  return count ?? 0;
-}
 
 // Legacy version strings → current program IDs
 const VERSION_ALIASES: Record<string, string> = {
@@ -581,73 +461,6 @@ export async function getWorkoutSessionByDay(
   return data;
 }
 
-/**
- * Find the nearest preceding Rocket Races A day (by PROGRAM SEQUENCE) and its
- * completed session. Sequence-identity: precedence means "earlier in this
- * athlete's program", walked through the mapping — the old catalog-day scan
- * also silently matched nothing for non-5day program ids (engine_workouts only
- * has program_type 'main_5day').
- */
-export async function findPrecedingRocketRacesA(
-  sequencePosition: number,
-  programId = 'main_5day'
-): Promise<{ partADay: number; session: EngineWorkoutSession | null } | null> {
-  const mapping = await getProgramMapping(programId).catch(() => []);
-  const preceding = mapping
-    .filter((m) => m.program_sequence_order < sequencePosition)
-    .sort((a, b) => b.program_sequence_order - a.program_sequence_order);
-  if (preceding.length === 0) return null;
-
-  // Bounded window — Rocket Races pairs sit within a couple of weeks.
-  const window = preceding.slice(0, 30);
-
-  // Effective day-type per position = override ?? catalog — the same rule the
-  // day page renders by. Resolving through the catalog alone both
-  // false-matches (catalog says A, but the sequencer replaced that day — B
-  // would inherit from a session of the wrong type) and misses (the sequencer
-  // placed an A where the catalog has something else).
-  const ovTypeByPos = new Map<number, string>();
-  const { data: auth } = await supabase.auth.getUser();
-  const uid = auth?.user?.id;
-  if (uid) {
-    const { data: ovs } = await supabase
-      .from('engine_user_day_overrides')
-      .select('sequence_position, engine_workout_id')
-      .eq('user_id', uid)
-      .eq('program_version', programId)
-      .in('sequence_position', window.map((m) => m.program_sequence_order));
-    const ids = (ovs ?? []).map((o) => o.engine_workout_id as string).filter(Boolean);
-    if (ids.length > 0) {
-      const { data: gen } = await supabase
-        .from('engine_workouts')
-        .select('id, day_type')
-        .in('id', ids);
-      const typeById = new Map((gen ?? []).map((w) => [w.id as string, w.day_type as string]));
-      for (const o of ovs ?? []) {
-        const t = typeById.get(o.engine_workout_id as string);
-        if (t) ovTypeByPos.set(o.sequence_position as number, t);
-      }
-    }
-  }
-
-  const { data: workouts } = await supabase
-    .from('engine_workouts')
-    .select('day_number, day_type')
-    .eq('program_type', 'main_5day')
-    .in('day_number', window.map((m) => m.engine_workout_day_number));
-  const typeByDay = new Map((workouts ?? []).map((w) => [w.day_number, w.day_type]));
-
-  const partA = window.find(
-    (m) =>
-      (ovTypeByPos.get(m.program_sequence_order) ?? typeByDay.get(m.engine_workout_day_number)) ===
-        'rocket_races_a',
-  );
-  if (!partA) return null;
-
-  const partADay = partA.program_sequence_order;
-  const session = await getWorkoutSessionByDay(partADay);
-  return { partADay, session };
-}
 
 // ─── Time trials ─────────────────────────────────────────────────────
 
