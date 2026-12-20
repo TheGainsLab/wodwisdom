@@ -1,6 +1,7 @@
 // The member's Engine settings are saved by the server (stage 7a).
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { ENGINE_SETTINGS_WORDS as W, furthestCompleted, saveEngineSetting } from "./engine-settings.ts";
+import { assert } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { ENGINE_SETTINGS_WORDS as W, furthestCompleted, programOptions, saveEngineSetting } from "./engine-settings.ts";
 
 type Row = Record<string, unknown>;
 /** A database stand-in: records every write in order, answers reads from `tables`, fails a write on request. */
@@ -45,8 +46,55 @@ const NOW = () => "2026-12-18T12:00:00.000Z";
 Deno.test("setup: the program, day 1 and the sequencer choice are one write", async () => {
   const d = db({ ...profile(), engine_programs: PROGRAMS });
   const r = await saveEngineSetting(d.supa, "u", { action: "choose_program", program_id: "main_4day", sequencing: true }, NOW);
-  assertEquals(r.body, { ok: true, engine_program_version: "main_4day", engine_current_day: 1 });
+  // No goal was sent with it: none saved, none failed.
+  assertEquals(r.body, { ok: true, engine_program_version: "main_4day", engine_current_day: 1, goal_saved: null, goal_error: null });
   assertEquals(d.writes, ['upsert athlete_profiles {"user_id":"u","engine_program_version":"main_4day","engine_current_day":1,"engine_ai_sequencing":true}']);
+});
+
+const LISTED = [
+  { id: "main_5day", name: "Year of the Engine", description: null, days_per_week: 5, total_days: 720, total_months: 36, sort_order: 1 },
+  { id: "main_3day", name: "Year of the Engine (3-Day)", description: null, days_per_week: 3, total_days: 432, total_months: 36, sort_order: 2 },
+  { id: "main_4day", name: "Year of the Engine (4-Day)", description: null, days_per_week: 4, total_days: 576, total_months: 36, sort_order: 3 },
+  { id: "hyrox_3day", name: "Hyrox Race Prep (3-Day)", description: null, days_per_week: 3, total_days: 144, total_months: null, sort_order: 4 },
+  // deno-lint-ignore no-explicit-any
+] as any[];
+
+Deno.test("the program list: which is the member's, which is recommended and sessions a month are the server's", () => {
+  const fresh = programOptions(LISTED, null);
+  assertEquals(fresh.programs.map((p) => [p.id, p.sessions_per_month, p.current, p.recommended]), [
+    ["main_5day", 20, false, true], ["main_3day", 12, false, false], ["main_4day", 16, false, false],
+    // No length in months stored: no figure, not one divided by a stand-in 36.
+    ["hyrox_3day", null, false, false],
+  ]);
+  assertEquals(fresh.cadences, [{ days: 3, program_id: "main_3day", sessions_per_month: 12 }, { days: 4, program_id: "main_4day", sessions_per_month: 16 }, { days: 5, program_id: "main_5day", sessions_per_month: 20 }]);
+  // A member on a program: theirs is marked, nothing is recommended.
+  const on = programOptions(LISTED, "main_4day");
+  assertEquals(on.programs.filter((p) => p.current).map((p) => p.id), ["main_4day"]);
+  assertEquals(on.programs.some((p) => p.recommended), false);
+  // A days-a-week choice whose program is not offered is not listed.
+  assertEquals(programOptions(LISTED.filter((p) => p.id !== "main_4day"), null).cadences.map((c) => c.days), [3, 5]);
+});
+
+Deno.test("setup by days a week: the server picks the program", async () => {
+  const d = db({ ...profile(), engine_programs: PROGRAMS });
+  const r = await saveEngineSetting(d.supa, "u", { action: "choose_program", days_per_week: 4, sequencing: true }, NOW);
+  assertEquals([r.body.ok, r.body.engine_program_version, r.body.engine_current_day], [true, "main_4day", 1]);
+  assertEquals(d.writes, ['upsert athlete_profiles {"user_id":"u","engine_program_version":"main_4day","engine_current_day":1,"engine_ai_sequencing":true}']);
+  // A number of days with no program behind it starts nothing.
+  const none = db({ ...profile(), engine_programs: PROGRAMS });
+  const bad = await saveEngineSetting(none.supa, "u", { action: "choose_program", days_per_week: 6, sequencing: true }, NOW);
+  assertEquals([bad.body.ok, bad.body.error, none.writes], [false, W.noProgram, []]);
+});
+
+Deno.test("the setup screens decide nothing about programs", () => {
+  const read = (p: string) => Deno.readTextFileSync(new URL(p, import.meta.url));
+  const setup = read("../../../src/components/engine/EngineSetup.tsx");
+  for (const gone of ["MAIN_BY_CADENCE", "main_3day", "|| 36", "Math.round", "saveEngineGoal", "loadPrograms"]) assert(!setup.includes(gone), gone);
+  assert(setup.includes("startEngineByDays(chosen.days, goal)"));
+  const list = read("../../../src/components/engine/ProgramSelection.tsx");
+  for (const gone of ["prog.id === currentProgram", "sort_order === 1", "loadPrograms"]) assert(!list.includes(gone), gone);
+  // The first day after setup is the one the server started the member on.
+  assert(!read("../../../src/pages/EngineDashboardPage.tsx").includes("navigate('/engine/training/1')"));
 });
 
 Deno.test("setup is refused when a program is already on file: a member's place is never reset from there", async () => {

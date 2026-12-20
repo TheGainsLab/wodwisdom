@@ -133,7 +133,7 @@ export default function EngineDashboardPage({ session }: { session: Session }) {
             </button>
             <h1>Engine</h1>
           </header>
-          <EngineSetup onDone={() => navigate('/engine/training/1')} />
+          <EngineSetup onDone={(_program, day) => { if (day != null) navigate(`/engine/training/${day}`); else load(); }} />
         </div>
       </div>
     );

@@ -1231,6 +1231,8 @@ export interface EngineDayPlace {
   next: { position: number; day_type: string | null } | null;
   timeTrialPosition: number | null;
   reason: string | null;
+  /** The name on file of every kind of day, by its id. */
+  typeNames: Record<string, string>;
 }
 export async function pullEngineDayPlace(supa: SupabaseClient, userId: string, track: string, position: number): Promise<EngineDayPlace> {
   const days = await pullEngineProgramDays(supa, track);
@@ -1238,13 +1240,18 @@ export async function pullEngineDayPlace(supa: SupabaseClient, userId: string, t
   const after = days.find((d) => d.program_sequence_order === position + 1) ?? null;
   const inMonth = here?.month != null ? days.filter((d) => d.month === here.month) : [];
   const catalogDays = [...new Set([...inMonth.map((d) => d.engine_workout_day_number), after?.engine_workout_day_number ?? null].filter((n): n is number => n != null))];
-  const [written, catalog] = await Promise.all([
+  const [written, catalog, types] = await Promise.all([
     supa.from("engine_user_day_overrides").select("sequence_position, reason, engine_workouts(day_type)")
       .eq("user_id", userId).eq("program_version", track).is("archived_at", null).in("sequence_position", [position, position + 1]),
     catalogDays.length
       ? supa.from("engine_workouts").select("day_number, day_type").eq("program_type", "main_5day").in("day_number", catalogDays)
       : Promise.resolve({ data: [], error: null }),
+    supa.from("engine_day_types").select("id, name"),
   ]);
+  const typeNames: Record<string, string> = {};
+  for (const t of (must(types, "engine_day_types") ?? []) as unknown as Array<{ id: string; name: string | null }>) {
+    if (typeof t.name === "string" && t.name.trim() !== "") typeNames[t.id] = t.name;
+  }
   const overrides = (must(written, "engine_user_day_overrides") ?? []) as unknown as Array<{ sequence_position: number; reason: string | null; engine_workouts: { day_type: string } | { day_type: string }[] | null }>;
   const typeOfCatalog = new Map(((must(catalog as { data: Rows | null; error: { message?: string } | null }, "engine_workouts") ?? []) as unknown as Array<{ day_number: number; day_type: string }>).map((w) => [w.day_number, w.day_type]));
   const writtenAt = (pos: number) => overrides.find((o) => o.sequence_position === pos) ?? null;
@@ -1260,6 +1267,7 @@ export async function pullEngineDayPlace(supa: SupabaseClient, userId: string, t
     next: after ? { position: position + 1, day_type: writtenType(position + 1) ?? (after.engine_workout_day_number != null ? typeOfCatalog.get(after.engine_workout_day_number) ?? null : null) } : null,
     timeTrialPosition: inMonth.find((d) => d.engine_workout_day_number != null && typeOfCatalog.get(d.engine_workout_day_number) === "time_trial")?.program_sequence_order ?? null,
     reason: typeof said === "string" && said.trim() !== "" ? said.trim() : null,
+    typeNames,
   };
 }
 /** Whether `programId` is an Engine program a member may be on today. */
@@ -2065,4 +2073,117 @@ export function failedSections(record: MemberRecord): string[] {
  *  every AI reader is told it could not be read (owner, 2026-12-18, D64). */
 export function failedSectionsThatStop(record: MemberRecord): string[] {
   return failedSections(record).filter((k) => k !== "competition_linked");
+}
+
+// ── The Engine day screen's reads (moved here from engine-day-load.ts, owner 2026-12-19, C4) ──
+
+/** An Engine day as stored: a catalog day or one the sequencer wrote. */
+export interface EngineDayRow extends CatalogEngineDay { id: string; program_type: string }
+/** A current time trial of the member. */
+export interface EngineTrialRow { id: string; modality: string; units: string | null; calculated_rpm: number | null; total_output: number | null; date: string }
+
+/** The day at one position of the member's program (a day written for them
+ *  there comes before the catalog day), or a day by its id. */
+export async function pullEngineDayAt(supa: SupabaseClient, userId: string, body: { workout_id?: string; position?: number }, version: string, currentDay: number): Promise<{ workout: EngineDayRow | null; position: number | null }> {
+  const SEL = "id, program_type, day_number, day_type, phase, month, block_count, set_rest_seconds, block_1_params, block_2_params, block_3_params, block_4_params";
+  if (body.workout_id) {
+    const { data } = await supa.from("engine_workouts").select(SEL).eq("id", body.workout_id).maybeSingle();
+    return { workout: (data as EngineDayRow | null) ?? null, position: null };
+  }
+  const position = typeof body.position === "number" ? body.position : currentDay;
+  const { data: ov } = await supa.from("engine_user_day_overrides").select("engine_workout_id").eq("user_id", userId).eq("program_version", version).eq("sequence_position", position)
+    .is("archived_at", null) // a day retired by an Engine reset is history, never served (2026-11-21)
+    .maybeSingle();
+  if (ov?.engine_workout_id) {
+    const { data } = await supa.from("engine_workouts").select(SEL).eq("id", ov.engine_workout_id).maybeSingle();
+    if (data) return { workout: data as EngineDayRow, position };
+  }
+  const { data: map } = await supa.from("engine_program_mapping").select("engine_workout_day_number").eq("engine_program_id", version).eq("program_sequence_order", position).maybeSingle();
+  if (!map) return { workout: null, position };
+  // catalogue content is stored under main_5day for every program (variants map onto its day numbers)
+  const { data } = await supa.from("engine_workouts").select(SEL).eq("program_type", "main_5day").eq("day_number", map.engine_workout_day_number).maybeSingle();
+  return { workout: (data as EngineDayRow | null) ?? null, position };
+}
+
+/** The preceding Rocket Races A session's actual pace, or null. A 30-position window, effective type per
+ *  position = override ?? catalogue, nearest A wins. */
+export async function pullPrecedingRocketA(supa: SupabaseClient, userId: string, version: string, position: number, restartAt: string | null): Promise<{ position: number; pace: number | null } | null> {
+  const { data: map } = await supa.from("engine_program_mapping").select("engine_workout_day_number, program_sequence_order")
+    .eq("engine_program_id", version).lt("program_sequence_order", position).order("program_sequence_order", { ascending: false }).limit(30);
+  const window = (map ?? []) as Array<{ engine_workout_day_number: number; program_sequence_order: number }>;
+  if (!window.length) return null;
+  const positions = window.map((m) => m.program_sequence_order);
+  const [{ data: ovs }, { data: cat }] = await Promise.all([
+    supa.from("engine_user_day_overrides").select("sequence_position, engine_workouts(day_type)").eq("user_id", userId).eq("program_version", version).is("archived_at", null).in("sequence_position", positions),
+    supa.from("engine_workouts").select("day_number, day_type").eq("program_type", "main_5day").in("day_number", window.map((m) => m.engine_workout_day_number)),
+  ]);
+  const ovType = new Map<number, string>();
+  for (const o of (ovs ?? []) as Array<{ sequence_position: number; engine_workouts: { day_type: string } | { day_type: string }[] | null }>) {
+    const w = Array.isArray(o.engine_workouts) ? o.engine_workouts[0] : o.engine_workouts;
+    if (w?.day_type) ovType.set(o.sequence_position, w.day_type);
+  }
+  const catType = new Map(((cat ?? []) as Array<{ day_number: number; day_type: string }>).map((w) => [w.day_number, w.day_type]));
+  const a = window.find((m) => (ovType.get(m.program_sequence_order) ?? catType.get(m.engine_workout_day_number)) === "rocket_races_a");
+  if (!a) return null;
+  // Only an A raced since the athlete's last restart of this program (their
+  // own restart, or an Engine reset) — the day page's rule (2026-11-21).
+  const { data: sess } = await supa.from("engine_workout_sessions").select("actual_pace").eq("user_id", userId).eq("program_version", version)
+    .eq("sequence_position", a.program_sequence_order).eq("completed", true).gt("created_at", restartAt ?? "1970-01-01T00:00:00Z")
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const pace = sess?.actual_pace != null ? Number(sess.actual_pace) : null;
+  // The A day is named whether or not it was raced: the B day's screen sends the member to it.
+  return { position: a.program_sequence_order, pace: pace && pace > 0 ? pace : null };
+}
+
+/** The member's current time trials, newest first. */
+export async function pullCurrentTimeTrials(supa: SupabaseClient, userId: string): Promise<EngineTrialRow[]> {
+  const res = await supa.from("engine_time_trials").select("id, modality, units, calculated_rpm, total_output, date").eq("user_id", userId).eq("is_current", true).order("date", { ascending: false });
+  if (res.error) throw new Error(`time trials could not be read: ${res.error.message}`);
+  return (res.data ?? []) as EngineTrialRow[];
+}
+
+/** What a machine's targets are worked out from, besides the time trial: the
+ *  machine's curve, the targets of the member's latest session on it in the
+ *  last week, and the paces they held on this day type in the last four weeks.
+ *  Neither read of sessions reaches back past an Engine reset. */
+export async function pullMachinePacing(supa: SupabaseClient, userId: string, modality: string, units: string | null, dayType: string, sinceReset: string, since28: string): Promise<{
+  curveRows: Array<{ r: number; seconds: number; k_effort: number }> | null;
+  prevSess: { targets: unknown; date: string } | null;
+  recent: Array<{ actual_pace: number | null }> | null;
+}> {
+  const [{ data: curveRows }, { data: prevSess }, { data: recent }] = await Promise.all([
+    supa.from("engine_pd_curves").select("r, seconds, k_effort").eq("modality", modality).eq("units", units ?? ""),
+    supa.from("engine_workout_sessions").select("targets, date").eq("user_id", userId).eq("modality", modality).eq("units", units ?? "")
+      .not("targets", "is", null).gt("created_at", sinceReset).gte("date", new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)).order("date", { ascending: false }).limit(1).maybeSingle(),
+    // the delivered-pace floor: what the athlete has recently delivered on this day type and machine
+    supa.from("engine_workout_sessions").select("actual_pace").eq("user_id", userId).eq("completed", true).eq("day_type", dayType).eq("modality", modality).eq("units", units ?? "").gt("created_at", sinceReset).gte("date", since28),
+  ]);
+  return { curveRows: curveRows as never, prevSess: prevSess as never, recent: recent as never };
+}
+
+/** A Coach answer saved for a quick question on an Engine day, or null. The
+ *  key carries the day's targets and the profile's stamp, so an answer saved
+ *  before either changed is not found. A failed read is "none saved": the
+ *  Coach is then asked. (The column keeps its old name; it holds positions.) */
+export async function pullSavedCoachAnswer(supa: SupabaseClient, userId: string, position: number, modality: string, units: string, key: string): Promise<string | null> {
+  const { data, error } = await supa.from("engine_coach_cache").select("answer")
+    .eq("user_id", userId).eq("engine_program_day", position).eq("modality", modality).eq("units", units).eq("question_key", key).maybeSingle();
+  if (error) { console.error(JSON.stringify({ tag: "coach_saved_answer_unread", user: userId, error: error.message })); return null; }
+  const answer = (data as { answer?: string | null } | null)?.answer;
+  return typeof answer === "string" && answer !== "" ? answer : null;
+}
+
+/** One chat message of the member, by its id: its answer and any summary of it. Null when it is not theirs or does not exist. */
+export async function pullOwnChatMessage(supa: SupabaseClient, userId: string, messageId: string): Promise<{ id: string; answer: string | null; summary: string | null } | null> {
+  const res = await supa.from("chat_messages").select("id, answer, summary, user_id").eq("id", messageId).maybeSingle();
+  const row = must(res, "chat_messages") as { id: string; answer: string | null; summary: string | null; user_id: string } | null;
+  return row && row.user_id === userId ? { id: row.id, answer: row.answer, summary: row.summary } : null;
+}
+
+/** An Engine program a member may choose. */
+export interface EngineProgramRow { id: string; name: string; description: string | null; days_per_week: number; total_days: number; total_months: number | null; sort_order: number }
+/** The Engine programs a member may be on today, in the order they are listed. */
+export async function pullEnginePrograms(supa: SupabaseClient): Promise<EngineProgramRow[]> {
+  const res = await supa.from("engine_programs").select("id, name, description, days_per_week, total_days, total_months, sort_order").eq("is_active", true).order("sort_order");
+  return (must(res, "engine_programs") ?? []) as EngineProgramRow[];
 }

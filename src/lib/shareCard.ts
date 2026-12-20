@@ -124,7 +124,7 @@ export const ENGINE_SPINE = 'Paced to my fitness — built from my own time tria
  * miss (below target → null).
  */
 export function buildEngineShareCardData(
-  session: EngineWorkoutSession,
+  session: Pick<EngineWorkoutSession, 'day_type' | 'modality' | 'units' | 'total_output' | 'actual_pace' | 'performance_ratio'> & { sequence_position?: number | null; program_day_number?: number | null },
   opts: { dayTypeLabel: string; isPR: boolean },
 ): EngineShareCardData {
   const isRate = (session.units ?? '') === 'watts';
@@ -140,7 +140,7 @@ export function buildEngineShareCardData(
 
   return {
     kind: 'engine',
-    dayNumber: session.sequence_position ?? session.program_day_number,
+    dayNumber: session.sequence_position ?? session.program_day_number ?? null,
     dayTypeLabel: dtl,
     modalityLabel: engineModalityLabel(session.modality),
     workValue: session.total_output != null ? session.total_output.toLocaleString() : '—',

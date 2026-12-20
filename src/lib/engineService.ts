@@ -156,26 +156,6 @@ export async function loadWorkouts(
   return data ?? [];
 }
 
-/** Load a single workout by day number. */
-export async function loadWorkoutForDay(
-  dayNumber: number,
-  programType = 'main_5day'
-): Promise<EngineWorkout | null> {
-  // Pure CATALOG content lookup (dayNumber = catalog day). The day screen does
-  // not use it: the server opens a day by position (engine-day-open), where a
-  // written day at that position comes before the catalog day.
-  const { data, error } = await supabase
-    .from('engine_workouts')
-    .select('*')
-    .eq('program_type', programType)
-    .eq('day_number', dayNumber)
-    .maybeSingle();
-
-  if (error) throw error;
-  return data;
-}
-
-
 /** Load all day type definitions. */
 export async function loadDayTypes(): Promise<EngineDayType[]> {
   const { data, error } = await supabase
@@ -202,15 +182,19 @@ export async function loadDayType(id: string): Promise<EngineDayType | null> {
 // ─── Program registry ────────────────────────────────────────────────
 
 /** Load all active program variants. */
-export async function loadPrograms(): Promise<EngineProgram[]> {
-  const { data, error } = await supabase
-    .from('engine_programs')
-    .select('*')
-    .eq('is_active', true)
-    .order('sort_order');
-
-  if (error) throw error;
-  return data ?? [];
+/** A program as the setup and the program list show it: the server says which
+ *  is the member's, which is recommended and how many sessions a month it is. */
+export interface ProgramOption extends EngineProgram { sessions_per_month: number | null; current: boolean; recommended: boolean }
+export interface ProgramOptions {
+  programs: ProgramOption[];
+  /** The days-a-week choices when the Engine builds the days, and the program behind each. */
+  cadences: Array<{ days: number; program_id: string; sessions_per_month: number | null }>;
+  engine_program_version: string | null;
+  engine_goal: string;
+  engine_ai_sequencing: boolean;
+}
+export async function loadProgramOptions(): Promise<ProgramOptions> {
+  return await askServer('engine-settings', { action: 'program_options' }, 'Could not load Engine programs. Please try again.') as unknown as ProgramOptions;
 }
 
 // ─── Program mapping ─────────────────────────────────────────────────
@@ -374,80 +358,6 @@ export function engineModalityLabel(modality: string | null | undefined): string
 }
 
 
-/**
- * Best PACE (calculated_rpm) for a (day_type, modality, units) — used for the
- * "personal best" check on the completion/review screens and share card. Pace,
- * not raw output, so it's duration-normalized (a longer session of the same day
- * type doesn't auto-win). Scoped by units because pace is incomparable across
- * units (cal/min vs m/min). RLS scopes to the user. Pass the current session id
- * to exclude it.
- */
-export async function getBestPaceForDayType(
-  dayType: string,
-  modality: string,
-  units: string,
-  excludeSessionId?: string,
-): Promise<number | null> {
-  let q = supabase
-    .from('engine_workout_sessions')
-    .select('calculated_rpm')
-    .eq('completed', true)
-    .eq('day_type', dayType)
-    .eq('modality', modality)
-    .eq('units', units)
-    .not('calculated_rpm', 'is', null)
-    .order('calculated_rpm', { ascending: false })
-    .limit(1);
-  if (excludeSessionId) q = q.neq('id', excludeSessionId);
-
-  const { data, error } = await q.maybeSingle();
-  if (error) throw error;
-  return (data?.calculated_rpm as number | undefined) ?? null;
-}
-
-/** True when this session's pace is the best ever for its day-type/modality/units. */
-export async function isPersonalBestSession(session: EngineWorkoutSession): Promise<boolean> {
-  if (session.calculated_rpm == null || !session.day_type || !session.modality || !session.units) {
-    return false;
-  }
-  const best = await getBestPaceForDayType(
-    session.day_type,
-    session.modality,
-    session.units,
-    session.id,
-  );
-  return best == null || session.calculated_rpm > best;
-}
-
-/** Get a specific session by SEQUENCE position (sequence-identity). */
-export async function getWorkoutSessionByDay(
-  sequencePosition: number
-): Promise<EngineWorkoutSession | null> {
-  // Respect a program restart: pre-restart sessions are archived and must not
-  // count as "already done this day" (or feed Rocket Races pairing).
-  const { data: prof } = await supabase
-    .from('athlete_profiles')
-    .select('engine_program_version, engine_restarts')
-    .maybeSingle();
-  const restartMap = (prof?.engine_restarts ?? {}) as Record<string, string>;
-  const restartAt = prof?.engine_program_version ? restartMap[prof.engine_program_version] ?? null : null;
-
-  let query = supabase
-    .from('engine_workout_sessions')
-    .select('*')
-    .eq('sequence_position', sequencePosition)
-    .order('created_at', { ascending: false })
-    .limit(1);
-  if (prof?.engine_program_version) query = query.eq('program_version', prof.engine_program_version);
-  if (restartAt) query = query.gt('created_at', restartAt);
-
-  const { data, error } = await query.maybeSingle();
-
-  if (error) throw error;
-  return data;
-}
-
-
 // ─── Time trials ─────────────────────────────────────────────────────
 
 
@@ -523,26 +433,27 @@ export async function saveEngineGoal(goal: string, opts: { allowClear?: boolean 
   if (error || !said?.ok) throw new Error(said?.error || error?.message || 'Your goal could not be saved.');
 }
 
-/** The Engine goal on file, for pre-filling the Engine setup. Only the
- *  Engine's own goal: it used to fall back to the profile's goal, which the
- *  setup then saved as the Engine goal, copying one goal into the other
- *  (the two are separate goals since 2026-12-17). */
-export async function loadSharedGoal(): Promise<string> {
-  const { data } = await supabase
-    .from('athlete_profiles')
-    .select('engine_goal')
-    .maybeSingle();
-  return (data?.engine_goal as string | null) || '';
-}
-
 /** Save the program a new subscriber chose at setup. The server sets day 1
  *  and, when `sequencing` is given, the sequencer on (they chose to have the
  *  Engine build their days) or off (they chose a track), in the same save
  *  (founder, 2026-12-14). It refuses when a program is already on file, so a
  *  member's place can never be reset from here. engine_months_unlocked is
  *  owned by the payment path and is not touched. */
-export async function saveProgramVersion(version: string, sequencing?: boolean): Promise<void> {
-  await engineSetting({ action: 'choose_program', program_id: version, ...(sequencing == null ? {} : { sequencing }) });
+/** What the server answered to a first program choice: the program, the day
+ *  it starts on, and a sentence when the goal typed with it was not saved. */
+export interface ProgramChosen { program_id: string; day: number | null; goal_error: string | null }
+const chosenOf = (a: Record<string, unknown>): ProgramChosen => ({
+  program_id: String(a.engine_program_version ?? ''),
+  day: typeof a.engine_current_day === 'number' ? a.engine_current_day : null,
+  goal_error: typeof a.goal_error === 'string' ? a.goal_error : null,
+});
+export async function saveProgramVersion(version: string, sequencing?: boolean): Promise<ProgramChosen> {
+  return chosenOf(await engineSetting({ action: 'choose_program', program_id: version, ...(sequencing == null ? {} : { sequencing }) }));
+}
+/** Setup, the Engine builds the days: the member answers with days a week and
+ *  a goal; which program that is, and both saves, are the server's. */
+export async function startEngineByDays(daysPerWeek: number, goal: string): Promise<ProgramChosen> {
+  return chosenOf(await engineSetting({ action: 'choose_program', days_per_week: daysPerWeek, sequencing: true, engine_goal: goal }));
 }
 
 /** Load the user's current program version. */

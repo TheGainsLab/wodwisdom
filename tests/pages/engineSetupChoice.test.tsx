@@ -26,19 +26,30 @@ const TRACKS = [
 
 // The flag is ON in the member's row here, to show a track pick does not
 // depend on what it was before: choosing a track turns it off.
+const BY_DAYS: Record<number, string> = { 3: 'main_3day', 4: 'main_4day', 5: 'main_5day' };
 vi.mock('../../src/lib/engineService', () => ({
-  loadPrograms: async () => TRACKS,
-  loadSharedGoal: async () => '',
-  loadUserProgress: async () => ({ engine_goal: '', engine_ai_sequencing: true }),
+  // The list as the server sends it (engine-settings program_options).
+  loadProgramOptions: async () => ({
+    programs: TRACKS.map((t) => ({ ...t, sessions_per_month: Math.round((t.total_days as number) / (t.total_months as number)), current: false, recommended: t.sort_order === 1 })),
+    cadences: [3, 4, 5].map((days) => ({ days, program_id: BY_DAYS[days], sessions_per_month: days * 4 })),
+    engine_program_version: null, engine_goal: '', engine_ai_sequencing: true,
+  }),
   // The program and the sequencer choice are one save.
   saveProgramVersion: async (id: string, sequencing?: boolean) => {
     if (sequencing != null) calls.push(sequencing ? 'sequencer:on' : 'sequencer:off');
     calls.push(`program:${id}`);
+    return { program_id: id, day: 1, goal_error: null };
+  },
+  // Days a week and the goal go up together; the server picks the program.
+  startEngineByDays: async (days: number, goal: string) => {
+    calls.push(`days:${days}`, `goal:${goal}`);
+    return { program_id: BY_DAYS[days], day: 1, goal_error: goal === 'FAIL' ? 'Your program is set. Your goal could not be saved: add it from the Engine page.' : null };
   },
   saveEngineGoal: async (g: string) => { calls.push(`goal:${g}`); },
   switchProgram: async () => { calls.push('switch'); },
   restartProgram: async () => { calls.push('restart'); },
 }));
+
 
 import EngineSetup from '../../src/components/engine/EngineSetup';
 
@@ -92,7 +103,7 @@ describe('Engine setup starts with the choice', () => {
     expect(screen.queryByText(/What are you working toward/)).toBeNull();
 
     fireEvent.click(screen.getByText('Hyrox Race Prep (5-Day)'));
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith('hyrox_5day'));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('hyrox_5day', 1));
     expect(calls).toEqual(['sequencer:off', 'program:hyrox_5day']);
   });
 
@@ -105,8 +116,21 @@ describe('Engine setup starts with the choice', () => {
     fireEvent.change(document.querySelector('textarea')!, { target: { value: 'Faster 5k' } });
     fireEvent.click(screen.getByText('4'));
     fireEvent.click(screen.getByText('Start Day 1'));
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith('main_4day'));
-    expect(calls).toEqual(['sequencer:on', 'program:main_4day', 'goal:Faster 5k']);
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('main_4day', 1));
+    expect(calls).toEqual(['days:4', 'goal:Faster 5k']);
+  });
+
+  it('5b. a goal that could not be saved is said before moving on', async () => {
+    const onDone = await open();
+    fireEvent.click(screen.getByText(SEQUENCER_CHOICE));
+    await screen.findByText('How many days a week?');
+    fireEvent.change(document.querySelector('textarea')!, { target: { value: 'FAIL' } });
+    fireEvent.click(screen.getByText('3'));
+    fireEvent.click(screen.getByText('Start Day 1'));
+    await screen.findByText('Your program is set. Your goal could not be saved: add it from the Engine page.');
+    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Continue'));
+    expect(onDone).toHaveBeenCalledWith('main_3day', 1);
   });
 
   it('6. the assessment is said once: not again on the days-and-goal screen', async () => {

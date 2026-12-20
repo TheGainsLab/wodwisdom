@@ -3,8 +3,13 @@
  * 2026-12-18 the browser wrote these rows itself, worked out where a program
  * switch lands, and stamped a restart with its own clock.
  *
- *   choose_program   first choice at setup: the program, day 1 and, when the
- *                    setup says so, the sequencer on or off, in one write.
+ *   program_options  the programs a member may choose, as the screens list
+ *                    them: which is theirs, which is recommended, sessions a
+ *                    month, and the program behind each days-a-week choice.
+ *   choose_program   first choice at setup: the program (named, or by days a
+ *                    week), day 1 and, when the setup says so, the sequencer
+ *                    on or off, in one write; then the Engine goal typed
+ *                    with it, whose failure is reported and blocks nothing.
  *   sequencing       the sequencer on or off (Settings).
  *   switch_program   a change of program: the landing day is worked out here
  *                    (engine-switch.ts, founder 2026-11-12).
@@ -19,7 +24,8 @@
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { translateSwitchPosition, type SwitchMappingRow } from "./engine-switch.ts";
-import { loadMemberProfile, pullEngineProgramDays, pullEngineProgramIsActive, pullEngineSessions } from "./member-record.ts";
+import { type EngineProgramRow, loadMemberProfile, pullEngineProgramDays, pullEngineProgramIsActive, pullEnginePrograms, pullEngineSessions } from "./member-record.ts";
+import { saveEngineGoal } from "./profile-save.ts";
 
 export interface SettingsAnswer { status: number; body: Record<string, unknown> }
 const ok = (extra: Record<string, unknown> = {}): SettingsAnswer => ({ status: 200, body: { ok: true, ...extra } });
@@ -71,6 +77,33 @@ function check(res: { error: { message: string } | null }, what: string) {
   if (res.error) throw new Error(`${what}: ${res.error.message}`);
 }
 
+/** The program behind each days-a-week choice when the Engine builds the days. */
+export const PROGRAM_BY_DAYS: Record<number, string> = { 3: "main_3day", 4: "main_4day", 5: "main_5day" };
+
+export interface ProgramOption extends EngineProgramRow {
+  /** Sessions in a month of the program. Null when the program's length in months is not stored. */
+  sessions_per_month: number | null;
+  /** The program the member is on. */
+  current: boolean;
+  /** Marked "Recommended": the first program listed, for a member who has not chosen one yet. */
+  recommended: boolean;
+}
+
+/** The programs as the setup and the program list show them (pure). */
+export function programOptions(programs: EngineProgramRow[], current: string | null): { programs: ProgramOption[]; cadences: Array<{ days: number; program_id: string; sessions_per_month: number | null }> } {
+  const options = programs.map((p) => ({
+    ...p,
+    sessions_per_month: typeof p.total_months === "number" && p.total_months > 0 ? Math.round(p.total_days / p.total_months) : null,
+    current: current != null && p.id === current,
+    recommended: current == null && p.sort_order === 1,
+  }));
+  const cadences = Object.keys(PROGRAM_BY_DAYS).map(Number).sort((a, b) => a - b).flatMap((days) => {
+    const program = options.find((o) => o.id === PROGRAM_BY_DAYS[days]);
+    return program ? [{ days, program_id: program.id, sessions_per_month: program.sessions_per_month }] : [];
+  });
+  return { programs: options, cadences };
+}
+
 export async function saveEngineSetting(
   supa: SupabaseClient,
   userId: string,
@@ -109,8 +142,23 @@ export async function saveEngineSetting(
     return ok({ perceived_exertion: effort });
   }
 
+  if (action === "program_options") {
+    const profile = await profileOf(supa, userId);
+    if (profile.failed) return refuse(W.unread, 503);
+    const current = (profile.row?.engine_program_version as string | null | undefined) || null;
+    const goal = profile.row?.engine_goal;
+    return ok({
+      ...programOptions(await pullEnginePrograms(supa), current),
+      engine_program_version: current,
+      engine_goal: typeof goal === "string" ? goal : "",
+      engine_ai_sequencing: profile.row?.engine_ai_sequencing === true,
+    });
+  }
+
   if (action === "choose_program" || action === "switch_program" || action === "restart_program") {
-    const programId = text(body.program_id);
+    // At setup the member may answer with days a week: which program that is, is decided here.
+    const byDays = action === "choose_program" && typeof body.days_per_week === "number" ? PROGRAM_BY_DAYS[body.days_per_week] ?? null : null;
+    const programId = byDays ?? text(body.program_id);
     if (!programId) return refuse(W.noProgram);
     const profile = await profileOf(supa, userId);
     if (profile.failed) return refuse(W.unread, 503);
@@ -123,7 +171,15 @@ export async function saveEngineSetting(
       const row: Record<string, unknown> = { user_id: userId, engine_program_version: programId, engine_current_day: 1 };
       if (typeof body.sequencing === "boolean") row.engine_ai_sequencing = body.sequencing;
       check(await supa.from("athlete_profiles").upsert(row, { onConflict: "user_id" }), "program choice");
-      return ok({ engine_program_version: programId, engine_current_day: 1 });
+      // The goal typed at setup rides along. The program is chosen whatever
+      // happens to it; a goal that could not be saved is said, not hidden.
+      let goalSaved: boolean | null = null, goalError: string | null = null;
+      if (typeof body.engine_goal === "string") {
+        const g = await saveEngineGoal(supa, userId, body.engine_goal, false).catch((e) => ({ status: 500, body: { ok: false, error: e instanceof Error ? e.message : String(e) } }));
+        goalSaved = g.body.ok === true;
+        if (!goalSaved) { goalError = "Your program is set. Your goal could not be saved: add it from the Engine page."; console.error(JSON.stringify({ tag: "engine_setup_goal_unsaved", user: userId, error: g.body.error ?? null })); }
+      }
+      return ok({ engine_program_version: programId, engine_current_day: 1, goal_saved: goalSaved, goal_error: goalError });
     }
 
     if (!current) return refuse(W.noProgramYet, 409);

@@ -67,7 +67,7 @@ Deno.test("nothing stands in for what is not stored", () => {
   assertEquals([lengthWords(45), lengthWords(90), lengthWords(600)], ["45s", "1m 30s", "10min"]);
 });
 
-const place = { inProgram: true, month: 2, programLength: 60, next: { position: 22, day_type: "threshold" }, timeTrialPosition: 21, reason: "Because you asked for more rowing." };
+const place = { inProgram: true, month: 2, programLength: 60, next: { position: 22, day_type: "threshold" }, timeTrialPosition: 21, reason: "Because you asked for more rowing.", typeNames: { time_trial: "Time Trial", threshold: "Threshold" } };
 const opened = (over: Any = {}): OpenEngineDay => ({
   userId: "u", profile: null, version: "main_3day", flag: false, position: 21, trials: [], rocketA: null, sessions: [],
   workout: { id: "w1", program_type: "main_5day", ...day({ day_type: "time_trial" }, { rounds: 1, workDuration: 600, paceRange: "max_effort" }) }, ...over,
@@ -95,6 +95,41 @@ Deno.test("the day opened: month, lock, next day, time trial and the A day are t
   const b = (pace: number | null) => dayOpened({ position: 21, profile: { engine_months_unlocked: 2 }, place, day: opened({ rocketA: { position: 17, pace } }) }).rocket_a;
   assertEquals(b(null), { position: 17, raced: false });
   assertEquals(b(31.5), { position: 17, raced: true });
+});
+
+Deno.test("the saved session and whether it is a best are the server's", () => {
+  const s = (o: Any) => ({ id: "s", date: "2026-12-01", created_at: "2026-12-01T10:00:00Z", program_version: "main_3day", sequence_position: 21, day_type: "threshold", modality: "c2_row_erg", units: "meters", actual_pace: 250, total_output: 5000, performance_ratio: 1.02, ...o });
+  const at = (sessions: Any[], profile: Any = {}) => dayOpened({
+    position: 21, profile: { engine_months_unlocked: 2, ...profile }, place,
+    day: opened({ sessions, workout: { id: "w1", program_type: "main_5day", ...day({ day_type: "threshold" }, { rounds: 4, workDuration: 300, restDuration: 60 }) } }),
+  });
+  // The name on file for the kind of day.
+  assertEquals(at([]).day_type_name, "Threshold");
+  assertEquals(at([]).saved, null);
+  // The only one of its kind on this machine and unit: a best.
+  assertEquals(at([s({})]).saved, { id: "s", position: 21, day_type: "threshold", modality: "c2_row_erg", units: "meters", total_output: 5000, actual_pace: 250, performance_ratio: 1.02, is_pr: true });
+  // A faster one elsewhere, of the same kind, machine and unit: not a best. Equal is not a best either.
+  assertEquals(at([s({}), s({ id: "o", sequence_position: 9, actual_pace: 260 })]).saved?.is_pr, false);
+  assertEquals(at([s({}), s({ id: "o", sequence_position: 9, actual_pace: 250 })]).saved?.is_pr, false);
+  assertEquals(at([s({}), s({ id: "o", sequence_position: 9, actual_pace: 240 })]).saved?.is_pr, true);
+  // Another machine, unit or kind of day is not compared.
+  assertEquals(at([s({}), s({ id: "o", sequence_position: 9, actual_pace: 900, modality: "echo_bike" }), s({ id: "p", sequence_position: 8, actual_pace: 900, units: "cal" }), s({ id: "q", sequence_position: 7, actual_pace: 900, day_type: "endurance" })]).saved?.is_pr, true);
+  // No pace stored: never called a best. No total stored: no card.
+  assertEquals(at([s({ actual_pace: null })]).saved?.is_pr, false);
+  assertEquals(at([s({ total_output: null })]).saved, null);
+  // A session from before the restart is not this pass's session.
+  assertEquals(at([s({})], { engine_restarts: { main_3day: "2026-12-10T00:00:00Z" } }).saved, null);
+  // The newest of two on the day is the one shown.
+  assertEquals(at([s({ id: "new", actual_pace: 240 }), s({ id: "old" })]).saved?.id, "new");
+  // A locked day sends neither.
+  const locked = dayOpened({ position: 21, profile: { engine_months_unlocked: 1 }, place, day: opened({ sessions: [s({})] }) });
+  assertEquals([locked.saved, locked.day_type_name], [null, null]);
+
+  const review = read("../../../src/pages/EngineTrainingDayReviewPage.tsx");
+  for (const gone of ["getProgramMapping", "loadWorkoutForDay", "getWorkoutSessionByDay", "isPersonalBestSession", "loadUserProgress", ".from('engine_day_types')"]) assert(!review.includes(gone), gone);
+  assert(review.includes("supabase.functions.invoke('engine-day-open', { body: { position: programDay } })"));
+  const service = read("../../../src/lib/engineService.ts");
+  for (const gone of ["isPersonalBestSession", "getBestPaceForDayType", "getWorkoutSessionByDay"]) assert(!service.includes(gone), gone);
 });
 
 Deno.test("the day page expands nothing and looks nothing up", () => {

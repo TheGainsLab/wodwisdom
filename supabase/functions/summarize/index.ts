@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { pullOwnChatMessage } from '../_shared/member-record.ts'
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { MODELS } from "../_shared/model-profiles.ts";
 
@@ -40,23 +41,12 @@ Deno.serve(async (req) => {
       })
     }
 
-    // Fetch the message and verify ownership
-    const { data: msg, error: msgError } = await supabase
-      .from('chat_messages')
-      .select('id, answer, summary, user_id')
-      .eq('id', message_id)
-      .single()
-
-    if (msgError || !msg) {
+    // The member's own message, read through the member record. One that
+    // is not theirs is "not found", the same as one that does not exist.
+    const msg = await pullOwnChatMessage(supabase, user.id, message_id).catch((e) => { console.error('[summarize] message read failed:', e); return null })
+    if (!msg) {
       return new Response(JSON.stringify({ error: 'Message not found' }), {
         status: 404,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
-
-    if (msg.user_id !== user.id) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 403,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }

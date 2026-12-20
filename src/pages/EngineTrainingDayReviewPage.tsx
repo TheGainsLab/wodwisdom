@@ -4,14 +4,9 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase, CHAT_ENDPOINT, getAuthHeaders } from '../lib/supabase';
 import Nav from '../components/Nav';
 import { formatMarkdown } from '../lib/formatMarkdown';
-import {
-  loadUserProgress,
-  getProgramMapping,
-  loadWorkoutForDay,
-  getWorkoutSessionByDay,
-  isPersonalBestSession,
-  type EngineWorkoutSession,
-} from '../lib/engineService';
+/** What this page reads of the server's answer for the day (engine-day-open). */
+interface SavedSession { id: string; position: number; day_type: string; modality: string | null; units: string | null; total_output: number; actual_pace: number | null; performance_ratio: number | null; is_pr: boolean }
+interface DayOpened { day_type_name: string | null; saved: SavedSession | null }
 import { buildEngineShareCardData } from '../lib/shareCard';
 import ShareCardModal from '../components/competitionHistory/ShareCardModal';
 import { ChevronLeft, Share2 } from 'lucide-react';
@@ -285,10 +280,9 @@ export default function EngineTrainingDayReviewPage({ session: _session }: { ses
   const selectedUnits = navState?.units;
   const [navOpen, setNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [programVersion, setProgramVersion] = useState<string | null>(null);
+  const [hasProgram, setHasProgram] = useState(false);
   const [dayTypeName, setDayTypeName] = useState<string>('');
-  const [completedSession, setCompletedSession] = useState<EngineWorkoutSession | null>(null);
-  const [completedIsPR, setCompletedIsPR] = useState(false);
+  const [completedSession, setCompletedSession] = useState<SavedSession | null>(null);
   const [showShare, setShowShare] = useState(false);
 
   const programDay = Number(dayNumber);
@@ -296,38 +290,14 @@ export default function EngineTrainingDayReviewPage({ session: _session }: { ses
   useEffect(() => {
     (async () => {
       try {
-        const progress = await loadUserProgress();
-        const version = progress?.engine_program_version || null;
-        setProgramVersion(version);
-        if (!version) {
-          setLoading(false);
-          return;
-        }
-
-        const mapping = await getProgramMapping(version);
-        const entry = mapping.find((m) => m.program_sequence_order === programDay);
-        if (!entry) {
-          setLoading(false);
-          return;
-        }
-
-        const w = await loadWorkoutForDay(entry.engine_workout_day_number);
-
-        if (w?.day_type) {
-          const { data: dt } = await supabase
-            .from('engine_day_types')
-            .select('name')
-            .eq('id', w.day_type)
-            .maybeSingle();
-          setDayTypeName(dt?.name || w.day_type);
-        }
-
-        // A completed session for this day (if any) → enable re-sharing its card.
-        const s = await getWorkoutSessionByDay(programDay).catch(() => null);
-        if (s?.completed && s.total_output != null && s.day_type !== 'time_trial') {
-          setCompletedSession(s);
-          setCompletedIsPR(await isPersonalBestSession(s).catch(() => false));
-        }
+        // The day's name, and the session saved on it with whether it is a
+        // best, come from the server (engine-day-open): this page asks nothing else.
+        const { data, error } = await supabase.functions.invoke('engine-day-open', { body: { position: programDay } });
+        const opened = (error ? null : data) as (DayOpened & { no_program?: boolean; error?: string }) | null;
+        if (!opened || opened.error || opened.no_program) return;
+        setHasProgram(true);
+        setDayTypeName(opened.day_type_name ?? '');
+        setCompletedSession(opened.saved);
       } finally {
         setLoading(false);
       }
@@ -369,7 +339,7 @@ export default function EngineTrainingDayReviewPage({ session: _session }: { ses
               <div className="page-loading">
                 <div className="loading-pulse" />
               </div>
-            ) : !programVersion ? (
+            ) : !hasProgram ? (
               <p style={{ color: 'var(--text-dim)' }}>
                 You don't have an active Engine program. Start one from the{' '}
                 <button
@@ -420,9 +390,9 @@ export default function EngineTrainingDayReviewPage({ session: _session }: { ses
 
       {showShare && completedSession && (
         <ShareCardModal
-          data={buildEngineShareCardData(completedSession, {
+          data={buildEngineShareCardData({ ...completedSession, sequence_position: completedSession.position }, {
             dayTypeLabel: dayTypeName || completedSession.day_type || 'Engine',
-            isPR: completedIsPR,
+            isPR: completedSession.is_pr,
           })}
           cacheId={completedSession.id}
           onClose={() => setShowShare(false)}

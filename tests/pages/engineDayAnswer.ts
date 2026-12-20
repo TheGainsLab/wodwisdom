@@ -190,6 +190,7 @@ export function engineDayOpen(tables: Record<string, Row[]>) {
         next: after ? { position: position + 1, day_type: (dayAt(position + 1)?.day_type as string | null) ?? null } : null,
         timeTrialPosition: (inMonth.find((m) => catalog(m.engine_workout_day_number)?.day_type === 'time_trial')?.program_sequence_order as number | null) ?? null,
         reason: written(position)?.reason ?? null,
+        typeNames: Object.fromEntries(((tables.engine_day_types ?? []) as Array<{ id: string; name: string }>).map((t) => [t.id, t.name])),
       },
       // deno-lint-ignore no-explicit-any
       day: workout ? ({ workout, rocketA } as any) : null,

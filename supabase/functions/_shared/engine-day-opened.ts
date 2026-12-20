@@ -28,6 +28,21 @@ export interface HistoryRow {
   effort: number | null;
 }
 
+/** The session saved on this day, as the share card shows it. */
+export interface SavedSession {
+  id: string;
+  position: number;
+  day_type: string;
+  modality: string | null;
+  units: string | null;
+  total_output: number;
+  actual_pace: number | null;
+  performance_ratio: number | null;
+  /** True when its pace is above every other session the member has saved of
+   *  this kind of day on this machine in this unit, or it is the only one. */
+  is_pr: boolean;
+}
+
 export interface DayOpened {
   position: number;
   /** The day the member is on, as stored. Null when it is not on file. */
@@ -43,6 +58,8 @@ export interface DayOpened {
    *  it is not opened on a number nobody stored. */
   locked: boolean;
   workout: { id: string; day_type: string; set_rest_seconds: number | null } | null;
+  /** The name on file for this kind of day. Null when none is on file or the day is not shown. */
+  day_type_name: string | null;
   /** The sequencer's line for a day it wrote. */
   reason: string | null;
   layout: DayLayout | null;
@@ -54,9 +71,39 @@ export interface DayOpened {
   done: boolean;
   /** The member's past sessions of this day's type, on any machine, newest first. */
   history: { count: number; rows: HistoryRow[]; more: number } | null;
+  /** The newest session saved on this day in the current pass, for the share
+   *  card. Null when none is saved, it has no total, or the day is a time trial. */
+  saved: SavedSession | null;
 }
 
-interface SessionRead { id?: string; date?: string; created_at?: string | null; program_version?: string | null; sequence_position?: number | null; day_type?: string | null; modality?: string | null; units?: string | null; actual_pace?: number | string | null; perceived_exertion?: number | null }
+const numOrNull = (v: unknown): number | null => { if (v == null || v === "") return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+
+/** The share card's session for a position. The sessions arrive newest first. */
+export function savedSession(sessions: SessionRead[], position: number, version: string, restartAt: string | null): SavedSession | null {
+  const s = sessions.find((x) => x.sequence_position === position && isCurrentPassSession(x, version, restartAt));
+  const total = numOrNull(s?.total_output);
+  if (!s || total == null || !s.day_type || s.day_type === "time_trial") return null;
+  const pace = numOrNull(s.actual_pace);
+  // Against every other saved session of this kind of day on the same machine
+  // and unit, in any program and any pass. A session with no pace, machine or
+  // unit stored is not called a best.
+  const others = pace != null && s.modality && s.units
+    ? sessions.filter((x) => x.id !== s.id && x.day_type === s.day_type && x.modality === s.modality && x.units === s.units).map((x) => numOrNull(x.actual_pace)).filter((n): n is number => n != null)
+    : null;
+  return {
+    id: String(s.id ?? ""),
+    position,
+    day_type: s.day_type,
+    modality: s.modality ?? null,
+    units: s.units ?? null,
+    total_output: total,
+    actual_pace: pace,
+    performance_ratio: numOrNull(s.performance_ratio),
+    is_pr: others != null && pace != null && others.every((o) => pace > o),
+  };
+}
+
+export interface SessionRead { total_output?: number | string | null; performance_ratio?: number | string | null; id?: string; date?: string; created_at?: string | null; program_version?: string | null; sequence_position?: number | null; day_type?: string | null; modality?: string | null; units?: string | null; actual_pace?: number | string | null; perceived_exertion?: number | null }
 
 export function dayOpened(input: { position: number; profile: Record<string, unknown> | null; place: EngineDayPlace; day: OpenEngineDay | null }): DayOpened {
   const { position, profile, place, day } = input;
@@ -76,6 +123,7 @@ export function dayOpened(input: { position: number; profile: Record<string, unk
     not_found: !place.inProgram || day == null,
     locked,
     workout: shown ? { id: day.workout.id, day_type: day.workout.day_type, set_rest_seconds: day.workout.set_rest_seconds ?? null } : null,
+    day_type_name: shown ? place.typeNames[day.workout.day_type] ?? null : null,
     reason: shown ? place.reason : null,
     layout: shown ? dayLayout(day.workout) : null,
     next: place.next,
@@ -98,5 +146,6 @@ export function dayOpened(input: { position: number; profile: Record<string, unk
       }),
       more: ofType.length > HISTORY_SHOWN ? ofType.length - HISTORY_SHOWN : 0,
     } : null,
+    saved: shown ? savedSession(sessions, position, day.version, restartAt) : null,
   };
 }
