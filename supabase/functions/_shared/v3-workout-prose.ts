@@ -41,6 +41,8 @@ export interface MovementRow {
   scaling_note: string | null;
   /** The percentage of the athlete's max behind a strength weight. */
   target_pct_1rm?: number | null;
+  /** The profile lift that percentage is of, saved since 2026-12-20 (D98). */
+  load_lift?: string | null;
   /** The machine a cardio movement is done on, when one was set. */
   cardio_modality?: string | null;
   sort_order: number;
@@ -53,7 +55,7 @@ export interface MovementRow {
 // text and the program writers' alike. The member record reads the program's
 // blocks and movements with these and nothing else reads them for an AI.
 export const MOVEMENT_COLUMNS =
-  "block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, counts_toward, sort_order";
+  "block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, load_lift, cardio_modality, counts_toward, sort_order";
 export const BLOCK_COLUMNS =
   "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, stimulus_note, block_intent, block_notes, cardio_modality, sort_order";
 
@@ -113,7 +115,9 @@ export function formatMovement(m: MovementRow): string {
   // (until 2026-12-09 this line wrote "lbs" for a weight with no unit).
   if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? ""}`);
   else if (m.weight_unit != null) parts.push(`weight unit ${m.weight_unit}`);
-  if (typeof m.target_pct_1rm === "number" && m.target_pct_1rm > 0) parts.push(`${m.target_pct_1rm}% of max`);
+  // Which lift's max, when it is saved: an accessory or a metcon barbell is a
+  // percentage of ANOTHER lift's max, and "of max" alone would not say whose.
+  if (typeof m.target_pct_1rm === "number" && m.target_pct_1rm > 0) parts.push(`${m.target_pct_1rm}% of ${m.load_lift ? `${m.load_lift.replace(/_/g, " ")} max` : "max"}`);
   if (m.rpe != null) parts.push(`RPE ${m.rpe}`);
   if (m.time_seconds != null) parts.push(`${m.time_seconds}s`);
   const distLabel = schemeLabel(m.distance_scheme);

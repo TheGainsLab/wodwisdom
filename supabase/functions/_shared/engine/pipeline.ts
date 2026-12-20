@@ -15,6 +15,7 @@
  * surface-side in generate-program-v3.
  */
 
+import { writeLoads } from "../written-loads.ts";
 import { requireUnits } from "../units-on-file.ts";
 import { TWO_DAY_FILL_ADDENDUM } from "../v2-system-prompt.ts";
 import type { WriterPayload } from "../build-writer-payload.ts";
@@ -367,12 +368,13 @@ export async function callWeekFill(
       : []),
     hasComposed
       ? "- THE WEEK'S METCONS ARE ALREADY WRITTEN (below). Each is put into its day for you exactly as shown. Do NOT write a metcon block: the form does not offer one. Write every other block of the day around it."
-      : "- The metcon's EXPECTED completion time must land inside the skeleton's stated metcon_focus window; a time cap may sit above it as a ceiling, never below.",
+      : "- The metcon's clock (an AMRAP, EMOM or intervals piece) or its time cap (a for-time piece) lands inside the skeleton's stated metcon_focus window. Do not state how long it will take this athlete.",
     priorWeeks.length > 0
       ? `- PROGRESS from ${memberFile ? "the weeks already written, in THEIR PROGRAM, per the plan's arc" : "the prior weeks below per the month_plan's arc"} (add load/volume, advance schemes) — do NOT copy them verbatim. ` +
-        `When a WHAT THE ATHLETE ACTUALLY DID block is present above, it OUTRANKS the prior weeks as written: progress from the loads ` +
-        `that were lifted and the results that were logged, not from what was planned; do not progress from a day or block that was not done; ` +
-        `read each skip reason for what it says; after a layoff of a week or more, ease back in.`
+        `When a WHAT THE ATHLETE ACTUALLY DID block is present above, it OUTRANKS the prior weeks as written: what was lifted and logged, ` +
+        `not what was planned, tells you whether to step a lift's percentage up, hold it or ease it; do not progress from a day or block that was not done; ` +
+        `read each skip reason for what it says. When that block ends with a "Last logged N days ago" line, ease back in: that line is the app's count, and you count no days yourself. ` +
+        `You choose the percentage; you never work a weight out from a logged weight.`
       : `- This is week 1 — set the cycle's opening baseline.`,
     ...(memberFile
       ? ["- WHAT THEY HAVE ASKED THE COACH TO KEEP, in their file, applies to this week: honour each request inside the skeleton's day types, in the blocks you write (emphasis, volume and movement choice, never the day count)."]
@@ -581,6 +583,10 @@ export async function finishWrittenWeeks(
   skeleton: SkeletonOutput,
   pack: DomainPack,
 ): Promise<{ guardLog: string[]; formProblems: string[] }> {
+  // Every barbell weight is the app's: the percentage the writer chose times
+  // the max in the payload (written-loads.ts, D98). Before the estimates and
+  // the guard, which read the weights.
+  const loads = writeLoads(output.weeks ?? [], payload.lifts, requireUnits(payload.basics.units));
   await recomputeBenchmarks(output, resolveGender(payload), [], pack);
   const guard = pack.recovery.clampLoadSanity(output, payload.lifts);
   const formProblems = (output.weeks ?? []).flatMap((wk) =>
@@ -589,7 +595,7 @@ export async function finishWrittenWeeks(
       planDays: skeleton.weeks.find((w) => w.week_num === wk.week_num)?.days ?? null,
     })
   );
-  return { guardLog: guard.log, formProblems };
+  return { guardLog: guard.log, formProblems: [...formProblems, ...loads.problems] };
 }
 
 /**

@@ -118,7 +118,7 @@ const BRIEFING_MEMBER_TEXT_RULES =
 // used to be asked how long the work would take the athlete, what would
 // limit them, and for working weights multiplied out from their maxes.
 const BRIEFING_NUMBERS_RULE =
-  "- NUMBERS ABOUT THE ATHLETE: a load, a pace, a percentage, a duration or any other number about this athlete is given only when it is written in what you are given: the workout, their program, their profile, what they logged, or THEIR LOADS. " +
+  "- NUMBERS ABOUT THE ATHLETE: a load, a pace, a percentage, a duration or any other number about this athlete is given only when it is written in what you are given: the workout, their program, their profile, what they logged, THEIR LOADS or THEIR PACES. " +
   "A weight comes from the workout as written, or from a line of THEIR LOADS (quote the number on that line and name the lift); never multiply a percentage out, convert, round or estimate one yourself. " +
   "Never predict how long the session or a block will take them, what will limit them, or an effort number (RPE, heart rate) that is not written in the workout: a time cap or planned minutes written in the workout may be quoted as written. " +
   "Where the number is not there, describe the effort in words instead ('a weight you could move for about eight clean reps', 'a pace you could hold a conversation at').";

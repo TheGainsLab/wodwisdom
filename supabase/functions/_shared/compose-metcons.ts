@@ -21,6 +21,7 @@ import {
 
 import { movementListFor, type WriterPayload } from "./build-writer-payload.ts";
 import { blockFormProblems } from "./form-check.ts";
+import { writeBlockLoads } from "./written-loads.ts";
 import { metconBlockOf, slotsWithoutAPiece } from "./place-metcons.ts";
 import type { TrainingDesignInput } from "./training-design-input.ts";
 
@@ -78,6 +79,10 @@ export async function composeMetconsForSlots(opts: {
   priorSlots?: MetconSlot[];
   priorPieces?: ComposedMetcon[];
   auditOpts: AuditOpts;
+  /** The lifts on the member's profile: every barbell weight in a piece is
+   *  worked out from the percentage the composer chose and these
+   *  (written-loads.ts, D98). The composer writes no barbell weight. */
+  lifts: Record<string, number | null | undefined>;
   logPrefix?: string;
 }): Promise<ComposeResult> {
   const tag = opts.logPrefix ?? "[compose-metcons]";
@@ -105,9 +110,13 @@ export async function composeMetconsForSlots(opts: {
 
   // What code counts across the month, plus the form of each new piece.
   const check = (o: MetconComposerOutput) => {
+    // The weights first: the form check and the counts read the piece as it will be saved.
+    const loads = onlyNew(o.metcons).map((piece) => writeBlockLoads({ block_type: "metcon", movements: piece.movements }, opts.lifts, requireUnits(opts.inputs.units), `W${piece.week_num}D${piece.day_num}`));
+    const loadLines = loads.flatMap((l) => l.log);
+    if (loadLines.length) console.log(`${tag} barbell weights written by the app:\n  - ${loadLines.join("\n  - ").slice(0, 4000)}`);
     const counts = auditMetconVariety(o, auditOpts);
     const form = metconFormProblems(onlyNew(o.metcons));
-    return { violations: [...counts.violations, ...form], warnings: counts.warnings };
+    return { violations: [...counts.violations, ...form, ...loads.flatMap((l) => l.problems)], warnings: counts.warnings };
   };
   let { output, repairs } = await composeRepaired();
   let audit = check(output);

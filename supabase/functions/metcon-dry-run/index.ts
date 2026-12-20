@@ -585,6 +585,7 @@ Deno.serve(async (req) => {
       priorSlots: slots.filter((s) => s.week_num < week),
       priorPieces: priorPieces.filter((p) => p.week_num < week),
       auditOpts: { engineActive: build.payload.engine_active },
+      lifts: build.payload.lifts,
       logPrefix: "[metcon-dry-run]",
     });
     return json({

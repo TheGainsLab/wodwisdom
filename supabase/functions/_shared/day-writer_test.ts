@@ -14,7 +14,7 @@ import {
 import { blockRulesForAChange, weekWriterSystemPrompt } from "./v2-system-prompt.ts";
 import { metconComposerSystemPrompt } from "./metcon-composer-prompt.ts";
 import { MODELS } from "./model-profiles.ts";
-import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_SKILL_CAPS_FIRST, WRITER_RULE_WORK } from "./writer-rules.ts";
+import { HOW_TO_READ_THE_FILE, memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_SKILL_CAPS_FIRST, WRITER_RULE_WORK, EFFORT_NOTE } from "./writer-rules.ts";
 
 const read = (rel: string) => Deno.readTextFileSync(new URL(rel, import.meta.url));
 const payload = {
@@ -187,7 +187,7 @@ Deno.test("reading the reply: a block keeps its type, an id that is not on a nam
   }, weekInput.days);
   assertEquals(week.changed.map((c) => c.block_id), ["a4"]);
   assertEquals(week.nothing, { 2: "No burpees on this day." });
-  assertEquals(readDayChanges(null, input.days), { changed: [], nothing: {}, lowered: [] });
+  assertEquals(readDayChanges(null, input.days), { changed: [], nothing: {}, lowered: [], loadProblems: [] });
   assertEquals(roundBarbellWeights({ block_type: "metcon", movements: [{ movement: "Kettlebell Swing", weight: 53, weight_unit: "lbs", on_barbell: false }] } as unknown as BlockPrescription).movements?.[0].weight, 53);
 });
 
@@ -221,24 +221,27 @@ Deno.test("it is sent the composer's reference articles and example workouts, in
 Deno.test("a weight above the member's max is lowered to it, as a program build lowers one; a max attempt is left alone", () => {
   const strength = { block_type: "strength", movements: [{ movement: "Back Squat", sets: 5, reps: 3, weight: 300, weight_unit: "lbs" }] } as unknown as BlockPrescription;
   const days = [{ dayNum: 2, blocks: [{ id: "s1", original: strength, purposeNow: "" }, { id: "s2", original: strength, purposeNow: "" }, { id: "s3", original: strength, purposeNow: "" }] }];
-  const squat = (weight: number, notes?: string) => ({ block_type: "strength", ...(notes ? { block_notes: notes } : {}), movements: [{ movement: "Back Squat", sets: 5, reps: 3, weight, weight_unit: "lbs", on_barbell: true, counts_toward: "back_squat" }] });
+  // The writer gives a percentage; the app writes the weight from the max on file (D98).
+  const squat = (pct: number, notes?: string) => ({ block_type: "strength", ...(notes ? { block_notes: notes } : {}), movements: [{ movement: "Back Squat", sets: 5, reps: 3, target_pct_1rm: pct, on_barbell: true, counts_toward: "back_squat" }] });
   const reply = { changed: [
-    { block_id: "s1", block: squat(300), purpose: "", what_changed: "" },
-    { block_id: "s2", block: squat(250), purpose: "", what_changed: "" },
-    { block_id: "s3", block: squat(300, "1RM attempt"), purpose: "", what_changed: "" },
+    { block_id: "s1", block: squat(104.5), purpose: "", what_changed: "" },
+    { block_id: "s2", block: squat(87), purpose: "", what_changed: "" },
+    { block_id: "s3", block: squat(104.5, "1RM attempt"), purpose: "", what_changed: "" },
   ] };
-  const out = readDayChanges(structuredClone(reply), days, { lifts: { back_squat: 287 }, weekNum: 3 });
-  // 300 against a 287 max: lowered to the max, down to loadable plates. 250 is under it. The attempt is left.
+  const out = readDayChanges(structuredClone(reply), days, { lifts: { back_squat: 287 }, weekNum: 3, units: "lbs" });
+  // 104.5% of 287 is 300 on the bar: lowered to the max, down to loadable plates. 87% is 250, under it. The attempt is left.
   assertEquals(out.changed.map((c) => c.block.movements?.[0].weight), [285, 250, 300]);
+  assertEquals(out.loadProblems, []);
   assertEquals(out.lowered.length, 1);
   assert(out.lowered[0].includes("Week 3 Day 2") && out.lowered[0].includes("Back Squat") && out.lowered[0].includes("300lbs → 285lbs"));
   // It is the build's own check, not a second copy of it.
   const src = read("./day-writer.ts");
   assert(src.includes('import { clampLoadSanity } from "./programmatic-fixes.ts";') && src.includes("clampLoadSanity({ weeks:"));
-  // No max on file for the lift: nothing to judge against, nothing lowered.
-  assertEquals(readDayChanges(structuredClone(reply), days, { lifts: { back_squat: null }, weekNum: 3 }).changed[0].block.movements?.[0].weight, 300);
-  // The call checks every reply against the member's maxes, and a lowered weight is recorded as a build records it.
-  assert(src.includes("readDayChanges(toolUse.input, input.days, { lifts: input.payload.lifts ?? {}, weekNum: input.weekNum })"));
+  // No max on file for the lift: no weight is written, and the member is told how to choose one.
+  const noMax = readDayChanges(structuredClone(reply), days, { lifts: { back_squat: null }, weekNum: 3, units: "lbs" }).changed[0].block.movements?.[0];
+  assertEquals([noMax?.weight, noMax?.scaling_note, noMax?.target_pct_1rm], [undefined, EFFORT_NOTE, 104.5]);
+  // The call works out every reply's weights from the member's maxes, and a lowered weight is recorded as a build records it.
+  assert(src.includes("readDayChanges(toolUse.input, input.days, { lifts: input.payload.lifts ?? {}, weekNum: input.weekNum, units })"));
   const chat = read("../chat/index.ts");
   assert(chat.includes('stage: "load_clamp",') && chat.includes("violations: out.lowered!,") && chat.includes('meta: { source: "change" },'));
   // The athlete is told (Matt, 2026-12-13): each changed block carries what was

@@ -168,9 +168,11 @@ export const SKILL_RATINGS_PROMPT = [
 // Rounding + prompt renders
 // ============================================================
 
-/** How a barbell weight is rounded, in the member's unit. */
+/** How a band becomes a load: the composer gives the percentage, the app the
+ *  weight (written-loads.ts, D98). Until 2026-12-20 the composer was told to
+ *  multiply the midpoint by the max and round down itself. */
 export function roundingRule(units: "lbs" | "kg"): string {
-  return `Take the band midpoint of the athlete's parent-lift 1RM, round DOWN to the nearest plate-math step (${units === "kg" ? "2.5 kg" : "5 lbs"}); round down on ties or equipment limits.`;
+  return `Give the band's midpoint as target_pct_1rm, with load_lift the parent lift. The app multiplies it by that lift's max and rounds to the nearest ${units === "kg" ? "2.5 kg" : "5 lbs"}. You write no barbell weight.`;
 }
 
 /** The load table rendered for the composer, in the member's unit only. */
@@ -184,7 +186,7 @@ export function cyclingLoadBandsPrompt(units: "lbs" | "kg"): string {
   const all = [...new Set([db.standard.women[u], db.standard.men[u], db.strong.women[u], db.strong.men[u]])].sort((a, b) => a - b);
   const sizes = `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]} ${u}`;
   return [
-    "CYCLING LOAD BANDS (% of THIS athlete's 1RM in the parent lift — the shared definition; adjectives without a band are a defect):",
+    "CYCLING LOAD BANDS (the percentage of THIS athlete's 1RM in the parent lift that you give as target_pct_1rm — the shared definition; adjectives without a band are a defect):",
     ...Object.entries(CYCLING_LOAD_CLASSES).map(([cls, def]) => {
       const bands = (Object.entries(def.bands) as Array<[LoadBand, [number, number] | null]>)
         .filter(([, r]) => r != null)
@@ -197,8 +199,8 @@ export function cyclingLoadBandsPrompt(units: "lbs" | "kg"): string {
     // or stronger athletes 70 for men and 50 for women. We don't need the 40").
     // Kettlebells are the composer's choice. The medicine ball is one weight per sex.
     `  - dumbbell (metcons): the sizes are ${sizes}. Generally ${w(db.standard.men)} for men and ${w(db.standard.women)} for women; ${w(db.strong.men)} for men and ${w(db.strong.women)} for women for a stronger or more advanced athlete. Pick the size that fits THIS athlete and write it on the movement (weight, per dumbbell). No other dumbbell weight.`,
-    "  - kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight).",
+    "  - kettlebell: no band and no default. Pick a size that exists for THIS athlete and write it on the movement (weight). It is a choice of equipment, not a number worked out from a lift.",
     `  - medicine ball: always ${w(mb.men)} for men and ${w(mb.women)} for women.`,
-    `  Rounding: ${roundingRule(u)}`,
+    `  From band to load: ${roundingRule(u)}`,
   ].join("\n");
 }

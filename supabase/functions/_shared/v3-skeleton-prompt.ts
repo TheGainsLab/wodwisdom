@@ -218,7 +218,7 @@ No day contains a standalone cardio block, for any member, whatever the file say
 
 LAST MONTH CONTINUITY (when the file has THEIR PROGRAM)
 THEIR PROGRAM is the month they have just trained, as it was written. PROGRESS from it, never penalize. What was written is the backbone; what they logged (WHAT THE ATHLETE ACTUALLY DID, WHAT ELSE THEY LOGGED) only lets you push a lift faster or ease one back. Not logging is NEUTRAL: it may just mean the athlete didn't log. Progress as normal; NEVER cut sessions, deload, trim volume, or regress on that basis.
-  - Strength: build strength_progression as a step UP from that month's top percentage and number of sessions for the lifts you train this cycle.
+  - Strength: build strength_progression as a step UP from that month's top percentage and number of days for the lifts you train this cycle. Both are counted for you in THEIR STRENGTH IN THAT MONTH, COUNTED BY THE APP: read them there, and do not count days or look for the top percentage yourself. A lift with no line there was not trained in a strength block that month.
   - What they logged for a lift: sets made as written at an RPE of about 8 or under → progress that lift a bit harder; clear struggle (sets missed and an RPE of about 9 or more across sessions) → ease THAT ONE lift. Never generalize one lift's struggle into a cycle-wide cut.
   - Metcons: rebalance toward the time domains that month under-served, consistent with the mix rule above.
 

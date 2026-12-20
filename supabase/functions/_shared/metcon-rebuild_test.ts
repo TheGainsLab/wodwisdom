@@ -245,8 +245,7 @@ Deno.test("loads: the medicine ball is one weight per sex, dumbbells are two fix
   for (const text of [METCON_COMPOSER_SYSTEM_PROMPT]) {
     assert(text.includes("medicine ball: always 20 lbs for men and 14 lbs for women."));
     assert(text.includes("dumbbell (metcons): the sizes are 35, 50 and 70 lbs. Generally 50 lbs for men and 35 lbs for women; 70 lbs for men and 50 lbs for women for a stronger or more advanced athlete. Pick the size that fits THIS athlete and write it on the movement (weight, per dumbbell). No other dumbbell weight."));
-    assert(text.includes("A movement gets a weight or the no-max note, never both."));
-    assert(text.includes("kettlebell: no band and no default. Choose the weight for THIS athlete from their lifts and write it on the movement (weight)."));
+    assert(text.includes("kettlebell: no band and no default. Pick a size that exists for THIS athlete and write it on the movement (weight). It is a choice of equipment, not a number worked out from a lift."));
   }
   // The week writer writes no metcon, so it is not given the metcon load table at all.
   assert(!weekWriterSystemPrompt("lbs").includes("CYCLING LOAD BANDS"));
@@ -256,8 +255,8 @@ Deno.test("loads: the medicine ball is one weight per sex, dumbbells are two fix
   assert(!/\bkg\b/.test(cyclingLoadBandsPrompt("lbs")) && !/\blbs?\b/.test(cyclingLoadBandsPrompt("kg")));
   assert(!lbs.includes("22.5 kg") && !lbs.includes("2.5 kg"));
   assert(kg.includes("dumbbell (metcons): the sizes are 15, 22.5 and 32 kg. Generally 22.5 kg for men and 15 kg for women; 32 kg for men and 22.5 kg for women for a stronger or more advanced athlete."));
-  assert(kg.includes("medicine ball: always 9 kg for men and 6 kg for women.") && kg.includes("nearest plate-math step (2.5 kg)"));
-  assert(lbs.includes("nearest plate-math step (5 lbs)"));
+  assert(kg.includes("medicine ball: always 9 kg for men and 6 kg for women.") && kg.includes("rounds to the nearest 2.5 kg. You write no barbell weight."));
+  assert(lbs.includes("rounds to the nearest 5 lbs. You write no barbell weight."));
   // The fixed table is gone.
   assert(!/light 35 · moderate 50 · heavy 70/.test(CYCLING_LOAD_BANDS_PROMPT));
   assert(!read("./conditioning-definitions.ts").includes("IMPLEMENT_TIER_DEFAULTS"));

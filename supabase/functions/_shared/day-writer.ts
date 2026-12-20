@@ -55,6 +55,7 @@ import { weekLabel } from "./program-position-answer.ts";
 import { COUNTS_TOWARD_INSTRUCTION } from "./counts-toward.ts";
 import { weightToStore } from "./save-program-v3.ts";
 import { clampLoadSanity } from "./programmatic-fixes.ts";
+import { type LoadMovement, writeBlockLoads } from "./written-loads.ts";
 import type { WriterOutput } from "./v2-output-schema.ts";
 import { memberFileBlock, WRITER_RULE_BARBELL_MAX, WRITER_RULE_MOVEMENT_LIST, WRITER_RULE_ON_BARBELL, WRITER_RULE_SKILL_CAPS_FIRST, WRITER_RULE_WORK } from "./writer-rules.ts";
 
@@ -73,7 +74,8 @@ Everything above is how this athlete's program is written, and all of it still a
 - Rewrite ONLY the blocks the request touches, and in each of them change only what the request touches. Everything else in that block stays exactly as written: the other movements, their order, sets, reps, loads, rests, the format, the time cap and the scaling notes.
 - A block the request does not touch is NOT emitted. If nothing on a day is touched by the request, emit no block for that day and say why, in one plain sentence, in nothing_applies.
 - When the request is to add something, add it inside the block where it belongs and keep everything that block already has. Never replace a block's work to make room. You cannot add a block to a day or remove one.
-- Whatever you put in follows every rule above, exactly as if you were writing that block for the first time: the movement list for that kind of block, loads worked out from the athlete's own numbers, implement sizes that exist, the typed format, and the tags every movement carries.
+- Whatever you put in follows every rule above, exactly as if you were writing that block for the first time: the movement list for that kind of block, a barbell's load given as its lift and a percentage (the app writes the weight), implement sizes that exist, the typed format, and the tags every movement carries.
+- A movement you leave as it is keeps the line it has: give its percentage again exactly as written (and its lift), or, where its line shows a weight and no percentage, that same weight. Its saved weight is then kept to the plate.
 - Keep each block's purpose, unless THE MEMBER'S REQUEST says otherwise. Do not make one block repeat what another block of the same day already does.
 - THE MEMBER'S REQUEST may name the replacement or may leave it to you. Where it leaves it to you, choose as you would when writing the program.
 - purpose, for a METCON: the line the athlete reads to do the workout — how to pace it, how to break it up, what it should feel like. Start from THE LINE THE MEMBER READS UNDER IT and alter only what your rewrite made untrue. It is NEVER a note about what was changed, restored, swapped or replaced, and it never mentions a request, the plan or the original.
@@ -153,7 +155,7 @@ export const CHANGE_RULE_PLAN =
 export const CHANGE_RULE_MINUTES =
   "- The plan's Minutes line (when present on a day) is that day's time allocation and part of each block's PURPOSE: a block you rewrite still occupies about its allotted minutes. A metcon stays inside its time domain.";
 export const CHANGE_RULE_WHAT_THEY_DID =
-  "- When you set a load or a volume, work from WHAT THE ATHLETE ACTUALLY DID in their file where it is there: the loads that were lifted and the results that were logged, not what was planned. Do not build on a day or block that was not done.";
+  "- When you choose a percentage or a volume, read WHAT THE ATHLETE ACTUALLY DID in their file where it is there: what was lifted and logged, not what was planned, tells you whether to step the percentage up, hold it or ease it. Do not build on a day or block that was not done. You choose the percentage; you never work a weight out from a logged weight.";
 export const CHANGE_RULE_SAVED_REQUESTS =
   "- WHAT THEY HAVE ASKED THE COACH TO KEEP, in their file, still applies to the blocks you rewrite. Where it disagrees with THE MEMBER'S REQUEST, the request wins.";
 
@@ -325,6 +327,10 @@ export interface DayChangeResult {
   model: string;
   /** Weights above the member's max that were lowered to it, one line each. */
   lowered?: string[];
+  /** Barbell loads the writer gave the wrong way (its own weight, or a
+   *  percentage with no lift): no weight could be worked out for them. The
+   *  caller sends the days back once, and saves nothing while any remain. */
+  loadProblems?: string[];
   /** Set when the writer could not be read: nothing on these days changes. */
   error?: string;
 }
@@ -334,14 +340,17 @@ export interface DayChangeResult {
 export function readDayChanges(
   toolInput: unknown,
   days: ChangeDayInput[],
-  /** The member's maxes and the week, for the over-max check. Left out, no weight is checked. */
-  max?: { lifts: Record<string, number | null>; weekNum: number | null },
-): { changed: DayChange[]; nothing: Record<number, string>; lowered: string[] } {
+  /** The member's maxes, their unit and the week: every barbell weight is
+   *  worked out from these (written-loads.ts, D98) and held under the max.
+   *  Left out, no weight is worked out or checked. */
+  max?: { lifts: Record<string, number | null>; weekNum: number | null; units?: "lbs" | "kg" },
+): { changed: DayChange[]; nothing: Record<number, string>; lowered: string[]; loadProblems: string[] } {
   const input = (toolInput ?? {}) as { changed?: unknown; nothing_applies?: unknown };
   const byId = new Map(days.flatMap((d) => d.blocks).map((b) => [b.id, b]));
   const seen = new Set<string>();
   const changed: DayChange[] = [];
   const lowered: string[] = [];
+  const loadProblems: string[] = [];
   for (const c of (Array.isArray(input.changed) ? input.changed : []) as Array<Record<string, unknown>>) {
     const id = typeof c?.block_id === "string" ? c.block_id : "";
     const original = byId.get(id);
@@ -352,10 +361,21 @@ export function readDayChanges(
     // (generate-program-v3 stageBenchmarkAudit): a weight above the member's
     // own max for that lift is lowered to the max. A block that says it is a
     // max attempt is left alone. Then plates are rounded, as a build's save does.
-    const written = (block.movements ?? []).map((m) => m.weight);
     let guardLog: string[] = [];
+    const dayNum = days.find((d) => d.blocks.some((b) => b.id === id))?.dayNum ?? 0;
+    // Every barbell weight is the app's: the percentage the writer chose times
+    // the max on file. A movement the change leaves alone keeps its saved weight.
+    if (max?.units) {
+      // Matched by name, in order: a lift written on two rows (a work-up and
+      // its back-off) is matched row for row.
+      const nameOf = (m: { movement: string }) => m.movement.trim().toLowerCase();
+      const savedByName = new Map<string, LoadMovement[]>();
+      for (const m of original.original.movements ?? []) savedByName.set(nameOf(m), [...(savedByName.get(nameOf(m)) ?? []), m as LoadMovement]);
+      const loads = writeBlockLoads(block, max.lifts, max.units, `Week ${max.weekNum ?? "?"} Day ${dayNum} ${block.block_type}`, (m) => savedByName.get(nameOf(m))?.shift());
+      loadProblems.push(...loads.problems);
+    }
+    const written = (block.movements ?? []).map((m) => m.weight);
     if (max) {
-      const dayNum = days.find((d) => d.blocks.some((b) => b.id === id))?.dayNum ?? 0;
       const guard = clampLoadSanity({ weeks: [{ week_num: max.weekNum ?? 0, days: [{ day_num: dayNum, blocks: [block] }] }] } as unknown as WriterOutput, max.lifts);
       guardLog = guard.log;
       lowered.push(...guard.log);
@@ -387,7 +407,7 @@ export function readDayChanges(
     if (!days.some((d) => d.dayNum === day) || typeof n.why !== "string" || !n.why.trim()) continue;
     nothing[day] = n.why.trim().slice(0, 300);
   }
-  return { changed, nothing, lowered };
+  return { changed, nothing, lowered, loadProblems };
 }
 
 interface ClaudeResponse {
@@ -434,7 +454,8 @@ export async function writeDayChange(input: DayChangeInput): Promise<DayChangeRe
     // A reply cut off at the size limit is not whole: nothing is taken from it.
     if (data.stop_reason === "max_tokens") return { changed: [], nothing: {}, model, error: "the reply was cut off at the size limit" };
     console.log(`[day-writer] W${input.weekNum} D${input.days.map((d) => d.dayNum).join(",")} ${model} stop=${data.stop_reason} usage: input=${data.usage?.input_tokens} output=${data.usage?.output_tokens}`);
-    const read = readDayChanges(toolUse.input, input.days, { lifts: input.payload.lifts ?? {}, weekNum: input.weekNum });
+    const read = readDayChanges(toolUse.input, input.days, { lifts: input.payload.lifts ?? {}, weekNum: input.weekNum, units });
+    if (read.loadProblems.length > 0) console.warn(`[day-writer] ${read.loadProblems.length} barbell load(s) not given as a percentage: ${read.loadProblems.join(" | ").slice(0, 800)}`);
     if (read.lowered.length > 0) {
       console.log(`[day-writer] ${read.lowered.length} weight(s) above the member's max lowered`);
       for (const line of read.lowered) console.log(`  - ${line}`);
