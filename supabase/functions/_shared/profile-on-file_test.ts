@@ -148,7 +148,7 @@ Deno.test("one profile text for every AI: the coach's block and the writers' fil
   }
   assertEquals(memberProfileText(null), "");
   const file = Deno.readTextFileSync(new URL("./member-record-text.ts", import.meta.url));
-  assert(file.includes('title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: profileUnread ?') && file.includes(': memberProfileText(profile as MemberProfileRow | null) },'));
+  assert(file.includes('title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: profileUnread ?') && file.includes(': memberProfileText(profile as MemberProfileRow | null), read: true },'));
   for (const gone of ["numbersSection", "filledPairs", "THEIR NUMBERS"]) assert(!file.includes(gone), gone);
   assert(typeof memberTextFromRecord === "function");
 });

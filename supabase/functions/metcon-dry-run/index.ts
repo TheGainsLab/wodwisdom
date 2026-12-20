@@ -58,7 +58,7 @@ import {
   proseProblems,
   renderSavedEvaluationForCoach,
 } from "../_shared/evaluation.ts";
-import { pullArchivedAt, pullEvaluations } from "../_shared/member-record.ts";
+import { failedSections, pullArchivedAt, pullEvaluations } from "../_shared/member-record.ts";
 import { memberProfileText, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
@@ -275,6 +275,8 @@ Deno.serve(async (req) => {
       let weekJob: unknown = undefined;
       if (Number.isInteger(body.week)) {
         const record = await loadRecordForText(supa, userId);
+      // A section that could not be read is not an empty one: nothing is tried on it.
+      { const unread = failedSections(record); if (unread.length) return json({ error: `could not be read: ${unread.join(", ")}` }, 503); }
         const month = Number.isInteger(body.month) ? body.month : (editViewFromRecord(record).position?.month ?? 1);
         weekJob = {
           month,
@@ -341,6 +343,8 @@ Deno.serve(async (req) => {
       // The member record, read once: the program's days, which are trained,
       // and the member's file all come from it.
       const record = await loadRecordForText(supa, userId);
+      // A section that could not be read is not an empty one: nothing is tried on it.
+      { const unread = failedSections(record); if (unread.length) return json({ error: `could not be read: ${unread.join(", ")}` }, 503); }
       const view = editViewFromRecord(record);
       if (!view.position) return json({ error: "this member has no program" }, 404);
       const rows = record.sections.program.data.days;

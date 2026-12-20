@@ -367,7 +367,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     // the profile its own, older way, in two sections.
     // A profile that could not be read is said, never taken for "none saved"
     // (D94): their loads, standings and add-ons come from it and are then not written.
-    { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: profileUnread ? `${unread("their profile")} Their loads, their standings and their add-ons come from it and are not shown either. Say the profile could not be read; do not say nothing is saved.` : memberProfileText(profile as MemberProfileRow | null) },
+    { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: profileUnread ? `${unread("their profile")} Their loads, their standings and their add-ons come from it and are not shown either. Say the profile could not be read; do not say nothing is saved.` : memberProfileText(profile as MemberProfileRow | null), read: true },
     // Every percentage of a lift on file, worked out by the server so the
     // coach quotes a load and never multiplies one out (owner, 2026-12-18).
     { key: "loads", title: LIFT_LOADS_TITLE, text: liftLoadsText(profile as { lifts?: Record<string, unknown> | null; units?: string | null } | null), read: !profileUnread },
