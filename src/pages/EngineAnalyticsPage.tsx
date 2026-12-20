@@ -424,11 +424,11 @@ export default function EngineAnalyticsPage({ session }: { session: Session }) {
               <div className="engine-card" style={{ display: 'flex', gap: 24, justifyContent: 'center' }}>
                 <div style={{ textAlign: 'center' }}>
                   <div className="engine-stat-value" style={{ fontSize: 22 }}>{energy.peak}</div>
-                  <div className="engine-stat-label">Peak Pace ({energy.units}/min)</div>
+                  <div className="engine-stat-label">Peak Pace{energy.units ? ` (${energy.units}/min)` : ''}</div>
                 </div>
                 <div style={{ textAlign: 'center' }}>
                   <div className="engine-stat-value" style={{ fontSize: 22 }}>{energy.average}</div>
-                  <div className="engine-stat-label">Avg Pace ({energy.units}/min)</div>
+                  <div className="engine-stat-label">Avg Pace{energy.units ? ` (${energy.units}/min)` : ''}</div>
                 </div>
               </div>
             )}

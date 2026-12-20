@@ -301,10 +301,11 @@ export function formatEngineSession(session: EngineSessionRow): string {
   // with the intensity it asked for. Both are read from the stored workout
   // and never worked out from the saved totals: those do not say how a mixed
   // day was split, and their length counted the rest in (2026-12-09).
+  // Both are the day AS GIVEN, from the workout saved with the session
+  // (D95); the line says so, so they are not read as what was done.
   const work = session.workout ? describeEngineDayWork(session.workout) : "";
-  if (work) parts.push(work);
   const given = session.workout ? describeEngineDayPattern(session.workout, { intensity: true }) : "";
-  if (given) parts.push(given);
+  if (work || given) parts.push(`the day as given: ${[work, given].filter(Boolean).join(", ")}`);
   // No stored workout is on file for the session: said, so the result is not read as the whole of it (D115).
   if (!session.workout) parts.push("its work and rest as given are not on file");
 

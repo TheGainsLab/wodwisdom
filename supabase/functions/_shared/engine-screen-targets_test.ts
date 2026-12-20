@@ -65,7 +65,20 @@ Deno.test("work time is read from the field the day page saves", () => {
   assertEquals(workSeconds(session({ workout_data: { total_work_time: 600 } })), 600);
   assertEquals(workSeconds(session({ workout_data: { total_work_seconds: 300 } })), 300);
   assertEquals(workSeconds(session({ workout_data: {} })), null);
-  assertEquals(calculatePace(session({ actual_pace: null, total_output: 200, workout_data: { total_work_time: 600 } })), 20);
+  // A session saved with no pace has none: it is not worked out from output and time.
+  assertEquals(calculatePace(session({ actual_pace: null, total_output: 200, workout_data: { total_work_time: 600 } })), null);
+});
+
+Deno.test("heart-rate Load: a session with no time trial on its machine and unit, or no work time, has none", () => {
+  const s = session({ average_heart_rate: 150, workout_data: { total_work_time: 600 } });
+  // No trial: before, its intensity was taken as 1.
+  assertEquals(heartRate([s], [], "echo_bike")[0].training_load, null);
+  assertEquals(heartRate([s], [{ modality: "echo_bike", units: "watts", date: "2026-10-01", calculated_rpm: 18 }], "echo_bike")[0].training_load, null);
+  // No work time: before, its length was taken as one minute.
+  const trials = [{ modality: "echo_bike", units: "cal", date: "2026-10-01", calculated_rpm: 18 }];
+  assertEquals(heartRate([session({ average_heart_rate: 150, workout_data: {} })], trials, "echo_bike")[0].training_load, null);
+  // Efficiency needs neither and is still given.
+  assert(heartRate([s], [], "echo_bike")[0].efficiency != null);
 });
 
 Deno.test("heart-rate Load grows with the session's length (it ignored duration)", () => {
