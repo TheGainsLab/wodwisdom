@@ -65,7 +65,9 @@ def expected_weight(mx, pct, units):
 def check_movements(where, movements, lifts, units, found):
     for m in movements or []:
         name = m.get("movement")
-        lift, pct, weight = m.get("load_lift"), m.get("target_pct_1rm"), m.get("weight")
+        # The lift a percentage is of: the one named, else the lift the movement
+        # counts toward (written-loads.ts loadLiftOf; rows saved before build 17 name none).
+        lift, pct, weight = m.get("load_lift") or m.get("counts_toward"), m.get("target_pct_1rm"), m.get("weight")
         if m.get("on_barbell") is False:
             continue
         if lift and pct:
