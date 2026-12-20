@@ -16,12 +16,10 @@ test('strength, every set the same: sets×reps at the weight', () => {
   assert.deepEqual(loggedLines(s, 'lbs'), ['Back Squat: 5×5 at 225 lbs']);
 });
 
-test('strength, weights climbing: the top set on the row, each set when opened', () => {
+test('strength, weights climbing: every set as logged, on the row and when opened (no "top set")', () => {
   const s = snap({ rpe: 8, entries: sets([205, 225, 245]) });
-  assert.equal(loggedOneLine(s, 'lbs'), '3 sets, top 245 lbs · RPE 8');
-  assert.deepEqual(loggedLines(s, 'lbs'), [
-    'Back Squat · set 1: 5 reps at 205 lbs', 'Back Squat · set 2: 5 reps at 225 lbs', 'Back Squat · set 3: 5 reps at 245 lbs',
-  ]);
+  assert.equal(loggedOneLine(s, 'lbs'), '1×5 at 205 lbs, 1×5 at 225 lbs, 1×5 at 245 lbs · RPE 8');
+  assert.deepEqual(loggedLines(s, 'lbs'), ['Back Squat: 1×5 at 205 lbs, 1×5 at 225 lbs, 1×5 at 245 lbs']);
 });
 
 test('a set RPE is not repeated beside the block RPE on the row', () => {

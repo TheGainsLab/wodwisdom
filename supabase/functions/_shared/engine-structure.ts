@@ -9,8 +9,11 @@
  * Two forms per block: `long` for the day screen ("4 rounds · 3:00 work /
  * 1:30 rest") and `compact` for the month list ("4 × 3:00 / 1:30").
  *
- * Pure. No I/O, no imports.
+ * Pure. No I/O. The rest rules and the block count come from the one
+ * resolver (engine-block-resolve), itself pure.
  */
+
+import { blockCountOf, burstEverySeconds, restSeconds } from "./engine-block-resolve.ts";
 
 /** What is read of a day. */
 export interface StructuredDay {
@@ -60,35 +63,11 @@ function num(v: number | number[] | string | undefined, fallback = 0): number {
   return fallback;
 }
 
-// Mirrors resolveRest on the training day page so the two never disagree.
-function rest(v: number | number[] | string | undefined, work: number): number {
-  if (v === undefined || v === null) return 0;
-  if (typeof v === 'number') return v;
-  if (Array.isArray(v)) return v[0];
-  switch (v) {
-    case 'equal_to_work': return work;
-    case 'five_times_work': return work * 5;
-    case 'half_work': return Math.round(work / 2);
-    case 'half_to_two_thirds_work': return Math.round(work * 0.58);
-    case 'double_work': return work * 2;
-    case 'one_third_work': return Math.round(work / 3);
-    case 'two_to_three_times_work': return Math.round(work * 2.5);
-    case 'one_to_one_point_five_times_work': return Math.round(work * 1.25);
-    case 'one_point_five_to_three_times_work': return Math.round(work * 2.25);
-    default: return 0;
-  }
-}
-
-function burstInterval(timing: string): number {
-  const m = timing.match(/every_(\d+)_minutes/);
-  return m ? parseInt(m[1], 10) * 60 : 300;
-}
-
 function describeBlock(bp: BlockParamsLite, isTimeTrial: boolean): BlockDescription | null {
-  const rounds = num(bp.rounds, 1);
-  const work = num(bp.workDuration, 0) || (bp.workDurationOptions?.[0] ?? 0);
-  if (!work) return null;
-  const restDur = rest(bp.restDuration, work) || (bp.restDurationOptions?.[0] ?? 0);
+  const rounds = num(bp.rounds);
+  const work = num(bp.workDuration) || (bp.workDurationOptions?.[0] ?? 0);
+  if (!work || !rounds) return null;
+  const restDur = restSeconds(bp.restDuration, work) || (bp.restDurationOptions?.[0] ?? 0);
 
   if (isTimeTrial) {
     const s = `All-out effort for ${clock(work)}`;
@@ -96,9 +75,10 @@ function describeBlock(bp: BlockParamsLite, isTimeTrial: boolean): BlockDescript
   }
 
   // Flux: base pace with a faster flux segment, alternating through the block.
-  if (bp.workProgression === 'alternating_paces' && bp.baseDuration && bp.fluxDuration) {
-    const base = num(bp.baseDuration, 300);
-    const flux = num(bp.fluxDuration, 60);
+  const base = num(bp.baseDuration);
+  const flux = num(bp.fluxDuration);
+  const every = burstEverySeconds(bp.burstTiming);
+  if (bp.workProgression === 'alternating_paces' && base > 0 && flux > 0) {
     return {
       long: `${clock(work)} · ${clock(base)} base / ${clock(flux)} flux, alternating`,
       compact: `${clock(work)} · ${clock(base)} base / ${clock(flux)} flux`,
@@ -106,8 +86,7 @@ function describeBlock(bp: BlockParamsLite, isTimeTrial: boolean): BlockDescript
   }
 
   // Polarized: continuous with short max bursts on a fixed interval.
-  if (bp.workProgression === 'continuous_with_bursts' && bp.burstTiming && bp.burstDuration) {
-    const every = burstInterval(bp.burstTiming);
+  if (bp.workProgression === 'continuous_with_bursts' && every != null && bp.burstDuration) {
     return {
       long: `${clock(work)} continuous · ${bp.burstDuration}s burst every ${clock(every)}`,
       compact: `${clock(work)} · ${bp.burstDuration}s burst / ${clock(every)}`,
@@ -115,9 +94,7 @@ function describeBlock(bp: BlockParamsLite, isTimeTrial: boolean): BlockDescript
   }
 
   // Flux stages: same shape as flux, flux intensity climbs each round.
-  if (bp.workProgression === 'progressive_flux_intensity' && bp.baseDuration && bp.fluxDuration) {
-    const base = num(bp.baseDuration, 300);
-    const flux = num(bp.fluxDuration, 60);
+  if (bp.workProgression === 'progressive_flux_intensity' && base > 0 && flux > 0) {
     return {
       long: `${clock(work)} · ${clock(base)} base / ${clock(flux)} flux, building each round`,
       compact: `${clock(work)} · ${clock(base)} base / ${clock(flux)} flux ↑`,
@@ -149,7 +126,7 @@ function describeBlock(bp: BlockParamsLite, isTimeTrial: boolean): BlockDescript
 
 export function describeWorkout(workout: StructuredDay): WorkoutStructure {
   const raw = [workout.block_1_params, workout.block_2_params, workout.block_3_params, workout.block_4_params];
-  const count = workout.block_count ?? 1;
+  const count = blockCountOf(workout);
   const isTimeTrial = workout.day_type === 'time_trial';
   const blocks: BlockDescription[] = [];
   for (let i = 0; i < count; i++) {

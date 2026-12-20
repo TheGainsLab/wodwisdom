@@ -42,7 +42,7 @@ const change = (over: Record<string, unknown>) => ({
 Deno.test("1. a change in force: when, which block, what they asked, and the block as it was before", () => {
   const text = coachChangesText([change({})], DAYS, BLOCKS, "America/New_York");
   const lines = text.split("\n");
-  assertEquals(lines[0], `- 2026-12-10, Week 1 Day 3 Metcon. They asked: "ok. can we change that Air Bike to rowing? My bike is broken". In force. Before this change the block was:`);
+  assertEquals(lines[0], `- 2026-12-10, Week 1 Day 3 Metcon. They asked: "ok. can we change that Air Bike to rowing? My bike is broken". Applied; no Undo is recorded for it. Before this change the block was:`);
   assert(text.includes("EMOM 12"), text);
   for (const m of ["Power Clean", "135lbs", "Burpee", "Air Bike", "12 cal"]) assert(text.includes(m), `${m} missing:\n${text}`);
   // What the block holds now is in THEIR PROGRAM: it is not written here.
@@ -61,7 +61,9 @@ Deno.test("2. a change the member undid is written as undone, with the day, and 
 
 Deno.test("3. a change that never applied, or whose block the text does not hold, is not written", () => {
   assertEquals(coachChangesText([change({ outcome: "refused" }), change({ outcome: null })], DAYS, BLOCKS, "UTC"), "");
-  assertEquals(coachChangesText([change({ block_id: "a-block-of-an-older-month" })], DAYS, BLOCKS, "UTC"), "");
+  // A change to a block that was not read is counted and said, not passed over (D94).
+  assertEquals(coachChangesText([change({ block_id: "a-block-of-an-older-month" })], DAYS, BLOCKS, "UTC"),
+    "(1 more change is on record for a block that is not in the two months of their program read here; it is not listed.)");
   assertEquals(coachChangesText([], DAYS, BLOCKS, "UTC"), "");
 });
 
@@ -79,7 +81,7 @@ Deno.test("4. it is a section of the coach's text, beside the program, and no bu
   assert(coach.indexOf("coach_changes") > coach.indexOf("program") && coach.indexOf("coach_changes") < coach.indexOf("last_month_metcons"));
   assert(!(BUILDER_SECTIONS as readonly string[]).includes("coach_changes"));
   const src = read("./member-record-text.ts");
-  assert(src.includes(`{ key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges }`));
+  assert(src.includes(`{ key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges, read: !!r.coach_changes }`));
   assertEquals(COACH_CHANGES_TITLE, "CHANGES THE COACH MADE TO THEIR PROGRAM (each was saved when it was made)");
 });
 

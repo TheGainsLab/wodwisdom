@@ -19,7 +19,8 @@
  *
  * FACTS ONLY, and no examples of an athlete (founder, 2026-11-26). Pure.
  */
-import { buildAthleteModel, profileStaticFromRow, type RawProfileRow } from "./athlete-model.ts";
+import { unitsOnFile } from "./units-on-file.ts";
+import { buildAthleteModel, normalizeGender, parseTimeSeconds, profileStaticFromRow, type RawProfileRow } from "./athlete-model.ts";
 
 /** The section's heading, wherever it is read. */
 export const STANDINGS_TITLE = "WHERE THEIR NUMBERS STAND (each figure against its reference standard; the standards are advanced)";
@@ -61,20 +62,37 @@ export function standingsText(row: RawProfileRow | null | undefined): string {
   // From the profile alone: no competition and no training is passed in, so
   // none of their figures are computed.
   const model = buildAthleteModel(profile, null, {});
-  const unit = profile.units === "kg" ? "kg" : "lbs";
+  // The unit as saved. With none saved, a weight is written without a unit
+  // and the bike line, which needs their bodyweight in pounds, is not worked out (D109).
+  const saved = unitsOnFile(profile.units);
+  const unit = saved ?? "(unit not set)";
   const lines = Object.entries(model.normative as Record<string, Standing>)
     .map(([key, s]) => standingLine(key, s, unit))
     .filter(Boolean);
   // The 10-minute air bike test against bodyweight in pounds (founder,
   // 2026-12-09): 1.00 is the standard, for men and women alike.
   const bikeCalories = profile.conditioning?.["10min_bike_cals"];
-  const pounds = typeof profile.bodyweight === "number" && profile.bodyweight > 0
-    ? (unit === "kg" ? profile.bodyweight * LBS_PER_KG : profile.bodyweight)
+  const pounds = saved && typeof profile.bodyweight === "number" && profile.bodyweight > 0
+    ? (saved === "kg" ? profile.bodyweight * LBS_PER_KG : profile.bodyweight)
     : null;
   if (typeof bikeCalories === "number" && bikeCalories > 0 && pounds) {
     lines.push(`${standingLine("10_min_bike_calories_to_bodyweight", { value: bikeCalories / pounds, threshold: 1 }, unit)}. ${BIKE_LINE_READING}`);
   }
-  return lines.join("\n");
+  // What is left out is said (D94). A saved number the comparisons do not
+  // take is named with the reason; so is the group that needs a gender.
+  const notes: string[] = [];
+  const cap = row.units === "kg" ? 700 : 1500;
+  if (!saved && lines.length > 0) notes.push("(No weight unit is saved on the profile, so the figures above carry no unit and the air bike comparison is not stated.)");
+  for (const [k, v] of Object.entries((row.lifts ?? {}) as Record<string, unknown>)) {
+    if (typeof v === "number" && v > cap) notes.push(`(Their saved ${k.replace(/_/g, " ")} of ${v} ${unit} is above ${cap} ${unit}, the most a comparison takes, and is used in none of them.)`);
+  }
+  for (const k of ["2k_row", "5k_row", "1_mile_run", "5k_run"]) {
+    const v = (row.conditioning as Record<string, unknown> | null | undefined)?.[k];
+    if (v != null && String(v).trim() !== "" && parseTimeSeconds(v as string | number) == null) notes.push(`(Their saved ${k.replace(/_/g, " ")} "${String(v).trim()}" could not be read as a time and is used in no comparison.)`);
+  }
+  if (lines.length > 0 && normalizeGender((row.gender as string | null) ?? null) == null) notes.push("(The comparisons against bodyweight need the gender on the profile set to male or female; they are not stated.)");
+  if (lines.length > 0) notes.push("(A comparison is written only when every number it needs is saved on the profile. One that is not written above cannot be stated.)");
+  return [...lines, ...notes].join("\n");
 }
 
 /** What the chat coach and the briefing are to do with the section. It goes

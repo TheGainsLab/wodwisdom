@@ -39,6 +39,7 @@
  *
  * It reads nothing from the database and saves nothing.
  */
+import { MemberZoneError } from "./account-status.ts";
 import { LIFT_LOADS_TITLE, liftLoadsText } from "./lift-loads.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
@@ -51,7 +52,7 @@ import { buildActivityChatContext, outsideTrainingFromRows } from "./athlete-act
 import { type ComposedMetcon, describeComposedPiece } from "./metcon-composer.ts";
 import { COMPOSER_ARTICLES, loadArticleBlock, loadExampleBlock } from "./metcon-library.ts";
 import { nextWeekLine, weekLabel } from "./program-position-answer.ts";
-import { currentMonthOf, loadMemberRecord, type MemberRecord, type Section } from "./member-record.ts";
+import { COACH_CHANGES_READ_LIMIT, COACH_NOTES_READ_LIMIT, currentMonthOf, engineSettingsOf, loadMemberRecord, LOGGED_COMPETITION_READ_LIMIT, type MemberRecord, SCHEDULE_READ_LIMIT, type Section, TIME_TRIALS_READ_LIMIT, zoneOfRecord } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { engineSectionText } from "./engine-section.ts";
 import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
@@ -138,20 +139,25 @@ export function addOnsSection(p: NumbersRow | null): string {
  * a request meant for one. The lines themselves are the one text every AI is
  * given (coach-notes.ts savedRequestsText).
  */
-export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
-  return savedRequestsText(activeNotes(notes, "programming", now, at));
+export function savedRequestsSection(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date(), timezone?: string | null): string {
+  return savedRequestsText(activeNotes(notes, "programming", now, at), { timezone });
 }
 
 /** Pure: the saved requests as the COACH is given them: every one in force,
  *  a next-week request a written week has used marked as used, then any
  *  request they have made again and again. */
-export function savedRequestsForCoach(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date()): string {
-  const lines = savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true });
+export function savedRequestsForCoach(notes: CoachNote[], at: NoteReaderPosition | null, now: Date = new Date(), timezone?: string | null): string {
+  const lines = savedRequestsText(activeNotes(notes, "coach", now, at), { markUsed: true, timezone });
   const recurring = recurringNotes(notes);
   return lines + (recurring.length > 0
-    ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (${r.times} weeks)`).join("; ")} — a standing preference.`
+    // What is saved, as it is saved: the same words, on how many different
+    // dates. Nobody said it is a preference that stands, so the text does not (D95).
+    ? `\nRECURRING NOTE: ${recurring.map((r) => `"${r.text}" (saved on ${r.times} different dates)`).join("; ")}.`
     : "");
 }
+
+/** What a section that was read and holds nothing says (D117). */
+export const NONE_ON_FILE = "None on file.";
 
 /** Pure: put the sections together. Empty sections are left out. */
 export function assembleMemberText(sections: MemberTextSection[]): string {
@@ -166,6 +172,13 @@ export function assembleMemberText(sections: MemberTextSection[]): string {
 function unread(what: string): string {
   return `(${what} could not be read just now)`;
 }
+
+/** A read that takes at most `limit` rows and was given that many: said, so
+ *  nothing older is taken for "there is none" (D94). "" below the limit. */
+export function atReadLimit(rows: unknown[] | null | undefined, limit: number, what: string, which = "newest", rest = "Older"): string {
+  return (rows?.length ?? 0) >= limit ? `(Only the ${which} ${limit} ${what} are read. ${rest} ones, if there are any, are not shown here.)` : "";
+}
+const withNote = (text: string, note: string) => [text, note].filter((t) => t.trim() !== "").join("\n");
 
 /** Run a loader for something that is not the member's data (the library). */
 async function read(what: string, load: () => Promise<string>): Promise<string> {
@@ -225,7 +238,9 @@ function from(what: string, parts: Array<Section<unknown>>, write: () => string)
 export function memberTextFromRecord(record: MemberRecord, input: MemberTextInput = {}): MemberText {
   const r = record.sections;
   const now = input.now ?? new Date();
-  const profile = (r.profile.data ?? null) as NumbersRow | null;
+  const profileUnread = r.profile.status === "failed";
+  if (profileUnread) console.warn("[member-record-text] their profile could not be read:", r.profile.error ?? "read failed");
+  const profile = (profileUnread ? null : r.profile.data ?? null) as NumbersRow | null;
   const { program, days } = r.program.data;
 
   // Their program days: from the program's days and the logs that make them
@@ -234,21 +249,28 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // they are "on" (founder, 2026-12-03).
   const trainedLogs = trainedDayLogs(r.trained.data.logs, r.trained.data.savedBlocks);
   // Today where they are: the zone their logs were read in.
-  const anchor = localDateAnchor(r.recent_training.data?.timezone || "UTC");
-  const view = r.program.status === "failed" || r.trained.status === "failed"
+  // Their own zone and no other (D96). With none (the read failed, or none is
+  // saved) today's date is not worked out: every section that needs it says so.
+  const zone = zoneOfRecord(record);
+  const anchor = zone ? localDateAnchor(zone) : null;
+  const needAnchor = () => { if (!anchor) throw new MemberZoneError(); return anchor; };
+  const view = r.program.status === "failed" || r.trained.status === "failed" || !anchor
     ? null
     : editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null, anchor.todayIso, record.month ?? null);
   const position = view?.position ?? null;
 
   const at = position ? { programId: position.programId, month: position.month } : null;
+  const needZone = (): string => { if (!zone) throw new MemberZoneError(); return zone; };
   const saved = from("their saved requests", [r.saved_requests], () =>
-    input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now) : savedRequestsSection(r.saved_requests.data, at, now));
+    withNote(input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now, zone) : savedRequestsSection(r.saved_requests.data, at, now, zone),
+      atReadLimit(r.saved_requests.data, COACH_NOTES_READ_LIMIT, "saved requests")));
 
   // When the next week arrives: the program page's own sentence, so the
   // coach quotes a date and never works one out (owner, 2026-12-18).
-  const nextWeek = r.month_plans.status === "failed" ? "" : nextWeekLine(days, r.month_plans.data, r.recent_training.data?.timezone || "UTC", now);
+  const nextWeek = r.month_plans.status === "failed" || !zone ? "" : nextWeekLine(days, r.month_plans.data, zone, now);
   const trained = from("which days are trained", [r.program, r.trained], () =>
-    [view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\n"));
+    // Which days are trained needs their own date today: with no zone it is said to be unread.
+    (needAnchor(), [view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\n")));
 
   // The month the record was read for: the newest, or for the coach the
   // month the member is in.
@@ -278,10 +300,11 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // was read with them (the chat and the briefing).
   const coachChanges = r.coach_changes
     ? from("the changes the coach made", [r.coach_changes, r.program, r.day_blocks, r.recent_training], () =>
-      coachChangesText(r.coach_changes!.data, days, r.day_blocks.data.blocks, r.recent_training.data.timezone || "UTC"))
+      withNote(coachChangesText(r.coach_changes!.data, days, r.day_blocks.data.blocks, needZone()),
+        atReadLimit(r.coach_changes!.data, COACH_CHANGES_READ_LIMIT, "changes")))
     : "";
 
-  const lastMetcons = from("last month's metcons", [r.program, r.month_plans, r.day_blocks], () => {
+  const lastMetcons = from("last month's metcons", [r.program, r.trained, r.month_plans, r.day_blocks], () => {
     if (!position || position.month <= 1) return "";
     const composed = ((planOf(position.month - 1)?.composed_metcons ?? []) as ComposedMetcon[]).map(describeComposedPiece);
     if (composed.length) return composed.map((l) => `- ${l}`).join("\n");
@@ -292,18 +315,18 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
   // What they did on the written days of the latest month, by program day:
   // weights, notes, skips, days not done. Those days are then left out of the
   // dated log below, so each logged day is in the file once.
-  let didDayIds: string[] = [];
+  let didLogIds: string[] = [];
   const did = from("what they did on their program days", [r.program, r.trained], () => {
     const e = writtenDaysEvidence(record, month);
-    didDayIds = e.dayIds;
+    didLogIds = e.logIds;
     return e.text;
   });
 
   const logged = from("what they logged", [r.recent_training], () =>
-    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_TEXT_LOG_DAYS, maxLines: MEMBER_TEXT_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutDayIds: didDayIds }));
+    recentHistoryFromRows(r.recent_training.data, { days: MEMBER_TEXT_LOG_DAYS, maxLines: MEMBER_TEXT_LOG_LINES, hideArchivedPrograms: true, fullNotes: true, withoutLogIds: didLogIds }));
 
   const outside = from("their outside training", [r.outside_training], () =>
-    buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks)));
+    buildActivityChatContext(outsideTrainingFromRows(r.outside_training.data.activities, r.outside_training.data.benchmarks, needAnchor().todayIso)));
 
   // Two parts, each read on its own: the linked history (a failed read for a
   // linked member is said, never taken for "not linked"), and what they
@@ -312,52 +335,69 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     ? (console.warn("[member-record-text] their linked competition history could not be read:", r.competition_linked.error ?? "read failed"), LINKED_HISTORY_UNREAD)
     : from("their linked competition history", [r.competition_linked], () =>
       r.competition_linked.data ? competitionHistoryText(r.competition_linked.data) : "");
-  const loggedCompetition = from("the competition workouts they logged", [r.competition_logged], () => loggedCompetitionText(r.competition_logged.data));
+  const loggedCompetition = from("the competition workouts they logged", [r.competition_logged], () =>
+    withNote(loggedCompetitionText(r.competition_logged.data), atReadLimit(r.competition_logged.data, LOGGED_COMPETITION_READ_LIMIT, "competition workouts they logged")));
   const competition = [linkedHistory, loggedCompetition].filter(Boolean).join("\n\n");
 
   const evaluation = from("their evaluation", [r.evaluations], () => renderSavedEvaluationForCoach(r.evaluations.data.shown));
 
   // Their Engine, when the record was read with the Engine in full.
   const engineDetail = r.engine_detail;
-  const engine = engineDetail ? from("their Engine", [r.profile, engineDetail], () => engineSectionText(r.profile.data, engineDetail.data, { openDay: input.engineDay ? input.engineOpenDay : null })) : "";
+  const engine = engineDetail ? from("their Engine", [r.profile, engineDetail], () =>
+    withNote(engineSectionText(r.profile.data, engineDetail.data, { openDay: input.engineDay ? input.engineOpenDay : null }),
+      atReadLimit(engineDetail.data.timeTrials, TIME_TRIALS_READ_LIMIT, "time trials"))) : "";
 
   // What they put on their calendar, when the record was read with it.
   const scheduled = r.schedule
     ? from("what they have scheduled", [r.schedule, r.program, ...(engineDetail ? [engineDetail] : [])], () =>
-      scheduleText(r.schedule!.data, days, engineDetail?.data.program ?? null, anchor.todayIso))
+      withNote(scheduleText(r.schedule!.data, days, engineDetail?.data.program ?? null, needAnchor().todayIso, engineSettingsOf(r.profile.data).track),
+        atReadLimit(r.schedule!.data, SCHEDULE_READ_LIMIT, "scheduled days", "first", "Later")))
     : "";
 
-  const today = `${anchor.todayLine}.`;
+  const today = anchor ? `${anchor.todayLine}.` : "(Today's date where they are could not be worked out: their time zone is not on file. Do not state today's date or work out any date from it.)";
 
-  const sections: MemberTextSection[] = [
+  const built: Array<MemberTextSection & { read?: boolean }> = [
     // The one profile text (profile-on-file.ts memberProfileText): the same
     // words the coach and the briefing read. Until 2026-12-06 the file wrote
     // the profile its own, older way, in two sections.
-    { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: memberProfileText(profile as MemberProfileRow | null) },
+    // A profile that could not be read is said, never taken for "none saved"
+    // (D94): their loads, standings and add-ons come from it and are then not written.
+    { key: "profile", title: "THEIR PROFILE (what they have saved, in the order the intake asks it)", text: profileUnread ? `${unread("their profile")} Their loads, their standings and their add-ons come from it and are not shown either. Say the profile could not be read; do not say nothing is saved.` : memberProfileText(profile as MemberProfileRow | null) },
     // Every percentage of a lift on file, worked out by the server so the
     // coach quotes a load and never multiplies one out (owner, 2026-12-18).
-    { key: "loads", title: LIFT_LOADS_TITLE, text: liftLoadsText(profile as { lifts?: Record<string, unknown> | null; units?: string | null } | null) },
+    { key: "loads", title: LIFT_LOADS_TITLE, text: liftLoadsText(profile as { lifts?: Record<string, unknown> | null; units?: string | null } | null), read: !profileUnread },
     // Their numbers against the reference standards (standings.ts): the one
     // place these lines are written, for every reader (2026-12-09).
-    { key: "standings", title: STANDINGS_TITLE, text: standingsText(profile as RawProfileRow | null) },
-    { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved },
-    { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained },
-    { key: "schedule", title: SCHEDULE_TITLE, text: scheduled },
-    { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText },
+    { key: "standings", title: STANDINGS_TITLE, text: standingsText(profile as RawProfileRow | null), read: !profileUnread },
+    { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved, read: true },
+    { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained, read: true },
+    { key: "schedule", title: SCHEDULE_TITLE, text: scheduled, read: !!r.schedule },
+    { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText, read: true },
     { key: "program_day", title: "THE PROGRAM DAY OPEN ON THEIR SCREEN", text: input.programDay ?? "" },
-    { key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges },
-    { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons },
-    { key: "did", title: EVIDENCE_HEADING, text: did },
-    { key: "logged", title: did.trim() ? "WHAT ELSE THEY LOGGED (this month and last)" : "WHAT THEY LOGGED (this month and last)", text: logged },
-    { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside },
-    { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile) },
-    { key: "competition", title: "THEIR COMPETITION HISTORY", text: competition },
-    { key: "evaluation", title: "THEIR EVALUATION", text: evaluation },
-    { key: "engine", title: "THEIR ENGINE", text: engine },
+    { key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges, read: !!r.coach_changes },
+    { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons, read: true },
+    { key: "did", title: EVIDENCE_HEADING, text: did, read: true },
+    { key: "logged", title: did.trim() ? `WHAT ELSE THEY LOGGED (the last ${MEMBER_TEXT_LOG_DAYS} days)` : `WHAT THEY LOGGED (the last ${MEMBER_TEXT_LOG_DAYS} days)`, text: logged, read: true },
+    { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside, read: true },
+    { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile), read: !profileUnread },
+    { key: "competition", title: "THEIR COMPETITION HISTORY", text: competition, read: true },
+    { key: "evaluation", title: "THEIR EVALUATION", text: evaluation, read: true },
+    { key: "engine", title: "THEIR ENGINE", text: engine, read: !!engineDetail },
     { key: "engine_day", title: "THE ENGINE DAY OPEN ON THEIR SCREEN", text: input.engineDay ?? "" },
     { key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today },
     { key: "library", title: "METCON SAMPLES AND ARTICLES", text: input.library ?? "" },
-  ].filter((s) => s.text.trim() !== "");
+  ];
+  // A member with nothing but today's date has no text for a builder, as before.
+  const anything = built.some((s) => s.key !== "today" && s.text.trim() !== "");
+  // D117 (owner, 2026-12-19): a section about the member's own records that
+  // was read and holds nothing says so, in the same words everywhere, so
+  // "they have none" is never mistaken for "this was not given to me". A
+  // section that was not read for this reader, and the three about what is on
+  // the screen (the open program day, the open Engine day, the samples), are
+  // left out as before.
+  const sections: MemberTextSection[] = built
+    .map(({ read, ...s }) => (anything && read && s.text.trim() === "" ? { ...s, text: NONE_ON_FILE } : s))
+    .filter((s) => s.text.trim() !== "");
   const file: MemberText = { sections, text: "", position };
   // A member with nothing but today's date has no text for a builder.
   file.text = sections.some((s) => s.key !== "today") ? sectionsText(file, BUILDER_SECTIONS) : "";

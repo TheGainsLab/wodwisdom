@@ -91,25 +91,86 @@ function resolveNum(v: number | number[] | string | undefined, fallback = 0): nu
   return fallback;
 }
 
-function resolveRest(rest: number | number[] | string | undefined, workDur: number): number {
+/**
+ * A rest written as a rule of the work ("equal_to_work"), as a multiple of the
+ * work. This table is the ONE place a rule becomes seconds (D114, owner
+ * 2026-12-19): a sequencer-written day has it applied once, when the day is
+ * saved (completeBlock below), and the seconds are stored with the day as a
+ * curated day has them. A rule that names a range is stored at the middle of it.
+ */
+export const REST_RULES: Record<string, number> = {
+  equal_to_work: 1,
+  five_times_work: 5,
+  half_work: 1 / 2,
+  half_to_two_thirds_work: 0.58,
+  double_work: 2,
+  one_third_work: 1 / 3,
+  two_to_three_times_work: 2.5,
+  one_to_one_point_five_times_work: 1.25,
+  one_point_five_to_three_times_work: 2.25,
+};
+
+/** The rest of a block, in seconds. A stored number is the rest. A rule is
+ *  read only on a day saved before rules were turned into seconds at save
+ *  (the prepared statement 20261219120000 rewrites those days). No rest stored
+ *  is no rest; a rule this table does not know is an error and no rest. */
+export function restSeconds(rest: number | number[] | string | undefined | null, workDur: number): number {
   if (rest === undefined || rest === null) return 0;
   if (typeof rest === "number") return rest;
-  if (Array.isArray(rest)) return rest[0];
-  if (rest === "equal_to_work") return workDur;
-  if (rest === "five_times_work") return workDur * 5;
-  if (rest === "half_work") return Math.round(workDur / 2);
-  if (rest === "half_to_two_thirds_work") return Math.round(workDur * 0.58);
-  if (rest === "double_work") return workDur * 2;
-  if (rest === "one_third_work") return Math.round(workDur / 3);
-  if (rest === "two_to_three_times_work") return Math.round(workDur * 2.5);
-  if (rest === "one_to_one_point_five_times_work") return Math.round(workDur * 1.25);
-  if (rest === "one_point_five_to_three_times_work") return Math.round(workDur * 2.25);
-  return 0;
+  if (Array.isArray(rest)) return typeof rest[0] === "number" ? rest[0] : 0;
+  const multiple = REST_RULES[rest];
+  if (multiple == null) { console.error(`[engine-day] rest rule not known: ${rest}`); return 0; }
+  return Math.round(workDur * multiple);
 }
 
-function parseBurstTiming(timing: string): number {
-  const match = timing.match(/every_(\d+)_minutes/);
-  return match ? parseInt(match[1]) * 60 : 300;
+/** "every_7_minutes" → 420. Null when the stored timing is not of that form:
+ *  no interval is put in its place. */
+export function burstEverySeconds(timing: unknown): number | null {
+  const match = typeof timing === "string" ? timing.match(/every_(\d+)_minutes/) : null;
+  return match ? parseInt(match[1]) * 60 : null;
+}
+
+/** How many blocks a stored day has. The stored count is the count; a day
+ *  with none stored is an error, and the blocks it holds are counted. */
+export function blockCountOf(day: { block_count?: number | null; block_1_params?: unknown; block_2_params?: unknown; block_3_params?: unknown; block_4_params?: unknown }): number {
+  if (typeof day.block_count === "number") return day.block_count;
+  console.error("[engine-day] a stored day has no block count");
+  return [day.block_1_params, day.block_2_params, day.block_3_params, day.block_4_params].filter((b) => !!b).length;
+}
+
+/** A sequencer-written block that cannot be stored complete: the day is not saved. */
+export class IncompleteEngineDay extends Error {}
+
+/**
+ * A block as it is stored (D114): rounds and work as numbers, rest in seconds.
+ * What the writer wrote for the rest is kept beside it (restDurationWritten)
+ * when it was a rule. A block with no rounds or no work in numbers, a rest
+ * rule nobody knows, bursts with no interval, or a rising flux with no start
+ * is refused: nothing is put in the place of what is missing.
+ */
+export function completeBlock(block: Record<string, unknown>): Record<string, unknown> {
+  const bad = (what: string): never => { throw new IncompleteEngineDay(`the day cannot be stored complete: ${what}`); };
+  const whole = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0;
+  if (!whole(block.rounds)) bad(`rounds is ${JSON.stringify(block.rounds ?? null)}`);
+  if (!whole(block.workDuration)) bad(`work is ${JSON.stringify(block.workDuration ?? null)}`);
+  const out = { ...block };
+  const rest = block.restDuration;
+  if (typeof rest === "string") {
+    if (REST_RULES[rest] == null) bad(`rest rule "${rest}" is not known`);
+    out.restDuration = restSeconds(rest, block.workDuration as number);
+    out.restDurationWritten = rest;
+  } else if (Array.isArray(rest)) {
+    if (typeof rest[0] !== "number") bad(`rest is ${JSON.stringify(rest)}`);
+    out.restDuration = rest[0];
+    out.restDurationWritten = rest;
+  } else if (rest != null && !(typeof rest === "number" && Number.isFinite(rest) && rest >= 0)) {
+    bad(`rest is ${JSON.stringify(rest)}`);
+  }
+  const progression = block.workProgression;
+  if (progression === "continuous_with_bursts" && (burstEverySeconds(block.burstTiming) == null || !whole(block.burstDuration))) bad("bursts have no interval or no length");
+  if ((progression === "alternating_paces" || progression === "progressive_flux_intensity") && (!whole(block.baseDuration) || !whole(block.fluxDuration))) bad("base or flux has no length");
+  if (progression === "progressive_flux_intensity" && (typeof block.fluxStartIntensity !== "number" || typeof block.fluxIncrement !== "number")) bad("the rising flux has no start or no step");
+  return out;
 }
 
 function paceCenter(pace: number[] | string | undefined): number | null {
@@ -149,21 +210,24 @@ export function resolveSegments(day: CatalogEngineDay): ResolvedSegment[] {
   const blockParams: (Record<string, unknown> | null)[] = [
     day.block_1_params, day.block_2_params, day.block_3_params, day.block_4_params,
   ];
-  const blockCount = day.block_count ?? 1;
+  const blockCount = blockCountOf(day);
 
   for (let b = 0; b < blockCount; b++) {
     const raw = blockParams[b];
     if (!raw) continue;
     const bp = raw as unknown as BlockParams;
 
-    const rounds = resolveNum(bp.rounds, 1);
-    const workDur = resolveNum(bp.workDuration, 0) || (bp.workDurationOptions?.[0] ?? 0);
-    const restDur = resolveRest(bp.restDuration, workDur) || (bp.restDurationOptions?.[0] ?? 0);
-    if (workDur === 0) continue;
+    // No number is put in the place of a missing one: a block with no rounds
+    // or no work stored plays nothing, and says so in the log.
+    const rounds = resolveNum(bp.rounds);
+    const workDur = resolveNum(bp.workDuration) || (bp.workDurationOptions?.[0] ?? 0);
+    const restDur = restSeconds(bp.restDuration, workDur) || (bp.restDurationOptions?.[0] ?? 0);
+    if (workDur === 0 || rounds === 0) { console.error(`[engine-day] day ${day.day_number} block ${b + 1} has no ${workDur === 0 ? "work" : "rounds"} stored`); continue; }
+    const baseDur = resolveNum(bp.baseDuration);
+    const fluxDur = resolveNum(bp.fluxDuration);
+    const burstEvery = burstEverySeconds(bp.burstTiming);
 
-    if (bp.workProgression === "alternating_paces" && bp.baseDuration && bp.fluxDuration) {
-      const baseDur = resolveNum(bp.baseDuration, 300);
-      const fluxDur = resolveNum(bp.fluxDuration, 60);
+    if (bp.workProgression === "alternating_paces" && baseDur > 0 && fluxDur > 0) {
       let remaining = workDur;
       let round = 0;
       while (remaining > 0) {
@@ -176,8 +240,8 @@ export function resolveSegments(day: CatalogEngineDay): ResolvedSegment[] {
         remaining -= fSeg;
         round++;
       }
-    } else if (bp.workProgression === "continuous_with_bursts" && bp.burstTiming && bp.burstDuration) {
-      const burstInterval = parseBurstTiming(bp.burstTiming);
+    } else if (bp.workProgression === "continuous_with_bursts" && burstEvery != null && bp.burstDuration) {
+      const burstInterval = burstEvery;
       let remaining = workDur;
       let round = 0;
       while (remaining > 0) {
@@ -190,11 +254,10 @@ export function resolveSegments(day: CatalogEngineDay): ResolvedSegment[] {
         remaining -= bSeg;
         round++;
       }
-    } else if (bp.workProgression === "progressive_flux_intensity" && bp.baseDuration && bp.fluxDuration) {
-      const baseDur = resolveNum(bp.baseDuration, 300);
-      const fluxDur = resolveNum(bp.fluxDuration, 60);
-      const startIntensity = bp.fluxStartIntensity ?? 0.75;
-      const increment = bp.fluxIncrement ?? 0.05;
+    } else if (bp.workProgression === "progressive_flux_intensity" && baseDur > 0 && fluxDur > 0) {
+      // A rising flux with no start or step stored has no percentage to show.
+      const startIntensity = typeof bp.fluxStartIntensity === "number" ? bp.fluxStartIntensity : null;
+      const increment = typeof bp.fluxIncrement === "number" ? bp.fluxIncrement : null;
       let remaining = workDur;
       let round = 0;
       while (remaining > 0) {
@@ -203,9 +266,9 @@ export function resolveSegments(day: CatalogEngineDay): ResolvedSegment[] {
         remaining -= bSeg;
         if (remaining <= 0) break;
         const fSeg = Math.min(fluxDur, remaining);
-        const fluxIntensity = startIntensity + round * increment;
+        const fluxIntensity = startIntensity != null && increment != null ? startIntensity + round * increment : null;
         segments.push(seg("work", fSeg, b, round, "Flux", undefined,
-          `${Math.round(fluxIntensity * 100)}%`, fluxIntensity));
+          fluxIntensity != null ? `${Math.round(fluxIntensity * 100)}%` : "", fluxIntensity));
         remaining -= fSeg;
         round++;
       }

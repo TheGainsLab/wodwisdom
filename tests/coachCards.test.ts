@@ -109,3 +109,12 @@ test('the Chat tab and the program-day chat both show the receipt, and neither s
     assert.doesNotMatch(src, /ChangeCard\b|'proposal_set'|Keep original/, `${f} still has the approval card`);
   }
 });
+
+test('the receipt shows the exact sentence saved, and only when the server sent one with a saved request', () => {
+  const ev = (extra: Record<string, unknown>) => changeReceiptFromEvent({ type: 'change_applied', scope: null, note_id: 'n1', kept: 'until_removed', items: [], ...extra })!;
+  assert.equal(changeReceiptText(ev({ kept_request: ' No toes-to-bar. ' })), '✓ Saved for every week from now on: “No toes-to-bar.”');
+  // A server from before 2026-12-19 sends none: the line is as it was.
+  assert.equal(changeReceiptText(ev({})), '✓ Saved for every week from now on');
+  // Nothing was kept: a sentence sent anyway is not shown.
+  assert.equal(changeReceiptFromEvent({ type: 'change_applied', scope: null, note_id: null, kept: null, kept_request: 'x', items: [{ ai_edit_log_id: 'a', block_type: 'metcon', week_num: 1, day_num: 1 }] })!.kept_request, null);
+});

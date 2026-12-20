@@ -149,33 +149,12 @@ function CollapsibleBlock({ block, defaultOpen }: { block: ReviewBlock; defaultO
 export default function WorkoutReviewPage({ session }: { session: Session }) {
   const navigate = useNavigate();
   const location = useLocation();
-  // Restore cached review: check localStorage by source_id first, then sessionStorage (only for freestyle)
-  const savedReview = (() => {
-    try {
-      const st = location.state as { source_id?: string; workout_text?: string } | null;
-      const sid = st?.source_id;
-      if (sid) {
-        const raw = localStorage.getItem(`wr_review_${sid}`);
-        if (raw) {
-          const parsed = JSON.parse(raw) as { workoutText: string; review: WorkoutReview };
-          // Content-aware: the Coach button rebuilds prose from the live
-          // (possibly edited) blocks. If the incoming prose no longer matches
-          // what this review was generated from, the day was edited — treat it
-          // as a cache miss so we regenerate instead of showing a stale review.
-          // (Reverting an edit restores the original prose → cache hits again.)
-          const incoming = st?.workout_text?.trim();
-          if (incoming && parsed.workoutText?.trim() !== incoming) return null;
-          return parsed;
-        }
-        return null; // has source_id but no cached review — don't fall back to sessionStorage
-      }
-      const raw = sessionStorage.getItem('wr_last_review');
-      if (raw) return JSON.parse(raw) as { workoutText: string; review: WorkoutReview };
-    } catch {}
-    return null;
-  })();
-  const [workoutText, setWorkoutText] = useState(savedReview?.workoutText ?? '');
-  const [review, setReview] = useState<WorkoutReview | null>(savedReview?.review ?? null);
+  // No copy of a review is kept on the phone (owner, 2026-12-19). A day of
+  // the member's program is read by the server, which returns the briefing it
+  // has saved for the day as written now; a workout typed here is found the
+  // same way, by its text.
+  const [workoutText, setWorkoutText] = useState('');
+  const [review, setReview] = useState<WorkoutReview | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [navOpen, setNavOpen] = useState(false);
@@ -214,15 +193,6 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
 
     const finalize = (reviewData: WorkoutReview, cached: boolean) => {
       setReview(reviewData);
-      try {
-        const payload = JSON.stringify({ workoutText: trimmed, review: reviewData });
-        if (fromProgramState?.source_id) {
-          localStorage.setItem(`wr_review_${fromProgramState.source_id}`, payload);
-        }
-        sessionStorage.setItem('wr_last_review', payload);
-      } catch {
-        // localStorage / sessionStorage may throw under quota or private mode
-      }
       if (!cached) void refreshAccount();
     };
 
@@ -231,7 +201,9 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
       //   1. cache hit  → { review, cached: true }                   (terminal)
       //   2. new job    → { review_id, status: 'pending' }           (poll below)
       const { data: kickoff, error: kickoffErr } = await supabase.functions.invoke('workout-review', {
-        body: { workout_text: trimmed, source_id: fromProgramState?.source_id },
+        // For a day of their program only the day's id is sent: the server
+        // reads the day. The text is sent only for a workout typed or pasted here.
+        body: fromProgramState?.source_id ? { source_id: fromProgramState.source_id } : { workout_text: trimmed },
       });
 
       if (kickoffErr) {
@@ -293,7 +265,6 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
   };
 
   // Auto-analyze when opened from program with workout pre-filled (runs once)
-  // Skip API call entirely if we already loaded a cached review from localStorage
   useEffect(() => {
     const text = fromProgramState?.workout_text?.trim();
     if (!text || !tierLoaded || hasAutoAnalyzed.current) return;
@@ -412,7 +383,7 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
                   ) : (
                     <button
                       className="auth-btn"
-                      onClick={() => { setReview(null); setWorkoutText(''); hasAutoAnalyzed.current = false; try { sessionStorage.removeItem('wr_last_review'); } catch {} }}
+                      onClick={() => { setReview(null); setWorkoutText(''); hasAutoAnalyzed.current = false; }}
                       style={{ flex: 1, minWidth: 160, background: 'var(--surface2)', color: 'var(--text)' }}
                     >
                       Coach Another Workout

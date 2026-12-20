@@ -47,7 +47,8 @@ export interface OutsideTraining {
   total_count: number;
   by_type: Record<string, number>;
   first_date: string | null;
-  last30: { count: number; minutes: number };
+  /** noDuration: how many of the count have no duration, so are not in the minutes. */
+  last30: { count: number; minutes: number; noDuration: number };
   recent: ActivityRow[];
   benchmarks: BenchmarkRow[];
 }
@@ -56,19 +57,22 @@ const RECENT_LIMIT = 10;
 
 /** Pure: the outside-training picture from the rows as read (newest first).
  *  Null when the athlete has never logged anything (all consumers no-op on null). */
-export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: BenchmarkRow[]): OutsideTraining | null {
+export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: BenchmarkRow[], /** The member's own date today (YYYY-MM-DD): the 30 days are counted back from it (D96). */ today: string): OutsideTraining | null {
   if (rows.length === 0 && benchmarks.length === 0) return null;
 
   const byType: Record<string, number> = {};
   let last30Count = 0;
   let last30Minutes = 0;
-  const cutoff = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  let last30NoDuration = 0;
+  const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - 30 * 864e5).toISOString().slice(0, 10);
   for (const r of rows) {
-    const t = r.activity_type ?? "other";
+    // An activity saved with no type is counted as that, not as "other" (D109).
+    const t = r.activity_type ?? "type not given";
     byType[t] = (byType[t] ?? 0) + 1;
     if (r.date >= cutoff) {
       last30Count += 1;
-      last30Minutes += r.duration_minutes ?? 0;
+      if (r.duration_minutes == null) last30NoDuration += 1;
+      else last30Minutes += r.duration_minutes;
     }
   }
 
@@ -76,7 +80,7 @@ export function outsideTrainingFromRows(rows: ActivityRow[], benchmarks: Benchma
     total_count: rows.length,
     by_type: byType,
     first_date: rows.length ? rows[rows.length - 1].date : null,
-    last30: { count: last30Count, minutes: last30Minutes },
+    last30: { count: last30Count, minutes: last30Minutes, noDuration: last30NoDuration },
     recent: rows.slice(0, RECENT_LIMIT),
     benchmarks,
   };
@@ -127,11 +131,16 @@ export function buildActivityChatContext(ot: OutsideTraining | null): string {
       .sort((a, b) => b[1] - a[1])
       .map(([t, n]) => `${n} ${t.replace(/_/g, " ")}`)
       .join(", ");
+    const timed = ot.last30.count - ot.last30.noDuration;
+    const hours = `${Math.round(ot.last30.minutes / 6) / 10} hrs logged across ${timed} of them` +
+      (ot.last30.noDuration > 0 ? ` (${ot.last30.noDuration} ${ot.last30.noDuration === 1 ? "has" : "have"} no duration and ${ot.last30.noDuration === 1 ? "is" : "are"} not in the hours)` : "");
     parts.push(
-      `Totals (exact): ${ot.total_count} activities since ${ot.first_date} — ${mix}. ` +
-        `Last 30 days: ${ot.last30.count} activities, ~${Math.round(ot.last30.minutes / 6) / 10} hrs.`,
+      `Totals (every activity they logged): ${ot.total_count} activities since ${ot.first_date} — ${mix}. ` +
+        `Last 30 days: ${ot.last30.count} activities${ot.last30.count > 0 ? `, ${hours}` : ""}.`,
     );
-    parts.push(`Recent (newest first; full history is on the athlete's Training Log calendar):`);
+    parts.push(ot.total_count > ot.recent.length
+      ? `Recent (the newest ${ot.recent.length} of ${ot.total_count} are shown, newest first; the rest are on the athlete's Training Log calendar):`
+      : `Recent (all ${ot.total_count}, newest first):`);
     for (const r of ot.recent) parts.push(fmtActivity(r));
   }
   if (ot.benchmarks.length > 0) {
@@ -144,7 +153,7 @@ export function buildActivityChatContext(ot: OutsideTraining | null): string {
 
 /** What the Coach does with LOGGED ACTIVITIES (the text holds facts only). */
 export const ACTIVITY_RULES_COACH =
-  "\n\nUSING THE LOGGED ACTIVITIES: They are context for coaching and load. Cite the exact totals for \"how many\" questions. " +
+  "\n\nUSING THE LOGGED ACTIVITIES: They are context for coaching and load. Cite the totals for \"how many\" questions. " +
   "For per-activity details older than the recent list, point the athlete to their Training Log calendar.";
 
 /** Facts-only slice for the Athlete Model's outside_training section. */

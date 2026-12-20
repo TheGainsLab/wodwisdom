@@ -137,7 +137,22 @@ Deno.test("3. the calendar from today on: program days and Engine days", () => {
     { scheduled_date: "2026-12-14", program_workout_id: "a-day-of-another-program", engine_workout_id: null, engine_workouts: null },
     { scheduled_date: "2026-12-15", program_workout_id: null, engine_workout_id: "ex", engine_workouts: { day_type: "anaerobic", day_number: 999 } },
   ];
-  assertEquals(scheduleText(rows, WEEK1, engine, "2026-12-10"), "- 2026-12-12: Week 1 Day 4\n- 2026-12-13: Engine Day 22 (Anaerobic)");
+  assertEquals(scheduleText(rows, WEEK1, engine, "2026-12-10"), [
+    // Catalog day 41 sits at two days of their program (22 and 30) and the row
+    // was saved before the day number was kept: the type is named, the number is not guessed (D121).
+    "- 2026-12-12: Week 1 Day 4", "- 2026-12-13: an Engine day (Anaerobic); which day of their program it is was not saved with it",
+    // A scheduled row that cannot be named is said, not skipped (D94).
+    "- 2026-12-14: something is scheduled that is not a day of the program they are on, nor a day of their Engine program as it was read",
+    "- 2026-12-15: something is scheduled that is not a day of the program they are on, nor a day of their Engine program as it was read",
+  ].join("\n"));
+  // The day number saved with the row is the one given, in the program it was saved for.
+  const saved = [{ ...rows[0], engine_position: 30, engine_program: "main_5day" }];
+  assertEquals(scheduleText(saved, WEEK1, engine, "2026-12-10", "main_5day"), "- 2026-12-13: Engine Day 30 (Anaerobic)");
+  assert(scheduleText(saved, WEEK1, engine, "2026-12-10", "hyrox_5day").includes("was not saved with it"));
+  // A catalog day at exactly one day of their program: that day, as before.
+  assertEquals(scheduleText([{ ...rows[0], engine_workouts: { day_type: "anaerobic", day_number: 40 } }], WEEK1, engine, "2026-12-10"), "- 2026-12-13: Engine Day 21 (Anaerobic)");
+  // A sequencer-written day with no number saved: never matched to a catalog day by its number.
+  assert(scheduleText([{ ...rows[0], engine_workouts: { day_type: "anaerobic", day_number: 40, program_type: "gen:u" } }], WEEK1, engine, "2026-12-10").includes("was not saved with it"));
   // Scheduled for today counts as from today on.
   assert(scheduleText(rows, WEEK1, engine, "2026-12-12").startsWith("- 2026-12-12: Week 1 Day 4"));
   assertEquals(scheduleText([], WEEK1, engine, "2026-12-10"), "");
@@ -149,7 +164,7 @@ Deno.test("4. both are in the coach's text and no builder's", () => {
   assert(coach.includes("schedule") && coach.indexOf("schedule") === coach.indexOf("position") + 1);
   assert(!(BUILDER_SECTIONS as readonly string[]).includes("schedule"));
   const text = read("./member-record-text.ts");
-  assert(text.includes(`{ key: "schedule", title: SCHEDULE_TITLE, text: scheduled }`));
+  assert(text.includes(`{ key: "schedule", title: SCHEDULE_TITLE, text: scheduled, read: !!r.schedule }`));
   assert(text.includes("editViewFromRows(program?.id ?? null, days, trainedLogs, input.openWorkoutId ?? null, anchor.todayIso, record.month ?? null)"));
   const chat = read("../chat/index.ts");
   assert(chat.includes(`["account", "engine_detail", "coach_changes", "schedule"]`));

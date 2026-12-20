@@ -15,7 +15,7 @@
  * OPENAI_API_KEY = undefined at module-init and skips the RAG path entirely.
  */
 
-import { assert, assertEquals, assertObjectMatch } from "jsr:@std/assert";
+import { assert, assertEquals, assertObjectMatch, assertRejects } from "jsr:@std/assert";
 
 import {
   ALL_FIXTURES,
@@ -107,6 +107,8 @@ function makeStubSupa(opts: StubOpts) {
             error: null,
           });
         }
+        // Every account has a time zone saved.
+        if (table === "profiles") return Promise.resolve({ data: { timezone: "UTC" }, error: null });
         return Promise.resolve({ data: null, error: null });
       },
     };
@@ -474,27 +476,27 @@ Deno.test("buildWriterPayload: 2 days a week is honoured, not rounded up (floor 
   }
 });
 
-Deno.test("buildWriterPayload: days_per_week clamped high (8 → 6)", async () => {
+Deno.test("buildWriterPayload: a saved days_per_week outside 2 to 6 is refused, not rounded (D126)", async () => {
   installFetchStub(null);
   try {
     const supa = makeStubSupa({
       profileRow: { ...FIXTURE_BEGINNER_FITNESS.profileRow, days_per_week: 8 },
     });
-    const payload = await buildWriterPayload(supa, "u");
-    assertEquals(payload.training_context.days_per_week, 6);
+    await assertRejects(() => buildWriterPayload(supa, "u"), Error, "Your profile says 8 training days per week");
+    const odd = makeStubSupa({ profileRow: { ...FIXTURE_BEGINNER_FITNESS.profileRow, session_length_minutes: 65 } });
+    await assertRejects(() => buildWriterPayload(odd, "u"), Error, "Your profile says 65 minutes a session");
   } finally {
     restoreFetch();
   }
 });
 
-Deno.test("buildWriterPayload: days_per_week null → defaults to 5", async () => {
+Deno.test("buildWriterPayload: days_per_week null → no program is built (owner, 2026-12-19: nothing is assumed)", async () => {
   installFetchStub(null);
   try {
     const supa = makeStubSupa({
       profileRow: { ...FIXTURE_BEGINNER_FITNESS.profileRow, days_per_week: null },
     });
-    const payload = await buildWriterPayload(supa, "u");
-    assertEquals(payload.training_context.days_per_week, 5);
+    await assertRejects(() => buildWriterPayload(supa, "u"), Error, "days per week is not on file");
   } finally {
     restoreFetch();
   }

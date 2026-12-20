@@ -437,7 +437,7 @@ Deno.serve(async (req) => {
       let savedRequests = "", trained = "";
       if (view.position) {
         const p = view.position;
-        savedRequests = savedRequestsBlock(record.sections.saved_requests.data, "coach", { programId: p.programId, month: p.month }).text;
+        savedRequests = savedRequestsBlock(record.sections.saved_requests.data, "coach", { programId: p.programId, month: p.month }, new Date(), record.sections.recent_training.data.timezone || null).text;
         const done = trainedDayLogs(record.sections.trained.data.logs, record.sections.trained.data.savedBlocks);
         trained = record.sections.program.data.days
           .filter((r) => (r.month_number ?? 1) === p.month && r.status !== "outline" && done.has(r.id))

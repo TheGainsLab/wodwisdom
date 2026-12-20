@@ -59,7 +59,7 @@ Deno.test("the answer holds the workout as written, whether it is trained and wh
   const text = lookupText(record("m2w2d2"), lookedUpDays(DAYS as any, [{ week: 6, day: 2 }, { week: 6, day: 3 }]), blocks as any, movements as any, logged);
   const [first, second] = text.split("\n\n=== ");
   assert(first.startsWith("=== Week 6 (Month 2, Week 2), Day 2 (trained 2026-10-05) ===\nStrength\n5 x 5\nBack Squat"), first);
-  assert(first.endsWith('WHAT THEY LOGGED ON THIS DAY: Strength: Back Squat 2×5 @ 100 kg — "felt heavy"'), first);
+  assert(first.endsWith('WHAT THEY LOGGED ON THIS DAY: Strength: Back Squat 2×5 at 100 kg — "felt heavy"'), first);
   // An untrained day says so and has no logged line; a day with no stored workout says so.
   assert(second.startsWith("Week 6 (Month 2, Week 2), Day 3 (not trained) ===\n(no workout is stored for this day)"), second);
   assert(!second.includes("WHAT THEY LOGGED"));
@@ -81,5 +81,5 @@ Deno.test("the lookup reads and saves nothing; the chat mounts it for a Programm
   assert(chat.includes("read it with read_program_days before you answer") && chat.includes("Never describe a workout you have not been given or read."));
   // What the file's own section writes for a day is what the lookup writes.
   const ev = Deno.readTextFileSync(new URL("./program-evidence.ts", import.meta.url));
-  assert(ev.includes("lines.push(`  ${name} (${d.date ?? \"?\"}): ${evidenceDayParts(d)}`);") && ev.includes("const name = `${weekLabel(d.month ?? 1, d.week)} Day ${d.day}`;"));
+  assert(ev.includes("lines.push(`  ${name} (${d.date ?? \"date not on file\"}): ${evidenceDayParts(d)}`);") && ev.includes("const name = `${weekLabel(d.month ?? 1, d.week)} Day ${d.day}`;"));
 });

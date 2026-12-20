@@ -3,15 +3,18 @@
  * Used by profile-analysis and chat to give the AI context about recent training.
  *
  * Outputs one line per block (not per workout) so the AI sees full session structure:
- *   Mon Feb 24 — Strength: Back Squat 5×3 @275lbs RPE 8
+ *   Mon Feb 24 — Strength: Back Squat 5×3 at 275 lbs · RPE 8
  *   Mon Feb 24 — For Time: 4:48 Rx (Thruster, Pull Up)
  *   Mon Feb 24 — AMRAP 7: 6+3 (Burpee, Cal Row)
  */
 
+import { MemberZoneError, validZone } from "./account-status.ts";
+import { movementWork, setsOfBlock, setWasDone } from "./logged-block-summary.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { withoutArchivedDays } from "./program-archive.ts";
 import { describeEngineDayPattern, describeEngineDayWork } from "./engine-day-text.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
+import { savedTargetsText } from "./engine-saved-targets.ts";
 import { pullRecentTraining, type RecentTrainingRows } from "./member-record.ts";
 
 export interface WorkoutLogRow {
@@ -109,11 +112,13 @@ export function localDateAnchor(tz: string): LocalDateAnchor {
     d.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: zone });
   const now = new Date();
   const dayBack = new Date(now.getTime() - 86400000);
-  try {
-    return { todayIso: iso(now, tz), yesterdayIso: iso(dayBack, tz), todayLine: line(now, tz) };
-  } catch {
-    return { todayIso: iso(now, "UTC"), yesterdayIso: iso(dayBack, "UTC"), todayLine: line(now, "UTC") };
+  // The member's own zone and no other (D96): a zone that is missing or not a
+  // real one throws, and the reader says the date could not be worked out.
+  if (!validZone(tz)) {
+    console.error("[training-history] the member's time zone is not saved or is not a real zone:", JSON.stringify(tz ?? null));
+    throw new MemberZoneError();
   }
+  return { todayIso: iso(now, tz), yesterdayIso: iso(dayBack, tz), todayLine: line(now, tz) };
 }
 
 /** " [TODAY]" / " [YESTERDAY]" marker for a YYYY-MM-DD session date, else "". */
@@ -129,7 +134,14 @@ function getMetconTypeLabel(text: string): string {
   const t = text.toUpperCase();
   if (/AMRAP|AS MANY ROUNDS/.test(t)) return "AMRAP";
   if (/EMOM|E\d+MOM/.test(t)) return "EMOM";
-  return "For Time";
+  if (/FOR TIME/.test(t)) return "For Time";
+  // The text names no format: none is given. It is not called "For Time" (D95).
+  return "Metcon";
+}
+
+/** A block's or a log's own text, whole, on one line: nothing is cut (D94). */
+function oneLine(text: string | null | undefined): string {
+  return (text ?? "").replace(/\s*\n\s*/g, " ").trim();
 }
 
 /**
@@ -149,62 +161,34 @@ function formatBlock(
     sorted.every((e) => e.skip_reason === "block_skipped")
   ) {
     const label = block.block_type.charAt(0).toUpperCase() + block.block_type.slice(1);
-    const what = block.block_text ? ` (${block.block_text.slice(0, 60).replace(/\n/g, " ")})` : "";
+    const what = block.block_text ? ` (${oneLine(block.block_text)})` : "";
     return `${label}: SKIPPED by athlete${what}`;
   }
 
-  if (block.block_type === "strength") {
-    // Group per-set entries by movement for compact summaries
-    const byMovement = new Map<string, WorkoutLogEntryRow[]>();
-    for (const e of sorted) {
-      const list = byMovement.get(e.movement) || [];
-      list.push(e);
-      byMovement.set(e.movement, list);
-    }
+  // The movements of the block, in the order logged, each with its rows.
+  const byMovement = new Map<string, WorkoutLogEntryRow[]>();
+  for (const e of sorted) byMovement.set(e.movement, [...(byMovement.get(e.movement) ?? []), e]);
+  /** One movement's work in the one summary's words (logged-block-summary.ts),
+   *  then what was skipped and the faults they marked. */
+  const movementText = (movement: string, rows: WorkoutLogEntryRow[]): string => {
+    let p = formatMovementName(movement);
+    const work = movementWork(rows, "");
+    if (work) p += ` ${work}`;
+    // Skipped sets are left out of the work but named: "planned 5, did 4"
+    // is coaching signal, not noise.
+    const skipped = rows.filter((r) => !setWasDone(r)).length;
+    if (skipped > 0 && work) p += ` (skipped ${skipped} set${skipped === 1 ? "" : "s"})`;
+    else if (skipped > 0) p += " (skipped)";
+    const allFaults = new Set<string>();
+    for (const r of rows) if (r.faults_observed) r.faults_observed.forEach((f) => allFaults.add(f));
+    if (allFaults.size > 0) p += ` faults: ${[...allFaults].join(", ")}`;
+    return p;
+  };
 
+  if (block.block_type === "strength") {
     const parts: string[] = [];
-    let count = 0;
-    for (const [movement, rows] of byMovement) {
-      if (count >= 3) break;
-      count++;
-      let p = formatMovementName(movement);
-      const isPerSet = rows.length > 1 && rows.every((r) => r.set_number != null);
-      if (isPerSet) {
-        // Skipped sets (completed:false) are excluded from the numbers but
-        // named — "planned 5, did 4" is coaching signal, not noise.
-        const done = rows.filter((r) => r.completed !== false);
-        const skipped = rows.length - done.length;
-        const totalSets = done.length;
-        const reps = done[0]?.reps ?? null;
-        const weights = done.map((r) => r.weight).filter((w) => w != null);
-        const rpes = done.map((r) => r.rpe).filter((r) => r != null);
-        if (reps != null) p += ` ${totalSets}×${reps}`;
-        if (weights.length > 0) {
-          const unit = done[0]?.weight_unit === "kg" ? "kg" : "lbs";
-          const unique = [...new Set(weights)];
-          p += unique.length === 1 ? ` @${unique[0]}${unit}` : ` @${Math.min(...weights)}-${Math.max(...weights)}${unit}`;
-        }
-        if (rpes.length > 0) {
-          const min = Math.min(...rpes);
-          const max = Math.max(...rpes);
-          p += min === max ? ` RPE ${min}` : ` RPE ${min}-${max}`;
-        }
-        if (skipped > 0) p += ` (skipped ${skipped} set${skipped === 1 ? "" : "s"})`;
-      } else {
-        const e = rows[0];
-        if (e.sets != null && e.reps != null) p += ` ${e.sets}×${e.reps}`;
-        if (e.weight != null) p += ` @${e.weight}${e.weight_unit === "kg" ? "kg" : "lbs"}`;
-        if (e.rpe != null) p += ` RPE ${e.rpe}`;
-      }
-      // Collect unique faults across all sets of this movement
-      const allFaults = new Set<string>();
-      for (const r of rows) {
-        if (r.faults_observed) r.faults_observed.forEach((f) => allFaults.add(f));
-      }
-      if (allFaults.size > 0) p += ` faults: ${[...allFaults].join(", ")}`;
-      parts.push(p);
-    }
-    return `Strength: ${parts.join(", ") || block.block_text.slice(0, 60).replace(/\n/g, " ")}`;
+    for (const [movement, rows] of byMovement) parts.push(movementText(movement, rows));
+    return `Strength: ${parts.join(", ") || oneLine(block.block_text)}`;
   }
 
   if (block.block_type === "metcon") {
@@ -216,7 +200,6 @@ function formatBlock(
       parts.push(
         "(" +
           sorted
-            .slice(0, 3)
             .map((e) => {
               let s = formatMovementName(e.movement);
               if (e.calories != null) s += ` ${e.calories} cal`;
@@ -228,143 +211,41 @@ function formatBlock(
           ")"
       );
     }
-    return `${typeLabel}: ${parts.length > 0 ? parts.join(" ") : block.block_text.slice(0, 60).replace(/\n/g, " ")}`;
+    return `${typeLabel}: ${parts.length > 0 ? parts.join(" ") : oneLine(block.block_text)}`;
   }
 
   if (block.block_type === "warm-up" || block.block_type === "mobility" || block.block_type === "cool-down") {
     const label = block.block_type === "warm-up" ? "Warm-up" : block.block_type === "mobility" ? "Mobility" : "Cool-down";
-    return `${label}: ${block.block_text.slice(0, 60).replace(/\n/g, " ")}`;
+    return `${label}: ${oneLine(block.block_text)}`;
   }
 
   if (block.block_type === "skills") {
     if (sorted.length > 0) {
-      const capped = sorted.slice(0, 4);
-
-      // If every entry shares the same sets count, show it once as a header line
-      const setsValues = capped.map((e) => e.sets).filter((s) => s != null);
-      const sharedSets =
-        setsValues.length === capped.length &&
-        new Set(setsValues).size === 1
-          ? setsValues[0]
-          : null;
-
       const parts: string[] = [];
-      if (sharedSets != null) parts.push(`${sharedSets} sets`);
-
-      for (const e of capped) {
-        let p = formatMovementName(e.movement);
-        if (e.variation) p += ` (${e.variation})`;
-        // Only show per-task sets×reps when sets aren't shared
-        if (sharedSets == null) {
-          if (e.sets != null && e.reps != null && e.reps_completed != null) {
-            p += ` ${e.sets}×${e.reps_completed}/${e.reps}`;
-          } else if (e.sets != null && e.reps != null) {
-            p += ` ${e.sets}×${e.reps}`;
-          }
-        } else {
-          // Shared sets — still show reps
-          if (e.reps != null && e.reps_completed != null) {
-            p = `${e.reps_completed}/${e.reps} ${p}`;
-          } else if (e.reps != null) {
-            p = `${e.reps} ${p}`;
-          }
-        }
-        if (e.hold_seconds != null) p += ` ${e.hold_seconds}s hold`;
-        if (e.distance != null) p += ` ${e.distance}${e.distance_unit || "ft"}`;
-        if (e.calories != null) p += ` ${e.calories} cal`;
-        if (e.weight != null) p += ` @${e.weight}${e.weight_unit === "kg" ? "kg" : "lbs"}`;
-        if (e.rpe != null) p += ` RPE ${e.rpe}`;
-        if (e.quality) p += ` Q:${e.quality}`;
-        if (e.scaling_note) p += ` — ${e.scaling_note}`;
-        if (e.faults_observed && e.faults_observed.length > 0) {
-          p += ` faults: ${e.faults_observed.join(", ")}`;
-        }
+      for (const [movement, rows] of byMovement) {
+        let p = movementText(movement, rows);
+        // What they said about how it went, as entered, each said once.
+        const said = (pick: (r: WorkoutLogEntryRow) => string | null) => [...new Set(rows.map(pick).filter((v): v is string => !!v))];
+        const variation = said((r) => r.variation);
+        if (variation.length) p += ` (${variation.join(", ")})`;
+        const quality = said((r) => r.quality);
+        if (quality.length) p += ` Q:${quality.join(", ")}`;
+        const scaling = said((r) => r.scaling_note);
+        if (scaling.length) p += ` — ${scaling.join("; ")}`;
         parts.push(p);
       }
       return `Skills:\n${parts.join("\n")}`;
     }
-    return `Skills:\n${block.block_text.slice(0, 80)}`;
+    return `Skills:\n${oneLine(block.block_text)}`;
   }
 
   // accessory / other
   const label = block.block_type === "accessory" ? "Accessory" : "Other";
   if (sorted.length > 0) {
-    const parts = sorted.slice(0, 3).map((e) => {
-      let p = formatMovementName(e.movement);
-      if (e.sets != null && e.reps != null) p += ` ${e.sets}×${e.reps}`;
-      return p;
-    });
+    const parts = [...byMovement].map(([movement, rows]) => movementText(movement, rows));
     return `${label}: ${parts.join(", ")}`;
   }
-  return `${label}: ${block.block_text.slice(0, 60).replace(/\n/g, " ")}`;
-}
-
-/**
- * Format workout logs with per-block detail.
- *
- * @param logs - Workout logs ordered by workout_date DESC
- * @param blocks - Block rows for those logs
- * @param entries - Entry rows for those logs
- * @param options.maxLines - Cap output length (default 30)
- */
-export function formatRecentHistory(
-  logs: WorkoutLogRow[],
-  blocks: WorkoutLogBlockRow[],
-  entries: WorkoutLogEntryRow[],
-  options?: { maxLines?: number }
-): string {
-  if (logs.length === 0) return "";
-
-  const blocksByLog = new Map<string, WorkoutLogBlockRow[]>();
-  for (const b of blocks) {
-    const list = blocksByLog.get(b.log_id) || [];
-    list.push(b);
-    blocksByLog.set(b.log_id, list);
-  }
-
-  const entriesByBlock = new Map<string, WorkoutLogEntryRow[]>();
-  for (const e of entries) {
-    // Prefer block_id FK; fall back to log_id + block_label for old data
-    const key = e.block_id
-      ? `id::${e.block_id}`
-      : `${e.log_id}::${e.block_label ?? ""}`;
-    const list = entriesByBlock.get(key) || [];
-    list.push(e);
-    entriesByBlock.set(key, list);
-  }
-
-  const lines: string[] = [];
-  const maxLines = options?.maxLines ?? 30;
-
-  for (const log of logs) {
-    if (lines.length >= maxLines) break;
-
-    const dateLabel = formatDate(log.workout_date);
-    const logBlocks = (blocksByLog.get(log.id) || []).sort(
-      (a, b) => a.sort_order - b.sort_order
-    );
-
-    if (logBlocks.length === 0) {
-      // Fallback for logs without blocks
-      const line = `${dateLabel} — ${log.workout_text.slice(0, 80).replace(/\n/g, " ")}`;
-      lines.push(line);
-      continue;
-    }
-
-    for (const block of logBlocks) {
-      if (lines.length >= maxLines) break;
-      // Match entries by block_id FK first, fall back to block_label for old data
-      const byId = entriesByBlock.get(`id::${block.id}`) || [];
-      const byLabel = entriesByBlock.get(`${log.id}::${block.block_label ?? ""}`) || [];
-      const blockEntries = byId.length > 0 ? byId : byLabel;
-      const summary = formatBlock(block, blockEntries);
-      // Block-level effort — the one RPE signal per block post-redesign.
-      const rpeSuffix = block.rpe != null ? ` — block RPE ${block.rpe}` : "";
-      lines.push(`${dateLabel} — ${summary}${rpeSuffix}`);
-    }
-  }
-
-  return "RECENT TRAINING (last 14 days):\n" + lines.join("\n");
+  return `${label}: ${oneLine(block.block_text)}`;
 }
 
 // ─── Engine session formatting ─────────────────────────────────────────
@@ -389,6 +270,8 @@ export interface EngineSessionRow {
     avg_work_rest_ratio: number | null;
     intervals_completed: number;
   } | null;
+  /** The part-by-part targets saved with the session; null on one saved before they were kept. */
+  targets?: unknown;
   /** The stored workout this session was (member-record.ts
    *  engineWorkoutOfSession); null when the session points at none. */
   workout?: CatalogEngineDay | null;
@@ -422,6 +305,8 @@ export function formatEngineSession(session: EngineSessionRow): string {
   if (work) parts.push(work);
   const given = session.workout ? describeEngineDayPattern(session.workout, { intensity: true }) : "";
   if (given) parts.push(given);
+  // No stored workout is on file for the session: said, so the result is not read as the whole of it (D115).
+  if (!session.workout) parts.push("its work and rest as given are not on file");
 
   // Output
   if (session.total_output) {
@@ -443,6 +328,9 @@ export function formatEngineSession(session: EngineSessionRow): string {
     if (!isNaN(ratio) && !isNaN(target)) {
       const pct = Math.round(ratio * 100);
       parts.push(`target ${Math.round(target * 10) / 10}, ${pct}% of target`);
+      // The targets as they were shown, part by part, when they differ: read from what was saved with the session (D111).
+      const shown = savedTargetsText(session.targets);
+      if (shown) parts.push(`targets as shown, ${session.units}/min: ${shown}`);
     }
   }
 
@@ -463,7 +351,7 @@ export function formatEngineSession(session: EngineSessionRow): string {
 }
 
 /** What fetchAndFormatRecentHistory is asked for. */
-export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Program days whose logs are given elsewhere and are left out here. */ withoutDayIds?: string[] }
+export interface RecentHistoryOptions { days?: number; maxLines?: number; hideArchivedPrograms?: boolean; fullNotes?: boolean; /** Logs given elsewhere in the same text, left out here. */ withoutLogIds?: string[] }
 
 /**
  * Pure: the member's recent training as the coach reads it, from the rows
@@ -488,15 +376,19 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
   const cutoffStr = new Date(Date.now() - days * 86400000).toLocaleDateString("en-CA", { timeZone: userTz });
   const inWindow = days < rows.days;
 
+  // Every cut is said (D94): what is left out, and how much.
+  let archivedLeftOut = 0;
   let logs: Array<WorkoutLogRow & { source_id?: string | null }> | null =
     inWindow ? rows.logs.filter((l) => l.workout_date >= cutoffStr) : rows.logs;
   const engineSessions = inWindow ? rows.engineSessions.filter((e) => e.date >= cutoffStr) : rows.engineSessions;
   if (options?.hideArchivedPrograms && logs && logs.length > 0) {
+    const before = logs.length;
     logs = withoutArchivedDays(logs, new Set(rows.archivedDayIds));
+    archivedLeftOut = before - logs.length;
   }
-  if (options?.withoutDayIds?.length && logs) {
-    const given = new Set(options.withoutDayIds);
-    logs = logs.filter((l) => !(l.source_id && given.has(l.source_id)));
+  if (options?.withoutLogIds?.length && logs) {
+    const given = new Set(options.withoutLogIds);
+    logs = logs.filter((l) => !given.has(l.id));
   }
   const blocks = rows.blocks;
   const entries = rows.entries;
@@ -504,7 +396,11 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
   const hasLogs = logs && (logs as WorkoutLogRow[]).length > 0;
   const hasEngine = engineSessions && (engineSessions as EngineSessionRow[]).length > 0;
 
-  if (!hasLogs && !hasEngine) return "";
+  if (!hasLogs && !hasEngine) {
+    return archivedLeftOut > 0
+      ? `(Nothing else is logged in the last ${days} days: ${archivedLeftOut} logged session${archivedLeftOut === 1 ? " of an archived program is" : "s of an archived program are"} left out.)`
+      : "";
+  }
 
   const maxLines = options?.maxLines ?? 30;
 
@@ -527,15 +423,8 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
       blocksByLog.set(b.log_id, list);
     }
 
-    const entriesByBlock = new Map<string, WorkoutLogEntryRow[]>();
-    for (const e of (entries || []) as WorkoutLogEntryRow[]) {
-      const key = e.block_id
-        ? `id::${e.block_id}`
-        : `${e.log_id}::${e.block_label ?? ""}`;
-      const list = entriesByBlock.get(key) || [];
-      list.push(e);
-      entriesByBlock.set(key, list);
-    }
+    const entriesByLog = new Map<string, WorkoutLogEntryRow[]>();
+    for (const e of (entries || []) as WorkoutLogEntryRow[]) entriesByLog.set(e.log_id, [...(entriesByLog.get(e.log_id) ?? []), e]);
 
     for (const log of logRows) {
       const dateLabel = formatDate(log.workout_date);
@@ -546,21 +435,20 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
       if (logBlocks.length === 0) {
         workoutLines.push({
           date: log.workout_date,
-          line: `${dateLabel} — ${log.workout_text.slice(0, 80).replace(/\n/g, " ")}`,
+          line: `${dateLabel} — ${oneLine(log.workout_text)}`,
         });
         continue;
       }
 
       for (const block of logBlocks) {
-        const byId = entriesByBlock.get(`id::${block.id}`) || [];
-        const byLabel = entriesByBlock.get(`${log.id}::${block.block_label ?? ""}`) || [];
-        const blockEntries = byId.length > 0 ? byId : byLabel;
+        // Which sets are this block's: the one rule (logged-block-summary.ts).
+        const blockEntries = setsOfBlock(entriesByLog.get(log.id) ?? [], block);
         const summary = formatBlock(block, blockEntries);
         // Block RPE and the athlete's own note ride along — the effort signal
         // and their words about how it went are exactly what a coach asks for.
         const rpePart = block.rpe != null ? ` — RPE ${block.rpe}` : "";
         const notePart = block.notes?.trim()
-          ? ` — athlete note: "${options?.fullNotes ? block.notes.trim().replace(/\s*\n\s*/g, " ") : block.notes.trim().replace(/\s*\n\s*/g, " ").slice(0, 200)}"`
+          ? ` — athlete note: "${oneLine(block.notes)}"`
           : "";
         workoutLines.push({
           date: log.workout_date,
@@ -573,14 +461,20 @@ export function recentHistoryFromRows(rows: RecentTrainingRows, options?: Recent
   // Merge and sort by date descending. Each line carries a [TODAY]/[YESTERDAY]
   // marker computed in the ATHLETE'S timezone — the model must never do its
   // own date arithmetic (see localDateAnchor).
-  const allLines = [...workoutLines, ...engineLines]
-    .sort((a, b) => b.date.localeCompare(a.date))
+  const everyLine = [...workoutLines, ...engineLines].sort((a, b) => b.date.localeCompare(a.date));
+  const allLines = everyLine
     .slice(0, maxLines)
     .map((l) => l.line + relativeDayMarker(l.date, anchor));
+  if (everyLine.length > maxLines) {
+    allLines.push(`(The newest ${maxLines} of ${everyLine.length} lines are shown. The ${everyLine.length - maxLines} older lines, from ${everyLine[everyLine.length - 1].date} to ${everyLine[maxLines].date}, are not shown.)`);
+  }
+  if (archivedLeftOut > 0) {
+    allLines.push(`(${archivedLeftOut} logged session${archivedLeftOut === 1 ? " of an archived program is" : "s of an archived program are"} left out of this list.)`);
+  }
 
   return (
-    `RECENT TRAINING (last ${options?.fullNotes ? days : 14} days — the athlete's local date today is ${anchor.todayLine}; ` +
-    `sessions are marked [TODAY]/[YESTERDAY] relative to it):\n` +
+    `RECENT TRAINING (last ${days} days — the athlete's local date today is ${anchor.todayLine}; ` +
+    `sessions are marked [TODAY]/[YESTERDAY] relative to it; an Engine session is listed only when it was saved as completed):\n` +
     allLines.join("\n")
   );
 }

@@ -13,10 +13,11 @@
  * JSON. Pure — the caller selects the row.
  */
 
+import { unitsOnFile } from "./units-on-file.ts";
 import { computeMergedAvoidance } from "./build-writer-payload.ts";
-import { ALL_EQUIPMENT_KEYS, ALL_SKILL_KEYS } from "./tier-status.ts";
+import { ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS } from "./tier-status.ts";
 import { equipmentLabel } from "./equipment-labels.ts";
-import { goalForPrompt } from "./goal-text.ts";
+import { goalForPrompt, goalLabel } from "./goal-text.ts";
 
 /** What the generator uses when the profile holds no session length. */
 const DEFAULT_SESSION_LENGTH_MINUTES = 60;
@@ -93,15 +94,18 @@ export function goalLines(p: { goal?: string | null; engine_goal?: string | null
   const goal = goalForPrompt(p.goal);
   const engineGoal = goalForPrompt(p.engine_goal);
   return [
-    `Goal (whole, their words): ${goal ? JSON.stringify(goal) : "none saved"}`,
-    `Engine goal (whole, their words): ${engineGoal ? JSON.stringify(engineGoal) : "none saved"}`,
+    `Goal (${goalLabel(p.goal)}): ${goal ? JSON.stringify(goal) : "none saved"}`,
+    `Engine goal (${goalLabel(p.engine_goal)}): ${engineGoal ? JSON.stringify(engineGoal) : "none saved"}`,
   ];
 }
 
 export function memberProfileText(profile: MemberProfileRow | null | undefined, tiers: readonly number[] = [1, 2, 3]): string {
   if (!profile) return "";
   const p = profile;
-  const u = p.units === "kg" ? "kg" : "lbs";
+  // The unit as saved. With none saved a number is written without a unit
+  // and the Units line says "not set": pounds are not put in its place (D109).
+  const saved = unitsOnFile(p.units);
+  const u = saved ?? "(unit not set)";
   const t1: string[] = [];
   const t2: string[] = [];
   const t3: string[] = [];
@@ -109,9 +113,9 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
   // Tier 1 — Basics
   t1.push(`Age: ${p.age != null && p.age > 0 ? p.age : "not set"} · Gender: ${p.gender ? p.gender : "not set"}`);
   t1.push(
-    `Height: ${p.height != null && p.height > 0 ? `${p.height} ${u === "kg" ? "cm" : "in"}` : "not set"}` +
+    `Height: ${p.height != null && p.height > 0 ? `${p.height} ${saved === "kg" ? "cm" : saved === "lbs" ? "in" : "(unit not set)"}` : "not set"}` +
     ` · Bodyweight: ${p.bodyweight != null && p.bodyweight > 0 ? `${p.bodyweight} ${u}` : "not set"}` +
-    ` · Units: ${u}`,
+    ` · Units: ${saved ?? "not set"}`,
   );
 
   // Tier 2 — Your Numbers
@@ -119,6 +123,10 @@ export function memberProfileText(profile: MemberProfileRow | null | undefined, 
     .filter(([, v]) => typeof v === "number" && v > 0)
     .map(([k, v]) => `${words(k)} ${v} ${u}`);
   t2.push(`1RM lifts: ${lifts.length > 0 ? lifts.join(", ") : "none saved"}`);
+  // Every lift the profile asks for that has no number is named, so a missing
+  // lift is said and never passed over in silence (D94).
+  const noNumber = ALL_LIFT_KEYS.filter((k) => !(typeof p.lifts?.[k] === "number" && (p.lifts[k] as number) > 0));
+  if (lifts.length > 0 && noNumber.length > 0) t2.push(`1RM lifts not entered (${noNumber.length}): ${noNumber.map((k) => words(k)).join(", ")}`);
   // Every skill has a rating (owner, 2026-12-18): the profile page shows
   // "none" for a skill until the member picks another, and every save stores
   // all of them. A skill with nothing stored reads as the page shows it.
@@ -198,4 +206,4 @@ export const MEMBER_PROFILE_RULES =
 
 /** The same for the workout briefing, which has no conversation. */
 export const MEMBER_PROFILE_RULES_BRIEFING =
-  "\nPersonalize advice when relevant: suggest appropriate weights, scaling options, and progressions based on their current abilities.";
+  "\nPersonalize advice when relevant: scaling options and progressions based on what is on file. A weight for them comes from the workout as written or from THEIR LOADS and from nowhere else.";

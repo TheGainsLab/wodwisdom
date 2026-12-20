@@ -1,74 +1,69 @@
-// Hook that loads/generates a workout "Coach" review for a given workout, with
-// localStorage caching keyed by source_id and invalidated when the workout text
-// changes (i.e. the day was edited). Shared by the standalone Coach page and the
-// per-block inline coaching. Generation is LAZY: nothing fires until generate()
-// is called (e.g. the first time a user opens a block's "Coach ▾").
-import { useCallback, useMemo, useState } from 'react';
+// Hook that loads/generates the "Coach" briefing for one day of a member's
+// program. Shared by the day view's per-block inline coaching.
+//
+// Owner, 2026-12-19:
+//  - The server reads the day itself. This hook sends the day's id and
+//    nothing of the day: no text of the workout leaves the page.
+//  - No copy of a briefing is kept on the phone. When the day opens, the
+//    server is asked for the briefing it has saved for the day as written
+//    now; an edited day has none until one is written.
+// Writing a briefing is LAZY: nothing is written until generate() is called
+// (e.g. the first time a member opens a block's "Coach ▾").
+//
+// `enabled` is false for a day that takes no coaching (an archived program):
+// nothing is asked. `dayAsShown` is the day as this page shows it. It is used only to notice
+// an edit made on this page, so that a briefing for the day as it was is not
+// shown under the edited day. It is not sent and not stored.
+import { useCallback, useEffect, useState } from 'react';
 import { supabase, FunctionsHttpError } from './supabase';
 import type { WorkoutReview } from '../components/reviewCoaching';
 
-interface CachedReview { workoutText: string; review: WorkoutReview }
-
-/** Read a cached review for this source, treating an edited workout as a miss. */
-export function restoreCachedReview(sourceId: string | null, workoutText: string): WorkoutReview | null {
-  if (!sourceId) return null;
-  try {
-    const raw = localStorage.getItem(`wr_review_${sourceId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as CachedReview;
-    const incoming = workoutText.trim();
-    // Content-aware invalidation: edited day → different text → regenerate.
-    if (incoming && parsed.workoutText?.trim() !== incoming) return null;
-    return parsed.review;
-  } catch {
-    return null;
+/** The server's message from a refused call, when it sent one. */
+async function messageOf(err: unknown): Promise<string> {
+  if (err instanceof FunctionsHttpError && err.context) {
+    try {
+      const body = await err.context.json();
+      const msg = body?.message || body?.error;
+      if (typeof msg === 'string' && msg.trim()) return msg;
+    } catch { /* no body */ }
   }
+  return (err as { message?: string }).message || 'Something went wrong';
 }
 
-export function useWorkoutReview(sourceId: string | null, workoutText: string) {
-  const trimmed = workoutText.trim();
-  const cached = useMemo(() => restoreCachedReview(sourceId, workoutText), [sourceId, workoutText]);
-  // Store the review WITH the text it was generated from, so an edit (text
-  // change) drops the in-memory review instead of showing stale coaching.
-  const [generated, setGenerated] = useState<{ forText: string; review: WorkoutReview } | null>(null);
+export function useWorkoutReview(sourceId: string | null, dayAsShown: string, enabled = true) {
+  const shown = dayAsShown.trim();
+  // The briefing, with the day it belongs to: an edit drops it from the page.
+  const [held, setHeld] = useState<{ sourceId: string; forDay: string; review: WorkoutReview } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const effectiveReview = (generated && generated.forText === trimmed) ? generated.review : cached;
+  const review = held && held.sourceId === sourceId && held.forDay === shown ? held.review : null;
+
+  // When the day opens, or is edited: the briefing the server has saved for
+  // the day as written now, if any. Nothing is written for this question.
+  useEffect(() => {
+    if (!enabled || !sourceId || !shown) return;
+    let cancelled = false;
+    (async () => {
+      const { data, error: err } = await supabase.functions.invoke('workout-review', { body: { source_id: sourceId, saved_only: true } });
+      if (cancelled || err || !data?.review) return;
+      setHeld({ sourceId, forDay: shown, review: data.review as WorkoutReview });
+    })();
+    return () => { cancelled = true; };
+  }, [enabled, sourceId, shown]);
 
   const generate = useCallback(async () => {
-    if (loading) return;
-    if (!trimmed) return;
-    // Re-check the cache at call time (covers edits since mount).
-    const fresh = restoreCachedReview(sourceId, workoutText);
-    if (fresh) { setGenerated({ forText: trimmed, review: fresh }); return; }
+    if (loading || !sourceId || !shown || review) return;
 
     setError(null);
     setLoading(true);
-
-    const finalize = (reviewData: WorkoutReview) => {
-      setGenerated({ forText: trimmed, review: reviewData });
-      try {
-        if (sourceId) {
-          localStorage.setItem(`wr_review_${sourceId}`, JSON.stringify({ workoutText: trimmed, review: reviewData }));
-        }
-      } catch { /* quota / private mode */ }
-    };
+    const finalize = (reviewData: WorkoutReview) => setHeld({ sourceId, forDay: shown, review: reviewData });
 
     try {
       const { data: kickoff, error: kickoffErr } = await supabase.functions.invoke('workout-review', {
-        body: { workout_text: trimmed, source_id: sourceId },
+        body: { source_id: sourceId },
       });
-      if (kickoffErr) {
-        if (kickoffErr instanceof FunctionsHttpError && kickoffErr.context) {
-          try {
-            const body = await kickoffErr.context.json();
-            const msg = body?.message || body?.error;
-            if (typeof msg === 'string' && msg.trim()) throw new Error(msg);
-          } catch (e) { if (e instanceof Error && e.message) throw e; }
-        }
-        throw new Error((kickoffErr as { message?: string }).message || 'Something went wrong');
-      }
+      if (kickoffErr) throw new Error(await messageOf(kickoffErr));
       if (kickoff?.error) throw new Error(kickoff.error);
       if (kickoff?.review) { finalize(kickoff.review as WorkoutReview); return; }
 
@@ -93,7 +88,7 @@ export function useWorkoutReview(sourceId: string | null, workoutText: string) {
     } finally {
       setLoading(false);
     }
-  }, [loading, sourceId, workoutText, trimmed]);
+  }, [loading, sourceId, shown, review]);
 
-  return { review: effectiveReview, loading, error, generate };
+  return { review, loading, error, generate };
 }

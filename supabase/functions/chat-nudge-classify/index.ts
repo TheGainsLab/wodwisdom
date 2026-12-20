@@ -3,7 +3,7 @@ import { MODELS } from "../_shared/model-profiles.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 import { getTierStatus } from "../_shared/tier-status.ts";
-import { loadMemberProfile } from "../_shared/member-record.ts";
+import { loadMemberProfile, pullSavedExchange } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -148,8 +148,20 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json().catch(() => ({}));
-    const question: string = typeof body?.question === "string" ? body.question : "";
-    const answer: string = typeof body?.answer === "string" ? body.answer : "";
+    // The question and the answer are the saved ones, read here by the id of
+    // the saved message (owner, 2026-12-19). Text sent by the browser is not
+    // read. No id, not their message, or a failed read: no nudge, no AI call.
+    const messageId: string = typeof body?.message_id === "string" ? body.message_id : "";
+    if (!messageId) return SKIP_NUDGE(cors);
+    let saved: { question: string; answer: string } | null;
+    try {
+      saved = await pullSavedExchange(supa, user.id, messageId);
+    } catch (e) {
+      console.error(JSON.stringify({ tag: "message_read_failed", fn: "chat-nudge-classify", user: user.id, effect: "no nudge shown", error: (e as Error).message }));
+      return SKIP_NUDGE(cors);
+    }
+    const question: string = saved?.question ?? "";
+    const answer: string = saved?.answer ?? "";
 
     if (!question || !answer) return SKIP_NUDGE(cors);
 

@@ -33,7 +33,8 @@ export function noteProposalFromEvent(event: ChatEvent): NoteProposalData | null
   return {
     proposal_id: event.proposal_id,
     text: typeof event.text === 'string' ? event.text : '',
-    horizon: event.horizon === 'until_removed' ? 'until_removed' : 'next_week',
+    // The length the member said, when the Coach was told one; otherwise none: the card asks.
+    horizon: event.horizon === 'until_removed' || event.horizon === 'next_week' ? event.horizon : null,
     rationale: typeof event.rationale === 'string' ? event.rationale : '',
     ...(typeof event.read_by === 'string' && event.read_by ? { readBy: event.read_by } : {}),
   };
@@ -66,6 +67,10 @@ export interface ChangeReceiptData {
   note_id: string | null;
   /** How long that request is kept; null when nothing was kept. */
   kept: ChangeKept | null;
+  /** The exact sentence saved, as the server saved it (owner, 2026-12-19: the
+   *  member sees what was kept, next to Undo). null when nothing was kept, or
+   *  from a server that does not send it yet. */
+  kept_request: string | null;
 }
 
 /** A `change_applied` event → the receipt's data, or null for any other event. */
@@ -88,7 +93,8 @@ export function changeReceiptFromEvent(event: ChatEvent): ChangeReceiptData | nu
   const scope = s === 'today' || s === 'this_week' || s === 'next_week' || s === 'this_month' || s === 'forever' ? s : null;
   const k = event.kept;
   const kept = !note_id ? null : k === 'next_week' || k === 'this_month' || k === 'until_removed' ? k : 'until_removed';
-  return { title: typeof event.title === 'string' ? event.title : '', scope, items, note_id, kept };
+  const kept_request = note_id && typeof event.kept_request === 'string' && event.kept_request.trim() ? event.kept_request.trim() : null;
+  return { title: typeof event.title === 'string' ? event.title : '', scope, items, note_id, kept, kept_request };
 }
 
 /** "Week 2 · Day 3 · Metcon" — where a changed block is. */
@@ -104,8 +110,9 @@ const KEPT_LABEL: Record<ChangeKept, string> = {
 };
 
 /** The receipt's line: what changed, and what is kept for later weeks. */
-export function changeReceiptText(data: Pick<ChangeReceiptData, 'items' | 'kept'>): string {
+export function changeReceiptText(data: Pick<ChangeReceiptData, 'items' | 'kept'> & { kept_request?: string | null }): string {
   const changed = data.items.length ? `Changed: ${data.items.map(changeItemWhere).join(', ')}` : '';
-  const kept = data.kept ? `Saved for ${KEPT_LABEL[data.kept]}` : '';
+  // The saved sentence is shown word for word: it is what later weeks are written from.
+  const kept = data.kept ? `Saved for ${KEPT_LABEL[data.kept]}${data.kept_request ? `: “${data.kept_request}”` : ''}` : '';
   return `✓ ${[changed, kept].filter(Boolean).join('. ')}`;
 }

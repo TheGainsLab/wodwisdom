@@ -125,7 +125,7 @@ export default function KnowledgeDiscuss({ slug, signedIn, noHistory = false, do
       const resp = await fetch(DISCUSS_PAPER_ENDPOINT, {
         method: 'POST',
         headers: await getAuthHeaders(),
-        body: JSON.stringify({ ...(slug ? { slug } : {}), question, history: messages.slice(-10) }),
+        body: JSON.stringify({ ...(slug ? { slug } : {}), question }),
       });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));

@@ -138,8 +138,24 @@ export function activeNotes(
  * and the program writers. Facts only; what an AI is to do with them is in
  * that AI's instructions (SAVED_REQUESTS_RULES_*). "" when there are none.
  */
-export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean } = {}): string {
-  const length = (n: CoachNote) => n.horizon === "until_removed" ? "until they remove it" : n.horizon === "this_month" ? "for this month" : "for the next week written";
+export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean; /** The member's saved zone: the "asked" date is their own date (D96). */ timezone?: string | null } = {}): string {
+  // The date they asked, where they are. With no zone given the date is not
+  // worked out in another zone: the line says when it was saved, in UTC, by name.
+  const asked = (n: CoachNote) => {
+    if (opts.timezone) {
+      try { return `asked ${new Date(n.created_at).toLocaleDateString("en-CA", { timeZone: opts.timezone })}`; } catch { /* said below */ }
+    }
+    return `saved ${n.created_at.slice(0, 10)} UTC`;
+  };
+  // How long each lasts, by its stored value. A value that is none of the
+  // three is said to be that: it is not read as a one-week request (D109).
+  const length = (n: CoachNote) => {
+    if (n.horizon === "until_removed") return "until they remove it";
+    if (n.horizon === "this_month") return "for this month";
+    if (n.horizon === "next_week") return "for the next week written";
+    console.error("[coach-notes] a saved request has an unknown horizon:", JSON.stringify(n.horizon ?? null), n.id);
+    return "how long it lasts is not on file";
+  };
   // For the coach, which is shown a request after a week was written with it.
   // The week is named as every reader is given it: the number the member's
   // pages show, with its place in the month after the first month.
@@ -149,7 +165,7 @@ export function savedRequestsText(notes: CoachNote[], opts: { markUsed?: boolean
     return w ? `; used to write ${weekLabel(w.month, w.week)}` : "; used in a written week";
   };
   return notes
-    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; asked ${n.created_at.slice(0, 10)}${used(n)})`)
+    .map((n) => `- "${n.text.replace(/\s+/g, " ").trim()}" (${length(n)}; ${asked(n)}${used(n)})`)
     .join("\n");
 }
 
@@ -196,9 +212,11 @@ export function savedRequestsBlock(
   audience: NoteAudience,
   at?: NoteReaderPosition | null,
   now: Date = new Date(),
+  /** The member's saved zone: the "asked" date is their own date (D96). */
+  timezone?: string | null,
 ): { text: string; ids: string[] } {
   const active = activeNotes(notes, audience, now, at);
-  const lines = savedRequestsText(active);
+  const lines = savedRequestsText(active, { timezone });
   return { text: lines ? `${SAVED_REQUESTS_HEADING}\n${lines}` : "", ids: active.map((n) => n.id) };
 }
 
@@ -261,17 +279,17 @@ export function buildProposeCoachNoteTool() {
     description:
       "Draft a 'Tell your coach' note from what the athlete just said — a week-scale ask about their training " +
       "(more or less of something, go easier/harder, a travel week, equipment for a week). Renders as a card with " +
-      "Save / Not now; nothing is saved unless they tap Save. AI Programming reads it the next time it writes a " +
+      "two Save buttons (next week only / until I remove it) and Not now; nothing is saved unless they tap one. AI Programming reads it the next time it writes a " +
       "week; the Engine reads it only when this athlete's AI Sequencing is on. NOT for durable facts (injuries, days per week, a goal shift) — those are " +
       "propose_profile_update.",
     input_schema: {
       type: "object",
       properties: {
         text: { type: "string", maxLength: 200, description: "The note, in the athlete's own words, one line. e.g. \"more chest-to-bar pull-ups\"" },
-        horizon: { type: "string", enum: ["next_week", "until_removed"], description: "next_week unless they said it is ongoing." },
+        horizon: { type: "string", enum: ["next_week", "until_removed"], description: "ONLY when they said how long: next_week (just the coming week) or until_removed (ongoing). Leave it out when they did not say: the card asks them." },
         rationale: { type: "string", maxLength: 200, description: "One athlete-facing sentence: what this note will do." },
       },
-      required: ["text", "horizon", "rationale"],
+      required: ["text", "rationale"],
     },
   };
 }
@@ -280,7 +298,7 @@ export const COACH_NOTE_PROMPT =
   "\n\nNOTES FOR THE COACH (propose_coach_note): When the athlete asks for a WEEK-SCALE change to their training " +
   "— more or less of a movement or kind of work, go easier or harder next week, a travel or hotel-gym week, " +
   "equipment for a while — draft a note with propose_coach_note. The athlete sees a card with the note and " +
-  "Save / Not now; NOTHING is saved unless they tap Save. WHO READS A SAVED NOTE DEPENDS ON THE ATHLETE: AI Programming " +
+  "two Save buttons (next week only / until I remove it) and Not now; NOTHING is saved unless they tap one. WHO READS A SAVED NOTE DEPENDS ON THE ATHLETE: AI Programming " +
   "reads it the next time it writes a week; the Engine reads it ONLY when the athlete's AI SEQUENCING is ON, when it picks " +
   "their next block, and only from their second Engine month (month one is a fixed assessment). For an Engine athlete with " +
   "AI SEQUENCING OFF the sessions follow a fixed order and a note changes NOTHING in the Engine — never tell them the Engine " +
@@ -288,7 +306,7 @@ export const COACH_NOTE_PROMPT =
   "emphasis, dose and movement choice, never the day count. " +
   "ALWAYS call the tool — never write 'save that note' or 'I'll note that' in text: the athlete can only save a " +
   "note you have drafted as a card, and a sentence about saving with no card is a broken promise. " +
-  "Horizon is next_week unless they say it is ongoing. Durable facts (injuries, days per week, a goal shift) " +
+  "HOW LONG A NOTE LASTS IS THE ATHLETE'S CHOICE: the card offers 'Next week only' and 'Until I remove it' and they tap one to save. Set horizon ONLY when they said which; when they did not, leave it out and never choose for them or tell them which it will be. Durable facts (injuries, days per week, a goal shift) " +
   "are propose_profile_update instead. A change to HOW MANY DAYS A WEEK they train — fewer or more, even for a " +
   "short while — is ALWAYS a profile update (propose_profile_update days_per_week), NEVER a note: a note cannot " +
   "change the day count, and one that asks for it changes nothing. One card per message. After they save: say when it is read using the " +

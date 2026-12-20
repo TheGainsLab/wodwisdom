@@ -40,12 +40,16 @@ export function buildRecordTrackRecommendationTool(tracks: Array<{ id: string; n
   };
 }
 
-/** The recommendation on record for a member, or null. A failed read is null and logged: the chat goes on. */
-export async function loadTrackRecommendation(supa: SupabaseClient, userId: string): Promise<TrackRecommendation | null> {
+/** Said in place of a recommendation that could not be read. */
+export const TRACK_RECOMMENDATION_UNREAD = "unread" as const;
+
+/** The recommendation on record for a member, or null when there is none. A failed read is logged and
+ *  returned as unread, so the coach is told it could not be read and is never told "none" (D94). */
+export async function loadTrackRecommendation(supa: SupabaseClient, userId: string): Promise<TrackRecommendation | null | typeof TRACK_RECOMMENDATION_UNREAD> {
   const { data, error } = await supa.from("engine_track_recommendations").select("track_id, reason, recommended_at").eq("user_id", userId).maybeSingle();
   if (error) {
     console.error(JSON.stringify({ tag: "track_recommendation_read_failed", user: userId, error: error.message ?? null }));
-    return null;
+    return TRACK_RECOMMENDATION_UNREAD;
   }
   return (data as TrackRecommendation | null) ?? null;
 }
@@ -71,7 +75,8 @@ export async function saveTrackRecommendation(
 }
 
 /** The recommendation on record, as one line for the coach. Always present, so "none" is said too. */
-export function trackRecommendationLine(rec: TrackRecommendation | null, tracks: Array<{ id: string; name: string }>): string {
+export function trackRecommendationLine(rec: TrackRecommendation | null | typeof TRACK_RECOMMENDATION_UNREAD, tracks: Array<{ id: string; name: string }>): string {
+  if (rec === TRACK_RECOMMENDATION_UNREAD) return "TRACK RECOMMENDATION ON RECORD: it could not be read just now. Do not say whether you have recommended a track before; if they ask, say you cannot see it at the moment.";
   if (!rec) return "TRACK RECOMMENDATION ON RECORD: none. You have not recommended an Engine track to this athlete.";
   const name = tracks.find((t) => t.id === rec.track_id)?.name ?? rec.track_id;
   return `TRACK RECOMMENDATION ON RECORD: on ${rec.recommended_at.slice(0, 10)} you recommended ${name}. Your reason then: ${rec.reason}`;

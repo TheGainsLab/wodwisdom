@@ -35,7 +35,8 @@ interface ProgramWorkoutRow {
 function compressWorkoutText(text: string | null): string {
   if (!text) return "";
   const oneLine = text.replace(/\n+/g, " | ").replace(/\s+/g, " ").trim();
-  return oneLine.length > 120 ? oneLine.slice(0, 117) + "..." : oneLine;
+  // A cut is said, with how much is shown (D94).
+  return oneLine.length > 120 ? `${oneLine.slice(0, 120)}… (the first 120 of ${oneLine.length} characters)` : oneLine;
 }
 
 /** What stands in a day's place in the program text when that day is the

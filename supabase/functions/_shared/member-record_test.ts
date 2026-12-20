@@ -84,7 +84,8 @@ Deno.test("every section of the record is read and says it was loaded", async ()
 });
 
 Deno.test("a member with nothing saved has empty sections, not failed ones", async () => {
-  const { supa } = db({});
+  // Every account has a time zone (the column is never empty); nothing else is saved.
+  const { supa } = db({ profiles: [{ timezone: "UTC" }] });
   const record = await loadMemberRecord(supa, "u", settings);
   assertEquals(failedSections(record), []);
   for (const [name, s] of Object.entries(record.sections)) assertEquals(s.status, "empty", name);

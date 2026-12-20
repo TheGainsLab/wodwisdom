@@ -3,15 +3,17 @@
  *
  * A target is the member's time-trial pace scaled to the day. Two new members
  * pressed "Pace this" on Day 3 with no time trial on record, and the coach
- * paced the day as if a target existed (found 2026-12-14). The button now
- * hands over the app's own fixed answer, which says no time trial is recorded,
- * encourages one and gives the day's effort by feel. The AI is not asked.
+ * paced the day as if a target existed (found 2026-12-14). They are given the
+ * app's own fixed answer, which says no time trial is recorded, encourages
+ * one and gives the day's effort by feel. The AI is not asked.
  *
- * Opens a real Engine day for a member on Day 2, presses "Pace this", and
- * reads what was handed to the coach screen: with no time trial, with one on
- * another machine, and with one on this machine.
+ * Since 2026-12-19 the SERVER decides which case the member is in and writes
+ * the answer (engine-pace-without-trial.ts; its cases and words are checked
+ * in supabase/functions/_shared/coach-inputs_test.ts). The day page hands
+ * over the question and the machine and unit picked, the same in every case.
+ * The coach screen shows what the server sends back, with its two choices.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import EngineTrainingDayPage from '../../src/pages/EngineTrainingDayPage';
@@ -21,6 +23,7 @@ import { EntitlementsProvider } from '../../src/hooks/useEntitlements';
 import { fakeSupabase } from './fakeSupabase';
 import { holder } from './holder';
 import { USER } from './ids';
+import { CHAT_ENDPOINT } from '../../src/lib/supabase';
 
 const today = new Date().toISOString().slice(0, 10);
 const trial = (modality: string, units: string) => ({ id: `t-${modality}`, user_id: USER, modality, units, total_output: 200, calculated_rpm: 20, is_current: true, date: today, created_at: new Date().toISOString() });
@@ -75,44 +78,38 @@ async function pressPaceThis(trials: unknown[]) {
   await waitFor(() => expect(view.getByText('coach screen')).toBeTruthy(), { timeout: 4000 });
   expect(view.queryByText('Something went wrong')).toBeNull();
   view.unmount();
-  return handedOver as { autoQuestion?: string; paceWithoutTrial?: { answer: string; trialDay: number | null } } | null;
+  return handedOver as { autoQuestion?: string; modality?: string; units?: string; paceWithoutTrial?: unknown } | null;
 }
 
-describe('Engine day: "Pace this" with no time trial', () => {
-  it('no time trial at all: the fixed answer, the time-trial day, and no question for the AI', async () => {
-    const sent = await pressPaceThis([]);
-    expect(sent?.autoQuestion).toBeUndefined();
-    expect(sent?.paceWithoutTrial?.trialDay).toBe(1);
-    expect(sent?.paceWithoutTrial?.answer).toBe(
-      "You haven't recorded a time trial yet. A time trial lets us give you a personalized target for every session. " +
-      "It's a 10-minute effort on Day 1, and your result sets your pace from then on, so we suggest starting there." +
-      "\n\nIf you'd rather train today, pace it by feel: hard but consistent: aim for the same effort on every round. " +
-      "It's better to start a little slow and build than to start too fast and collapse.",
-    );
-  });
-
-  it('a time trial on another machine: says which, and why it does not carry over', async () => {
-    const sent = await pressPaceThis([trial('c2_row_erg', 'cal')]);
-    expect(sent?.autoQuestion).toBeUndefined();
-    expect(sent?.paceWithoutTrial?.answer.startsWith(
-      "You haven't recorded a time trial on the Echo Bike yet. Your C2 Rowing Erg time trial is on record, but each machine measures output differently, " +
-      "so a C2 Rowing Erg pace doesn't translate reliably to the Echo Bike.",
-    )).toBe(true);
-  });
-
-  it('a time trial on this machine and unit: the coach is asked, as before', async () => {
-    const sent = await pressPaceThis([trial('echo_bike', 'cal')]);
-    expect(sent?.autoQuestion).toBe('How should I pace this?');
-    expect(sent?.paceWithoutTrial).toBeUndefined();
-  });
+describe('Engine day: "Pace this" hands the question to the server, whatever is on record', () => {
+  for (const [name, trials] of [
+    ['no time trial at all', []],
+    ['a time trial on another machine', [trial('c2_row_erg', 'cal')]],
+    ['a time trial on this machine and unit', [trial('echo_bike', 'cal')]],
+  ] as const) {
+    it(`${name}: the question and the machine and unit picked, and no answer of the page's own`, async () => {
+      const sent = await pressPaceThis([...trials]);
+      expect(sent?.autoQuestion).toBe('How should I pace this?');
+      expect([sent?.modality, sent?.units]).toEqual(['echo_bike', 'cal']);
+      expect(sent?.paceWithoutTrial).toBeUndefined();
+    });
+  }
 });
 
-describe('Engine day coach screen: the fixed answer and its two choices', () => {
-  it('shows the answer as the coach\'s reply, with "Do the time trial (Day 1)" and "Pace today by feel"', async () => {
+describe('Engine day coach screen: the server\'s fixed answer and its two choices', () => {
+  it('asks the server once, shows its answer, with "Do the time trial (Day 1)" and "Pace today by feel"', async () => {
     holder.fake = fakeSupabase({ userId: USER, tables: tables([]) });
     const answer = "You haven't recorded a time trial yet. A time trial lets us give you a personalized target for every session.";
+    const asked: Array<Record<string, unknown>> = [];
+    const sse = [{ type: 'sources', sources: [] }, { type: 'delta', text: answer }, { type: 'done', message_id: 'm1', pace_without_trial: { trial_day: 1 } }]
+      .map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
+    globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (String(url) !== CHAT_ENDPOINT) return new Response('{}', { status: 200 });
+      asked.push(JSON.parse(String(init?.body)));
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }) as unknown as typeof fetch;
     const view = render(
-      <MemoryRouter initialEntries={[{ pathname: '/engine/training/2/review', state: { paceWithoutTrial: { answer, trialDay: 1 }, modality: 'echo_bike', units: 'cal' } }]}>
+      <MemoryRouter initialEntries={[{ pathname: '/engine/training/2/review', state: { autoQuestion: 'How should I pace this?', modality: 'echo_bike', units: 'cal' } }]}>
         <EntitlementsProvider userId={USER}>
           <ErrorBoundary>
             <Routes>
@@ -126,7 +123,9 @@ describe('Engine day coach screen: the fixed answer and its two choices', () => 
     await waitFor(() => expect(view.getByText(/You haven't recorded a time trial yet\./)).toBeTruthy(), { timeout: 8000 });
     expect(view.getByText('How should I pace this?')).toBeTruthy();
     expect(view.getByText('Pace today by feel')).toBeTruthy();
-    // The first choice opens the month's time-trial day.
+    // What went to the server: the question, the day, the machine and unit, and no conversation.
+    expect(asked).toEqual([{ question: 'How should I pace this?', first_on_screen: true, engine_sequence_position: 2, engine_modality: 'echo_bike', engine_units: 'cal' }]);
+    // The first choice opens the month's time-trial day, as the server named it.
     fireEvent.click(view.getByText('Do the time trial (Day 1)'));
     await waitFor(() => expect(view.getByText('the time-trial day')).toBeTruthy());
     expect(view.queryByText('Something went wrong')).toBeNull();

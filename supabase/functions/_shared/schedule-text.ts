@@ -23,6 +23,8 @@ export function scheduleText(
   engine: Pick<EngineProgramRows, "days" | "dayTypes"> | null,
   /** The member's local date today (YYYY-MM-DD). */
   today: string,
+  /** The Engine program they are on (engineSettingsOf): a saved day number counts only in the program it was saved for. */
+  track: string | null = null,
 ): string {
   const dayOf = new Map(days.map((d) => [d.id, d]));
   const typeName = new Map((engine?.dayTypes ?? []).map((t) => [t.id, t.name]));
@@ -35,15 +37,24 @@ export function scheduleText(
     // A program day: one of the days of the program they are on.
     const day = typeof r.program_workout_id === "string" ? dayOf.get(r.program_workout_id) : undefined;
     if (day) { out.push(`- ${date}: ${weekLabel(day.month_number ?? 1, day.week_num)} Day ${day.day_num}`); continue; }
-    // An Engine day: the calendar holds the catalog day; their program gives
-    // its day number (the first day of their program that serves it, which is
-    // the day the calendar's Open link goes to).
-    const catalog = (r.engine_workouts ?? null) as { day_type?: string | null; day_number?: number | null } | null;
-    if (typeof r.engine_workout_id !== "string" || !catalog || !engine) continue;
-    const position = engine.days.find((d) => d.engine_workout_day_number === catalog.day_number)?.program_sequence_order;
-    if (position == null) continue;
+    // An Engine day. Its day number is the one saved with it when it was put
+    // on the calendar (D121, owner 2026-12-19). A row saved before that was
+    // kept holds only the catalog day: the number is given when that day sits
+    // at exactly one day of their program, and is otherwise said to be not on
+    // file. It is never "the first day that uses it".
+    const catalog = (r.engine_workouts ?? null) as { day_type?: string | null; day_number?: number | null; program_type?: string | null } | null;
+    // Something is on the calendar that cannot be named: said, not skipped (D94).
+    const unnamed = `- ${date}: something is scheduled that is not a day of the program they are on, nor a day of their Engine program as it was read`;
+    if (typeof r.engine_workout_id !== "string" || !catalog || !engine) { out.push(unnamed); continue; }
     const type = catalog.day_type ? typeName.get(catalog.day_type) ?? catalog.day_type.replace(/_/g, " ") : "";
-    out.push(`- ${date}: Engine Day ${position}${type ? ` (${type})` : ""}`);
+    const saved = typeof r.engine_position === "number" && typeof r.engine_program === "string" && r.engine_program === track ? r.engine_position : null;
+    const written = typeof catalog.program_type === "string" && catalog.program_type.startsWith("gen:");
+    const at = written ? [] : engine.days.filter((d) => d.engine_workout_day_number === catalog.day_number);
+    if (saved == null && !written && at.length === 0) { out.push(unnamed); continue; }
+    const position = saved ?? (at.length === 1 ? at[0].program_sequence_order : null);
+    out.push(position != null
+      ? `- ${date}: Engine Day ${position}${type ? ` (${type})` : ""}`
+      : `- ${date}: an Engine day${type ? ` (${type})` : ""}; which day of their program it is was not saved with it`);
   }
   return out.join("\n");
 }

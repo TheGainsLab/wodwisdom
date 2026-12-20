@@ -36,6 +36,8 @@ import {
   sameWork,
 } from "../_shared/block-edit.ts";
 import { buildEngineDayOnScreen, ENGINE_DAY_RULES, ENGINE_SECTION_RULES, PICKED_NAME } from "../_shared/engine-chat-context.ts";
+import { blockChangeLine } from "../_shared/change-report.ts";
+import { PACE_THIS_QUESTION, paceWithoutTrial } from "../_shared/engine-pace-without-trial.ts";
 import { ENGINE_WORKS_RULES, engineDayKindsText, engineStateLine, engineTracksText, HOW_THE_ENGINE_WORKS, loadEngineTracks } from "../_shared/engine-tracks.ts";
 import { buildRecordTrackRecommendationTool, loadTrackRecommendation, saveTrackRecommendation, TRACK_RECOMMENDATION_RULES, TRACK_RECOMMENDATION_TOOL, trackRecommendationLine } from "../_shared/engine-track-advice.ts";
 import { ANSWER_LENGTH_CLASSIFIER_FIELD, type AnswerLength, answerLengthDirective, answerLengthOf, answerMaxTokens, DEFAULT_ANSWER_LENGTH, lengthEchoFilter, sentenceHold, stripLengthEcho, trimToLastSentence } from "../_shared/answer-length.ts";
@@ -253,6 +255,9 @@ const ENGINE_CHIP_KEYS: Record<string, string> = {
   "how should i pace this?": "pace",
 };
 
+/** How many earlier turns of the conversation the Coach is given. */
+const CONVERSATION_TURNS_GIVEN = 10;
+
 Deno.serve(async (req) => {
   const cors = getCorsHeaders(req);
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -389,10 +394,14 @@ Deno.serve(async (req) => {
 
     // THE CONVERSATION SO FAR, from the stored messages (2026-12-15): their
     // latest exchanges with the Coach on every screen, from the last two hours
-    // (a fresh chat starts clean; a follow-up carries over). What the browser sends
-    // as "history" is not read: only whether it sent any earlier turn, which
-    // says if this is the first tap on the screen (the saved quick answers).
-    const firstOnScreen = !(Array.isArray(body.history) && body.history.length > 1);
+    // (a fresh chat starts clean; a follow-up carries over). The browser sends
+    // no conversation (owner, 2026-12-19): only whether this is the first
+    // message on its screen, which decides the saved quick answers. A copy of
+    // the app from before that date still sends its turns; they are counted
+    // for the same yes or no and never read.
+    const firstOnScreen = typeof body.first_on_screen === "boolean"
+      ? body.first_on_screen
+      : !(Array.isArray(body.history) && body.history.length > 1);
     let history: { role: string; content: string }[];
     try {
       history = await pullConversation(supa, user.id, HISTORY_MESSAGES, new Date(Date.now() - HISTORY_WINDOW_MINUTES * 60_000).toISOString());
@@ -453,6 +462,43 @@ Deno.serve(async (req) => {
       } catch (err) {
         console.error("[chat] Engine day targets failed:", err);
         engineTargetsUnread = true;
+      }
+    }
+
+    // "Pace this" with no time trial on the machine and unit picked (owner,
+    // 2026-12-19): the app's own fixed answer, worked out here from their
+    // record, and the AI is not asked. The exchange is saved like any other,
+    // so a follow-up to the Coach carries it. It uses none of their
+    // questions. A read that fails falls through to the Coach, who is told
+    // the same facts.
+    if (
+      engineCoachingMode && engineSeq != null && pickedModality && pickedUnits && firstOnScreen &&
+      (question || "").trim().toLowerCase() === PACE_THIS_QUESTION && athleteProfile?.engine_program_version
+    ) {
+      let fixed: Awaited<ReturnType<typeof paceWithoutTrial>> = null;
+      try {
+        fixed = await paceWithoutTrial(supa, record.sections.engine_detail!.data, athleteProfile.engine_program_version, engineSeq, pickedModality, pickedUnits);
+      } catch (err) {
+        console.error(JSON.stringify({ tag: "pace_without_trial_failed", fn: "chat", user: user.id, effect: "the Coach is asked instead", error: (err as Error).message }));
+      }
+      if (fixed) {
+        const { data: saved, error: saveErr } = dryRun ? { data: null, error: null } : await supa
+          .from("chat_messages")
+          .insert({ user_id: user.id, question, answer: fixed.answer, sources: [], input_tokens: 0, output_tokens: 0, context_type: "engine_day", context_id: null, context_day: engineSeq })
+          .select("id")
+          .single();
+        if (saveErr) console.error(JSON.stringify({ tag: "pace_without_trial_not_saved", fn: "chat", user: user.id, effect: "answer shown; a follow-up will not carry it", error: saveErr.message }));
+        const enc = new TextEncoder();
+        const answer = fixed.answer, trialDay = fixed.trialDay;
+        const fixedStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "sources", sources: [] })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "delta", text: answer })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "done", message_id: saved?.id, pace_without_trial: { trial_day: trialDay }, usage: usageOf(status.coach) })}\n\n`));
+            controller.close();
+          },
+        });
+        return new Response(fixedStream, { headers: { ...cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
       }
     }
 
@@ -908,7 +954,12 @@ Deno.serve(async (req) => {
     const prior = [...(history || [])];
     const last = prior[prior.length - 1];
     if (last && last.role === "user" && typeof last.content === "string" && last.content.trim() === String(question).trim()) prior.pop();
-    for (const m of prior.slice(-10)) {
+    // The last ten turns are given. When the conversation is longer the cut is
+    // said (D94), so what was said earlier is not taken for never said.
+    if (prior.length > CONVERSATION_TURNS_GIVEN) {
+      messages.push({ role: "user", content: `(This conversation has ${prior.length} earlier turns; only the last ${CONVERSATION_TURNS_GIVEN} are given below. What was said before them is not shown to you: if they refer to it, say you do not have it and ask.)` });
+    }
+    for (const m of prior.slice(-CONVERSATION_TURNS_GIVEN)) {
       if (m.role === "user" || m.role === "assistant") {
         messages.push({ role: m.role, content: m.content });
       }
@@ -1063,8 +1114,9 @@ Deno.serve(async (req) => {
       : k === "program" || k === "last_month_metcons" ? shouldFetchProgram
       : k === "did" || k === "logged" ? shouldFetchHistory
       : k === "outside" ? shouldFetchActivities
-      // Skipped for small talk about the app, where it is noise.
-      : k === "competition" ? !isMeta
+      // Their competition results are in the file on every question, whatever
+      // the question was labelled (owner, 2026-12-19): the label is the AI's
+      // reading of the question, and a wrong one used to hide their results.
       : k === "evaluation" ? userTier !== "free_trial"
       // The Engine is theirs to hear about when they pay for it and are on a program.
       : k === "engine" ? (userTier === "engine" || userTier === "all_access") && !!athleteProfile?.engine_program_version
@@ -1374,7 +1426,8 @@ Deno.serve(async (req) => {
                 const nIn = tu.input as { text?: string; horizon?: string; rationale?: string };
                 const text = (nIn.text ?? "").trim().slice(0, 200);
                 if (!text) { answer("The note needs text.", true); continue; }
-                const horizon = nIn.horizon === "until_removed" ? "until_removed" : "next_week";
+                // The length the member said, when they said one. With none said the card asks them: no length is chosen here (D120).
+                const horizon = nIn.horizon === "until_removed" || nIn.horizon === "next_week" ? nIn.horizon : null;
                 proposalsEmitted++;
                 // Who reads it, for THIS athlete (note-readers.ts): the Engine
                 // reads notes only with AI Sequencing on. Sent on the card too,
@@ -1395,7 +1448,7 @@ Deno.serve(async (req) => {
                   })}\n\n`)
                 );
                 answer(
-                  "The note card is on the athlete's screen with Save / Not now. Conclude in one or two sentences. " +
+                  "The note card is on the athlete's screen: they choose how long it lasts as they save it (next week only, or until they remove it), or tap Not now. Do not say which length it has. Conclude in one or two sentences. " +
                   `If they save it, this is exactly who reads it and when — say this and promise nothing more: ${readBy}`,
                 );
                 continue;
@@ -1486,7 +1539,7 @@ Deno.serve(async (req) => {
                 continue;
               }
               if (!editTool || !editContext) {
-                answer("There are no written, untrained days to change right now. Say so plainly; do not send the athlete anywhere else.", true);
+                answer("Changes cannot be made from this chat, so NOTHING was changed. Tell the athlete nothing was changed; give no reason of your own and do not send them anywhere else.", true);
                 continue;
               }
               const input = tu.input as { title?: string; days?: unknown; keep?: string; request?: string; request_to_keep?: string; standing_request?: string };
@@ -1643,7 +1696,13 @@ Deno.serve(async (req) => {
                       any = true;
                       changedBlocks.push({ day: r.d, block_id: c.block_id, original: before.stored, block: c.block, purpose: c.purpose, what: c.what_changed, lowered: c.lowered ?? [] });
                     }
-                    if (!any) untouched.push(`${dayName(r.d)}${r.out.nothing ? ` (${r.out.nothing})` : ""}`);
+                    // The writer's own reason for leaving a day alone is not
+                    // passed on (owner, 2026-12-19, D101): nothing checks it
+                    // against the record. It is kept in the log only.
+                    if (!any) {
+                      untouched.push(dayName(r.d));
+                      if (r.out.nothing) console.log(JSON.stringify({ tag: "day_writer_left_day_alone", fn: "chat", user: userId, day: dayName(r.d), writer_said: r.out.nothing }));
+                    }
                   }
                 } catch (err) {
                   console.error("[chat] day writer failed:", (err as Error).message);
@@ -1658,7 +1717,7 @@ Deno.serve(async (req) => {
                     ? `NOTHING was changed: no day was named. ${editDays.length ? `The days a change can reach are: ${dayList(editDays)}.` : "Every written day is trained."} Tell the athlete so plainly, or set the period they meant.`
                     : failedDays.length === days.length
                       ? "The program's writer could not be reached, so NOTHING was changed. Tell the athlete nothing has changed yet and that they can ask again."
-                      : `NOTHING was changed. The writer read ${days.map(dayName).join(", ")} and found nothing the request touches: ${untouched.join("; ")}.${failedDays.length ? ` It could not read: ${failedDays.join(", ")}.` : ""} Tell the athlete what it found; do not say anything changed.`,
+                      : `NOTHING was changed. The writer read ${days.map(dayName).join(", ")} and found nothing the request touches on: ${untouched.join(", ")}.${failedDays.length ? ` It could not read: ${failedDays.join(", ")}.` : ""} Tell the athlete nothing was changed on those days. You are not given a reason: give none.`,
                   true,
                 );
                 continue;
@@ -1768,7 +1827,7 @@ Deno.serve(async (req) => {
               // of the app loaded before this release ignores the event and
               // shows the coach's sentence alone; the change is saved either way.
               controller.enqueue(
-                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope: null, days: days.map((d) => ({ week: runningWeek(d), day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null })}\n\n`)
+                encoder.encode(`data: ${JSON.stringify({ type: "change_applied", title, scope: null, days: days.map((d) => ({ week: runningWeek(d), day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null, kept_request: noteId ? request : null })}\n\n`)
               );
               // A dry run sends back everything a real change would have
               // saved: the request, the days read, every block the writer
@@ -1796,19 +1855,40 @@ Deno.serve(async (req) => {
                 : noteId
                   ? ` Weeks not written yet: the request is saved ("${request}") ${horizon === "next_week" ? "for the next week that is written, once" : horizon === "this_month" ? `for the rest of Month ${editPosition?.month ?? ""}, and stops when the next month is built` : "until they remove it"}.`
                   : " Weeks not written yet: NOT saved (no request_to_keep was given, or it could not be saved). Do not say later weeks will follow it.";
-              // The coach reports from this and nothing else: what the writer
-              // changed, block by block, in the writer's own words.
+              // What each saved block holds now, read back from the saved
+              // blocks (owner, 2026-12-19). The coach reports from the server's
+              // own line of what differs, never from the writer's sentence
+              // about its own change. A dry run saved nothing: it compares
+              // with what would have been saved.
+              const nowOf = new Map<string, BlockPrescription>();
+              let readBack = true;
+              if (dryRun) for (const c of saved) nowOf.set(c.block_id, c.block);
+              else if (saved.length > 0) {
+                try {
+                  const again = await loadDaysBlocks(supa, [...new Set(saved.map((c) => c.day.id))]);
+                  for (const blocks of again.values()) for (const b of blocks) nowOf.set(b.id, b.original);
+                } catch (err) {
+                  readBack = false;
+                  console.error(JSON.stringify({ tag: "change_read_back_failed", fn: "chat", user: userId, effect: "the Coach says the change is saved and names the blocks, without saying what they hold", error: (err as Error).message }));
+                }
+              }
+              const changeOf = (c: ChangedBlock): string => {
+                const now = nowOf.get(c.block_id);
+                return now ? blockChangeLine(c.original, now, editContext!.units) : "saved; what it holds now could not be read back";
+              };
+              const unread = saved.some((c) => !nowOf.has(c.block_id)) || !readBack;
               answer(
                 "SAVED." +
                 (days.length ? ` The writer read: ${days.map(dayName).join(", ")}.` : "") +
                 (saved.length
-                  ? ` CHANGED — ${saved.map((c) => `${whereOf(c.day, c.block.block_type)}: ${c.what || `now ${(c.block.movements ?? []).map((m) => m.movement).join(", ")}`}`).join(" | ")}.`
+                  ? ` CHANGED (the saved blocks, compared with what they held before) — ${saved.map((c) => `${whereOf(c.day, c.block.block_type)}: ${changeOf(c)}`).join(" | ")}.`
                   : " No written block was changed.") +
-                (untouched.length ? ` NOTHING the request touches on: ${untouched.join("; ")}.` : "") +
+                (untouched.length ? ` NOTHING the request touches on: ${untouched.join(", ")} (not changed; you are not given a reason: give none).` : "") +
                 (failedDays.length ? ` NOT changed (the writer could not be reached): ${failedDays.join(", ")}.` : "") +
                 (notSaved.length ? ` NOT changed (could not be saved): ${notSaved.join("; ")}.` : "") +
                 keptLine +
                 (loweredLines.length ? ` WEIGHTS LOWERED to the athlete's max: ${loweredLines.join(" | ")}.` : "") +
+                (unread ? " For a block marked 'could not be read back': say it was changed and saved, and that the day page shows it; do not describe what it holds." : "") +
                 " Tell the athlete in one or two plain sentences what is now different and for how long, from THIS report and nothing else, naming the days. Say nothing changed on a day or in a block that is not under CHANGED. NEVER say a block is 'as it was', 'restored' or 'as originally written'; say what it holds now. An Undo is under your message. Do not ask them to confirm or tap anything, and do not list sets, reps or loads" +
                 (loweredLines.length ? ", except: add one short line for each weight under WEIGHTS LOWERED, as written there (e.g. \"Back squat set to 285, your max is 287.\")." : "."),
               );

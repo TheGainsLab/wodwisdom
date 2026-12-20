@@ -4,6 +4,7 @@ import { callClaude, warmClaudeCache } from "../_shared/call-claude.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
 import { featuresInForce, loadMemberRecord, pullDayBlocks, pullProgramDay } from "../_shared/member-record.ts";
+import { briefingDayText, DAY_UNREAD_MESSAGE } from "../_shared/briefing-day.ts";
 import { accountStatus, usagePayload, usedUp } from "../_shared/account-status.ts";
 import { MEMBER_PROFILE_RULES_BRIEFING } from "../_shared/profile-on-file.ts";
 import { STANDINGS_RULES_COACH } from "../_shared/standings.ts";
@@ -43,7 +44,7 @@ Output valid JSON only, no markdown or extra text:
 {
   "block_type": "metcon",
   "block_label": "Metcon",
-  "time_domain": "Expected duration for this athlete. What will be the primary limiter. Pacing strategy.",
+  "time_domain": "Pacing strategy in words: where to hold back, where to push, how to break up the work.",
   "cues_and_faults": [
     { "movement": "Movement name", "cues": ["Cue 1", "Cue 2", "Cue 3"], "common_faults": ["Fault 1", "Fault 2"] }
   ]
@@ -52,9 +53,9 @@ Output valid JSON only, no markdown or extra text:
 Rules:
 - Do NOT include a "prescription" field — it is injected separately.
 - Provide cues_and_faults for EVERY movement in the metcon.
-- Cues: 2-3 actionable points of performance per movement. Personalize using athlete profile (e.g. specific loads from their 1RMs, scaling based on their skill level).
+- Cues: 2-3 actionable points of performance per movement. Personalize using the athlete profile (scaling based on their skill level, what they said about injuries and equipment).
 - Common faults: 1-2 most common errors at the prescribed intensity/volume. Phrase each fault as a BRIEF past-tense observable the athlete can tap to self-report in the log (≤6 words, e.g. "Lost leg drive late sets", "Bar drifted toward face") — what happened, NEVER the correction (corrections belong in cues), never full range of motion, never a sensible scaling.
-- time_domain must include pacing strategy and what will limit this specific athlete; do NOT restate the movements, reps, or scheme (already on the card).
+- time_domain is the pacing strategy, in words; do NOT restate the movements, reps, or scheme (already on the card).
 - Ground advice in the provided reference material when available.
 - Use recent training to account for fatigue or similar recent volume.
 - Be concise and practical. Athlete-focused voice.`;
@@ -65,7 +66,7 @@ Output valid JSON only, no markdown or extra text:
 {
   "block_type": "strength",
   "block_label": "Strength",
-  "time_domain": "Strategy only: total block duration estimate, RPE progression across sets, and the one judgment call (e.g. when to stop a grinding set). Do NOT restate rest/sets/reps/% — those are on the card.",
+  "time_domain": "Strategy only: how the sets should feel as they go, in words, and the one judgment call (e.g. when to stop a grinding set). Do NOT restate rest/sets/reps/% — those are on the card.",
   "cues_and_faults": [
     { "movement": "Movement name", "cues": ["Cue 1", "Cue 2", "Cue 3"], "common_faults": ["Fault 1", "Fault 2"] }
   ]
@@ -74,9 +75,9 @@ Output valid JSON only, no markdown or extra text:
 Rules:
 - Do NOT include a "prescription" field — it is injected separately.
 - Provide cues_and_faults for EVERY lift in the strength block.
-- Cues: 2-3 actionable points of performance per lift. Personalize using athlete profile — calculate specific working weights from their 1RMs (e.g. "75% of 300lb back squat = 225lb").
+- Cues: 2-3 actionable points of performance per lift. Personalize using the athlete profile. A working weight is given only as the NUMBERS rule below allows.
 - Common faults: 1-2 most common errors at the prescribed intensity. Phrase each fault as a BRIEF past-tense observable the athlete can tap to self-report in the log (≤6 words, e.g. "Lost leg drive late sets", "Bar drifted toward face") — what happened, NEVER the correction (corrections belong in cues), never full range of motion, never a sensible scaling.
-- time_domain focuses on RPE progression and the strategic judgment call; do NOT restate rest/sets/reps/% (already on the card).
+- time_domain focuses on how the sets should feel and the strategic judgment call; do NOT restate rest/sets/reps/% (already on the card).
 - Ground advice in the provided reference material when available (periodization, load management, biomechanics).
 - Use recent training to account for fatigue or similar recent volume.
 - Be concise and practical. Athlete-focused voice.`;
@@ -87,7 +88,7 @@ Output valid JSON only, no markdown or extra text:
 {
   "block_type": "skills",
   "block_label": "Skills",
-  "time_domain": "Strategy only: what to prioritize this session and the one focus that unlocks progress, plus a total duration estimate. Do NOT restate the EMOM/format structure — it's on the card.",
+  "time_domain": "Strategy only: what to prioritize this session and the one focus that unlocks progress. Do NOT restate the EMOM/format structure — it's on the card.",
   "cues_and_faults": [
     { "movement": "Movement name", "cues": ["Cue 1", "Cue 2", "Cue 3"], "common_faults": ["Fault 1", "Fault 2"] }
   ]
@@ -98,7 +99,7 @@ Rules:
 - Provide cues_and_faults for EVERY movement in the skills block.
 - Cues: 2-3 actionable points of performance per movement. Personalize using athlete profile — if the athlete can't do the movement as written, provide a progression path and scaling option.
 - Common faults: 1-2 most common errors for that movement. Phrase each fault as a BRIEF past-tense observable the athlete can tap to self-report in the log (≤6 words, e.g. "Lost leg drive late sets", "Bar drifted toward face") — what happened, NEVER the correction (corrections belong in cues), never full range of motion, never a sensible scaling.
-- time_domain gives the session priority/focus and a duration estimate; do NOT restate the format/structure (already on the card).
+- time_domain gives the session priority/focus; do NOT restate the format/structure (already on the card).
 - Ground advice in the provided reference material when available (progressions, skill transfer, quality metrics).
 - Use recent training to account for recent practice or fatigue.
 - Be concise and practical. Athlete-focused voice.`;
@@ -113,11 +114,21 @@ const BRIEFING_MEMBER_TEXT_RULES =
   "their training outside the program and their competition history are there so you can say how this day fits what came before it and what follows it. " +
   "Do not brief any other day. Never state a 'current day' or 'next session' as a fact. Never invent a result that is not given.";
 
+// Owner, 2026-12-19: the briefing follows the Coach's rule on numbers. It
+// used to be asked how long the work would take the athlete, what would
+// limit them, and for working weights multiplied out from their maxes.
+const BRIEFING_NUMBERS_RULE =
+  "- NUMBERS ABOUT THE ATHLETE: a load, a pace, a percentage, a duration or any other number about this athlete is given only when it is written in what you are given: the workout, their program, their profile, what they logged, or THEIR LOADS. " +
+  "A weight comes from the workout as written, or from a line of THEIR LOADS (quote the number on that line and name the lift); never multiply a percentage out, convert, round or estimate one yourself. " +
+  "Never predict how long the session or a block will take them, what will limit them, or an effort number (RPE, heart rate) that is not written in the workout: a time cap or planned minutes written in the workout may be quoted as written. " +
+  "Where the number is not there, describe the effort in words instead ('a weight you could move for about eight clean reps', 'a pace you could hold a conversation at').";
+
 const COACH_OUTPUT_RULES = `
 
 OUTPUT RULES (these OVERRIDE any conflicting instruction above):
+${BRIEFING_NUMBERS_RULE}
 - Each cue and each common_fault is ONE short line — a single actionable phrase, ~15 words max. No multi-sentence paragraphs, no rationale essays.
-- time_domain carries ONLY net-new strategy: expected duration for THIS athlete, the limiter, and pacing/RPE guidance. NEVER restate the scheme, sets, reps, %, rounds, or rest intervals — those are already shown to the athlete on the workout card. If you have nothing strategic to add beyond the prescription, keep time_domain to a single short sentence.
+- time_domain carries ONLY net-new strategy, in words: pacing, how the work should feel, and the judgment call. NEVER restate the scheme, sets, reps, %, rounds, or rest intervals — those are already shown to the athlete on the workout card. If you have nothing strategic to add beyond the prescription, keep time_domain to a single short sentence.
 - FULL DAY context (when provided) informs your advice — fatigue, interference, sequencing — but is never coached: no cues, faults, or strategy for other blocks, and mention another block only when it changes what you'd say about this one.
 - STRUCTURED PRESCRIPTION (when provided): treat its fields as authoritative over any numbers parsed from the prose in WORKOUT.
 - Where the profile section says "No profile data": give general advice and suggest they add lifts/skills on their Profile for personalized scaling.
@@ -130,7 +141,7 @@ Output valid JSON only, no markdown or extra text:
 {
   "block_type": "accessory",
   "block_label": "Accessory",
-  "time_domain": "Strategy only: the quality focus (tempo intent, what 'good' looks like) and a total duration estimate. Do NOT restate sets/reps/rest — already on the card.",
+  "time_domain": "Strategy only: the quality focus (tempo intent, what 'good' looks like). Do NOT restate sets/reps/rest — already on the card.",
   "cues_and_faults": [
     { "movement": "Movement name", "cues": ["Cue 1", "Cue 2", "Cue 3"], "common_faults": ["Fault 1", "Fault 2"] }
   ]
@@ -142,7 +153,7 @@ Rules:
 - Accessory work targets supporting strength, hypertrophy, and structural balance — emphasize controlled tempo, full range of motion, and quality over load.
 - Cues: 2-3 actionable points of performance per movement (positioning, tempo, mind-muscle, what "good" looks like at the prescribed load).
 - Common faults: 1-2 most common errors — typically using momentum, partial range of motion, losing midline/posture, or chasing load over control. Phrase each fault as a BRIEF past-tense observable the athlete can tap to self-report in the log (≤6 words, e.g. "Lost leg drive late sets", "Bar drifted toward face") — what happened, NEVER the correction (corrections belong in cues), never full range of motion, never a sensible scaling.
-- time_domain gives the quality focus and a duration estimate; do NOT restate sets/reps/rest (already on the card).
+- time_domain gives the quality focus; do NOT restate sets/reps/rest (already on the card).
 - Ground advice in the provided reference material when available.
 - Be concise and practical. Athlete-focused voice.`;
 
@@ -313,7 +324,7 @@ async function runReview(
           } else if (m.reps != null) {
             parts.push(`${m.reps} reps`);
           }
-          if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? "lbs"}`);
+          if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? ""}`);
           if (m.rpe != null) parts.push(`RPE ${m.rpe}`);
           if (m.time_seconds != null) parts.push(`${m.time_seconds}s`);
           if (m.distance != null) parts.push(`${m.distance}${m.distance_unit ?? ""}`);
@@ -416,7 +427,7 @@ async function runReview(
       ? `${buildUserContent(fullWorkoutText)}\n\nWRITER'S DAY INTENT (the structural reasoning behind this session):\n${v3DayIntent}`
       : buildUserContent(fullWorkoutText);
     calls.push(
-      callClaude(claudeOpts(INTENT_PROMPT + (hasEvaluation ? EVALUATION_RULES_COACH : "") + intentContext, intentUserContent, 384, "intent"))
+      callClaude(claudeOpts(INTENT_PROMPT + "\n" + BRIEFING_NUMBERS_RULE + (hasEvaluation ? EVALUATION_RULES_COACH : "") + intentContext, intentUserContent, 384, "intent"))
         .then((r): [string, string] => ["intent", r])
     );
 
@@ -546,8 +557,38 @@ Deno.serve(async (req) => {
       });
     }
 
-    const workout_text = dryRun && typeof body?.workout_text !== "string" ? "(dry run: no workout sent)" : body?.workout_text;
     const source_id = body?.source_id;
+
+    // TWO THINGS SHARE THIS FUNCTION (founder, 2026-12-15):
+    //  - the BRIEFING for a day of the member's own program (source_id is a
+    //    day they own): part of the program, never counted, never refused;
+    //  - the STANDALONE REVIEW of a workout they typed or pasted: follows the
+    //    Coach's rule and counts as one of their questions.
+    // For a briefing the day is read HERE (owner, 2026-12-19): the browser
+    // sends the day's id and nothing of the day itself. A day that cannot be
+    // read gets no briefing.
+    let isBriefing = false;
+    let dayText: string | null = null;
+    if (source_id && !dryRun) {
+      try {
+        const day = await pullProgramDay(supa, user.id, String(source_id));
+        if (day) {
+          isBriefing = true;
+          dayText = await briefingDayText(supa, user.id, day);
+        }
+      } catch (e) {
+        // A limit is never decided, and a briefing never written, from a read that failed.
+        console.error(JSON.stringify({ tag: "day_read_failed", fn: "workout-review", user: user.id, day: String(source_id), effect: "no briefing written", error: (e as Error).message }));
+        return new Response(
+          JSON.stringify({ error: DAY_UNREAD_MESSAGE, code: "DAY_UNAVAILABLE" }),
+          { status: 503, headers: { ...cors, "Content-Type": "application/json" } }
+        );
+      }
+    }
+
+    // The text of a workout comes from the browser only when it is one the
+    // member typed or pasted.
+    const workout_text = dayText ?? (dryRun && typeof body?.workout_text !== "string" ? "(dry run: no workout sent)" : body?.workout_text);
     if (!workout_text || typeof workout_text !== "string") {
       return new Response(JSON.stringify({ error: "Missing workout_text" }), {
         status: 400,
@@ -556,7 +597,7 @@ Deno.serve(async (req) => {
     }
 
     const trimmed = workout_text.trim();
-    if (trimmed.length < 10) {
+    if (trimmed.length < 10 && !isBriefing) {
       return new Response(JSON.stringify({ error: "Paste a complete workout to analyze" }), {
         status: 400,
         headers: { ...cors, "Content-Type": "application/json" },
@@ -569,11 +610,9 @@ Deno.serve(async (req) => {
     if (dryRun) {
       // A dry run never answers from a saved review.
     } else if (source_id) {
-      // Content-address the cache: match source_id AND the exact workout text.
-      // v3 days are editable, and the client sends the live reassembled text
-      // (v3BlocksToProse of current blocks). An edited day produces different
-      // text → cache miss → fresh review. Without the workout_text match the
-      // cache key is just the day and edits would serve a stale review.
+      // The saved briefing is found by the day AND the day's text as the
+      // server reads it now. Days can be edited: an edited day has different
+      // text, so its old briefing is not found and a fresh one is written.
       const { data: cached } = await supa
         .from("workout_reviews")
         .select("review")
@@ -608,6 +647,15 @@ Deno.serve(async (req) => {
           headers: { ...cors, "Content-Type": "application/json" },
         });
       }
+    }
+
+    // The day view asks only for a briefing already saved, when it opens:
+    // nothing is written for that question.
+    if (body?.saved_only === true && !dryRun) {
+      return new Response(JSON.stringify({ review: null, saved: false }), {
+        status: 200,
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
     }
 
     // Fetch entitlements, athlete profile, and recent training in parallel.
@@ -651,25 +699,7 @@ Deno.serve(async (req) => {
       }), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });
     }
 
-    // TWO THINGS SHARE THIS FUNCTION (founder, 2026-12-15):
-    //  - the BRIEFING for a day of the member's own program (source_id is a
-    //    day they own): part of the program, never counted, never refused;
-    //  - the STANDALONE REVIEW of a workout they typed or pasted: follows the
-    //    Coach's rule and counts as one of their questions.
     // The plan and the count come from the account status, the one place.
-    let isBriefing = false;
-    if (source_id) {
-      try {
-        isBriefing = (await pullProgramDay(supa, user.id, String(source_id))) != null;
-      } catch (e) {
-        // A limit is never decided from a read that failed.
-        console.error(JSON.stringify({ tag: "day_read_failed", fn: "workout-review", user: user.id, error: (e as Error).message }));
-        return new Response(
-          JSON.stringify({ error: "We couldn't load that day. Please try again.", code: "DAY_UNAVAILABLE" }),
-          { status: 503, headers: { ...cors, "Content-Type": "application/json" } }
-        );
-      }
-    }
     const person = account.person as { role?: string | null; timezone?: string | null } | null;
     const status = accountStatus({
       role: person?.role ?? null,

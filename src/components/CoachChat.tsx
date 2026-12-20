@@ -125,12 +125,9 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
     setInput('');
     setIsLoading(true);
 
-    // History for the model: text turns only (proposal cards ride the day, not
-    // the transcript — the coach already narrated them in text).
-    const historyForModel = [...messages, userMsg]
-      .filter((m): m is Extract<CoachMessage, { kind: 'text' }> => m.kind === 'text')
-      .map(m => ({ role: m.role, content: m.content }))
-      .slice(-10);
+    // The server reads the conversation from its own saved messages; this
+    // page says only whether this is the first message on the screen.
+    const firstOnScreen = messages.length === 0;
 
     try {
       const resp = await fetch(CHAT_ENDPOINT, {
@@ -138,7 +135,7 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
         headers: await getAuthHeaders(),
         body: JSON.stringify({
           question,
-          history: historyForModel,
+          first_on_screen: firstOnScreen,
           source_filter: 'all',
           include_profile: true,
           workout_id: workoutId,

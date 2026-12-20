@@ -92,7 +92,6 @@
   "supabase/functions/_shared/cohort/load-latest-program.ts gym_program_jobs read": 1,
   "supabase/functions/_shared/engine-catalogue.ts engine_day_types read": 1,
   "supabase/functions/_shared/engine-chat-context.ts engine_day_types read": 1,
-  "supabase/functions/_shared/engine-chat-context.ts engine_workouts read": 1,
   "supabase/functions/_shared/engine-continuum-io.ts engine_pd_curves read": 1,
   "supabase/functions/_shared/engine-continuum-io.ts engine_workout_sessions read": 1,
   "supabase/functions/_shared/engine-continuum-io.ts engine_workouts read": 1,
@@ -293,7 +292,7 @@
   "supabase/functions/lifecycle-nudges/index.ts": 1,
   "supabase/functions/log-workout/index.ts": 2,
   "supabase/functions/save-workout-block/index.ts": 2,
-  "supabase/functions/workout-review/index.ts": 5
+  "supabase/functions/workout-review/index.ts": 1
  },
  "browser_arithmetic": {
   "src/App.tsx": 2,
@@ -373,7 +372,7 @@
   "src/pages/EngineDashboardPage.tsx": 3,
   "src/pages/EngineLeaderboardPage.tsx": 5,
   "src/pages/EngineTaxonomyPage.tsx": 1,
-  "src/pages/EngineTrainingDayPage.tsx": 96,
+  "src/pages/EngineTrainingDayPage.tsx": 95,
   "src/pages/EngineTrainingDayReviewPage.tsx": 8,
   "src/pages/ExamplesPage.tsx": 2,
   "src/pages/HistoryPage.tsx": 6,

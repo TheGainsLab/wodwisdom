@@ -19,8 +19,14 @@ function blockText(segs: ResolvedSegment[], withIntensity: boolean, whole = fals
   for (let p = 1; p <= 4 && p < t.length; p++) {
     // The last round of a block has no rest after it, so the final repeat may stop short.
     if (t.every((x, i) => x === t[i % p])) {
-      const n = Math.ceil(t.length / p);
-      if (n >= 2) return `${n} x (${t.slice(0, p).join(", ")})`;
+      // Rounds are counted exactly (D94). The one thing a last round may
+      // lack and still count is the rest after it: there is nothing to rest
+      // for. Anything else that stops short is written out after the whole rounds.
+      const full = Math.floor(t.length / p);
+      const rest = t.slice(full * p);
+      const onlyRestMissing = rest.length > 0 && segs.slice(rest.length, p).every((x) => x.type === "rest");
+      if (onlyRestMissing && full + 1 >= 2) return `${full + 1} x (${t.slice(0, p).join(", ")})`;
+      if (full >= 2) return `${full} x (${t.slice(0, p).join(", ")})${rest.length ? `, then ${rest.join(", ")}` : ""}`;
     }
   }
   return whole || t.length <= 10 ? t.join(", ") : `${t.slice(0, 8).join(", ")}, and ${t.length - 8} more segments`;

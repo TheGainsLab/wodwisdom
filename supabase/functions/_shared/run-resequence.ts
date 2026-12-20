@@ -21,6 +21,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callClaude } from "./call-claude.ts";
 import { MODELS } from "./model-profiles.ts";
 import { sequencerConditioning } from "./conditioning-state.ts";
+import { completeBlock } from "./engine-block-resolve.ts";
 import { loadCurves } from "./engine-continuum-io.ts";
 import { formatReaches } from "./engine-continuum-reaches.ts";
 import { otherTrainingLoadFromRecord } from "./athlete-activities.ts";
@@ -435,7 +436,7 @@ export async function runResequence(
   // "Tell your coach" notes (founder, 2026-11-12): what the athlete asked
   // for, in their words. Shapes type choice, dose and intensity within the
   // readiness pool; never the day count. Spent after this block is applied.
-  const coachNotes = savedRequestsBlock(R.saved_requests.data, "engine");
+  const coachNotes = savedRequestsBlock(R.saved_requests.data, "engine", null, new Date(), R.recent_training.data.timezone || null);
 
   // The catalogue the model sees is pre-filtered to the availability pool —
   // it cannot propose a day-type it was never shown (the validator enforces
@@ -552,7 +553,10 @@ export async function runResequence(
     const day = accepted[i];
     const position = aiPositions[i];
     try {
-      const blocks = day.blocks;
+      // Stored complete (D114): rest in seconds, worked out here once; a block
+      // that cannot be made complete is not saved and the position keeps its
+      // curated day.
+      const blocks = day.blocks.map((b) => completeBlock(b as Record<string, unknown>));
       const { data: wrow, error: wErr } = await supa
         .from("engine_workouts")
         .insert({

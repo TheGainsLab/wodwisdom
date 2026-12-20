@@ -15,6 +15,7 @@
  * surface-side in generate-program-v3.
  */
 
+import { requireUnits } from "../units-on-file.ts";
 import { TWO_DAY_FILL_ADDENDUM } from "../v2-system-prompt.ts";
 import type { WriterPayload } from "../build-writer-payload.ts";
 import type { TrainingDesignInput } from "../training-design-input.ts";
@@ -326,7 +327,7 @@ export async function callWeekFill(
   const weekName = weekLabel(monthNumber ?? 1, weekNum);
 
   const daysPerWeek = payload.training_context.days_per_week;
-  const units = payload.basics.units ?? "lbs";
+  const units = requireUnits(payload.basics.units);
   const weekSkeleton = skeleton.weeks.find((w) => w.week_num === weekNum) ?? null;
   const hasComposed = (composedMetcons?.length ?? 0) > 0;
 

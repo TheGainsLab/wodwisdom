@@ -77,6 +77,8 @@ const ENGINE: Any = {
       { program_sequence_order: 22, engine_workout_day_number: 119, week_number: 8, month: 3 },
     ],
     daysAhead: [MAP_DAY, DEVOUR, TRIAL],
+    // The day that opens month 2 (catalog day 118) is stored as a time trial.
+    monthFirstTrialDayNumbers: [118],
     dayTypes: [{ id: "max_aerobic_power", name: "Max Aerobic Power" }, { id: "devour", name: "Devour" }, { id: "time_trial", name: "Time Trial" }, { id: "hybrid_anaerobic", name: "Hybrid Anaerobic" }, { id: "anaerobic", name: "Anaerobic" }, { id: "interval", name: "Interval" }],
   },
 };
@@ -107,12 +109,12 @@ Deno.test("3. each session type on each machine, with its arithmetic", () => {
   // Sessions on an earlier program count too.
   assert(lineWith("- Interval on c2 ski erg").includes("1 session; last-five average 1.03; best pace 232.3 meters/min"), TEXT);
   // A time trial is a session type like any other (2026-12-09): counted here, with no target.
-  assert(/^- time trial on echo bike: 1 session; no target; best pace 601 meters\/min/im.test(TEXT), TEXT);
+  assert(/^- time trial on echo bike: 1 session; no target saved on any of them; best pace 601 meters\/min/im.test(TEXT), TEXT);
 });
 
 Deno.test("4. a session type with no target says so", () => {
   const line = lineWith("- Anaerobic on echo bike");
-  assert(line.includes("1 session; no target; best pace 887 meters/min"), line);
+  assert(line.includes("1 session; no target saved on any of them; best pace 887 meters/min"), line);
   assert(!line.includes("last-five"), line);
 });
 
@@ -216,6 +218,11 @@ Deno.test("11. a member with no time trial is told so outright, with the time-tr
   const none = engineSectionText(PROFILE, { ...ENGINE, timeTrials: [] });
   assert(none.includes("NO TIME TRIAL RECORDED YET, on any machine. Until they do one there is no personal target on any day."), none);
   assert(/The time trial of the month they are in is Day \d+\./.test(none), none);
+  // The month's time trial is said only when the day stored there IS one (D95):
+  // read and something else, or not read, and the line is not written.
+  for (const program of [{ ...ENGINE.program, monthFirstTrialDayNumbers: [] }, { ...ENGINE.program, monthFirstTrialDayNumbers: undefined }]) {
+    assert(!/The time trial of the month/.test(engineSectionText(PROFILE, { ...ENGINE, program })));
+  }
   // With one on record, the machines without one are said to have none.
   assert(TEXT.includes("A machine or a unit not listed above has NO time trial recorded: there is no personal target on it."), TEXT);
   assert(!TEXT.includes("NO TIME TRIAL RECORDED YET"), TEXT);

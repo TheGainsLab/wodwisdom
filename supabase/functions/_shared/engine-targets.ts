@@ -130,7 +130,9 @@ function progressed(range: [number, number], seg: TargetSegment, increment?: num
 export function authoredFraction(block: TargetBlockParams, seg: TargetSegment): number | null {
   if (isMaxEffort(block, seg)) return null;
   if (seg.label === "Flux" && block.workProgression === "progressive_flux_intensity") {
-    return (block.fluxStartIntensity ?? 0.75) + seg.round_index * (block.fluxIncrement ?? 0.05);
+    // No start or step stored: no fraction, so no target, for the part (D114). Every stored day has both.
+    if (typeof block.fluxStartIntensity !== "number" || typeof block.fluxIncrement !== "number") return null;
+    return block.fluxStartIntensity + seg.round_index * block.fluxIncrement;
   }
   const range = pair(paceForSegment(block, seg));
   if (!range) return null;
@@ -175,7 +177,8 @@ export function segmentTarget(block: TargetBlockParams, seg: TargetSegment, ctx:
     if (f == null) return { target_pace: null, basis: "max_effort", fraction: null };
     return { target_pace: ctx.trialPace * f, basis: "authored", fraction: f };
   }
-  if (!ctx.machineCurve || ctx.machineCurve.length < 2) {
+  // A machine curve without its effort constant is not a curve to work from.
+  if (!ctx.machineCurve || ctx.machineCurve.length < 2 || ctx.kEffort == null) {
     const f = authoredFraction(block, seg);
     if (f == null) return { target_pace: null, basis: "max_effort", fraction: null };
     return { target_pace: ctx.trialPace * f, basis: "no_curve", fraction: f };
@@ -183,7 +186,7 @@ export function segmentTarget(block: TargetBlockParams, seg: TargetSegment, ctx:
 
   const work = Math.max(1, seg.duration_seconds);
   const pBalanced = balancedPaceMultiple(ctx.machineCurve, work);
-  const k = ctx.kEffort ?? 1;
+  const k = ctx.kEffort;
   const pAsked = pBalanced * Math.pow(share, k);
   const effort = balancedBout(ctx.machineCurve, pAsked);
   const band = effortBandOf(effort);

@@ -20,7 +20,7 @@
  * Pure. No reads.
  */
 
-import type { CatalogEngineDay } from "./engine-block-resolve.ts";
+import { blockCountOf, burstEverySeconds, type CatalogEngineDay, restSeconds } from "./engine-block-resolve.ts";
 import type { DayTargets, SegmentTarget } from "./engine-targets.ts";
 
 interface RowParams {
@@ -78,27 +78,6 @@ function resolveNum(v: number | number[] | string | undefined, fallback = 0): nu
   if (typeof v === "number") return v;
   if (Array.isArray(v) && typeof v[0] === "number") return v[0];
   return fallback;
-}
-
-function resolveRest(rest: number | number[] | string | undefined, workDur: number): number {
-  if (rest === undefined || rest === null) return 0;
-  if (typeof rest === "number") return rest;
-  if (Array.isArray(rest)) return rest[0];
-  if (rest === "equal_to_work") return workDur;
-  if (rest === "five_times_work") return workDur * 5;
-  if (rest === "half_work") return Math.round(workDur / 2);
-  if (rest === "half_to_two_thirds_work") return Math.round(workDur * 0.58);
-  if (rest === "double_work") return workDur * 2;
-  if (rest === "one_third_work") return Math.round(workDur / 3);
-  if (rest === "two_to_three_times_work") return Math.round(workDur * 2.5);
-  if (rest === "one_to_one_point_five_times_work") return Math.round(workDur * 1.25);
-  if (rest === "one_point_five_to_three_times_work") return Math.round(workDur * 2.25);
-  return 0;
-}
-
-function parseBurstTiming(timing: string): number {
-  const match = timing.match(/every_(\d+)_minutes/);
-  return match ? parseInt(match[1]) * 60 : 300;
 }
 
 function formatPace(pace: number[] | string | undefined): string {
@@ -235,12 +214,16 @@ export function paceMap(targets: DayTargets, mode: "curve" | "legacy"): Map<stri
 export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayRowBlock[] {
   const raw = [day.block_1_params, day.block_2_params, day.block_3_params, day.block_4_params];
   const blocks: Array<{ index: number; bp: RowParams }> = [];
-  for (let i = 0; i < (day.block_count ?? 1); i++) if (raw[i]) blocks.push({ index: i, bp: raw[i] as RowParams });
+  for (let i = 0; i < blockCountOf(day); i++) if (raw[i]) blocks.push({ index: i, bp: raw[i] as RowParams });
 
   return blocks.map(({ index: blockIdx, bp }) => {
-    const rounds = resolveNum(bp.rounds, 1);
-    const workDur = resolveNum(bp.workDuration, 0) || (bp.workDurationOptions?.[0] ?? 0);
-    const restDur = resolveRest(bp.restDuration, workDur) || (bp.restDurationOptions?.[0] ?? 0);
+    // The stored numbers; the rest through the one rule table (engine-block-resolve). No number stands in for a missing one.
+    const rounds = resolveNum(bp.rounds);
+    const workDur = resolveNum(bp.workDuration) || (bp.workDurationOptions?.[0] ?? 0);
+    const restDur = restSeconds(bp.restDuration, workDur) || (bp.restDurationOptions?.[0] ?? 0);
+    const baseDur = resolveNum(bp.baseDuration);
+    const fluxDur = resolveNum(bp.fluxDuration);
+    const burstEvery = burstEverySeconds(bp.burstTiming);
     const pace = formatPace(bp.paceRange);
     const rows: DayRow[] = [];
 
@@ -253,10 +236,8 @@ export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayR
     const rest = (key: string, seconds: number, group?: number): DayRow =>
       ({ key, kind: "rest", label: "REST", durationSeconds: seconds, goal: null, text: null, goal_text: null, goal_main: null, goal_sub: null, ...(group != null ? { group } : {}) });
 
-    if (bp.workProgression === "alternating_paces" && bp.baseDuration && bp.fluxDuration) {
+    if (bp.workProgression === "alternating_paces" && baseDur > 0 && fluxDur > 0) {
       // Flux: alternating WORK and FLUX parts.
-      const baseDur = resolveNum(bp.baseDuration, 300);
-      const fluxDur = resolveNum(bp.fluxDuration, 60);
       let remaining = workDur;
       let i = 0;
       while (remaining > 0) {
@@ -270,9 +251,9 @@ export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayR
         i++;
       }
       if (restDur > 0) rows.push(rest("rest", restDur));
-    } else if (bp.workProgression === "continuous_with_bursts" && bp.burstTiming && bp.burstDuration) {
+    } else if (bp.workProgression === "continuous_with_bursts" && burstEvery != null && bp.burstDuration) {
       // Polarized: BASE parts with max-effort BURSTs.
-      const burstInterval = parseBurstTiming(bp.burstTiming);
+      const burstInterval = burstEvery;
       let remaining = workDur;
       let i = 0;
       while (remaining > 0) {
@@ -286,12 +267,10 @@ export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayR
         i++;
       }
       if (restDur > 0) rows.push(rest("rest", restDur));
-    } else if (bp.workProgression === "progressive_flux_intensity" && bp.baseDuration && bp.fluxDuration) {
-      // Flux Stages: each FLUX part steps up.
-      const baseDur = resolveNum(bp.baseDuration, 300);
-      const fluxDur = resolveNum(bp.fluxDuration, 60);
-      const start = bp.fluxStartIntensity ?? 0.75;
-      const step = bp.fluxIncrement ?? 0.05;
+    } else if (bp.workProgression === "progressive_flux_intensity" && baseDur > 0 && fluxDur > 0) {
+      // Flux Stages: each FLUX part steps up. With no start or step stored there is no percentage to show.
+      const start = typeof bp.fluxStartIntensity === "number" ? bp.fluxStartIntensity : null;
+      const step = typeof bp.fluxIncrement === "number" ? bp.fluxIncrement : null;
       let remaining = workDur;
       let i = 0;
       while (remaining > 0) {
@@ -300,7 +279,7 @@ export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayR
         remaining -= bSeg;
         if (remaining <= 0) break;
         const fSeg = Math.min(fluxDur, remaining);
-        rows.push(work(`f-${i}`, "FLUX", fSeg, "Flux", i, `${Math.round((start + i * step) * 100)}%`, { variant: "flux" }));
+        rows.push(work(`f-${i}`, "FLUX", fSeg, "Flux", i, start != null && step != null ? `${Math.round((start + i * step) * 100)}%` : "—", { variant: "flux" }));
         remaining -= fSeg;
         i++;
       }

@@ -22,7 +22,7 @@
  *     missing = false in a non-empty record; an EMPTY record means the
  *     athlete never did the equipment review and hydrates all-true —
  *     see hydrateEquipment in tier-status.ts).
- *   - days_per_week defaults to 5, clamped to [3, 6].
+ *   - days_per_week is the saved number, limited to [2, 6]; with none saved no payload is built.
  *   - Tier 4 bundle is sliced: character_affinity + identity dropped;
  *     everything else passed through.
  *   - Vocabulary = display_name strings (Title Case) from movements
@@ -33,6 +33,9 @@
  *     prompt, not a parallel channel.
  */
 
+import { unitsOnFile } from "./units-on-file.ts";
+import { buildProblemOf } from "./build-ready.ts";
+import { MemberZoneError } from "./account-status.ts";
 import { activeNotes } from "./coach-notes.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -66,6 +69,7 @@ import {
   archivedAtOf,
   engineSettingsOf,
   loadMemberRecord,
+  zoneOfRecord,
   type MemberRecord,
   pullMovementBlocks,
   pullMovementNames,
@@ -283,21 +287,23 @@ function signatureProfileFromRows(rows: SignatureRows): SignatureProfilePayload 
 // ============================================================
 
 export function clampDaysPerWeek(n: number | null | undefined): 2 | 3 | 4 | 5 | 6 {
-  if (n == null || !Number.isFinite(n)) return 5;
+  // No days per week on file: nothing is built and no number is assumed
+  // (owner, 2026-12-19, D108). The builder refuses before it gets here.
+  if (n == null || !Number.isFinite(n)) throw new Error("days per week is not on file: a program cannot be built without it");
   const r = Math.round(n);
   // Floor 2 (2026-10-05): honor the athlete's 2 instead of silently
-  // handing them a 3-day program. 1 rounds up; nulls still default to 5.
+  // handing them a 3-day program. 1 rounds up.
   if (r <= 2) return 2;
   if (r >= 6) return 6;
   return r as 2 | 3 | 4 | 5 | 6;
 }
 
 /** A line for the generation log when the days used are not the days the
- *  athlete saved (founder, 2026-11-26: keep the default of 5, but log it).
- *  null when they match. */
+ *  athlete saved: a saved number outside 2 to 6. null when they match, and
+ *  when none is saved (nothing is built then; owner, 2026-12-19, D108). */
 export function daysPerWeekLogLine(saved: number | null | undefined): string | null {
+  if (saved == null || !Number.isFinite(saved)) return null;
   const used = clampDaysPerWeek(saved);
-  if (saved == null || !Number.isFinite(saved)) return `days_per_week: none saved on the profile; built with the default of ${used} days.`;
   if (saved !== used) return `days_per_week: profile says ${saved}; built with ${used} days (the range is 2 to 6).`;
   return null;
 }
@@ -801,7 +807,15 @@ export function writerPayloadFromRecord(
   // Step 4: observed training evidence (empty summary when there are no logs,
   // or they could not be read → the Model stays intake-based, no-penalty).
   // Window is relative to the day the record was read.
-  const todayISO = record.readAt.slice(0, 10);
+  // The member's own date on the day the record was read (D96): their saved
+  // zone and no other. With none saved the build stops; it does not count
+  // their training windows from another zone's date.
+  const zone = zoneOfRecord(record);
+  if (!zone) {
+    console.error(`[build-writer-payload] no time zone is saved for ${userId}: their training windows cannot be dated`);
+    throw new MemberZoneError();
+  }
+  const todayISO = new Date(record.readAt).toLocaleDateString("en-CA", { timeZone: zone });
   let trainingSummary: ReturnType<typeof trainingSummaryFromRows>;
   try {
     trainingSummary = trainingSummaryFromRows(sections.logged_sets.data.rows, todayISO);
@@ -816,7 +830,7 @@ export function writerPayloadFromRecord(
   try {
     if (sections.outside_training.status !== "failed") {
       const rows = sections.outside_training.data;
-      outsideTraining = buildOutsideTrainingFacts(outsideTrainingFromRows(rows.activities, rows.benchmarks));
+      outsideTraining = buildOutsideTrainingFacts(outsideTrainingFromRows(rows.activities, rows.benchmarks, todayISO));
     }
   } catch (err) {
     console.warn(`[build-writer-payload] outside training fetch failed for ${userId}:`, err);
@@ -838,6 +852,19 @@ export function writerPayloadFromRecord(
 
   // "Tell your coach" notes active for Programming.
   const coachNoteTexts: string[] = activeNotes(sections.saved_requests.data, "programming", new Date(), { programId: options.programId ?? null, month: monthNumber }).map((n) => n.text);
+  // A program is written in the member's own unit: with none saved nothing
+  // is written in pounds in its place (D109).
+  if (unitsOnFile(profile.units) == null) {
+    console.error(`[build-writer-payload] no weight unit is saved for ${userId}`);
+    throw new Error("units are not on file: a program cannot be written without knowing whether the member lifts in lbs or kg");
+  }
+  // Nor from a saved value the profile form no longer allows (D126): it is
+  // not rounded to one that is.
+  const problem = buildProblemOf(profile);
+  if (problem && problem.code.endsWith("_OUT_OF_RANGE")) {
+    console.error(`[build-writer-payload] ${problem.code} for ${userId}`);
+    throw new Error(`the profile cannot be written from: ${problem.message}`);
+  }
   const payload: WriterPayload = {
     basics: {
       age: asNumber(profile.age),

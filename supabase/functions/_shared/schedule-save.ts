@@ -5,7 +5,7 @@
  * refusal.
  *
  *   add_program_day  { workout_id, date }         a day of a program they own
- *   add_engine_day   { engine_workout_id, date }
+ *   add_engine_day   { engine_workout_id, date, position? }   position: the day of their Engine program it is
  *   move             { id, date }                 one of their own calendar rows
  *   remove           { id }
  *
@@ -14,7 +14,7 @@
  * refused with the words below.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { pullProgramDay } from "./member-record.ts";
+import { pullEngineDayPosition, pullProgramDay } from "./member-record.ts";
 
 export const SCHEDULE_WORDS = {
   unsaved: "Your calendar could not be changed. Try again.",
@@ -87,8 +87,15 @@ export async function saveSchedule(supa: SupabaseClient, userId: string, body: R
   if (body.action === "add_engine_day") {
     const engineId = idOf(body.engine_workout_id);
     if (!engineId) return refuse(W.notFound, 404);
-    const res = await supa.from("training_schedule")
-      .insert({ user_id: userId, engine_workout_id: engineId, scheduled_date: date }).select(ROW).single();
+    const row = { user_id: userId, engine_workout_id: engineId, scheduled_date: date };
+    // Which day of their program it is, saved here where it is known (D121):
+    // the page names the day it offered, and it is kept only when it checks.
+    const at = await pullEngineDayPosition(supa, userId, engineId, body.position);
+    let res = at
+      ? await supa.from("training_schedule").insert({ ...row, engine_position: at.position, engine_program: at.program }).select(ROW).single()
+      : await supa.from("training_schedule").insert(row).select(ROW).single();
+    // Before the two columns exist (statement 20261219140000) the day is saved without them.
+    if (at && res.error && /engine_position|engine_program/.test(res.error.message ?? "")) res = await supa.from("training_schedule").insert(row).select(ROW).single();
     return res.error || !res.data ? refusalFor(res.error, true) : done(res.data as Row);
   }
 

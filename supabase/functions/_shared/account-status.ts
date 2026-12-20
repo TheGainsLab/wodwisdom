@@ -88,7 +88,8 @@ export interface MemberDay {
   ends_at: string;
 }
 
-function validZone(tz: unknown): string | null {
+/** The zone when it is a real IANA zone; null when it is missing or not one. */
+export function validZone(tz: unknown): string | null {
   if (typeof tz !== "string" || tz.trim() === "") return null;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
@@ -124,9 +125,23 @@ function midnightInstant(zone: string, y: number, m: number, d: number): Date {
   return new Date(instant);
 }
 
+/** Thrown when a member's date is asked for and no time zone is saved for them. */
+export class MemberZoneError extends Error {
+  constructor() {
+    super("Your time zone is not saved yet, so today's date where you are could not be worked out. Close the app, open it again, and try once more.");
+    this.name = "MemberZoneError";
+  }
+}
+
 /** The member's own day at `now`: its date, when it began and when it ends. */
 export function memberDay(timezone: unknown, now: Date = new Date()): MemberDay {
+  // Account status must still answer for an account with no zone saved (a new
+  // account, before its first sync): its day is then counted in UTC and the
+  // answer says so (timezone_on_file false; the text says "no time zone on
+  // file"). Every other reader of a member's date goes through
+  // member-record.ts pullMemberTimezone, which refuses a missing zone (D96).
   const onFile = validZone(timezone);
+  if (!onFile) console.error("[account-status] the member's time zone is not saved or is not a real zone:", JSON.stringify(timezone ?? null));
   const zone = onFile ?? "UTC";
   const w = wallClock(zone, now);
   const start = midnightInstant(zone, w.y, w.m, w.d);

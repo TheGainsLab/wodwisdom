@@ -276,7 +276,7 @@ Deno.test("weeks not written yet: the athlete's own request is kept for as long 
   assert(chat.includes("const keepIt = !!request;"));
   assert(!chat.includes("nextWeekIsWritten"));
   // The coach reads this-month notes for the month the athlete is in.
-  assert(read("./member-record-text.ts").includes('input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now)'));
+  assert(read("./member-record-text.ts").includes('input.reader === "coach" ? savedRequestsForCoach(r.saved_requests.data, at, now, zone)'));
 });
 
 Deno.test("the coach always knows today's date and which days are trained; it is never told which day they are 'on'", () => {
@@ -284,7 +284,7 @@ Deno.test("the coach always knows today's date and which days are trained; it is
   const text = read("./member-record-text.ts");
   assert(text.includes(`{ key: "today", title: "TODAY'S DATE (the athlete's local date)", text: today }`));
   // The facts (block-edit.ts programDaysFacts), and the rule that goes with them.
-  assert(text.includes('{ key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained }'));
+  assert(text.includes('{ key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained, read: true }'));
   // What is next is answered from counted facts (what-is-next_test.ts); the 2026-12-03 "never name a next session" is gone.
   assert(chat.includes("They may train any written day, in any order, and skip days.") && !chat.includes("NEVER state a 'current day' or 'next session' as a fact."));
   const athlete = chat.slice(chat.indexOf("const systemAthlete ="), chat.indexOf("COACH_SCOPE;"));
@@ -299,7 +299,7 @@ Deno.test("the coach always knows today's date and which days are trained; it is
   // The member's file carries the same facts, from the same writer.
   const file = read("./member-record-text.ts");
   // Since 2026-12-18 the program page's next-week sentence follows them.
-  assert(file.includes('const trained = from("which days are trained", [r.program, r.trained], () =>') && file.includes('[view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\\n"));'));
+  assert(file.includes('const trained = from("which days are trained", [r.program, r.trained], () =>') && file.includes('[view?.facts ?? "", view?.facts ? nextWeek : ""].filter(Boolean).join("\\n")));'));
   assert(!file.includes("positionLine"));
 });
 
@@ -312,8 +312,8 @@ Deno.test("a change is saved at once, the answer to the coach says exactly what 
   assert(handler.includes("await applyBlockProposal(supa, c.block_id,"));
   assert(handler.includes('.update({ outcome: "accepted"'));
   assert(handler.includes('type: "change_applied", title, scope: null, days: days.map((d) => ({ week: runningWeek(d), day: d.day_num })), items, note_id: noteId, kept: noteId ? horizon : null'));
-  // The coach is answered with what the writer says it changed, block by block, and told to report from that alone.
-  assert(handler.includes("` CHANGED — ${saved.map((c) =>"));
+  // The coach is answered with what the SERVER finds differs in each saved block (owner, 2026-12-19), and told to report from that alone.
+  assert(handler.includes("` CHANGED (the saved blocks, compared with what they held before) — ${saved.map((c) =>"));
   assert(handler.includes("from THIS report and nothing else"));
   assert(handler.includes("Say nothing changed on a day or in a block that is not under CHANGED."));
   assert(handler.includes('"SAVED." +'));

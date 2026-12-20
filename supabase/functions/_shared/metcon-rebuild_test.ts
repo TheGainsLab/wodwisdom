@@ -307,8 +307,10 @@ Deno.test("examples are drawn fresh from the stored main site metcons; a library
   assertEquals(calls, [["sample_mainsite_examples", { n: 100 }]]);
   assert(block.startsWith("EXAMPLE WORKOUTS (2 real CrossFit main site metcons"));
   assert(block.includes("Fran\n21-15-9\n\n---\n\nCindy\nAMRAP 20"));
-  assertEquals(await loadExampleBlock({ rpc: () => Promise.resolve({ data: null, error: { message: "down" } }) } as Any), "");
-  assertEquals(await loadExampleBlock({ rpc: () => Promise.reject(new Error("net")) } as Any), "");
+  // A failed draw is said in the text; it is not the same as "none stored" (D94).
+  const unread = "(The example workouts could not be read just now; none are given.)";
+  assertEquals(await loadExampleBlock({ rpc: () => Promise.resolve({ data: null, error: { message: "down" } }) } as Any), unread);
+  assertEquals(await loadExampleBlock({ rpc: () => Promise.reject(new Error("net")) } as Any), unread);
   assertEquals(await loadExampleBlock({ rpc: () => Promise.resolve({ data: [], error: null }) } as Any), "");
 
   const titles: string[] = [];

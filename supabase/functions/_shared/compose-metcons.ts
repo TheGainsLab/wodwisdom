@@ -9,6 +9,7 @@
  * Only the NEW pieces are returned.
  */
 
+import { requireUnits } from "./units-on-file.ts";
 import { MODELS } from "./model-profiles.ts";
 import { callMetconComposer, describeComposedPiece, type ComposedMetcon, type MetconComposerInputs, type MetconComposerOutput, type MetconSlot } from "./metcon-composer.ts";
 import {
@@ -36,7 +37,7 @@ export function buildComposerInputs(
 ): Omit<MetconComposerInputs, "slots"> {
   return {
     member_file: library.memberFile,
-    units: payload.basics.units === "kg" ? "kg" : "lbs",
+    units: requireUnits(payload.basics.units),
     // The metcon part of the movement list (the whole list when it has no block marks).
     vocabulary: movementListFor(payload, ["metcon"]),
     examples: library.examples,

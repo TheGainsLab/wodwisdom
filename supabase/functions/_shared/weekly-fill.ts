@@ -239,52 +239,10 @@ export function noteIdsToConsume(
 
 // ── The weekly job's plan for one tick (2026-11-23) ────────────────────────
 
-/** Hours to wait after the 1st, 2nd, 3rd, 4th failure in a row; 24 after that. */
-export const FILL_BACKOFF_HOURS = [1, 2, 4, 8];
-export const FILL_BACKOFF_MAX_HOURS = 24;
-/** The job runs hourly: without a little slack a "1 hour" wait measured from
- *  a kick at :00:05 would skip the tick at :00:02 and become two hours. */
-export const FILL_BACKOFF_SLACK_MS = 5 * 60 * 1000;
-
-export function fillBackoffMs(failStreak: number): number {
-  if (failStreak <= 0) return 0;
-  const hours = FILL_BACKOFF_HOURS[failStreak - 1] ?? FILL_BACKOFF_MAX_HOURS;
-  return hours * 60 * 60 * 1000;
-}
-
-export interface WeekJobRecord {
-  status: string | null;
-  created_at: string;
-  /** resume_state.continuation.monthNumber */
-  month: number | null;
-  /** True when the job is a week job (resume_state.weeklyFill is set). */
-  isWeekJob: boolean;
-}
-
-/**
- * Pure: how many week jobs in a row have failed for one month, newest first,
- * and when the newest of them was started. No counter column exists, so the
- * streak is read from the jobs themselves (program_jobs): the run of failed
- * week jobs for this month since the month was built and since the last one
- * that did not fail.
- */
-export function failStreakOf(
-  jobs: WeekJobRecord[],
-  month: number,
-  monthBuiltAt: string | null | undefined,
-): { streak: number; lastFailedAt: string | null } {
-  const since = monthBuiltAt ? new Date(monthBuiltAt).getTime() : NaN;
-  const mine = jobs
-    .filter((j) => j.isWeekJob && j.month === month)
-    .filter((j) => !Number.isFinite(since) || new Date(j.created_at).getTime() >= since)
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  let streak = 0;
-  for (const j of mine) {
-    if (j.status !== "failed") break;
-    streak += 1;
-  }
-  return { streak, lastFailedAt: streak > 0 ? mine[0].created_at : null };
-}
+// The retry rule lives in week-retry.ts (no imports), so the program page
+// states the same time this job acts on.
+export { FILL_BACKOFF_HOURS, FILL_BACKOFF_MAX_HOURS, FILL_BACKOFF_SLACK_MS, fillBackoffMs, failStreakOf, fillRetryAt, type WeekJobRecord } from "./week-retry.ts";
+import { failStreakOf, fillRetryAt, WEEK_JOB_COLUMNS, WEEK_JOB_READ_LIMIT, type WeekJobRecord, weekJobRecords } from "./week-retry.ts";
 
 export interface MonthFillState {
   month: number;
@@ -297,19 +255,6 @@ export interface MonthFillState {
   lastFillAttemptAt: string | null;
   failStreak: number;
   lastFailedAt: string | null;
-}
-
-/** Pure: when a month whose last attempt failed may be tried again; null when
- *  it is not backing off. A recorded error with no failed job on file (the
- *  kick itself was refused) counts as one failure. */
-export function fillRetryAt(m: Pick<MonthFillState, "lastFillError" | "lastFillAttemptAt" | "failStreak" | "lastFailedAt">): Date | null {
-  const streak = Math.max(m.failStreak, m.lastFillError ? 1 : 0);
-  if (streak <= 0) return null;
-  const times = [m.lastFillAttemptAt, m.lastFailedAt]
-    .map((t) => (t ? new Date(t).getTime() : NaN))
-    .filter((t) => Number.isFinite(t));
-  if (times.length === 0) return null; // no attempt time on file: nothing to wait from
-  return new Date(Math.max(...times) + fillBackoffMs(streak) - FILL_BACKOFF_SLACK_MS);
 }
 
 /** One program's state, month by month, for pickMonthToFill (the weekly
@@ -347,12 +292,11 @@ export async function loadMonthFillStates(supa: SupabaseClient, pid: string, use
   // back to the month.
   const { data: jobs } = await supa
     .from("program_jobs")
-    .select("status, created_at, month:resume_state->continuation->monthNumber, fill:resume_state->weeklyFill")
+    .select(WEEK_JOB_COLUMNS)
     .eq("program_id", pid)
     .order("created_at", { ascending: false })
-    .limit(20);
-  const jobRecords: WeekJobRecord[] = ((jobs ?? []) as Array<{ status: string | null; created_at: string; month: unknown; fill: unknown }>)
-    .map((j) => ({ status: j.status, created_at: j.created_at, month: typeof j.month === "number" ? j.month : Number(j.month) || null, isWeekJob: j.fill != null }));
+    .limit(WEEK_JOB_READ_LIMIT);
+  const jobRecords: WeekJobRecord[] = weekJobRecords((jobs ?? []) as Array<{ status: string | null; created_at: string; month: unknown; fill: unknown }>);
 
   return months.map((month) => {
     const mine = inScope.filter((r) => monthOf(r) === month);

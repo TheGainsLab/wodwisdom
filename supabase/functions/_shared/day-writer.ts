@@ -44,6 +44,7 @@
  * clampLoadSanity), and logged. The coach tells the member, one line per
  * weight (Matt, 2026-12-13): "Back squat set to 285, your max is 287."
  */
+import { requireUnits } from "./units-on-file.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { blockRulesForAChange } from "./v2-system-prompt.ts";
 import { metconComposerSystemPrompt } from "./metcon-composer-prompt.ts";
@@ -402,7 +403,7 @@ export async function writeDayChange(input: DayChangeInput): Promise<DayChangeRe
   // Pipeline-family key for spend attribution; falls back to the shared key.
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY_PIPELINE") ?? Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) return { changed: [], nothing: {}, model, error: "ANTHROPIC_API_KEY not configured" };
-  const units = (input.payload.basics.units ?? "lbs") as "lbs" | "kg";
+  const units = requireUnits(input.payload.basics.units);
   try {
     const resp = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -414,7 +415,7 @@ export async function writeDayChange(input: DayChangeInput): Promise<DayChangeRe
         max_tokens: 32000,
         stream: false,
         // The rules are the same for every change: cached across them.
-        system: [{ type: "text", text: dayWriterSystemPrompt(input.payload.basics.units === "kg" ? "kg" : "lbs"), cache_control: { type: "ephemeral" } }],
+        system: [{ type: "text", text: dayWriterSystemPrompt(units), cache_control: { type: "ephemeral" } }],
         tools: [buildDayWriterTool(units, input.payload.training_context.session_length_minutes ?? null, input.days.flatMap((d) => d.blocks.map((b) => b.id)), input.days.map((d) => d.dayNum))],
         tool_choice: { type: "tool", name: DAY_WRITER_TOOL },
         messages: [{ role: "user", content: dayWriterContent(input) }],

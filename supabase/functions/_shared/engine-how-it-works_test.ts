@@ -74,7 +74,7 @@ Deno.test("5. what turning it off or on does, and what changing track does", () 
     "Nothing moves: same day number, same days per week.",
     "never more than 3, 4 or 5",
     "A member on Day 81 carries on from Day 81; they do not go back to month 1.",
-    "If their next day is in month two or later, the sequencer writes their next days at its next check, usually within the hour.",
+    "If their next day is in month two or later, the sequencer writes their next days the next time it runs. You are not told when that is: give no time for it, and say the days show on their Engine dashboard once written.",
     "A member who has trained nothing starts at Day 1.",
     "week 6 of one track becomes week 7 of the other",
     '"Restart current program from Day 1"',

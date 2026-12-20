@@ -73,6 +73,8 @@ export interface ProfileForm {
   review?: unknown;
   /** The signup answers, only when the member saved that card. */
   intake_answers?: unknown;
+  /** "schedule" = this is the schedule card's own Save: days per week must be filled in. */
+  section?: unknown;
 }
 
 const blank = (v: unknown) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
@@ -195,6 +197,12 @@ export function checkProfileForm(form: ProfileForm): { problems: FieldProblem[];
   const equipment = Object.keys(equipIn).length > 0 ? hydrateEquipment(equipIn) : {};
 
   const days = num(form.days_per_week);
+  // The schedule card cannot be saved with days per week blank (owner,
+  // 2026-12-19, D108). Other cards save without it: a new member fills in
+  // their numbers first.
+  if (days === null && form.section === "schedule") {
+    bad("days_per_week", `Training days per week: enter a whole number from ${PROFILE_LIMITS.days.min} to ${PROFILE_LIMITS.days.max} before saving your schedule.`);
+  }
   if (days !== null && (!Number.isInteger(days) || days < PROFILE_LIMITS.days.min || days > PROFILE_LIMITS.days.max)) {
     bad("days_per_week", `Training days per week: Enter a whole number from ${PROFILE_LIMITS.days.min} to ${PROFILE_LIMITS.days.max}. Fix it under Step 3 and save again.`);
   }

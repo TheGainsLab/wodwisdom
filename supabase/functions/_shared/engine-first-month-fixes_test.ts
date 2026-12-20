@@ -51,12 +51,14 @@ Deno.test("1. the three answers, in the approved words, each ending with the day
   }
 });
 
-Deno.test("1. the day page shows that answer without asking the AI, and the coach is told the same first", () => {
+Deno.test("1. the member is shown that answer without the AI being asked, and the coach is told the same first", () => {
+  // Since 2026-12-19 the server writes the answer (engine-pace-without-trial.ts); the page only asks.
   const page = src("../../../src/pages/EngineTrainingDayPage.tsx");
   assert(page.includes("onClick={handlePaceThis}"));
-  assert(page.includes("if (!modality || !selectedUnit || isTimeTrial || hasMatchingBaseline) return ask();"));
+  const chat = src("../chat/index.ts");
+  assert(chat.indexOf("paceWithoutTrial(supa,") > 0 && chat.indexOf("paceWithoutTrial(supa,") < chat.indexOf("api.anthropic.com/v1/messages"), "answered before any AI call");
   const review = src("../../../src/pages/EngineTrainingDayReviewPage.tsx");
-  for (const shown of ["Do the time trial (Day {paceWithoutTrial.trialDay})", "Pace today by feel", "PACE_BY_FEEL_QUESTION"]) assert(review.includes(shown), shown);
+  for (const shown of ["Do the time trial (Day {trialChoices.trialDay})", "Pace today by feel", "PACE_BY_FEEL_QUESTION"]) assert(review.includes(shown), shown);
   assert(SCREEN_TARGETS_RULES.startsWith("NO TIME TRIAL COMES FIRST."));
   for (const said of ["open by saying they have not recorded a time trial yet", "never refuse to help", "Never give a pace, a number or a percentage as a target"]) assert(SCREEN_TARGETS_RULES.includes(said), said);
 });
