@@ -9,7 +9,7 @@
  *   - inline    → workout: { movements } — freelance / AI-programmed workouts.
  *
  * Athlete params, all top-level: `gender` ("men"/"women" — NOT the M/F division
- * codes the bundle uses), `body_mass_kg` (omit → 84M/64W default), and the score:
+ * codes the bundle uses), `body_mass_kg` (always sent: the athlete's own), and the score:
  *   - `time_seconds` — for-time / capped finish. Yields watts/w_per_kg.
  *   - `score_reps`   — AMRAP raw total rep count. work-calc v1.1+ decomposes it
  *       server-side (rounds + partial) → athlete-total joules + watts; v1
@@ -33,8 +33,9 @@ export type WorkCalcWorkout =
 export interface ComputeWorkParams {
   /** "men" / "women" — NOT the M/F division codes the bundle uses. */
   gender: Gender;
-  /** Athlete's actual body mass (kg). Omit → 84M/64W default. */
-  body_mass_kg?: number;
+  /** The athlete's own body mass (kg). Always sent: with none on file the
+   *  service is not asked (owner, 2026-12-20). */
+  body_mass_kg: number;
   /** For-time / capped result: the athlete's time. Supplying it returns watts/w_per_kg. */
   time_seconds?: number;
   /** AMRAP result: the athlete's raw total rep count. Decomposed server-side

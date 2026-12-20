@@ -46,6 +46,9 @@ import { retryTimesByMonth, WEEK_JOB_COLUMNS, WEEK_JOB_READ_LIMIT, weekJobRecord
 import type { EngineSessionRow, WorkoutLogBlockRow, WorkoutLogEntryRow, WorkoutLogRow } from "./training-history.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { fetchTier4Bundle, type Tier4Bundle } from "./fetch-tier4-bundle.ts";
+import { type CatalogPowerWorkout, powerAnswer, powerForReaders } from "./competition-power.ts";
+import { getCompetitionCatalog } from "./competition-catalog-cache.ts";
+import { bodyweightKg } from "./units.ts";
 import type { SavedEvaluation } from "./evaluation.ts";
 
 // ── What a section is ────────────────────────────────────────────────────────
@@ -909,6 +912,30 @@ export async function pullLinkedCompetition(competitionAthleteId: unknown): Prom
   // "not linked" (owner, 2026-12-18, D64): every reader is told so.
   if (!bundle) throw new Error("the competition service did not answer for a linked member");
   return bundle;
+}
+
+/** The same, with competition power as the member's screens show it
+ *  (competition-power.ts): the official results rescaled to the bodyweight
+ *  on file, together with the workouts they logged themselves. Throws when
+ *  anything those figures need cannot be read: no reader is given a partial
+ *  set (D64). */
+export async function pullLinkedCompetitionWithPower(
+  supa: SupabaseClient,
+  userId: string,
+  profile: Section<ProfileRow | null>,
+): Promise<Tier4Bundle | null> {
+  const bundle = await pullLinkedCompetition(profile.data?.competition_athlete_id);
+  if (!bundle) return null;
+  if (profile.status === "failed") throw new Error("the profile could not be read");
+  const logged = await pullLoggedCompetitionResults(supa, userId);
+  let catalog: CatalogPowerWorkout[] = [];
+  if (logged.length > 0) {
+    const workouts = ((await getCompetitionCatalog()).payload as { workouts?: CatalogPowerWorkout[] } | null)?.workouts;
+    if (!Array.isArray(workouts)) throw new Error("the competition workout list could not be read");
+    catalog = workouts;
+  }
+  const memberKg = bodyweightKg(profile.data?.bodyweight, profile.data?.units);
+  return { ...bundle, power_shown: powerForReaders(powerAnswer(bundle.all_results ?? [], logged, catalog, memberKg), bundle.power_profile ?? null) };
 }
 
 /** A member's logged program metcons that carry a percentile, newest first,
@@ -2097,7 +2124,7 @@ export async function loadMemberRecord(
       (v) => v.activities.length === 0 && v.benchmarks.length === 0,
       () => pullOutsideTraining(supa, userId),
     ),
-    section<Tier4Bundle | null>(null, (v) => v == null, () => pullLinkedCompetition(profile.data?.competition_athlete_id)),
+    section<Tier4Bundle | null>(null, (v) => v == null, () => pullLinkedCompetitionWithPower(supa, userId, profile)),
     section<Array<Record<string, unknown>>>([], (v) => v.length === 0, () => pullLoggedCompetition(supa, userId)),
     section<{ since: string; rows: Array<Record<string, unknown>> }>(
       { since: setsSince, rows: [] },

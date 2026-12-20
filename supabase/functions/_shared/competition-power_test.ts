@@ -1,6 +1,6 @@
 // Power on the competition screens is worked out here (stage 6d-4).
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { powerAnswer } from "./competition-power.ts";
+import { powerAnswer, powerForReaders } from "./competition-power.ts";
 import type { Tier4AllResultsEntry } from "./fetch-tier4-bundle.ts";
 
 const competed = (id: string, over: Record<string, unknown> = {}, result: Record<string, unknown> = {}): Tier4AllResultsEntry =>
@@ -93,4 +93,37 @@ Deno.test("views: counts, average, ranked and oldest first, per time length", ()
   assertEquals(a.views.short, { workouts: 2, average_w_per_kg: 3, peak_w_per_kg: 4, ranked: ["competed:old-high", "competed:new-low"], oldest_first: ["competed:old-high", "competed:new-low"] });
   assertEquals(a.views.medium, { workouts: 0, average_w_per_kg: null, peak_w_per_kg: null, ranked: [], oldest_first: [] });
   assertEquals(a.results["competed:no-power"].power, null);
+});
+
+Deno.test("every other reader is given the screen's figures: basis counted, by time length, the peak, and the service's ranks only", () => {
+  const a = powerAnswer([
+    competed("new-low", { year: 2025, workout_name: "25.1" }, { avg_w_per_kg: 2, avg_power_watts: 168 }),
+    competed("old-high", { year: 2019, workout_name: "19.1" }, { avg_w_per_kg: 4, avg_power_watts: 336 }),
+    competed("no-power", {}, { avg_power_watts: null, avg_w_per_kg: null }),
+  ], [], [], null);
+  const service = {
+    overall: { avg_power_watts: 245, avg_w_per_kg: 2.9, cohort_percentile: 92, n_results: 2 },
+    by_time_domain: { short: { avg_power_watts: 295, avg_w_per_kg: 3.5, n_results: 2, cohort_percentile: 94.5 } },
+    by_modality: { M: { avg_power_watts: null, avg_w_per_kg: null, n_results: 0, cohort_percentile: null } },
+    watts_trend: { direction: "improving", slope_watts_per_year: 4, from_year: 2019, to_year: 2025, n_results_basis: 2, confidence: "low" },
+  } as never;
+  const r = powerForReaders(a, service);
+  assertEquals(r.workouts_with_power, 2);
+  assertEquals(r.basis, [{ basis_words: "at standard body mass (84 kg)", workouts: 2 }]);
+  assertEquals(r.by_time_length.any, { workouts: 2, average_w_per_kg: 3, peak_w_per_kg: 4 });
+  assertEquals(r.peak_result, { workout_name: "19.1", year: 2019, stage: a.rows["competed:old-high"].stage, logged_by_the_athlete: false, watts: 336, w_per_kg: 4, basis_words: "at standard body mass (84 kg)" });
+  assertEquals(r.service_ranks, {
+    overall_cohort_percentile: 92,
+    by_time_domain: { short: { n_results: 2, cohort_percentile: 94.5 } },
+    by_modality: { M: { n_results: 0, cohort_percentile: null } },
+    trend: { direction: "improving", from_year: 2019, to_year: 2025, confidence: "low" },
+  });
+  // No wattage of the service's at its standard mass is passed on.
+  for (const gone of ["avg_power_watts", "avg_w_per_kg", "slope_watts_per_year"]) assertEquals(JSON.stringify(r).includes(gone), false, gone);
+  // With the bodyweight on file the same call gives the rescaled figures.
+  const own = powerForReaders(powerAnswer([competed("a")], [], [], 42), null);
+  assertEquals(own.basis, [{ basis_words: "at your bodyweight", workouts: 1 }]);
+  assertEquals(own.by_time_length.any, { workouts: 1, average_w_per_kg: 5, peak_w_per_kg: 5 });
+  assertEquals([own.peak_result?.watts, own.peak_result?.w_per_kg, own.peak_result?.basis_words], [210, 5, "at your bodyweight"]);
+  assertEquals(own.service_ranks, null);
 });

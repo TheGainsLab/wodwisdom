@@ -378,81 +378,52 @@ Deno.test("buildWriterPayload(qualifier_linked): tier4 fetch 404 → competition
 // Tier 4 slice: work/power fields (bundle 1.7.0, designed not yet shipped)
 // ============================================================
 
-Deno.test("buildWriterPayload(qualifier_linked): all_results[].result work/power round-trips when present", async () => {
+Deno.test("buildWriterPayload(qualifier_linked): the service's standard-mass wattage is not in all_results; the rest of each result is", async () => {
   installFetchStub(FIXTURE_QUALIFIER_LINKED.bundle);
   try {
     const supa = makeStubSupa({ profileRow: FIXTURE_QUALIFIER_LINKED.profileRow });
     const payload = await buildWriterPayload(supa, "u");
     assert(payload.competition !== null);
-    const first = payload.competition!.all_results![0].result;
-    assertEquals(first.joules, 158000);
-    assertEquals(first.avg_power_watts, 220);
-    assertEquals(first.avg_w_per_kg, 2.62);
-    assertEquals(first.body_mass_basis, "default_84m_64w");
-    // Bundle 1.9.0 — every result carries compute_status.
+    const first = payload.competition!.all_results![0].result as unknown as Record<string, unknown>;
+    for (const gone of ["joules", "joules_bodyweight_component", "avg_power_watts", "avg_w_per_kg", "body_mass_basis"]) assertEquals(gone in first, false, gone);
     assertEquals(first.compute_status, "computed");
   } finally {
     restoreFetch();
   }
 });
 
-Deno.test("buildWriterPayload(qualifier_linked): power_profile passes through with cell null pattern", async () => {
+Deno.test("buildWriterPayload(qualifier_linked): power is the figures the member's screens show, with the service's ranks", async () => {
   installFetchStub(FIXTURE_QUALIFIER_LINKED.bundle);
   try {
     const supa = makeStubSupa({ profileRow: FIXTURE_QUALIFIER_LINKED.profileRow });
     const payload = await buildWriterPayload(supa, "u");
     assert(payload.competition !== null);
-    const pp = payload.competition!.power_profile;
-    assert(pp !== null, "power_profile should pass through from bundle");
-    assertEquals(pp!.body_mass_basis, "default_84m_64w");
-    // Bundle 1.9.0 — calc_version + n_skipped_unmodeled.
-    assertEquals(pp!.calc_version, "1.9.0");
-    assertEquals(pp!.n_skipped_unmodeled, 8);
-    assertEquals(pp!.overall.avg_power_watts, 245);
-    assertEquals(pp!.overall.cohort_percentile, 92.0);
-    // M cell has zero results — computed fields null, n_results 0.
-    assertEquals(pp!.by_modality.M.n_results, 0);
-    assertEquals(pp!.by_modality.M.avg_power_watts, null);
-    assertEquals(pp!.by_modality.M.cohort_percentile, null);
-    // mixed cell has data — computed fields populated.
-    assertEquals(pp!.by_modality.mixed.n_results, 9);
-    assertEquals(pp!.by_modality.mixed.avg_power_watts, 252);
-    // Trend + peak round-trip.
-    assertEquals(pp!.watts_trend.direction, "improving");
-    assertEquals(pp!.peak_power_result.workout_name, "23.1");
+    const comp = payload.competition as unknown as Record<string, unknown>;
+    assertEquals("power_profile" in comp, false);
+    const power = payload.competition!.power;
+    assert(power !== null, "the record works the power out when it is read");
+    assert(power!.workouts_with_power >= 1);
+    assertEquals(power!.basis.reduce((n, b) => n + b.workouts, 0), power!.workouts_with_power);
+    assertEquals(power!.by_time_length.any.workouts, power!.workouts_with_power);
+    // The service's ranks are percentiles, not wattages.
+    assertEquals(power!.service_ranks!.overall_cohort_percentile, 92.0);
+    assertEquals(power!.service_ranks!.by_modality.M, { n_results: 0, cohort_percentile: null });
+    assertEquals(power!.service_ranks!.trend!.direction, "improving");
+    assertEquals(JSON.stringify(power).includes("avg_power_watts"), false);
   } finally {
     restoreFetch();
   }
 });
 
-Deno.test("buildWriterPayload(games_linked): bundle without power_profile → competition.power_profile is null", async () => {
+Deno.test("buildWriterPayload(games_linked): bundle without power_profile → no service ranks; results with no power give none", async () => {
   installFetchStub(FIXTURE_GAMES_LINKED.bundle);
   try {
     const supa = makeStubSupa({ profileRow: FIXTURE_GAMES_LINKED.profileRow });
     const payload = await buildWriterPayload(supa, "u");
     assert(payload.competition !== null);
-    assertEquals(payload.competition!.power_profile, null);
-  } finally {
-    restoreFetch();
-  }
-});
-
-Deno.test("buildWriterPayload(games_linked): all_results[].result with null work/power (couldn't-compute branch)", async () => {
-  installFetchStub(FIXTURE_GAMES_LINKED.bundle);
-  try {
-    const supa = makeStubSupa({ profileRow: FIXTURE_GAMES_LINKED.profileRow });
-    const payload = await buildWriterPayload(supa, "u");
-    assert(payload.competition !== null);
+    assertEquals(payload.competition!.power!.service_ranks, null);
     const first = payload.competition!.all_results![0].result;
-    // Computed fields null per upstream contract (capped / AMRAP-no-rounds /
-    // non-modeled). body_mass_basis is unconditional and always present.
-    assertEquals(first.joules, null);
-    assertEquals(first.avg_power_watts, null);
-    assertEquals(first.avg_w_per_kg, null);
-    assertEquals(first.body_mass_basis, "default_84m_64w");
-    // Bundle 1.9.0 — compute_status explains why the work fields are null.
     assertEquals(first.compute_status, "skipped_capped_no_finish");
-    // Pre-existing 1.6.0 field still present alongside the new ones.
     assertEquals(first.cohort_p99_threshold, 252);
   } finally {
     restoreFetch();

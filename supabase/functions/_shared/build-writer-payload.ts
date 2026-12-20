@@ -152,10 +152,10 @@ export interface CompetitionPayload {
   all_results?: NonNullable<Tier4Bundle["all_results"]>;
   movement_competency: NonNullable<Tier4Bundle["movement_competency"]>;
   fitness_signature: NonNullable<Tier4Bundle["fitness_signature"]>;
-  /** Server-side aggregations of athlete's per-result work/power (bundle 1.8.0,
-   *  upstream sql/134). null when the upstream couldn't compute (zero finished
-   *  results in the underlying pool, unlinked, or 1.8.0 not yet served). */
-  power_profile: NonNullable<Tier4Bundle["power_profile"]> | null;
+  /** Competition power as the member's screens show it, worked out once
+   *  when the record is read (competition-power.ts powerForReaders). Null
+   *  when the record carries none. */
+  power: NonNullable<Tier4Bundle["power_shown"]> | null;
 }
 
 /** The duration x barbell-presence performance grid + skill-cost list
@@ -410,10 +410,16 @@ function sliceTier4Bundle(bundle: Tier4Bundle, includeAllResults: boolean): Comp
         time_domain: {},
       },
     },
-    power_profile: bundle.power_profile ?? null,
+    power: bundle.power_shown ?? null,
   };
   if (includeAllResults) {
-    sliced.all_results = bundle.all_results ?? [];
+    // Per result, the service's wattage at its standard body mass is left
+    // out: the one power a reader is given is `power` above, the figures the
+    // member's screens show (owner, 2026-12-20).
+    sliced.all_results = (bundle.all_results ?? []).map((e) => {
+      const { joules: _j, joules_bodyweight_component: _b, avg_power_watts: _w, avg_w_per_kg: _k, body_mass_basis: _m, ...result } = e.result;
+      return { ...e, result } as NonNullable<Tier4Bundle["all_results"]>[number];
+    });
   }
   return sliced;
 }
@@ -835,7 +841,9 @@ export function writerPayloadFromRecord(
   } catch (err) {
     console.warn(`[build-writer-payload] outside training fetch failed for ${userId}:`, err);
   }
-  const modelContent = buildAthleteModel(profileStatic, competition, {
+  // The model reads the service's power ranks (percentiles, not wattages),
+  // which are not part of the writers' payload.
+  const modelContent = buildAthleteModel(profileStatic, competition && { ...competition, power_profile: sections.competition_linked.data?.power_profile ?? null }, {
     asOf: asString(profile.updated_at),
     trainingSummary,
     loggedCompetitionResults: loggedResults,
