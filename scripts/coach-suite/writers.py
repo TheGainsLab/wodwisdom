@@ -55,7 +55,11 @@ def call(body, out_dir, name):
 
 def expected_weight(mx, pct, units):
     step = 2.5 if units == "kg" else 5
-    return round(mx * pct / 100 / step) * step
+    # Halves round UP, as the app's Math.round does (62.5 lb -> 65). Python's
+    # own round() sends a half to the even number and would say 60.
+    import math
+    n = math.floor(mx * pct / 100 / step + 0.5) * step
+    return int(n) if n == int(n) else n
 
 
 def check_movements(where, movements, lifts, units, found):
