@@ -37,8 +37,12 @@ test('a note card carries exactly the text and horizon the server sent', () => {
 
 test('a profile card carries the whole proposal the server sent', () => {
   const proposal = { days_per_week: 4, session_length_minutes: 45, equipment_dont_have: ['rower'] };
-  const card = profileProposalFromEvent({ type: 'profile_proposal', proposal_id: 'p3', rationale: 'r', current: { days_per_week: 5 }, proposal });
+  const shown = { injuries_box: '', equipment_lines: [{ key: 'rower', label: 'Rower', was: 'Have', now: "Don't have" }] };
+  const card = profileProposalFromEvent({ type: 'profile_proposal', proposal_id: 'p3', rationale: 'r', current: { days_per_week: 5 }, proposal, shown });
   assert.equal(card!.proposal_id, 'p3');
+  assert.deepEqual(card!.shown, shown);
+  // A card sent without the server's lines is not drawn: the page builds none.
+  assert.equal(profileProposalFromEvent({ type: 'profile_proposal', proposal_id: 'p3', current: {}, proposal }), null);
   assert.deepEqual(card!.proposal, proposal);
 });
 

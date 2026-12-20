@@ -16,6 +16,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { convertUnits, type ProfileForm, saveEngineGoal, saveProfileForm } from "../_shared/profile-save.ts";
+import { pullProfilePageRows } from "../_shared/member-record.ts";
+import { profilePageAnswer } from "../_shared/profile-page-answer.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -51,6 +53,16 @@ Deno.serve(async (req) => {
     if (action !== "save") return json(400, { ok: false, error: "Unknown action" });
     if (!body.form || typeof body.form !== "object" || Array.isArray(body.form)) return json(400, { ok: false, error: "form required" });
     const r = await saveProfileForm(supa, user.id, body.form as ProfileForm);
+    // With a save that went in: what the profile page shows now (build 19).
+    if (r.status === 200 && r.body.ok) {
+      // The save stands even if this read fails: the page then asks for a reload.
+      try {
+        const { steps: _steps, ...page } = profilePageAnswer(await pullProfilePageRows(supa, user.id));
+        return json(200, { ...r.body, page });
+      } catch (e) {
+        console.error(JSON.stringify({ tag: "profile_page_read_failed", fn: "profile-save", user: user.id, error: (e as Error).message }));
+      }
+    }
     return json(r.status, r.body);
   } catch (e) {
     console.error("[profile-save] error:", e);

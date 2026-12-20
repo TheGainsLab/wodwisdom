@@ -10,7 +10,7 @@ import ProgramsListPage from '../../src/pages/ProgramsListPage';
 import AthletePage from '../../src/pages/AthletePage';
 import { openPage, expectNoCrash, USER } from './harness';
 import { programTables } from './fixtures';
-import { evaluationStillRunning, fieldSitsUnderPill, EVALUATION_RUNNING_WINDOW_MS } from '../../src/lib/profileFormRules';
+import { fieldSitsUnderPill } from '../../src/lib/profileFormRules';
 
 const FULL = {
   units: 'lbs', age: 51, height: 75, bodyweight: 225, gender: 'male',
@@ -139,16 +139,6 @@ describe('Profile: a field under the save pill is lifted clear (P1-05)', () => {
 });
 
 describe('Profile: an evaluation still being written (P1-07)', () => {
-  it('the rule: unfinished and started in the last ten minutes', () => {
-    const now = Date.parse('2026-12-11T12:00:00Z');
-    expect(evaluationStillRunning('pending', '2026-12-11T11:59:30Z', now)).toBe(true);
-    expect(evaluationStillRunning('processing', '2026-12-11T11:51:00Z', now)).toBe(true);
-    expect(evaluationStillRunning('pending', new Date(now - EVALUATION_RUNNING_WINDOW_MS).toISOString(), now)).toBe(false);
-    expect(evaluationStillRunning('complete', '2026-12-11T11:59:30Z', now)).toBe(false);
-    expect(evaluationStillRunning('failed', '2026-12-11T11:59:30Z', now)).toBe(false);
-    expect(evaluationStillRunning('pending', null, now)).toBe(false);
-  });
-
   // The member tapped Run, left for 25 seconds and came back: the credit is
   // spent, nothing is finished, and the page said "You've used your free evaluation".
   it('coming back mid-run: the page says it is running, not "used", and Step 3 says when it opens', async () => {

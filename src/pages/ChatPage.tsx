@@ -219,7 +219,7 @@ export default function ChatPage({ session }: { session: Session }) {
                 ));
               }
 
-              if (event.type === 'profile_proposal' && event.proposal_id) {
+              if (event.type === 'profile_proposal' && event.proposal_id && event.shown) {
                 const card: Message = {
                   role: 'assistant',
                   content: '',
@@ -227,6 +227,8 @@ export default function ChatPage({ session }: { session: Session }) {
                     proposal_id: event.proposal_id,
                     rationale: event.rationale || '',
                     current: event.current,
+                    // The server's own lines for the card (build 19).
+                    shown: event.shown,
                     proposal: event.proposal,
                   },
                   proposalStatus: 'pending',

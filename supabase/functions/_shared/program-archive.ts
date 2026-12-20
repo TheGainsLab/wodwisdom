@@ -40,17 +40,10 @@ export function archiveCutoff(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" && Number.isFinite(Date.parse(value)) ? value : null;
 }
 
-/** Was this row created after the cut-off? No cut-off: always. */
-export function isSinceArchive(createdAt: string | null | undefined, archivedAt: string | null): boolean {
-  if (!archivedAt) return true;
-  return typeof createdAt === "string" && Date.parse(createdAt) > Date.parse(archivedAt);
-}
-
-/** Keep only rows created after the cut-off. No cut-off keeps everything. */
-export function sinceArchive<R extends { created_at?: string | null }>(rows: R[], archivedAt: string | null): R[] {
-  if (!archivedAt) return rows;
-  return rows.filter((r) => isSinceArchive(r.created_at, archivedAt));
-}
+// The "since the archive" rule lives in since-archive.ts (no imports, so a
+// page can read its types); it is given out from here as before.
+export { isSinceArchive, sinceArchive } from "./since-archive.ts";
+import { isSinceArchive, sinceArchive } from "./since-archive.ts";
 
 /** Logs the AI Coach may read: everything except sessions of an archived
  *  program (decision 6). Judged by the day the log points at, not by date or

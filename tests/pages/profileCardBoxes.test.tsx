@@ -6,7 +6,12 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
-import ProfileUpdateCard from '../../src/components/ProfileUpdateCard';
+import ProfileUpdateCard, { type ProfileProposalData } from '../../src/components/ProfileUpdateCard';
+import { profileCardShown } from '../../supabase/functions/_shared/profile-update.ts';
+
+/** The card as the server sends it: its own lines worked out by the server's rule. */
+const withShown = (d: Omit<ProfileProposalData, 'shown'>): ProfileProposalData =>
+  ({ ...d, shown: profileCardShown(d.current as never, d.proposal) });
 
 const CURRENT = { days_per_week: 4, goal: 'Get stronger', injuries_constraints: 'Achilles tendinitis', units: 'lbs' };
 const box = (page: ReturnType<typeof render>, label: RegExp) => page.getByLabelText(label) as HTMLTextAreaElement;
@@ -16,7 +21,7 @@ describe('Profile card: the member\'s own boxes', () => {
     const onResolve = vi.fn();
     const page = render(
       <ProfileUpdateCard
-        data={{ proposal_id: 'p1', rationale: 'x', current: CURRENT, proposal: { edit_injuries: true } }}
+        data={withShown({ proposal_id: 'p1', rationale: 'x', current: CURRENT, proposal: { edit_injuries: true } })}
         status="pending" onResolve={onResolve}
       />,
     );
@@ -35,7 +40,7 @@ describe('Profile card: the member\'s own boxes', () => {
     const onResolve = vi.fn();
     const page = render(
       <ProfileUpdateCard
-        data={{ proposal_id: 'p2', rationale: 'x', current: CURRENT, proposal: { edit_goal: true } }}
+        data={withShown({ proposal_id: 'p2', rationale: 'x', current: CURRENT, proposal: { edit_goal: true } })}
         status="pending" onResolve={onResolve}
       />,
     );
@@ -49,7 +54,7 @@ describe('Profile card: the member\'s own boxes', () => {
   it('a saved "None" is an empty injury box, and a member with nothing saved gets empty boxes', () => {
     const page = render(
       <ProfileUpdateCard
-        data={{ proposal_id: 'p3', rationale: 'x', current: { days_per_week: null, goal: null, injuries_constraints: 'None' }, proposal: { edit_goal: true, edit_injuries: true } }}
+        data={withShown({ proposal_id: 'p3', rationale: 'x', current: { days_per_week: null, goal: null, injuries_constraints: 'None' }, proposal: { edit_goal: true, edit_injuries: true } })}
         status="pending" onResolve={() => {}}
       />,
     );
@@ -60,7 +65,7 @@ describe('Profile card: the member\'s own boxes', () => {
   it('a number change beside a box can be applied without editing the box, and a refusal shows the server\'s words', () => {
     const page = render(
       <ProfileUpdateCard
-        data={{ proposal_id: 'p4', rationale: 'x', current: CURRENT, proposal: { days_per_week: 3, edit_goal: true } }}
+        data={withShown({ proposal_id: 'p4', rationale: 'x', current: CURRENT, proposal: { days_per_week: 3, edit_goal: true } })}
         status="error" error="Your goal was changed after this card was shown, so nothing was saved. Ask again to see it as it is now."
         onResolve={() => {}}
       />,
@@ -72,7 +77,7 @@ describe('Profile card: the member\'s own boxes', () => {
   it('a card drawn before this change still shows the text the coach wrote', () => {
     const page = render(
       <ProfileUpdateCard
-        data={{ proposal_id: 'p5', rationale: 'x', current: CURRENT, proposal: { goal_append: 'Nov 2026 update: Hyrox', injuries_replace: 'Sore shoulder' } }}
+        data={withShown({ proposal_id: 'p5', rationale: 'x', current: CURRENT, proposal: { goal_append: 'Nov 2026 update: Hyrox', injuries_replace: 'Sore shoulder' } })}
         status="pending" onResolve={() => {}}
       />,
     );

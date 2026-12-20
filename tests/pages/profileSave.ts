@@ -6,6 +6,7 @@
  * see what was stored.
  */
 import { getTierStatus } from '../../supabase/functions/_shared/tier-status.ts';
+import { profilePageOf } from './profileSteps';
 import { changedBySave, checkProfileForm, cleanAnswers, convertUnits, type ProfileForm } from '../../supabase/functions/_shared/profile-save.ts';
 
 type Row = Record<string, unknown>;
@@ -56,6 +57,7 @@ export function profileSave(tables: Record<string, Row[]>, userId: string) {
       profile: { ...stored, athletic_reviewed_at: stored.athletic_reviewed_at ?? null, engine_goal: stored.engine_goal ?? null, coaching_intake_raw: stored.coaching_intake_raw ?? null },
       effect: { schedule: [], equipment: [], coach: [] },
       steps: getTierStatus(stored),
+      page: profilePageOf(tables, userId).profile_page,
     }));
   };
 }

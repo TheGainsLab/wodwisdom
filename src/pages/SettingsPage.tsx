@@ -37,7 +37,8 @@ export default function SettingsPage({ session }: { session: Session }) {
   // (2026-11-11), and existing subscribers are flipped by the admin in
   // cohorts. The flag gates generation only, so turning it off lets any
   // already-generated block finish before the fixed sequence resumes.
-  // null = no athlete_profiles row yet; the toggle upserts one on first use.
+  // null = no athlete_profiles row yet: nothing is on, and the switch shows
+  // off, as the server reads it. The toggle saves a row on first use.
   const [aiSequencing, setAiSequencing] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -290,7 +291,7 @@ export default function SettingsPage({ session }: { session: Session }) {
                     </div>
                     <input
                       type="checkbox"
-                      checked={aiSequencing ?? true}
+                      checked={aiSequencing === true}
                       onChange={e => toggleAiSequencing(e.target.checked)}
                     />
                   </div>
