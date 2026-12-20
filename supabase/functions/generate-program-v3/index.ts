@@ -57,6 +57,8 @@ import {
   type WeekPrescription,
 } from "../_shared/v2-output-schema.ts";
 import { formSendBack, weekFormProblems } from "../_shared/form-check.ts";
+import { writeLoads } from "../_shared/written-loads.ts";
+import { requireUnits } from "../_shared/units-on-file.ts";
 import { clampLoadSanity, stripInternalMarkers, enforceNoLabelOnCoachedBlocks } from "../_shared/programmatic-fixes.ts";
 import { saveProgramV3 } from "../_shared/save-program-v3.ts";
 import { memberTextFromRecord, recordWithMonthPlan } from "../_shared/member-record-text.ts";
@@ -520,6 +522,7 @@ async function stageMetcons(
     priorSlots,
     priorPieces,
     auditOpts: auditOptsSansSlots,
+    lifts: rs.payload!.lifts,
     logPrefix: "[generate-program-v3]",
   });
   // A slot still empty after the send-back stops the build (it is retried
@@ -601,6 +604,12 @@ async function stageFillWeek(
   if (oldForm.length > 0) {
     throw new Error(`[generate-program-v3] week ${weekNum}: ${oldForm.length} metcon(s) were composed before 2026-12-02 in the old design form; run the job again`);
   }
+  // Every barbell weight is worked out here from the percentage the writer
+  // chose and the max on the member's profile (written-loads.ts, D98). The
+  // writer writes none. The composer's metcons had theirs worked out when
+  // they were composed, so this runs before they are put into their days.
+  const loads = writeLoads([wk], payload.lifts, requireUnits(payload.basics.units));
+  if (loads.log.length > 0) console.log(`[generate-program-v3] week ${weekNum}: ${loads.written} barbell weight(s) written by the app\n  - ${loads.log.join("\n  - ").slice(0, 4000)}`);
   const planDays = skeleton.weeks.find((w) => w.week_num === weekNum)?.days ?? null;
   placeComposedMetcons(wk, weekMetcons, planDays);
   renderWeekSchemesInPlace(wk);
@@ -611,11 +620,13 @@ async function stageFillWeek(
   // week writer ONCE, as its own run of this stage (a fresh time budget);
   // what is still wrong after that is recorded and ships.
   const composedDays = new Set(weekMetcons.map((m) => m.day_num));
-  const problems = weekFormProblems(wk, {
+  // A load the writer gave the wrong way (its own weight on a barbell, a
+  // percentage with no lift) goes back with the form problems.
+  const problems = [...weekFormProblems(wk, {
     daysPerWeek: payload.training_context.days_per_week,
     planDays,
     leaveOut: (dayNum, block) => block.block_type === "metcon" && composedDays.has(dayNum),
-  });
+  }), ...loads.problems];
   const secondTry = rs.weekSendBack?.week === weekNum;
   if (problems.length > 0 && !secondTry) {
     console.warn(`[generate-program-v3] week ${weekNum}: ${problems.length} form problem(s); sending the week back once: ${problems.join(" | ").slice(0, 800)}`);

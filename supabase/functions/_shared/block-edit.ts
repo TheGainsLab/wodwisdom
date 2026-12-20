@@ -316,6 +316,7 @@ export function rowToMovement(m: any): MovementPrescription {
   if (m.distance_unit != null) mv.distance_unit = m.distance_unit;
   if (m.scaling_note != null) mv.scaling_note = m.scaling_note;
   if (m.target_pct_1rm != null) mv.target_pct_1rm = m.target_pct_1rm;
+  if (m.load_lift != null) mv.load_lift = m.load_lift;
   if (m.cardio_modality != null) mv.cardio_modality = m.cardio_modality;
   if (m.calories != null) mv.calories = m.calories;
   if (Array.isArray(m.cal_scheme)) mv.cal_scheme = m.cal_scheme;
@@ -331,7 +332,7 @@ export function rowToMovement(m: any): MovementPrescription {
  *  archived programs are view only, so no edit can be proposed against or
  *  applied to one (2026-11-21). */
 const BLOCK_COLS = "id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, cardio_modality";
-const MOVEMENT_COLS = "movement, sets, reps, rep_scheme, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, cardio_modality, calories, cal_scheme, max_effort, sort_order";
+const MOVEMENT_COLS = "movement, sets, reps, rep_scheme, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, load_lift, cardio_modality, calories, cal_scheme, max_effort, sort_order";
 
 /** Every block of the given days, whole, in order: what the day writer is
  *  shown. The days come from loadEditView, so they are the athlete's own. */
@@ -659,6 +660,7 @@ export async function applyBlockProposal(
       cardio_modality: m.cardio_modality ?? null,
       scaling_note: m.scaling_note ?? null,
       target_pct_1rm: m.target_pct_1rm ?? null,
+      load_lift: (m as { load_lift?: string }).load_lift ?? null,
       counts_toward: storedCountsToward(m.counts_toward),
       sort_order: i,
     };
@@ -668,6 +670,11 @@ export async function applyBlockProposal(
     // Deploy-order safety: before the counts_toward column exists, save without it.
     if (iErr && /counts_toward/.test(iErr.message ?? "")) {
       const without = inserts.map(({ counts_toward: _drop, ...rest }) => rest);
+      ({ error: iErr } = await supa.from("program_movements_v2").insert(without));
+    }
+    if (iErr && /load_lift/.test(iErr.message ?? "")) {
+      console.error("[block-edit] load_lift column missing; saving movements without it");
+      const without = inserts.map(({ load_lift: _drop, ...rest }) => rest);
       ({ error: iErr } = await supa.from("program_movements_v2").insert(without));
     }
     if (iErr) throw new Error(`movement insert failed: ${iErr.message}`);

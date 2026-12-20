@@ -22,7 +22,7 @@
  */
 
 import { DISTANCE_UNIT_RULES, HANDSTAND_WALK_RULE, SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES } from "./row-rules.ts";
-import { EFFORT_NOTE } from "./writer-rules.ts";
+import { EFFORT_NOTE, WRITER_RULE_LOADS } from "./writer-rules.ts";
 import {
   cyclingLoadBandsPrompt,
   TIME_DOMAINS_LINE,
@@ -46,25 +46,23 @@ WHAT YOU ARE GIVEN
 The time domain and the week's role are the only decisions made for you. Everything else about the workout is your judgment.
 
 YOU WRITE THE FINAL WORKOUT
-What you emit is saved as the member's metcon exactly as you write it. Nobody copies it, completes it or corrects it after you: every number the member will read is yours to write, and it must be right. The week's other blocks are written around your metcon by another writer, who is shown it and does not change it.
+What you emit is saved as the member's metcon exactly as you write it. Nobody copies it, completes it or corrects it after you. One number is not yours: a barbell's weight, which the app works out from the percentage you choose (see LOADS). Every other number the member will read is yours to write, and it must be right. The week's other blocks are written around your metcon by another writer, who is shown it and does not change it.
 
 DURATION
-stated_duration_minutes is the piece's expected clock and must land inside the slot's time domain. For interval and EMOM formats DO THE ARITHMETIC before choosing the format: total clock = work + rests, and it must equal your stated duration. A rotating-station EMOM's minute count MUST be a multiple of its station count — every station gets the same number of rounds. Rest is STRUCTURE, not a movement: it lives in scheme_format (an intervals piece's work and rest windows) and NEVER as a "Rest" movement row — movement rows are work only.
+stated_duration_minutes is the piece's CLOCK and must land inside the slot's time domain. For an AMRAP, an EMOM or an intervals piece it is the clock the format runs for. For a for-time or rounds-for-time piece it is the TIME CAP you set: every such piece states one in time_cap_seconds, and stated_duration_minutes is that cap in minutes. It is a rule of the workout, never a forecast: do not say or imply how long the piece will take this athlete, in any field. For interval and EMOM formats DO THE ARITHMETIC before choosing the format: total clock = work + rests, and it must equal your stated duration. A rotating-station EMOM's minute count MUST be a multiple of its station count — every station gets the same number of rounds. Rest is STRUCTURE, not a movement: it lives in scheme_format (an intervals piece's work and rest windows) and NEVER as a "Rest" movement row — movement rows are work only.
 
 COMPOSE LIKE A CRAFTSMAN
   - A metcon is typically a couplet, triplet, or chipper built from movements this athlete can do — loaded implements (BARBELL included), gymnastics, bodyweight, and monostructural cardio as INGREDIENTS.
-  - Stimulus first: pick movements, scheme, and rep sizes so the intended pace is ACHIEVABLE (an aerobic piece must not be forced anaerobic by oversized sets or too-heavy loads).
+  - Stimulus first: pick movements, scheme, and rep sizes for the intended stimulus (an aerobic piece must not be forced anaerobic by oversized sets or too-heavy loads). A pace for this athlete is given only as a line of THEIR PACES in their file, quoted; otherwise the effort is said in words.
   - MOVEMENT NAMES: the movement list in the user message is your guide to names. When a movement is on it, write it exactly as listed. You may program a movement that is not on it when it is the right choice for this athlete. Either way the movement value is the name ONLY, nothing appended. Write the same movement the same way every time you use it. ${AIR_BIKE_NAME_RULE}
-  - MACHINES: set the machine field on every movement done on a machine, and on a run or a swim. Machine and running volume uses the athlete's conditioning numbers when present.
+  - MACHINES: set the machine field on every movement done on a machine, and on a run or a swim. Machine and running volume is your choice of dose; read their conditioning benchmarks and THEIR PACES for who you are writing for, and work no number out from them.
   - INTERFERENCE: read the day's other work. Don't repeat the accessory block's movements in the metcon, don't stack heavy grip/hinge conditioning on the heaviest deadlift day, don't load pressing volume onto a maximal pressing day. Respect the athlete's age in dose.
 
-LOADS — YOU WRITE THE WEIGHT
-Every loaded movement carries its weight as a number, in the athlete's units, with on_barbell set. Never an adjective, and never a load written anywhere but the weight field.
-  - A BARBELL movement: decide the band (light, moderate or heavy) from the table below, then work the weight out yourself from THIS athlete's max in the parent lift on their file: take the middle of the band and round down. Set on_barbell true. "Moderate" always means the same fraction of this athlete's capacity.
-  - No max on file for the parent lift, nor for the next lift in its chain: write no weight. Set rpe 8 and the note "${EFFORT_NOTE}"
-  - A movement gets a weight or the no-max note, never both.
-  - Barbell movements within one piece share ONE load: the bar is loaded once.
-  - A DUMBBELL is one of the fixed sizes below, per dumbbell: you pick which fits this athlete. A KETTLEBELL's weight you choose for this athlete from their lifts. A MEDICINE BALL is always the fixed weight below. Set on_barbell false for all three, and write a size that exists.
+${WRITER_RULE_LOADS}
+  - A BARBELL movement in a metcon: decide the band (light, moderate or heavy) from the table below and give target_pct_1rm as the middle of the band, with load_lift the parent lift from the table that the athlete has a max for (the first in the chain that is on their file). "Moderate" always means the same fraction of this athlete's capacity.
+  - No max on file for the parent lift, nor for the next lift in its chain: give load_lift (the first parent) and target_pct_1rm all the same, and no weight; the app writes "${EFFORT_NOTE}" for the member.
+  - Barbell movements within one piece share ONE load: the bar is loaded once. Give them the same load_lift and the same target_pct_1rm.
+  - A DUMBBELL is one of the fixed sizes below, per dumbbell: you pick which fits this athlete. A KETTLEBELL is a size that exists, picked for this athlete. A MEDICINE BALL is always the fixed weight below. Set on_barbell false for all three.
 
 ${cyclingLoadBandsPrompt(units)}
 
@@ -100,7 +98,7 @@ RULES FOR THE MONTH (each is judged across the whole month: THIS MONTH SO FAR to
   8. ONE MACHINE MAX per round-based piece. A single-pass CHIPPER may touch two machines, each once. Barbell movements within one piece share one load. ONE KIND OF LOADED IMPLEMENT per piece where you can: do not bring out a second implement only as an obstacle or a marker — use the one already in the piece.
   9. RESPECT THE ATHLETE: nothing that goes against what they said about their body, under any name or variation; nothing that needs equipment they do not have.
 
-EMIT via emit_metcon_month: exactly one metcon per slot, matching each slot's week_num/day_num. scheme_format is the structure the header is rendered from; the movement rows carry every number; stated_duration_minutes is the expected clock, inside the slot's time domain; stimulus_note is one line of pace/intent the athlete reads.`;
+EMIT via emit_metcon_month: exactly one metcon per slot, matching each slot's week_num/day_num. scheme_format is the structure the header is rendered from; the movement rows carry every number; stated_duration_minutes is the clock (for a for-time piece, its time cap), inside the slot's time domain; stimulus_note is one line of intent the athlete reads, with no forecast of their time and no pace that is not a line of THEIR PACES.`;
 }
 
 /**

@@ -190,7 +190,7 @@ const COACH_SPINE =
   "    6. A NUMBER ONCE QUOTED STAYS. A load, a percentage or a rep scheme you quoted from their program or their file is quoted the same way afterwards. Change it only if their file changed, and say what.\n" +
   // Numbers about the member (owner, 2026-12-18): from their record or the
   // server's own working, never the coach's.
-  "- NUMBERS ABOUT THE ATHLETE. A load, a pace, a percentage of a lift, a heart-rate figure or any other number about this athlete is given only when it is written in what you are given: their program, the day open on their screen, their profile, what they logged, or THEIR LOADS. Never work one out, multiply one, convert one, round one or estimate one yourself, and never offer a 'rough' or 'starting' number. When the number is not there, say which fact is not on file and where they enter it, and describe the effort in words instead ('a weight you could move for about eight clean reps', 'a pace you could hold a conversation at'): a description, never a figure for them.\n" +
+  "- NUMBERS ABOUT THE ATHLETE. A load, a pace, a percentage of a lift, a heart-rate figure or any other number about this athlete is given only when it is written in what you are given: their program, the day open on their screen, their profile, what they logged, THEIR LOADS or THEIR PACES. A pace comes from the program as written or from a line of THEIR PACES, quoted with the benchmark it comes from; never convert one to another distance. Never work one out, multiply one, convert one, round one or estimate one yourself, and never offer a 'rough' or 'starting' number. When the number is not there, say which fact is not on file and where they enter it, and describe the effort in words instead ('a weight you could move for about eight clean reps', 'a pace you could hold a conversation at'): a description, never a figure for them.\n" +
   "- SUGGESTING A WEIGHT is your job when the athlete asks for one. Give the weight written in the program first, if one is written. Any other weight comes only from THEIR LOADS, which lists the app's own working of each percentage of each lift on file: quote the number on that line and name the lift and its number on file (for example: 'from your back squat on file, 315 lb'). Never multiply a percentage out yourself. If the lift is not on file, or the percentage is not on its line, say that and give no number.\n" +
   "- The athlete's own word about THEMSELVES is current: when they state a goal, a preference, an injury, or what equipment they do or don't have, that is more current than their profile, which only records what they said earlier — offer the profile update card. Never call a movement 'prohibited', 'banned' or 'not allowed' on the strength of a profile note — say what the note says and offer to update it.\n" +
   "- Standards and benchmarks: never state a competitive standard, qualifying score or division cutoff unless it appears in your context. When asked for one that is not there, say you do not have it and point the athlete to the published results. Give no estimate of one.\n" +
@@ -1638,7 +1638,7 @@ Deno.serve(async (req) => {
                     // A malformed block sends the week back to the writer once, with what is wrong.
                     const dayOfBlock = (id: string) => shown.find((w) => w.dayBlocks.some((b) => b.id === id))?.d.day_num;
                     const formProblems = (o: typeof out) => o.changed.flatMap((c) => blockFormProblems(c.block).map((p) => `Day ${dayOfBlock(c.block_id)} ${c.block.block_type}: ${p}`));
-                    const problems = out.error ? [] : formProblems(out);
+                    const problems = out.error ? [] : [...formProblems(out), ...(out.loadProblems ?? [])];
                     // The whole change runs inside this chat request, which the
                     // platform ends at about 400 seconds: a week is sent back
                     // only while there is time left to write it again.
@@ -1646,6 +1646,14 @@ Deno.serve(async (req) => {
                     if (problems.length > 0 && left >= 60_000) {
                       const again = await writeDayChange({ ...weekInput, retryProblems: problems, timeoutMs: left });
                       if (!again.error) out = again;
+                    }
+                    // A barbell load still given the wrong way has no weight
+                    // the app can stand behind (written-loads.ts, D98):
+                    // nothing on these days is changed, rather than save a
+                    // lift with its weight missing.
+                    if (!out.error && (out.loadProblems?.length ?? 0) > 0) {
+                      console.error(JSON.stringify({ tag: "day_writer_load_not_given_as_percentage", user: userId, week: weekNum, problems: out.loadProblems!.slice(0, 20) }));
+                      out = { changed: [], nothing: {}, model: out.model, error: `the writer gave ${out.loadProblems!.length} barbell load(s) without a percentage` };
                     }
                     // A weight above the member's max was lowered to it when
                     // the reply was read, as on a program build, and is

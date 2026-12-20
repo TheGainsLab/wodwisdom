@@ -268,12 +268,13 @@ export const METCON_SCHEME_FORMATS = ["amrap", "emom", "rft", "for_time", "inter
  * The composer's form. Each movement is a saved movement row: the SAME typed
  * fields the week writer's form has (v2-output-schema.ts buildMovementSchema),
  * so what the composer emits is what is saved. Two differences: the machine
- * flag is added (the one-machine count reads it), and the two fields that
- * belong to strength work are not offered.
+ * flag is added (the one-machine count reads it), and the week writer's own
+ * machine field is not offered. A barbell's percentage and its lift ARE
+ * offered since 2026-12-20: the app works the weight out from them (D98).
  */
 export function buildEmitMetconMonthTool(units: "lbs" | "kg") {
   const row = buildMovementSchema(units);
-  const { target_pct_1rm: _strengthOnly, cardio_modality: _theMachineFlagSaysIt, ...rowProps } = row.properties;
+  const { cardio_modality: _theMachineFlagSaysIt, ...rowProps } = row.properties;
   const scheme = buildSchemeFormatSchema();
   return {
     name: "emit_metcon_month",
@@ -297,7 +298,7 @@ export function buildEmitMetconMonthTool(units: "lbs" | "kg") {
                 description: "The workout's structure as TYPED fields. Code renders the header the member reads from this and the movement rows, so never restate a movement's numbers here.",
                 properties: { ...scheme.properties, format: { type: "string", enum: [...METCON_SCHEME_FORMATS] } },
               },
-              time_cap_seconds: { type: "integer", minimum: 60, maximum: 2400, description: "AMRAP / EMOM: the clock, in seconds. For-time / rounds-for-time: only when the workout states a cap." },
+              time_cap_seconds: { type: "integer", minimum: 60, maximum: 2400, description: "AMRAP / EMOM: the clock, in seconds. For-time / rounds-for-time: the time cap you set for the piece, in seconds; every such piece has one, and stated_duration_minutes is this cap in minutes." },
               stated_duration_minutes: { type: "integer", minimum: 1, maximum: 22 },
               movements: {
                 type: "array",

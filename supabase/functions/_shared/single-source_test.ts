@@ -284,14 +284,15 @@ Deno.test("the sample workouts in the writers' instructions are in the member's 
   for (const units of ["kg", "lbs"] as const) {
     const other = units === "kg" ? "lbs" : "kg";
     for (const [who, text] of [["week writer", weekWriterSystemPrompt(units)], ["day writer", dayWriterSystemPrompt(units)]] as const) {
+      // Since 2026-12-20 (D98) the sample carries no barbell weight at all: a
+      // percentage and its lift, and the app writes the weight. So no sample
+      // weight can be in the wrong unit.
       const samples = [...text.matchAll(/"weight_unit": "(\w+)"/g)].map((m) => m[1]);
-      assert(samples.length >= 2, `${who}: the sample workout has no weights`);
       assertEquals(samples.filter((u) => u !== units), [], `${who} for a ${units} member has a sample weight in ${other}`);
+      assert(!/"weight": \d/.test(text), `${who}: the sample workout writes a weight`);
+      assert(text.includes('"on_barbell": true, "counts_toward": "back_squat", "target_pct_1rm": 75') && text.includes('"load_lift": "deadlift", "target_pct_1rm": 65'), who);
     }
   }
-  // A weight that loads in kg: no sample is a pound figure with the label changed.
-  assert(weekWriterSystemPrompt("kg").includes('"weight": 107.5, "weight_unit": "kg"'));
-  assert(weekWriterSystemPrompt("lbs").includes('"weight": 240, "weight_unit": "lbs"'));
 });
 
 // Steps whose message is put together inside a request, and cannot be built

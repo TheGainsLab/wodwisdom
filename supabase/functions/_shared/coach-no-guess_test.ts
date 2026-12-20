@@ -68,7 +68,7 @@ Deno.test("the coach no longer infers a day, a reason, a cause, a machine, a tar
 });
 
 Deno.test("THEIR LOADS is one of the coach's sections, right after the profile, written by the one loads function", () => {
-  assertEquals(COACH_SECTIONS.slice(0, 3), ["profile", "loads", "standings"]);
+  assertEquals(COACH_SECTIONS.slice(0, 4), ["profile", "loads", "paces", "standings"]);
   const record = Deno.readTextFileSync(new URL("./member-record-text.ts", import.meta.url));
   assert(record.includes('{ key: "loads", title: LIFT_LOADS_TITLE, text: liftLoadsText('));
 });

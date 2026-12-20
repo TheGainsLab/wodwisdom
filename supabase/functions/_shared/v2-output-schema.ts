@@ -26,7 +26,7 @@
 // TypeScript types
 // ============================================================
 
-import { COUNTS_TOWARD_INSTRUCTION, COUNTS_TOWARD_VALUES } from "./counts-toward.ts";
+import { COUNTS_TOWARD_INSTRUCTION, COUNTS_TOWARD_VALUES, PROFILE_LIFT_KEYS } from "./counts-toward.ts";
 
 export type BlockType =
   | "warm-up"
@@ -133,11 +133,14 @@ export interface MovementPrescription {
   /** Optional cue for scaling (e.g., "if HSPU unavailable, sub pike push-ups"). */
   scaling_note?: string;
   /**
-   * % of 1RM the writer reasoned in (e.g. 72.5 for "@70-75%"). Only emit
-   * for strength / accessory prescriptions anchored to a 1RM. Skip for
-   * bodyweight, skills, and metcon movements.
+   * The percentage of a lift's max the writer chose (72.5 for "@70-75%").
+   * Every barbell weight is worked out from it by the server
+   * (written-loads.ts, D98); the writer never writes the weight.
    */
   target_pct_1rm?: number;
+  /** The profile lift whose max target_pct_1rm is a percentage of. Left out
+   *  when the movement's own counts_toward is that lift. */
+  load_lift?: string;
   /**
    * Cardio machine for a monostructural movement (e.g. an erg inside a
    * metcon). Ingestion only — generated programs leave this null.
@@ -315,12 +318,18 @@ export function buildMovementSchema(units: "lbs" | "kg") {
         description: "Per-round distance when rounds VARY — 'row 500-400-300m' → [500,400,300], with distance_unit set. Leave distance and sets null (code derives the total). Uniform rounds use distance + sets instead, never this.",
       },
       max_effort: { type: "boolean", description: "TRUE only for 'as many reps/cals as possible in the remaining window' (a finisher inside a bounded clock). Set NO volume fields with it — never invent a number. Metcon blocks only, LAST movement only, at most one per block, never in AMRAPs (AMRAP movements have fixed per-round reps via rep_scheme)." },
-      weight: { type: "number", minimum: 0 },
+      weight: {
+        type: "number",
+        minimum: 0,
+        description:
+          "ONLY for a fixed implement or a machine (on_barbell false): the size, as it exists. " +
+          "NEVER for a barbell: leave it out and give load_lift and target_pct_1rm; the app multiplies and writes the weight. A weight you write on a barbell movement is not kept.",
+      },
       weight_unit: { type: "string", enum: [units] },
       on_barbell: {
         type: "boolean",
         description:
-          "SET THIS WITH EVERY weight. TRUE when the weight is loaded on a BARBELL (it is then rounded to loadable plates after you). " +
+          "SET THIS ON EVERY LOADED MOVEMENT. TRUE when the load goes on a BARBELL (you then give load_lift and target_pct_1rm and no weight). " +
           "FALSE when it is a fixed implement or a machine — dumbbell, kettlebell, wall ball / medicine ball, sandbag, weight vest, sled, machine stack, carry handles: " +
           "its weight is kept EXACTLY as you write it, so write a size that exists (a 24 kg kettlebell, a 9 kg wall ball, a 22.5 kg dumbbell).",
       },
@@ -336,7 +345,12 @@ export function buildMovementSchema(units: "lbs" | "kg") {
         type: "number",
         minimum: 30,
         maximum: 110,
-        description: "Optional % of 1RM for 1RM-anchored prescriptions (e.g. 72.5 for '@70-75%'). Strength + lift-variant accessory only.",
+        description: "The percentage of load_lift's one-rep max you chose for this barbell movement (72.5 for '@70-75%'). The app works the weight out from it. Never on a fixed implement.",
+      },
+      load_lift: {
+        type: "string",
+        enum: [...PROFILE_LIFT_KEYS],
+        description: "The lift on the athlete's file whose one-rep max target_pct_1rm is a percentage of. May be left out only when this movement's counts_toward is that same lift.",
       },
     },
     required: ["movement", "counts_toward"],

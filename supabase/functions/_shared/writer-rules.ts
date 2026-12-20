@@ -15,14 +15,29 @@
 export const WRITER_RULE_MOVEMENT_LIST =
   "- MOVEMENT LIST BY BLOCK: the movement list you are given says, for each block type (warm-up, skills, strength, accessory, metcon), the movements we use in that block and how each is spelled. Use it for the block you are writing. It is a guide: you may use a movement that is not on it when it is the right choice.";
 
+/**
+ * How a writer gives a load (owner, 2026-12-19, D98: the writers stop doing
+ * arithmetic). Said to the week writer, the metcon composer and the change
+ * writer in the same words. The weight itself is written by written-loads.ts.
+ */
+export const WRITER_RULE_LOADS = [
+  "LOADS: YOU CHOOSE THE PERCENTAGE, THE APP WRITES THE WEIGHT",
+  "  - A BARBELL movement never carries a weight from you. Give target_pct_1rm (the percentage you chose) and load_lift (the lift on the athlete's file whose max it is a percentage of), and set on_barbell true. The app multiplies the percentage by that max, rounds to loadable plates and writes the weight. load_lift may be left out only when the movement's own counts_toward is that lift.",
+  "  - Never multiply a percentage by a max, never round a weight, and never write a load in block_notes, a scaling_note or a name. A weight you write on a barbell movement is not kept.",
+  "  - A range is one number: \"@70-75%\" is target_pct_1rm 72.5.",
+  "  - No max on file for the lift: still give load_lift and target_pct_1rm, and no weight. The app tells the member how to choose one.",
+  "  - An EMPTY BARBELL (a technique touch, a warm-up set) has no weight, no load_lift and no percentage: put \"empty barbell\" in scaling_note.",
+  "  - A FIXED IMPLEMENT (dumbbell, kettlebell, wall ball, medicine ball, sandbag, vest, sled, machine): set on_barbell false and write a size that exists in the weight field, in the athlete's unit. It is kept exactly as you write it. It is a choice of equipment: no percentage, no load_lift, and never a number worked out from a lift.",
+].join("\n");
+
 export const WRITER_RULE_BARBELL_MAX =
-  "- Prescribed barbell weight ≤ athlete's 1RM for that lift, unless the block's notes mark it a 1RM attempt.";
+  "- A barbell percentage is at or under 100 of that lift's max, unless the block's notes mark it a 1RM attempt.";
 
 export const WRITER_RULE_WORK =
   "- Every movement in strength / accessory / metcon / skills blocks must populate at least one of {sets, reps, weight, time_seconds, distance} > 0.";
 
 export const WRITER_RULE_ON_BARBELL =
-  "- EVERY movement that has a weight also carries on_barbell: true when the weight is loaded on a barbell, false for a fixed implement or a machine (dumbbell, kettlebell, wall ball, medicine ball, sandbag, vest, sled, machine). Barbell weights are rounded to loadable plates after you. Implement weights are kept EXACTLY, so write a size that exists — a 24 kg or 53 lb kettlebell, a 9 kg or 20 lb wall ball — never a barbell-style number for an implement.";
+  "- EVERY loaded movement carries on_barbell: true when the load goes on a barbell, false for a fixed implement or a machine (dumbbell, kettlebell, wall ball, medicine ball, sandbag, vest, sled, machine). A barbell movement carries load_lift and target_pct_1rm and NO weight: the app works the weight out and writes it. An implement carries its weight, kept EXACTLY, so write a size that exists — a 24 kg or 53 lb kettlebell, a 9 kg or 20 lb wall ball — never a barbell-style number for an implement.";
 
 /** Said after the time-allocation line, by the week writer and the change
  *  writer alike. */

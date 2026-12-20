@@ -13,6 +13,8 @@ import { weekWriterSystemPrompt } from "./v2-system-prompt.ts";
 import { buildEmitWeekTool, buildMovementSchema } from "./v2-output-schema.ts";
 import { metconBlockOf, placeComposedMetcons, slotsWithoutAPiece } from "./place-metcons.ts";
 import { metconFormProblems } from "./compose-metcons.ts";
+import { dayWriterSystemPrompt } from "./day-writer.ts";
+import { WRITER_RULE_LOADS } from "./writer-rules.ts";
 import { renderWeekSchemesInPlace } from "./compose-block-scheme.ts";
 import { SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES } from "./row-rules.ts";
 
@@ -34,10 +36,11 @@ Deno.test("the composer's form is the saved movement row: the same fields the we
   const piece = (buildEmitMetconMonthTool("kg").input_schema as Any).properties.metcons.items;
   const row = piece.properties.movements.items;
   const weekRow = buildMovementSchema("kg") as Any;
-  const expected = Object.keys(weekRow.properties).filter((k) => k !== "target_pct_1rm" && k !== "cardio_modality").concat("machine").sort();
+  // The percentage and its lift are offered since 2026-12-20: the app works a barbell weight out from them.
+  const expected = Object.keys(weekRow.properties).filter((k) => k !== "cardio_modality").concat("machine").sort();
   assertEquals(Object.keys(row.properties).sort(), expected);
   // Field for field the same definition as the week writer's row.
-  for (const k of ["rep_scheme", "calories", "distance", "distance_unit", "weight", "weight_unit", "on_barbell", "counts_toward", "scaling_note", "max_effort", "sets"]) {
+  for (const k of ["rep_scheme", "calories", "distance", "distance_unit", "weight", "weight_unit", "on_barbell", "load_lift", "target_pct_1rm", "counts_toward", "scaling_note", "max_effort", "sets"]) {
     assertEquals(row.properties[k], weekRow.properties[k], k);
   }
   assertEquals(row.required, ["movement", "counts_toward"]);
@@ -128,11 +131,17 @@ Deno.test("nobody is told to copy a metcon, and nobody is handed a load to work 
   for (const want of [
     "YOU WRITE THE FINAL WORKOUT",
     "What you emit is saved as the member's metcon exactly as you write it.",
-    "LOADS — YOU WRITE THE WEIGHT",
-    "work the weight out yourself from THIS athlete's max in the parent lift on their file: take the middle of the band and round down",
+    "One number is not yours: a barbell's weight, which the app works out from the percentage you choose (see LOADS).",
+    WRITER_RULE_LOADS,
+    "give target_pct_1rm as the middle of the band, with load_lift the parent lift from the table",
     "Barbell movements within one piece share ONE load: the bar is loaded once.",
-    "No max on file for the parent lift, nor for the next lift in its chain: write no weight.",
+    "No max on file for the parent lift, nor for the next lift in its chain: give load_lift (the first parent) and target_pct_1rm all the same, and no weight",
   ]) assert(c.includes(want), want);
+  // D98: no writer is told to multiply, round or work a weight out. The same LOADS rule reaches all three.
+  for (const text of [c, weekWriterSystemPrompt("lbs"), weekWriterSystemPrompt("kg"), dayWriterSystemPrompt("lbs")]) {
+    assert(text.includes(WRITER_RULE_LOADS));
+    for (const gone of ["LOADS — YOU WRITE THE WEIGHT", "work the weight out yourself", "round DOWN", "round down", "Math: multiply", "the load math", "416.25", "from their lifts", "of related primary 1RM", "loads worked out from the athlete's own numbers"]) assert(!text.includes(gone), gone);
+  }
   for (const gone of ["LOADS ARE TYPED, NEVER ADJECTIVES", "the writer works out the exact weight", "load_class", "load_band", "block_scheme carries NO per-movement"]) assert(!c.includes(gone), gone);
   // The composer and the week writer read the SAME text on how a block is written down.
   for (const shared of [SCHEME_FORMAT_RULES, WORK_SPECIFIER_RULES, WEIGHT_FIELD_RULES]) {
@@ -150,7 +159,7 @@ Deno.test("the checks every saved metcon gets run on the composer's piece, and e
   assert(lines.some((l) => l.startsWith("W1D2")) && lines.some((l) => l.startsWith("W1D4")));
   const src = read("./compose-metcons.ts");
   // One send-back carries the month's counts and the form misses together.
-  assert(src.includes("return { violations: [...counts.violations, ...form], warnings: counts.warnings };"));
+  assert(src.includes("return { violations: [...counts.violations, ...form, ...loads.flatMap((l) => l.problems)], warnings: counts.warnings };"));
   assertEquals((src.match(/await composeRepaired\(/g) ?? []).length, 2);
 });
 

@@ -60,7 +60,7 @@ export const WORK_SPECIFIER_RULES = `WORK SPECIFIER — pick exactly ONE per mov
 
 These categories are mutually exclusive at the movement level. A single workout can mix categories across its movements (a metcon can pair a row with deadlifts), but each movement uses exactly one.
 
-For AMRAP and EMOM metcon blocks, ALWAYS emit time_cap_seconds as the block's fixed clock window in seconds — "AMRAP 12" → 720, "EMOM 10" → 600. Their duration IS the clock, not an optional cap. For for-time / RFT metcons, emit time_cap_seconds only when the workout states a cap.`;
+For AMRAP and EMOM metcon blocks, ALWAYS emit time_cap_seconds as the block's fixed clock window in seconds — "AMRAP 12" → 720, "EMOM 10" → 600. Their duration IS the clock, not an optional cap. For for-time / RFT metcons, time_cap_seconds is the cap the workout states.`;
 
 /** When a number is a weight and when it is a spec for scaling_note. */
 export const WEIGHT_FIELD_RULES = `FIELD-USE BY MOVEMENT TYPE — when to use weight vs scaling_note

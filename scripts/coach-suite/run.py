@@ -6,7 +6,10 @@ them judged. Saves nothing: every call goes through metcon-dry-run.
   COACH_SUITE_KEY     a service-role key (Authorization: Bearer)
   COACH_SUITE_APIKEY  optional apikey header (defaults to COACH_SUITE_KEY)
 
-  run.py --members <id,id,...> --out <dir> [--only <scenario,...>] [--workers 4] [--label before]
+  run.py --members <id,id,...> --out <dir> [--only <scenario,...>] [--workers 4] [--label before] [--preview]
+
+--preview talks to the Coach deployed as chat-preview (the code being tested)
+and leaves the live Coach alone. Every reply records which one answered.
 
 One file per scenario x member in <dir>, then <dir>/summary.json and a printed
 count. This script runs the turns and counts verdicts. It judges nothing: the
@@ -19,6 +22,7 @@ URL = os.environ.get("COACH_SUITE_URL", "").rstrip("/")
 KEY = os.environ.get("COACH_SUITE_KEY", "")
 APIKEY = os.environ.get("COACH_SUITE_APIKEY", KEY)
 MAX_MEMBER_TURNS = 6
+PREVIEW = False
 
 
 def call(body, tries=2):
@@ -70,12 +74,14 @@ def run_case(scenario, user_id):
         body = {"user_id": user_id, "step": "chat", "question": m["message"], "history": history}
         if workout_id:
             body["workout_id"] = workout_id
+        if PREVIEW:
+            body["preview"] = True
         c = call(body)
         if c.get("error") or c.get("errors"):
             out["errors"].append({"step": "chat", "turn": n + 1, "error": c.get("error") or c.get("errors")})
             if c.get("error"):
                 break
-        out["turns"].append({"seconds": c.get("seconds"), "receipt": c.get("receipt"), "changes": c.get("changes"), "cards": c.get("cards")})
+        out["turns"].append({"ran": c.get("ran"), "seconds": c.get("seconds"), "receipt": c.get("receipt"), "changes": c.get("changes"), "cards": c.get("cards")})
         out["changes"] += [{"turn": n + 1, **x} for x in (c.get("changes") or [])]
         out["cards"] += [{"turn": n + 1, **x} for x in (c.get("cards") or [])]
         out["transcript"].append({"role": "coach", "text": c.get("reply") or ""})
@@ -96,7 +102,10 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--label", default="")
+    ap.add_argument("--preview", action="store_true")
     a = ap.parse_args()
+    global PREVIEW
+    PREVIEW = a.preview
     if not URL or not KEY:
         sys.exit("set COACH_SUITE_URL and COACH_SUITE_KEY")
     os.makedirs(a.out, exist_ok=True)
@@ -127,6 +136,8 @@ def main():
         "failed": sum(1 for r in ran if verdict(r) == "fail"),
         "no_verdict": sum(1 for r in ran if verdict(r) not in ("pass", "fail")),
         "judge_models": sorted({(r.get("judge") or {}).get("model") or "none" for r in ran}),
+        # Which Coach answered: "chat-preview" for every turn of a --preview run.
+        "coach_answered_as": sorted({t.get("ran") or "not recorded" for r in ran for t in r.get("turns", [])}),
         "by_scenario": {},
         "faults": [],
     }

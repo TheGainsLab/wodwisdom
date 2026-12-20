@@ -41,6 +41,8 @@
  */
 import { MemberZoneError } from "./account-status.ts";
 import { LIFT_LOADS_TITLE, liftLoadsText } from "./lift-loads.ts";
+import { PACES_TITLE, pacesText } from "./member-paces.ts";
+import { STRENGTH_COUNTS_TITLE, strengthCountsText } from "./strength-counts.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { editViewFromRows, type ProgramPosition } from "./block-edit.ts";
 import { activeNotes, type CoachNote, type NoteReaderPosition, recurringNotes, savedRequestsText } from "./coach-notes.ts";
@@ -78,10 +80,10 @@ export interface MemberText {
 }
 
 /** The sections a program builder reads. */
-export const BUILDER_SECTIONS = ["profile", "standings", "saved_requests", "position", "program", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "engine", "today", "library"] as const;
+export const BUILDER_SECTIONS = ["profile", "paces", "standings", "saved_requests", "position", "program", "strength_counts", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "engine", "today", "library"] as const;
 /** The sections the chat and the briefing read. The chat leaves some out by
  *  what the member pays for; that is access, and is decided there. */
-export const COACH_SECTIONS = ["profile", "loads", "standings", "saved_requests", "position", "schedule", "program", "program_day", "coach_changes", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
+export const COACH_SECTIONS = ["profile", "loads", "paces", "standings", "saved_requests", "position", "schedule", "program", "program_day", "coach_changes", "last_month_metcons", "did", "logged", "outside", "add_ons", "competition", "evaluation", "engine", "engine_day", "today"] as const;
 
 /** Pure: the named sections of a member's text, in reading order, as one text. */
 export function sectionsText(file: MemberText, keys: readonly string[]): string {
@@ -296,6 +298,9 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     return [written, planned].filter((t) => t.trim() !== "").join("\n\n");
   });
 
+  const strengthCounts = from("their strength, counted", [r.program, r.day_blocks], () =>
+    strengthCountsText(days, r.day_blocks.data.blocks as BlockRow[], r.day_blocks.data.movements as MovementRow[], month));
+
   // The changes the coach made to the written blocks above, when the record
   // was read with them (the chat and the briefing).
   const coachChanges = r.coach_changes
@@ -368,11 +373,17 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     { key: "loads", title: LIFT_LOADS_TITLE, text: liftLoadsText(profile as { lifts?: Record<string, unknown> | null; units?: string | null } | null), read: !profileUnread },
     // Their numbers against the reference standards (standings.ts): the one
     // place these lines are written, for every reader (2026-12-09).
+    // Their paces, worked out here from their benchmarks (D98): a writer and
+    // the Coach quote a line of it and never divide a benchmark out.
+    { key: "paces", title: PACES_TITLE, text: pacesText(profile as { conditioning?: Record<string, unknown> | null } | null), read: !profileUnread },
     { key: "standings", title: STANDINGS_TITLE, text: standingsText(profile as RawProfileRow | null), read: !profileUnread },
     { key: "saved_requests", title: "WHAT THEY HAVE ASKED THE COACH TO KEEP (still in force)", text: saved, read: true },
     { key: "position", title: "WHICH DAYS THEY HAVE TRAINED", text: trained, read: true },
     { key: "schedule", title: SCHEDULE_TITLE, text: scheduled, read: !!r.schedule },
     { key: "program", title: "THEIR PROGRAM (the latest month written)", text: programText, read: true },
+    // That month's strength, counted here (D98): the planner steps up from
+    // these two numbers and does not count the days itself.
+    { key: "strength_counts", title: STRENGTH_COUNTS_TITLE, text: strengthCounts, read: true },
     { key: "program_day", title: "THE PROGRAM DAY OPEN ON THEIR SCREEN", text: input.programDay ?? "" },
     { key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges, read: !!r.coach_changes },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons, read: true },

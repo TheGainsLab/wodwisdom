@@ -110,7 +110,7 @@ Deno.test("the same check is used by every writer, and a miss goes back once to 
   // Week writer: the week goes back to the week writer once, as its own run of the stage; what remains is recorded.
   const gen = read("../generate-program-v3/index.ts");
   const fill = gen.slice(gen.indexOf("async function stageFillWeek("), gen.indexOf("async function logLoadClamp("));
-  assert(fill.includes("const problems = weekFormProblems(wk, {"));
+  assert(fill.includes("const problems = [...weekFormProblems(wk, {") && fill.includes("}), ...loads.problems];"));
   assert(fill.includes('leaveOut: (dayNum, block) => block.block_type === "metcon" && composedDays.has(dayNum),'));
   assert(/if \(problems\.length > 0 && !secondTry\) \{[\s\S]{0,400}next: `fill_week_\$\{weekNum\}` as Stage,/.test(fill));
   // It is shown the week as IT wrote it (the composer's metcons are not its own).

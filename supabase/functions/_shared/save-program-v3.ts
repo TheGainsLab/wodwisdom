@@ -479,6 +479,8 @@ export async function saveProgramV3(
               cardio_modality: mv.cardio_modality ?? null,
               scaling_note: mv.scaling_note ?? null,
               target_pct_1rm: mv.target_pct_1rm ?? null,
+              // The lift that percentage is of (D98): saved with it.
+              load_lift: (mv as { load_lift?: string }).load_lift ?? null,
               counts_toward: storedCountsToward((mv as { counts_toward?: string }).counts_toward),
               sort_order: m,
             });
@@ -493,6 +495,12 @@ export async function saveProgramV3(
       if (mvErr && /counts_toward/.test(mvErr.message ?? "")) {
         console.warn("[save-v3] counts_toward column missing; saving movements without it");
         const without = movementInserts.map(({ counts_toward: _drop, ...rest }) => rest);
+        ({ error: mvErr } = await supa.from("program_movements_v2").insert(without));
+      }
+      // The same for load_lift (2026-12-20): the weights are already worked out.
+      if (mvErr && /load_lift/.test(mvErr.message ?? "")) {
+        console.error("[save-v3] load_lift column missing; saving movements without it");
+        const without = movementInserts.map(({ load_lift: _drop, ...rest }) => rest);
         ({ error: mvErr } = await supa.from("program_movements_v2").insert(without));
       }
       if (mvErr) throw new Error(`[save-v3] program_movements_v2 insert failed: ${mvErr.message}`);
