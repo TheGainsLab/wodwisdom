@@ -62,6 +62,8 @@ import { pullArchivedAt, pullEvaluations } from "../_shared/member-record.ts";
 import { memberProfileText, type MemberProfileRow } from "../_shared/profile-on-file.ts";
 import { getDomainPack } from "../_shared/domain-packs/registry.ts";
 import { callSkeletonWriter, callWeekFill } from "../_shared/engine/pipeline.ts";
+import { writeLoads } from "../_shared/written-loads.ts";
+import { requireUnits } from "../_shared/units-on-file.ts";
 import { renderWeekSchemesInPlace } from "../_shared/compose-block-scheme.ts";
 import { formatSkeletonViolationsForRetry } from "../_shared/v3-skeleton-audits.ts";
 import { planCounts, plannerDocument, plannerInputFor } from "../_shared/planner-inputs.ts";
@@ -383,6 +385,11 @@ Deno.serve(async (req) => {
         }),
         nothing: out.nothing[dayRow.day_num] || null,
         lowered: out.lowered ?? [],
+        // A barbell load the day writer gave without a lift and a percentage.
+        // The Coach sends these back once and does not save a change that still has one.
+        load_problems: out.loadProblems ?? [],
+        lifts: payload.lifts ?? {},
+        units: payload.basics?.units ?? null,
         error: out.error ?? null,
         saved: "nothing",
       });
@@ -548,17 +555,21 @@ Deno.serve(async (req) => {
       const wk = await callWeekFill(build.payload, skeleton, week, priorWeeks, sentBack, PACK, pieces, writerFile, build.monthNumber);
       // What the week writer itself returned for a metcon (its form offers none).
       const writerWroteMetcon = (wk.days ?? []).filter((d) => (d.blocks ?? []).some((b) => b.block_type === "metcon")).map((d) => d.day_num);
+      // As a build does (generate-program-v3 stageFillWeek): every barbell
+      // weight is written here from the writer's percentage and the saved
+      // max, before the composer's metcons are put into their days.
+      const loads = writeLoads([wk], build.payload.lifts, requireUnits(build.payload.basics.units));
       placeComposedMetcons(wk, pieces, (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null);
       renderWeekSchemesInPlace(wk);
       // THE form check, as a build runs it on the week writer's work (a
       // composed metcon is the composer's to answer for). A build would send
       // these lines back to the week writer once.
       const composedDays = new Set(pieces.map((m) => m.day_num));
-      const audit = { failures: weekFormProblems(wk, {
+      const audit = { failures: [...weekFormProblems(wk, {
         daysPerWeek: build.payload.training_context.days_per_week,
         planDays: (skeleton.weeks ?? []).find((w) => w.week_num === week)?.days ?? null,
         leaveOut: (dayNum, block) => block.block_type === "metcon" && composedDays.has(dayNum),
-      }) };
+      }), ...loads.problems] };
       const skeletonWeek = (skeleton.weeks ?? []).find((w) => w.week_num === week);
       return json({
         dry_run: true, saved: "nothing", from, week,
@@ -567,6 +578,12 @@ Deno.serve(async (req) => {
         sent_back: sentBack !== "",
         week_writer_wrote_a_metcon_on_days: writerWroteMetcon,
         would_be_sent_back_with: audit.failures,
+        // The weights the app wrote, each with its sum, and what they were
+        // worked out from: the maxes and the unit on the member's profile.
+        weights_written_by_the_app: loads.log,
+        load_problems: loads.problems,
+        lifts: build.payload.lifts,
+        units: build.payload.basics.units,
         text: weekAsText(wk, skeletonWeek),
         week_written: wk,
       });
