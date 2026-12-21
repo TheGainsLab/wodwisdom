@@ -225,10 +225,11 @@ Deno.test("no-throw guarantee: repair → strip → audit runs the full gauntlet
   const malformed = {
     metcons: [
       { week_num: 1, day_num: 1 }, // no movements — the crash shape
-      { week_num: 1, day_num: 2, movements: [{ movement: "Rest", time_seconds: 120 }] }, // all-Rest piece
+      { week_num: 1, day_num: 2, format: "amrap", stated_duration_minutes: 10, stimulus_note: "steady", monostructural: false, movements: [{ movement: "Rest", time_seconds: 120 }] }, // all-Rest piece
       {
         week_num: 1,
         day_num: 3,
+        format: "amrap", stated_duration_minutes: 10, stimulus_note: "steady", monostructural: false,
         movements: [{ movement: "Burpee", rep_scheme: [10] }, { movement: "Rest 90s" }],
       },
       "garbage",
@@ -256,3 +257,14 @@ Deno.test("strip: tolerates pieces with missing movements (post-repair this can'
   assertEquals(stripStructuralRestRows(weird), 0);
 });
 
+
+Deno.test("a piece missing a field the tool requires is dropped, not given a value in its place", () => {
+  const whole = { week_num: 1, day_num: 1, format: "for_time", stated_duration_minutes: 8, stimulus_note: "fast and unbroken", monostructural: false, movements: [{ movement: "Burpee", reps: 30 }] };
+  assertEquals(repairComposerEmission({ metcons: [whole] }).output.metcons.length, 1);
+  for (const field of ["week_num", "day_num", "format", "stated_duration_minutes", "stimulus_note", "monostructural"]) {
+    const { [field]: _gone, ...rest } = whole as Record<string, unknown>;
+    const r = repairComposerEmission({ metcons: [rest] });
+    assertEquals([field, r.output.metcons.length], [field, 0]);
+    assert(r.repairs.some((x) => x.includes(`${field} missing`)), field);
+  }
+});

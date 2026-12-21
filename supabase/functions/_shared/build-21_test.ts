@@ -36,3 +36,16 @@ Deno.test("the chat does not answer an Engine day, or look a day up, from a reco
   assert(chat.includes('if (engineCoachingMode && record.sections.engine_detail!.status === "failed")') && chat.includes("ENGINE_UNAVAILABLE"));
   assert(chat.includes('R.program.status !== "failed" && R.trained.status !== "failed"'));
 });
+
+// Build 23: what the plan did not give is not made up for the composer or the review.
+import { deriveMetconSlots, parseSlotTimeDomain, WEEK_ROLE_NOT_GIVEN, weekRoleOf } from "./metcon-composer.ts";
+
+Deno.test("the composer's slots: no 'medium' and no 'build' in place of what the plan did not give", () => {
+  assertEquals([parseSlotTimeDomain("long aerobic chipper (18-22 min)"), parseSlotTimeDomain("short · sprint"), parseSlotTimeDomain("medium"), parseSlotTimeDomain("aerobic chipper")], ["long", "short", "medium", null]);
+  assertEquals([weekRoleOf("deload"), weekRoleOf(""), weekRoleOf(null)], ["deload", WEEK_ROLE_NOT_GIVEN, WEEK_ROLE_NOT_GIVEN]);
+  const plan = (day: Record<string, unknown>) => ({ weeks: [{ week_num: 1, weekly_intent: "build", days: [{ day_num: 1, block_types: ["metcon"], ...day }] }] });
+  assertEquals(deriveMetconSlots(plan({ metcon_time_domain: "short" }) as never)[0].time_domain, "short");
+  let said = "";
+  try { deriveMetconSlots(plan({}) as never); } catch (e) { said = (e as Error).message; }
+  assertEquals(said, "Week 1 Day 1: the plan gives the metcon no time domain");
+});
