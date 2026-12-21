@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/profile-update_test.ts --no-check --allow-env
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { applyEquipmentChange, applyProposalToProfile, buildProposeProfileUpdateTool, numbersOf, PROFILE_UPDATE_PROMPT, validateProfileProposal } from "./profile-update.ts";
+import { applyEquipmentChange, applyProposalToProfile, buildProposeProfileUpdateTool, numbersOf, PROFILE_UPDATE_PROMPT, profileCardShown, validateProfileProposal } from "./profile-update.ts";
 import { ALL_EQUIPMENT_KEYS } from "./tier-status.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -283,4 +283,18 @@ Deno.test("text sent for a box the card did not show is ignored", async () => {
   const r = await applyProposalToProfile(supa, "u", snap, { days_per_week: 3 }, { goal: "Something else", injuries: "Made up" });
   assertEquals(r.changed, { days: true });
   assertEquals([db.row.goal, db.row.injuries_constraints], ["Get strong", undefined]);
+});
+
+Deno.test("card: the injury box opens empty for a saved None; each named item shows what it was and becomes", () => {
+  const current = { days_per_week: null, goal: null, injuries_constraints: "None", equipment: { rower: true, ski_erg: false } };
+  const shown = profileCardShown(current, { equipment_have: ["ski_erg"], equipment_dont_have: ["rower", "ghd"] });
+  assertEquals(shown.injuries_box, "");
+  assertEquals(shown.equipment_lines.map((l) => [l.key, l.was, l.now]), [
+    ["ski_erg", "Don't have", "Have"],
+    ["rower", "Have", "Don't have"],
+    // Never unticked (absent from the record) reads as owned, as the profile shows it.
+    ["ghd", "Have", "Don't have"],
+  ]);
+  assertEquals(shown.equipment_lines[2].label, "GHD");
+  assertEquals(profileCardShown({ ...current, injuries_constraints: "Left knee", equipment: null }, {}), { injuries_box: "Left knee", equipment_lines: [] });
 });

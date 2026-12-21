@@ -9,15 +9,12 @@
  * Shared by the main AI Coach chat and the day-scoped coach.
  */
 import { useState } from 'react';
-import { equipmentLabel } from '../../supabase/functions/_shared/equipment-labels.ts';
-import { DEFAULT_SESSION_LENGTH_SHOWN, equipmentChangeLines, numberChangeLines } from '../lib/profileCardLines';
+import { DEFAULT_SESSION_LENGTH_SHOWN, numberChangeLines } from '../lib/profileCardLines';
 import { GOAL_BOX_MAX_CHARS } from '../lib/profileFormRules';
 
 /** What the athlete typed in the card's boxes, sent with Apply. */
 export interface ProfileCardTyped { goal_text?: string; injuries_text?: string }
 const INJURY_NOTE_MAX_CHARS = 500;
-/** The profile page shows a saved "None" as an empty injury box. */
-const injuryBoxText = (v: string | null | undefined) => (v && v.trim() !== 'None' ? v : '');
 
 export interface ProfileProposalData {
   proposal_id: string;
@@ -27,6 +24,12 @@ export interface ProfileProposalData {
     session_length_minutes?: number | null; equipment?: Record<string, unknown> | null;
     lifts?: Record<string, unknown> | null; skills?: Record<string, unknown> | null;
     conditioning?: Record<string, unknown> | null; bodyweight?: number | null; units?: string | null;
+  };
+  /** Worked out by the server and shown as sent: the text the injury box
+   *  opens with, and the equipment lines (what each item is marked as now). */
+  shown: {
+    injuries_box: string;
+    equipment_lines: Array<{ key: string; label: string; was: string; now: string }>;
   };
   proposal: {
     days_per_week?: number; edit_goal?: boolean; edit_injuries?: boolean;
@@ -54,12 +57,12 @@ export default function ProfileUpdateCard({ data, status, effect, error, onResol
   const p = data.proposal;
   const c = data.current;
   const done = status === 'applied' || status === 'declined';
-  const equipLines = equipmentChangeLines(c.equipment, p.equipment_have, p.equipment_dont_have);
+  const equipLines = data.shown.equipment_lines;
   // Their numbers (a max, a skill rating, a benchmark, bodyweight), old → new.
   const numberLines = numberChangeLines(c, p);
   // Their own boxes, opened holding what is saved.
   const savedGoal = c.goal ?? '';
-  const savedInjuries = injuryBoxText(c.injuries_constraints);
+  const savedInjuries = data.shown.injuries_box;
   const [goalText, setGoalText] = useState(savedGoal);
   const [injuriesText, setInjuriesText] = useState(savedInjuries);
   const boxEdited = (!!p.edit_goal && goalText.trim() !== savedGoal.trim()) || (!!p.edit_injuries && injuriesText.trim() !== savedInjuries.trim());
@@ -111,7 +114,7 @@ export default function ProfileUpdateCard({ data, status, effect, error, onResol
             checklist names them, with what each is marked as now. */}
         {equipLines.map(line => (
           <div key={line.key}>
-            <span style={{ color: 'var(--text-muted)' }}>{equipmentLabel(line.key)}: </span>
+            <span style={{ color: 'var(--text-muted)' }}>{line.label}: </span>
             <span style={{ textDecoration: 'line-through', color: 'var(--text-muted)' }}>{line.was}</span>
             <span style={{ fontWeight: 700 }}> → {line.now}</span>
           </div>

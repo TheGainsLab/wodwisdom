@@ -5,7 +5,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import { render } from '@testing-library/react';
-import ProfileUpdateCard from '../../src/components/ProfileUpdateCard';
+import ProfileUpdateCard, { type ProfileProposalData } from '../../src/components/ProfileUpdateCard';
+import { profileCardShown } from '../../supabase/functions/_shared/profile-update.ts';
+
+/** The card as the server sends it: its own lines worked out by the server's rule. */
+const withShown = (d: Omit<ProfileProposalData, 'shown'>): ProfileProposalData =>
+  ({ ...d, shown: profileCardShown(d.current as never, d.proposal) });
 
 const CURRENT = {
   days_per_week: 4, goal: 'Get stronger', injuries_constraints: null, units: 'lbs',
@@ -16,7 +21,7 @@ describe('Profile card: the member\'s numbers', () => {
   it('shows a new max as old → new with Apply, and adds nothing to the goal', () => {
     const page = render(
       <ProfileUpdateCard
-        data={{ proposal_id: 'p1', rationale: 'Your back squat is 425 now.', current: CURRENT, proposal: { lifts: { back_squat: 425 } } }}
+        data={withShown({ proposal_id: 'p1', rationale: 'Your back squat is 425 now.', current: CURRENT, proposal: { lifts: { back_squat: 425 } } })}
         status="pending"
         onResolve={() => {}}
       />,
@@ -31,7 +36,7 @@ describe('Profile card: the member\'s numbers', () => {
   it('shows a skill rating, a benchmark and bodyweight the same way', () => {
     const page = render(
       <ProfileUpdateCard
-        data={{ proposal_id: 'p2', rationale: 'x', current: CURRENT, proposal: { skills: { toes_to_bar: 'advanced' }, conditioning: { '2k_row': '7:15' }, bodyweight: 195 } }}
+        data={withShown({ proposal_id: 'p2', rationale: 'x', current: CURRENT, proposal: { skills: { toes_to_bar: 'advanced' }, conditioning: { '2k_row': '7:15' }, bodyweight: 195 } })}
         status="pending"
         onResolve={() => {}}
       />,
@@ -44,7 +49,7 @@ describe('Profile card: the member\'s numbers', () => {
   it('a card from before this change, with no numbers, renders as it did', () => {
     const page = render(
       <ProfileUpdateCard
-        data={{ proposal_id: 'p3', rationale: 'x', current: { days_per_week: 5, goal: null, injuries_constraints: null }, proposal: { days_per_week: 4 } }}
+        data={withShown({ proposal_id: 'p3', rationale: 'x', current: { days_per_week: 5, goal: null, injuries_constraints: null }, proposal: { days_per_week: 4 } })}
         status="applied"
         effect="It applies from your next month."
         onResolve={() => {}}

@@ -8,29 +8,6 @@
  *  to 60 minutes in that case, and the profile's slider shows 60. */
 export const DEFAULT_SESSION_LENGTH_SHOWN = 60;
 
-export interface EquipmentChangeLine {
-  key: string;
-  was: 'Have' | "Don't have";
-  now: 'Have' | "Don't have";
-}
-
-/**
- * One line per equipment item the card names, in the order: marked as have,
- * then marked as don't have. `was` is read the way the profile page reads the
- * stored record: only an explicit false is "don't have".
- */
-export function equipmentChangeLines(
-  current: Record<string, unknown> | null | undefined,
-  have: string[] | undefined,
-  dontHave: string[] | undefined,
-): EquipmentChangeLine[] {
-  const was = (key: string) => (current?.[key] === false ? "Don't have" : 'Have') as EquipmentChangeLine['was'];
-  return [
-    ...(have ?? []).map(key => ({ key, was: was(key), now: 'Have' as const })),
-    ...(dontHave ?? []).map(key => ({ key, was: was(key), now: "Don't have" as const })),
-  ];
-}
-
 /** One "old → new" line for a number on the card (2026-12-01): a lift max, a
  *  skill rating, a conditioning benchmark or bodyweight. */
 export interface NumberChangeLine { key: string; label: string; was: string; now: string }

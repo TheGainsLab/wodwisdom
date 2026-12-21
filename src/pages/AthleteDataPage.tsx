@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { fetchProfilePage } from '../lib/profileSteps';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import CompetitionHistoryExperience from '../components/competitionHistory/CompetitionHistoryExperience';
@@ -37,33 +38,31 @@ export default function AthleteDataPage({ session }: { session: Session }) {
   const [navOpen, setNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [linkage, setLinkage] = useState<Linkage>({ id: null, label: null });
-  const [age, setAge] = useState<number | null>(null);
-  const [hasBodyweight, setHasBodyweight] = useState(false);
-  const [gender, setGender] = useState<string | null>(null);
+  // Whether gender, bodyweight or age is missing: the server's answer. Until
+  // it has answered the page does not say so.
+  const [needsBasics, setNeedsBasics] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    supabase
-      .from('athlete_profiles')
-      .select('competition_athlete_id, competition_athlete_label, age, bodyweight, units, gender')
-      .eq('user_id', session.user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (cancelled) return;
-        if (data) {
-          const d = data as Record<string, unknown>;
-          setLinkage({
-            id: (d.competition_athlete_id as string | null) ?? null,
-            label: (d.competition_athlete_label as string | null) ?? null,
-          });
-          const a = d.age == null ? NaN : Number(d.age);
-          setAge(Number.isFinite(a) ? a : null);
-          // Only whether a bodyweight is on file; the server works out power.
-          setHasBodyweight(d.bodyweight != null && d.bodyweight !== '');
-          setGender(typeof d.gender === 'string' && d.gender ? String(d.gender) : null);
-        }
-        setLoading(false);
-      });
+    Promise.all([
+      supabase
+        .from('athlete_profiles')
+        .select('competition_athlete_id, competition_athlete_label')
+        .eq('user_id', session.user.id)
+        .maybeSingle(),
+      fetchProfilePage(),
+    ]).then(([{ data }, answer]) => {
+      if (cancelled) return;
+      if (data) {
+        const d = data as Record<string, unknown>;
+        setLinkage({
+          id: (d.competition_athlete_id as string | null) ?? null,
+          label: (d.competition_athlete_label as string | null) ?? null,
+        });
+      }
+      setNeedsBasics(answer?.page.needs_basics === true);
+      setLoading(false);
+    });
     return () => { cancelled = true; };
   }, [session.user.id]);
 
@@ -98,7 +97,7 @@ export default function AthleteDataPage({ session }: { session: Session }) {
             <>
               <CompetitionHistoryExperience
                 userId={session.user.id}
-                needsBasics={!gender || !hasBodyweight || age == null}
+                needsBasics={needsBasics}
                 isAdmin={isAdmin}
                 canLog={canLog}
                 initialLinkedId={linkage.id}

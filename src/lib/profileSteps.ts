@@ -43,3 +43,31 @@ export async function fetchProfileSteps(): Promise<ProfileSteps | null> {
     return null;
   }
 }
+
+// ── Everything else the profile page shows that is worked out (build 19) ────
+// Credits, whether an evaluation can be run, which evaluations count, the
+// Step 3 hold, the Generate gate and their notes: the server's answer
+// (supabase/functions/_shared/profile-page-answer.ts). No page works it out.
+import type { ProfilePageAnswer } from '../../supabase/functions/_shared/profile-page-answer.ts';
+export type ProfilePage = ProfilePageAnswer;
+
+/** The answer as sent, or null when it is not one. */
+export function profilePageFrom(sent: unknown): ProfilePage | null {
+  const p = sent as ProfilePage | null | undefined;
+  return p && typeof p === 'object' && !!p.evaluation && Array.isArray(p.evaluation.counted_ids) && Array.isArray(p.evaluation.earlier_ids)
+    && !!p.evaluation.blank && !!p.step3 && !!p.generate && typeof p.needs_basics === 'boolean' ? p : null;
+}
+
+/** Ask the server for the steps and the rest of the profile page's answer. null when it could not be read. */
+export async function fetchProfilePage(): Promise<{ steps: ProfileSteps; page: ProfilePage } | null> {
+  try {
+    const { data, error } = await supabase.functions.invoke('account-status', { body: { want: 'profile_page' } });
+    if (error) return null;
+    const d = data as { profile_steps?: unknown; profile_page?: unknown } | null;
+    const steps = stepsFrom(d?.profile_steps);
+    const page = profilePageFrom(d?.profile_page);
+    return steps && page ? { steps, page } : null;
+  } catch {
+    return null;
+  }
+}

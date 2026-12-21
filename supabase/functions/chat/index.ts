@@ -53,6 +53,7 @@ import {
   validateProfileProposal,
   type ProfileCurrent,
   type ProfileProposal,
+  profileCardShown,
 } from "../_shared/profile-update.ts";
 import { BLOCK_COLUMNS, MOVEMENT_COLUMNS, v3DaysFromRows } from "../_shared/v3-workout-prose.ts";
 import { MEMBER_PROFILE_RULES } from "../_shared/profile-on-file.ts";
@@ -1509,6 +1510,8 @@ Deno.serve(async (req) => {
                     rationale: pInput.rationale ?? "",
                     current: profileCurrent,
                     proposal: pProposal,
+                    // Worked out here, shown by the card as sent (build 19).
+                    shown: profileCardShown(profileCurrent, pProposal),
                   })}\n\n`)
                 );
                 answer(

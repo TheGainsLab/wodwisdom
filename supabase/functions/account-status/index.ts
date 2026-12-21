@@ -5,7 +5,9 @@
  *  - Which steps of the profile are done (`profile_steps`), worked out here
  *    by the one rule (_shared/tier-status.ts) from the stored profile. A page
  *    shows it; no page works it out. `{ "want": "profile_steps" }` asks for
- *    that alone.
+ *    that alone. `{ "want": "profile_page" }` asks for the steps and for
+ *    everything else the profile page shows that is worked out
+ *    (_shared/profile-page-answer.ts): credits, gates, notes.
  *  - Signed in: the member's plan by name, whether they have the Coach, each
  *    limited allowance (used, limit, left, when it starts again), their day,
  *    and the plan list with prices.
@@ -22,7 +24,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { loadAccountStatus } from "../_shared/account-status-load.ts";
 import { HISTORY_MESSAGES, LIMITS, PLAN_LIST } from "../_shared/account-status.ts";
-import { pullProfileRow } from "../_shared/member-record.ts";
+import { pullProfilePageRows, pullProfileRow } from "../_shared/member-record.ts";
+import { profilePageAnswer } from "../_shared/profile-page-answer.ts";
 import { getTierStatus } from "../_shared/tier-status.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -54,6 +57,12 @@ Deno.serve(async (req) => {
     // stored profile (stage 5b). A member with no profile row has done none.
     const steps = async () => getTierStatus(await pullProfileRow(supa, user.id));
     if (want === "profile_steps") return json(200, { signed_in: true, profile_steps: await steps() });
+    // Everything the profile page shows that is worked out (build 19): the
+    // steps with it, from one read of the profile.
+    if (want === "profile_page") {
+      const { steps: profile_steps, ...profile_page } = profilePageAnswer(await pullProfilePageRows(supa, user.id));
+      return json(200, { signed_in: true, profile_steps, profile_page });
+    }
     const [status, profile_steps] = await Promise.all([loadAccountStatus(supa, user.id), steps()]);
     return json(200, { signed_in: true, ...status, profile_steps, ...everyone });
   } catch (e) {

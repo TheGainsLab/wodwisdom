@@ -1666,6 +1666,34 @@ export function featuresInForce(account: AccountRows, now: Date = new Date()): S
   return out;
 }
 
+/** The rows the profile page's answer is worked out from (profile-page-answer.ts). */
+export async function pullProfilePageRows(supa: SupabaseClient, userId: string, now: Date = new Date()): Promise<{
+  profile: ProfileRow | null; role: string | null; features: string[];
+  evaluations: Array<{ id: string; created_at: string | null; status: string | null; visible: boolean | null }>;
+  otherEvaluations: Array<{ id: string; created_at: string | null }>;
+  hasProgram: boolean;
+}> {
+  const [profile, account, evals, training, nutrition, program] = await Promise.all([
+    pullProfileRow(supa, userId),
+    pullAccount(supa, userId),
+    supa.from("profile_evaluations").select("id, created_at, status, visible").eq("user_id", userId).order("created_at", { ascending: false }).limit(200),
+    supa.from("training_evaluations").select("id, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(200),
+    supa.from("nutrition_evaluations").select("id, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(200),
+    supa.from("programs").select("id").eq("user_id", userId).eq("source", "generated").is("archived_at", null).limit(1),
+  ]);
+  return {
+    profile,
+    role: ((account.person as { role?: string | null } | null)?.role) ?? null,
+    features: [...featuresInForce(account, now)],
+    evaluations: (must(evals, "profile_evaluations") ?? []) as Array<{ id: string; created_at: string | null; status: string | null; visible: boolean | null }>,
+    otherEvaluations: [
+      ...((must(training, "training_evaluations") ?? []) as Array<{ id: string; created_at: string | null }>),
+      ...((must(nutrition, "nutrition_evaluations") ?? []) as Array<{ id: string; created_at: string | null }>),
+    ],
+    hasProgram: ((must(program, "programs") ?? []) as unknown[]).length > 0,
+  };
+}
+
 /** Pure: how a Programming member pays, from their latest payment that
  *  counts (not refunded): "monthly", "quarterly", ..., or null when none. */
 export function programmingCadenceOf(account: AccountRows): string | null {

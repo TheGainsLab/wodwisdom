@@ -24,9 +24,10 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { ALL_CONDITIONING_KEYS, ALL_EQUIPMENT_KEYS, ALL_LIFT_KEYS, ALL_SKILL_KEYS, hydrateEquipment } from "./tier-status.ts";
-import { EQUIPMENT_LABELS } from "./equipment-labels.ts";
+import { EQUIPMENT_LABELS, equipmentLabel } from "./equipment-labels.ts";
 import { GOAL_MAX_CHARS } from "./goal-text.ts";
 import { PROFILE_LIMITS } from "./profile-save.ts";
+import { injuryBoxText } from "./profile-page-answer.ts";
 
 /** The profile slider's values: 30 to 120 minutes in steps of 15. */
 export const SESSION_LENGTH_OPTIONS = [30, 45, 60, 75, 90, 105, 120] as const;
@@ -48,6 +49,25 @@ export interface ProfileCurrent {
   conditioning?: Record<string, unknown> | null;
   bodyweight?: number | null;
   units?: string | null;
+}
+
+/** What the card shows that is worked out from what is saved (build 19): the
+ *  text the injury box opens with, and one line per equipment item named, in
+ *  the order marked-as-have then marked-as-don't-have. `was` is read as the
+ *  profile page reads the stored record: only an explicit false is "don't have". */
+export interface ProfileCardShown {
+  injuries_box: string;
+  equipment_lines: Array<{ key: string; label: string; was: "Have" | "Don't have"; now: "Have" | "Don't have" }>;
+}
+export function profileCardShown(current: ProfileCurrent, proposal: { equipment_have?: string[]; equipment_dont_have?: string[] }): ProfileCardShown {
+  const was = (key: string) => (current.equipment?.[key] === false ? "Don't have" : "Have") as "Have" | "Don't have";
+  return {
+    injuries_box: injuryBoxText(current.injuries_constraints),
+    equipment_lines: [
+      ...(proposal.equipment_have ?? []).map((key) => ({ key, label: equipmentLabel(key), was: was(key), now: "Have" as const })),
+      ...(proposal.equipment_dont_have ?? []).map((key) => ({ key, label: equipmentLabel(key), was: was(key), now: "Don't have" as const })),
+    ],
+  };
 }
 
 /** A skill rating, as the profile page offers it. */

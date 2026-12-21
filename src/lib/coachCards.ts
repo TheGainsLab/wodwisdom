@@ -19,8 +19,12 @@ type ChatEvent = Record<string, unknown> | null | undefined;
 /** A `profile_proposal` event → the card's data, or null for any other event. */
 export function profileProposalFromEvent(event: ChatEvent): ProfileProposalData | null {
   if (!event || event.type !== 'profile_proposal' || typeof event.proposal_id !== 'string' || !event.proposal_id) return null;
+  // What the card shows is the server's: a card sent without it is not drawn.
+  const shown = event.shown as ProfileProposalData['shown'] | undefined;
+  if (!shown || typeof shown.injuries_box !== 'string' || !Array.isArray(shown.equipment_lines)) return null;
   return {
     proposal_id: event.proposal_id,
+    shown,
     rationale: typeof event.rationale === 'string' ? event.rationale : '',
     current: event.current as ProfileProposalData['current'],
     proposal: event.proposal as ProfileProposalData['proposal'],

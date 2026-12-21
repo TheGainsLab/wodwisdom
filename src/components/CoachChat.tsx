@@ -187,7 +187,7 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
               fullText += event.text;
               updateStreamingText(fullText);
             }
-            if (event.type === 'profile_proposal' && event.proposal_id) {
+            if (event.type === 'profile_proposal' && event.proposal_id && event.shown) {
               const card: CoachMessage = {
                 kind: 'profile_proposal',
                 status: 'pending',
@@ -195,6 +195,8 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
                   proposal_id: event.proposal_id,
                   rationale: event.rationale || '',
                   current: event.current,
+                  // The server's own lines for the card (build 19).
+                  shown: event.shown,
                   proposal: event.proposal,
                 },
               };

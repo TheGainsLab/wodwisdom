@@ -5,18 +5,17 @@ import { track } from '../lib/appEvents';
 import { useNavigate } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, FunctionsHttpError } from '../lib/supabase';
-import { fetchProfileSteps, stepsFrom, type ProfileSteps, type StepStatus } from '../lib/profileSteps';
+import { fetchProfilePage, profilePageFrom, stepsFrom, type ProfilePage, type ProfileSteps, type StepStatus } from '../lib/profileSteps';
 import { clampLift, maxLift, filterTimeChars, isValidTimeStr, tidyTimeStr, TIME_MESSAGE } from '../utils/profileValidation';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { formatMarkdown } from '../lib/formatMarkdown';
 import { ATHLETEDATA_PUBLIC_TIER } from '../lib/featureFlags';
-import { isSinceArchive, sinceArchive } from '../lib/programArchive';
 import { loadReviewList, reviewSpan, type ReviewList } from '../lib/monthReview';
 import {
   checkDaysPerWeek, draftFieldsToRestore, GOAL_BOX_MAX_CHARS,
-  freshEvaluationNote, generateReminder, generateOutcomeMessage,
-  evaluationStillRunning, fieldSitsUnderPill,
+  generateOutcomeMessage,
+  fieldSitsUnderPill,
   afterLostContact, STATUS_CHECK_FAILURES_BEFORE_LOOKUP,
   type DraftFields, type StoredDraft,
 } from '../lib/profileFormRules';
@@ -368,27 +367,6 @@ const SKILL_LEVEL_LEGEND: Array<[string, string]> = [
   ['Intermediate', 'can do it comfortably in workouts.'],
   ['Advanced', 'big unbroken sets even under fatigue.'],
 ];
-
-/** Athlete-voice names for blank benchmarks, used by the last call before the
- *  evaluation runs (bike labels need the machine spelled out). */
-const CONDITIONING_GAP_PHRASES: Record<string, string> = {
-  '1_mile_run': '1-mile run',
-  '5k_run': '5k run',
-  '1k_row': '1k row',
-  '2k_row': '2k row',
-  '5k_row': '5k row',
-  '1min_bike_cals': '1-min bike cals',
-  '10min_bike_cals': '10-min bike cals',
-};
-
-/** "back squat 1RM, 2k row, 1-mile run and 6 more" — names the first three
- *  blanks, counts the rest. Callers guarantee at least one phrase. */
-export function describeGaps(phrases: string[]): string {
-  const named = phrases.slice(0, 3);
-  const rest = phrases.length - named.length;
-  if (rest > 0) return `${named.join(', ')} and ${rest} more`;
-  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : named[0];
-}
 
 /** "age, height and bodyweight". */
 function listWords(words: string[]): string {
@@ -742,6 +720,15 @@ export default function AthletePage({ session }: { session: Session }) {
   const [isDirty, setIsDirty] = useState(true);
   // Which steps are done, as the server last said (at load, and after each save).
   const [steps, setSteps] = useState<ProfileSteps | null>(null);
+  // Everything else about the member this page shows that is worked out:
+  // credits, whether an evaluation can be run, which evaluations count, the
+  // Step 3 hold, the Generate gate and their notes. The server's answer (at
+  // load, after each save, and after an evaluation ends); the page works
+  // none of it out. pageRef holds the newest answer for code that runs
+  // straight after a save, before the page has redrawn.
+  const [page, setPageState] = useState<ProfilePage | null>(null);
+  const pageRef = useRef<ProfilePage | null>(null);
+  const setPage = (p: ProfilePage) => { pageRef.current = p; setPageState(p); };
   const [isNewUser, setIsNewUser] = useState(false);
   // Eval result is no longer read (v3 generation reads the eval from the DB; it
   // used to feed v1's evaluation_id). Setter kept for the eval-complete flow.
@@ -777,11 +764,6 @@ export default function AthletePage({ session }: { session: Session }) {
   const [cyclePlanOpen, setCyclePlanOpen] = useState(false);
   // Returner pause: set by the stripe webhook on a re-subscribe; the athlete
   // reviews their numbers and taps Build (which clears it server-side).
-  // Programming archive (2026-11-21): the moment this athlete's programs were
-  // last archived (their Programming access ended), or null. A returner
-  // starts again like a new subscriber, so only an evaluation run AFTER this
-  // counts as "ready" and enables Generate. Older ones stay in the history.
-  const [programsArchivedAt, setProgramsArchivedAt] = useState<string | null>(null);
   // TDEE override is no longer edited here (the TDEE card was removed from the
   // profile — to be reintegrated under Nutrition later). Kept so the saved value
   // round-trips through load/save and isn't lost.
@@ -829,12 +811,12 @@ export default function AthletePage({ session }: { session: Session }) {
 
   // Evaluation history
   const [evaluations, setEvaluations] = useState<Evaluation[]>([]);
-  // The evaluations that count now: all of them for someone never archived,
-  // only those run since the archive for a returner.
-  const currentEvaluations = sinceArchive(evaluations, programsArchivedAt);
-  // Someone whose programs were archived at some point. Only changes copy
-  // and gating while they have no evaluation since then.
-  const isReturner = !!programsArchivedAt;
+  // The evaluations that count now (for a returner, only those run since the
+  // archive): the server says which.
+  const countedIds = page?.evaluation.counted_ids ?? [];
+  const currentEvaluations = evaluations.filter((e) => countedIds.includes(e.id));
+  // Someone whose programs were archived at some point, as the server says.
+  const isReturner = page?.is_returner === true;
   const [trainingEvaluations, setTrainingEvaluations] = useState<TrainingEvaluation[]>([]);
   const [nutritionEvaluations, setNutritionEvaluations] = useState<NutritionEvaluation[]>([]);
   const [expandedEvalId, setExpandedEvalId] = useState<string | null>(null);
@@ -850,7 +832,6 @@ export default function AthletePage({ session }: { session: Session }) {
   const evalHistoryRef = useRef<HTMLDivElement | null>(null);
   const tier2Ref = useRef<HTMLDivElement | null>(null);
   const goalBoxRef = useRef<HTMLDivElement | null>(null);
-  const [evalCreditsRemaining, setEvalCreditsRemaining] = useState<number>(1);
 
   // Tier 4 — competition-history linkage. The /profile card only needs to know
   // whether it's linked (and the athlete's name); the full experience lives at
@@ -1010,7 +991,7 @@ export default function AthletePage({ session }: { session: Session }) {
     Promise.all([
       supabase
         .from('athlete_profiles')
-        .select('lifts, skills, conditioning, equipment, bodyweight, units, age, height, gender, tdee_override, days_per_week, session_length_minutes, injuries_constraints, goal, eval_credits_remaining, competition_athlete_id, competition_athlete_label, coaching_intake_raw, programs_archived_at, athletic_reviewed_at, t3_intro_seen_at')
+        .select('lifts, skills, conditioning, equipment, bodyweight, units, age, height, gender, tdee_override, days_per_week, session_length_minutes, injuries_constraints, goal, competition_athlete_id, competition_athlete_label, coaching_intake_raw, athletic_reviewed_at, t3_intro_seen_at')
         .eq('user_id', session.user.id)
         .maybeSingle(),
       supabase
@@ -1048,10 +1029,11 @@ export default function AthletePage({ session }: { session: Session }) {
         .maybeSingle(),
       // Which steps are done: the server's answer (stage 5b). The page does
       // not work it out, so without it the page is not shown (retry instead).
-      fetchProfileSteps(),
-    ]).then(([profileRes, evalRes, trainingEvalRes, programsRes, jobRes, stepsNow]) => {
-      if (!stepsNow) throw new Error('profile steps could not be read');
-      setSteps(stepsNow);
+      fetchProfilePage(),
+    ]).then(([profileRes, evalRes, trainingEvalRes, programsRes, jobRes, answer]) => {
+      if (!answer) throw new Error('profile steps could not be read');
+      setSteps(answer.steps);
+      setPage(answer.page);
       setHasGeneratedProgram(!!(programsRes.data && programsRes.data.length > 0));
       // Reattach to an in-flight generation (mid-run refresh / return visit):
       // the button loads already in its Generating state and the page lands on
@@ -1060,7 +1042,6 @@ export default function AthletePage({ session }: { session: Session }) {
         setGenerateLoading(true);
         void pollGenerationJob(jobRes.data.id);
       }
-      setProgramsArchivedAt((profileRes.data as { programs_archived_at?: string | null } | null)?.programs_archived_at ?? null);
       if (!profileRes.data) {
         setIsNewUser(true);
         setT3IntroSeenAt(null);
@@ -1084,7 +1065,9 @@ export default function AthletePage({ session }: { session: Session }) {
         setAge(d.age != null ? String(d.age) : '');
         setHeight(d.height != null ? String(d.height) : '');
         setBodyweight(d.bodyweight != null ? String(d.bodyweight) : '');
-        setUnits((d.units as 'lbs' | 'kg') || 'lbs');
+        // The unit as saved. With none saved the form keeps its starting
+        // choice, which is saved when they save, like the session slider.
+        if (answer.page.units) setUnits(answer.page.units);
         setGender((d.gender as 'male' | 'female') || '');
         setTdeeOverride(d.tdee_override != null ? String(d.tdee_override) : '');
         setDaysPerWeek(d.days_per_week != null ? String(d.days_per_week) : '');
@@ -1143,7 +1126,6 @@ export default function AthletePage({ session }: { session: Session }) {
             if (dirtied) { markDirty(); draftRestored = true; }
           }
         } catch { /* storage unavailable or corrupt draft — drafts are best-effort */ }
-        setEvalCreditsRemaining(typeof d.eval_credits_remaining === 'number' ? d.eval_credits_remaining : 1);
         setCompetitionAthleteId((d as any).competition_athlete_id ?? null);
         setCompetitionAthleteLabel((d as any).competition_athlete_label ?? null);
         if (!draftRestored) setIsDirty(false);
@@ -1304,11 +1286,17 @@ export default function AthletePage({ session }: { session: Session }) {
     markDirty();
   };
 
+  // The server's answer again, after something it counts has changed (an
+  // evaluation ended): credits and which evaluations count are read, never
+  // adjusted here.
+  const refreshPage = async () => {
+    const answer = await fetchProfilePage();
+    if (answer) { setSteps(answer.steps); setPage(answer.page); }
+  };
+
   // Watches one evaluation to its end. Shared by the click path and the
-  // load-time pick-up below. `started` = this page spent the credit, so the
-  // local count drops when it lands; a picked-up run was already counted by
-  // the profile read.
-  const watchEvaluation = async (evaluationId: string, started: boolean): Promise<void> => {
+  // load-time pick-up below.
+  const watchEvaluation = async (evaluationId: string): Promise<void> => {
     // Each poll is a fast (<500ms) request — iOS Safari tolerates these
     // fine even across screen locks, which is why the work is not done
     // synchronously in the initial request.
@@ -1333,21 +1321,17 @@ export default function AthletePage({ session }: { session: Session }) {
           text: status.analysis,
           evaluationId,
         });
-        // A successful manual run consumed one eval credit server-side
-        // (consume_eval_credit). Reflect it locally so "Run New" hides for a
-        // free user instead of lingering and 403-ing on the next click.
-        // (Admins keep it — hasEvalCredit short-circuits on isAdmin.)
-        if (started) setEvalCreditsRemaining((c) => Math.max(0, c - 1));
-        fetchEvaluations();
+        // The run used a credit on the server: read the count that is saved now.
+        await Promise.all([fetchEvaluations(), refreshPage()]);
         return;
       }
       if (status?.status === 'failed') {
         // Raw errors ("Claude HTTP 500: ...") are for the console, not the
-        // athlete. The server refunds the eval credit on failure, so the
-        // retry framing is honest.
+        // athlete. Whether a credit is left is read from the server, and the
+        // card shows it: the message makes no claim about it.
         console.error('[AthletePage] evaluation failed:', status.error);
-        if (!started) setEvalCreditsRemaining((c) => c + 1);
-        throw new Error("That didn't work on our end — nothing was used up. Please try again in a minute.");
+        await refreshPage();
+        throw new Error("That didn't work on our end. Please try again in a minute.");
       }
       delay = Math.min(delay + 1000, maxDelay);
     }
@@ -1370,7 +1354,7 @@ export default function AthletePage({ session }: { session: Session }) {
       if (kickoff?.error) throw new Error(kickoff.message || kickoff.error || 'Analysis failed');
       const evaluationId: string | null = kickoff?.evaluation_id ?? null;
       if (!evaluationId) throw new Error('No evaluation id returned');
-      await watchEvaluation(evaluationId, true);
+      await watchEvaluation(evaluationId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Analysis failed');
     } finally {
@@ -1382,36 +1366,19 @@ export default function AthletePage({ session }: { session: Session }) {
   // the evaluation is still being written, the credit is already spent, and
   // the page used to say "You've used your free evaluation" with nothing to
   // show (2026-12-11). Pick the run up and watch it like the page that
-  // started it. Only a recent one: a run that died without marking itself
-  // failed must not show "Running" for ever.
+  // started it. Which run is still going is the server's answer (a run that
+  // died without marking itself failed is not one). Once per visit.
   const pickedUpEvalRef = useRef(false);
+  const runningEvaluationId = page?.evaluation.running_id ?? null;
   useEffect(() => {
-    if (pickedUpEvalRef.current) return;
+    if (!runningEvaluationId || pickedUpEvalRef.current || analysisLoading) return;
     pickedUpEvalRef.current = true;
-    let cancelled = false;
-    (async () => {
-      const { data } = await supabase
-        .from('profile_evaluations')
-        .select('id, created_at, status')
-        .eq('user_id', session.user.id)
-        .eq('visible', true)
-        .in('status', ['pending', 'processing'])
-        .order('created_at', { ascending: false })
-        .limit(1);
-      const row = (data as { id: string; created_at: string; status?: string }[] | null)?.[0];
-      if (cancelled || !row || !evaluationStillRunning(row.status, row.created_at, Date.now())) return;
-      setAnalysisLoading('profile');
-      try {
-        await watchEvaluation(row.id, false);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Analysis failed');
-      } finally {
-        setAnalysisLoading(null);
-      }
-    })();
-    return () => { cancelled = true; };
+    setAnalysisLoading('profile');
+    watchEvaluation(runningEvaluationId)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Analysis failed'))
+      .finally(() => setAnalysisLoading(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.user.id]);
+  }, [runningEvaluationId]);
 
   const handleGenerateProgram = async () => {
     setGenerateLoading(true);
@@ -1536,6 +1503,7 @@ export default function AthletePage({ session }: { session: Session }) {
       profile?: Record<string, unknown>;
       effect?: SaveEffectNotes;
       steps?: unknown;
+      page?: unknown;
     };
     // iOS Safari occasionally drops the first fetch after an idle period with
     // a transport-level "Load failed": retry once on that, never on a refusal.
@@ -1576,11 +1544,13 @@ export default function AthletePage({ session }: { session: Session }) {
     }
     // Which steps are done now is the server's answer, sent with the save.
     const stepsNow = stepsFrom(said.steps);
-    if (!stepsNow) {
+    const pageNow = profilePageFrom(said.page);
+    if (!stepsNow || !pageNow) {
       setError('Your profile was saved, but this page could not be updated. Reload the page.');
       return false;
     }
     setSteps(stepsNow);
+    setPage(pageNow);
     const stored = said.profile as {
       lifts?: Record<string, number> | null; skills?: Record<string, SkillLevel> | null;
       conditioning?: Record<string, string | number> | null; equipment?: Record<string, boolean> | null;
@@ -1638,10 +1608,6 @@ export default function AthletePage({ session }: { session: Session }) {
   // the page's shape first, then digs in. The accent `highlight` border on
   // the current step does the pointing; no auto-opens.
 
-  // --- Pre-run checkpoint inputs (mirrors the tier-status conditioning gate,
-  // computed from live form state so the flag reflects what's on screen). ---
-  const isCondFilled = (v: string | number | null | undefined): boolean =>
-    v != null && (typeof v === 'number' ? v > 0 : String(v).trim() !== '');
   /** THE Step 2 save (Save My Numbers): completes Step 2 with whatever is
    *  entered. The blank-numbers question is asked once, at Run Evaluation.
    *  The floating pill is a PARTIAL save by design (founder, 2026-11-25): it
@@ -1649,21 +1615,9 @@ export default function AthletePage({ session }: { session: Session }) {
   const saveNumbers = async () => {
     await saveProfile({ review: true });
   };
-  // Blank lifts and conditioning times, in the order they sit on the page —
-  // the last call names the first few and jumps to the first. Skills are not
-  // counted: "none" is an answer.
-  const evalGaps: Array<{ key: string; kind: 'lift' | 'cond'; phrase: string }> = [];
-  for (const group of LIFT_GROUPS) {
-    for (const lift of group.lifts) {
-      if (!(lifts[lift.key] > 0)) evalGaps.push({ key: lift.key, kind: 'lift', phrase: `${lift.label.toLowerCase()} 1RM` });
-    }
-  }
-  for (const group of CONDITIONING_GROUPS) {
-    for (const bm of group.benchmarks) {
-      if (!isCondFilled(conditioning[bm.key])) evalGaps.push({ key: bm.key, kind: 'cond', phrase: CONDITIONING_GAP_PHRASES[bm.key] ?? bm.label.toLowerCase() });
-    }
-  }
-
+  // Blank lifts and conditioning times are counted by the server from what is
+  // SAVED (page.evaluation.blank): the last call names the first few and
+  // jumps to the first. Skills are not counted: "none" is an answer.
   const proceedWithEval = async () => {
     setEvalLastCallOpen(false);
     if (isDirty) {
@@ -1692,7 +1646,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // "Add them first": open Step 2 and the section holding the first blank
   // number, and put the member on that field.
   const jumpToFirstGap = () => {
-    const first = evalGaps[0];
+    const first = page?.evaluation.blank.first ?? null;
     setEvalLastCallOpen(false);
     setT2Expanded(true);
     if (first?.kind === 'lift') setLiftSectionOpen(true); else setCondSectionOpen(true);
@@ -1743,9 +1697,11 @@ export default function AthletePage({ session }: { session: Session }) {
                 eval is step one of every journey. Hides once the eval
                 unlocks and the Run Evaluation card takes over as the hero.
                 "Step", never "Tier", in user-facing copy. */}
-            {!loading && !loadError && !savedStatus.canRunEval && (() => {
-              const hasProgramming = isAdmin || hasFeature('programming');
-              const oneLeft = savedStatus.tier1.complete && !savedStatus.tier2.complete;
+            {!loading && !loadError && page?.evaluation.banner && (() => {
+              // How many steps are left, and whether the evaluation is the
+              // free one: the server's answer.
+              const hasProgramming = !page.evaluation.banner.free;
+              const oneLeft = page.evaluation.banner.steps_left === 1;
               const evalName = (
                 <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
                   {hasProgramming ? 'AI Evaluation' : 'free AI Evaluation'}
@@ -1775,8 +1731,10 @@ export default function AthletePage({ session }: { session: Session }) {
                     Four states based on tier completeness + evaluation existence + current analysis run. */}
                 {(() => {
                   const hasEvaluation = currentEvaluations.length > 0;
-                  const hasEvalCredit = isAdmin || evalCreditsRemaining > 0;
-                  const canRun = savedStatus.canRunEval && hasEvalCredit;
+                  // Whether a credit is left and whether an evaluation can be
+                  // run are the server's answer.
+                  const hasEvalCredit = page?.evaluation.has_credit === true;
+                  const canRun = page?.evaluation.can_run === true;
                   const running = analysisLoading === 'profile';
                   const latestEval = currentEvaluations[0];
                   if (running) {
@@ -1808,21 +1766,16 @@ export default function AthletePage({ session }: { session: Session }) {
                             {(() => {
                               // A fresh evaluation came with their Programming plan: say so,
                               // and ask for a profile review first (2026-11-24).
-                              const note = freshEvaluationNote({
-                                hasProgramming: hasFeature('programming'),
-                                hasProgram: hasGeneratedProgram,
-                                hasEvaluation: true,
-                                evalCredits: evalCreditsRemaining,
-                              });
+                              const note = page?.evaluation.fresh_note ?? null;
                               return note ? (
                                 <div style={{ fontSize: 13, color: 'var(--accent)', marginTop: 6, lineHeight: 1.5, maxWidth: 460 }}>
                                   {note}
                                 </div>
                               ) : null;
                             })()}
-                            {!hasEvalCredit && (
+                            {page?.evaluation.no_credit_note && (
                               <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 4 }}>
-                                Subscribers receive ongoing monthly analysis automatically.
+                                {page.evaluation.no_credit_note}
                               </div>
                             )}
                           </div>
@@ -1865,17 +1818,18 @@ export default function AthletePage({ session }: { session: Session }) {
                   // and never replaced). Tell the user explicitly so they're not
                   // stuck staring at a profile that "looks ready" but has no run
                   // button and no ready-card.
-                  if (savedStatus.canRunEval && !hasEvalCredit) {
+                  const used = page?.evaluation.used ?? null;
+                  if (used) {
                     return (
                       <div className="settings-card">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                           <div>
                             <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.8px', color: 'var(--text-muted)', marginBottom: 4 }}>
-                              Free AI Evaluation · Used
+                              {used.label}
                             </div>
-                            <div style={{ fontSize: 15, fontWeight: 600 }}>You've used your free evaluation</div>
+                            <div style={{ fontSize: 15, fontWeight: 600 }}>{used.title}</div>
                             <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2 }}>
-                              Subscribers receive ongoing monthly analysis automatically.
+                              {used.note}
                             </div>
                           </div>
                         </div>
@@ -1925,9 +1879,17 @@ export default function AthletePage({ session }: { session: Session }) {
                                 // The first press is the last call when lifts or
                                 // conditioning times are blank; with none blank,
                                 // or once the card is open, it runs.
-                                if (evalGaps.length > 0 && !evalLastCallOpen) {
-                                  setEvalLastCallOpen(true);
-                                  return;
+                                // Blanks are counted by the server from what
+                                // is saved, so unsaved edits are saved first.
+                                if (!evalLastCallOpen) {
+                                  if (isDirty) {
+                                    const ok = await saveProfile();
+                                    if (!ok) return;
+                                  }
+                                  if ((pageRef.current?.evaluation.blank.count ?? 0) > 0) {
+                                    setEvalLastCallOpen(true);
+                                    return;
+                                  }
                                 }
                                 await proceedWithEval();
                               }}
@@ -1937,14 +1899,13 @@ export default function AthletePage({ session }: { session: Session }) {
                             </button>
                           </div>
                         </div>
-                        {evalLastCallOpen && evalGaps.length > 0 && (
+                        {evalLastCallOpen && page?.evaluation.blank.sentence && (
                           <div className="settings-card" style={{ textAlign: 'left', borderColor: 'var(--accent)', background: 'var(--accent-glow)' }}>
                             <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>
                               Anything else you want to tell us?
                             </div>
                             <p style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.55, margin: '0 0 14px' }}>
-                              {evalGaps.length === 1 ? '1 number is still blank: ' : `${evalGaps.length} numbers are still blank: `}
-                              {describeGaps(evalGaps.map((g) => g.phrase))}. Blank numbers stay out of your
+                              {page.evaluation.blank.sentence} Blank numbers stay out of your
                               evaluation. A rough estimate is fine.
                             </p>
                             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -2251,9 +2212,9 @@ export default function AthletePage({ session }: { session: Session }) {
                       {/* Two saves, said plainly (founder, 2026-11-25): the
                           floating pill stores work in progress; this button
                           is the one that finishes the step. */}
-                      {!savedStatus.tier2.complete && (
+                      {page?.evaluation.save_buttons_help && (
                         <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>
-                          Not finished? "Save work in progress" keeps what you've entered so you can come back. Tap this button when the section is done to unlock your evaluation.
+                          {page.evaluation.save_buttons_help}
                         </div>
                       )}
                     </>
@@ -2270,27 +2231,24 @@ export default function AthletePage({ session }: { session: Session }) {
                   status={savedStatus.tier3}
                   expanded={t3Expanded}
                   onToggle={setT3Expanded}
-                  locked={!isAdmin && !hasFeature('programming')}
+                  locked={page?.step3.locked === true}
                   // Entitled, no evaluation yet, step 3 never filled: hold it.
                   // The program is built from the evaluation, so the order is
                   // eval → step 3 → Generate; before this the card stayed open
                   // and the Generate line sent people to step 3 first.
                   held={
-                    !isAdmin && hasFeature('programming') && currentEvaluations.length === 0 && !savedStatus.tier3.complete
-                      ? (analysisLoading === 'profile' ? 'Opens when your evaluation is ready.' : 'Run your evaluation first — Step 3 opens after it.')
+                    page?.step3.held
+                      ? (analysisLoading === 'profile' ? page.step3.held.running : page.step3.held.waiting)
                       : undefined
                   }
                   lockMessage="Requires AI Programming or All Access subscription"
                   lockPitch={
                     <div style={{ marginBottom: 12 }}>
                       <p style={{ fontWeight: 700, fontSize: 15, margin: 0, marginBottom: 6, color: 'var(--text)' }}>
-                        The fun part comes with AI Programming.
+                        {page?.step3.pitch?.title}
                       </p>
                       <p style={{ color: 'var(--text-dim)', fontSize: 13.5, lineHeight: 1.5, margin: 0 }}>
-                        Tell us what you&apos;re training for — a competition, a PR, just feeling
-                        fitter — and your schedule: how many days, how much time. We combine it
-                        with everything your evaluation found and build a program that actually
-                        fits who you are and what you&apos;re after.
+                        {page?.step3.pitch?.body}
                       </p>
                     </div>
                   }
@@ -2755,8 +2713,10 @@ export default function AthletePage({ session }: { session: Session }) {
                     nothing here: the locked Tier 3 card above carries the pitch
                     and the upgrade route (2026-09-14 ruling — goals are mentioned
                     outside Tier 3 but only ever actionable inside it). */}
-                {!hasGeneratedProgram && (isAdmin || hasFeature('programming')) && (() => {
-                  const tierBlocked = !savedStatus.canRunPrograms;
+                {!hasGeneratedProgram && page?.generate.offered && (() => {
+                  // What holds Generate back, and the words for it, are the
+                  // server's answer (the server refuses the build as well).
+                  const tierBlocked = page.generate.blocked_by === 'step3';
                   // First generation requires an evaluation (founder, 2026-10-09:
                   // "why would we let them?"). The eval is free, is the funnel's
                   // own hook, and persists the coach state this card previews —
@@ -2765,15 +2725,11 @@ export default function AthletePage({ session }: { session: Session }) {
                   // are spent. Client-side only; admins bypass for test flows.
                   // After an archive only an evaluation run since then counts —
                   // for admins too: the server refuses the build otherwise.
-                  const evalMissing = currentEvaluations.length === 0 && (!isAdmin || isReturner);
+                  const evalMissing = page.generate.blocked_by === 'evaluation';
                   const disabled = generateLoading || tierBlocked || evalMissing;
                   // Evaluation first, then step 3 — the same order the cards
                   // enforce (step 3 is held until an evaluation exists).
-                  const genTitle = evalMissing
-                    ? (isReturner ? 'Run a new evaluation first.' : 'Run your evaluation first.')
-                    : tierBlocked
-                      ? 'Complete Step 3 to Generate.'
-                      : undefined;
+                  const genTitle = page.generate.title ?? undefined;
                   // Ready = entitled, tier-complete, evaluated, not generating.
                   // The old surface2 styling made an ARMED button look dormant —
                   // ready now reads as the primary action it is.
@@ -2850,12 +2806,7 @@ export default function AthletePage({ session }: { session: Session }) {
                       )}
                       {(() => {
                         // Review the profile before the first build (2026-11-24).
-                        const reminder = ready ? generateReminder({
-                          hasProgramming: hasFeature('programming'),
-                          hasProgram: hasGeneratedProgram,
-                          hasEvaluation: currentEvaluations.length > 0,
-                          evalCredits: evalCreditsRemaining,
-                        }) : null;
+                        const reminder = ready ? page.generate.reminder : null;
                         return reminder ? (
                           <span style={{ fontSize: 12, color: 'var(--text)', marginTop: -2, lineHeight: 1.5 }}>
                             {reminder}
@@ -2938,8 +2889,10 @@ export default function AthletePage({ session }: { session: Session }) {
                     // hide behind) the new ones, and are labelled as earlier.
                     const byMonth = new Map<string, { m: number; earlier: boolean; date: string; profile?: EvalEntry; training?: EvalEntry; nutrition?: EvalEntry }>();
 
-                    const ensureMonth = (m: number, created_at: string) => {
-                      const earlier = !isSinceArchive(created_at, programsArchivedAt);
+                    // Which evaluations are from before the archive: the server says.
+                    const earlierIds = page?.evaluation.earlier_ids ?? [];
+                    const ensureMonth = (m: number, created_at: string, id: string) => {
+                      const earlier = earlierIds.includes(id);
                       const key = `${earlier ? 'earlier' : 'current'}:${m}`;
                       if (!byMonth.has(key)) byMonth.set(key, { m, earlier, date: created_at });
                       return byMonth.get(key)!;
@@ -2950,17 +2903,17 @@ export default function AthletePage({ session }: { session: Session }) {
                     // same month_number (admin re-runs, retries, etc.).
                     for (const ev of evaluations) {
                       const m = (ev as any).month_number || 1;
-                      const month = ensureMonth(m, ev.created_at);
+                      const month = ensureMonth(m, ev.created_at, ev.id);
                       if (!month.profile) month.profile = ev as EvalEntry;
                     }
                     for (const ev of trainingEvaluations) {
                       const m = (ev as any).month_number || 1;
-                      const month = ensureMonth(m, ev.created_at);
+                      const month = ensureMonth(m, ev.created_at, ev.id);
                       if (!month.training) month.training = ev as EvalEntry;
                     }
                     for (const ev of nutritionEvaluations) {
                       const m = (ev as any).month_number || 1;
-                      const month = ensureMonth(m, ev.created_at);
+                      const month = ensureMonth(m, ev.created_at, ev.id);
                       if (!month.nutrition) month.nutrition = ev as EvalEntry;
                     }
 
