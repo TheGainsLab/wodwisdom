@@ -22,6 +22,7 @@
 
 import { blockCountOf, burstEverySeconds, type CatalogEngineDay, restSeconds, workIncrement } from "./engine-block-resolve.ts";
 import type { DayTargets, SegmentTarget } from "./engine-targets.ts";
+import { ENGINE_MACHINES } from "./engine-machine-names.ts";
 
 interface RowParams {
   rounds?: number | number[] | string;
@@ -102,6 +103,40 @@ export function isRateUnit(unit: string | null | undefined): boolean {
   return unit === "watts";
 }
 
+/** Miles and kilometres: a whole part of a session is often under one of
+ *  them, so a figure in either is written to three decimals, never rounded to
+ *  a whole number or to one decimal (owner, 2026-12-21: a 3:00 part at 0.136
+ *  miles/min was shown as "~0 miles", and a 0.13 miles/min time trial as 0.1). */
+export function isFineUnit(unit: string | null | undefined): boolean {
+  return unit === "miles" || unit === "kilometers";
+}
+
+/** A figure in miles or kilometres as written: three decimals, no trailing zeros. */
+export function fineNumber(value: number): string {
+  return String(Math.round(value * 1000) / 1000);
+}
+
+/** A pace or an output in its unit's own precision: three decimals for miles
+ *  and kilometres, one for the rest. The Coach's text uses this too. */
+export function unitNumber(value: number, unit: string | null | undefined): string {
+  return isFineUnit(unit) ? fineNumber(value) : String(Math.round(value * 10) / 10);
+}
+
+const RUN_MACHINES = new Set(ENGINE_MACHINES.filter((m) => m.category === "Running" || m.category === "Treadmill").map((m) => m.value));
+
+/** The pace a runner reads: "7:21 per mile", "4:34 per km". Worked out once,
+ *  here, from the same per-minute figure the target is stored as. Running
+ *  machines in miles or kilometres only; null otherwise. */
+export function runPace(perMin: number, unit: string | null | undefined, modality: string | null | undefined): string | null {
+  if (!isFineUnit(unit) || !modality || !RUN_MACHINES.has(modality)) return null;
+  if (!Number.isFinite(perMin) || perMin <= 0) return null;
+  const sec = 60 / perMin;
+  let m = Math.floor(sec / 60);
+  let s = Math.round(sec % 60);
+  if (s === 60) { m += 1; s = 0; }
+  return `${m}:${String(s).padStart(2, "0")} per ${unit === "miles" ? "mile" : "km"}`;
+}
+
 /** Machines whose monitor shows a /500m split. */
 const SPLIT_500 = new Set(["c2_row_erg", "rogue_row_erg", "c2_ski_erg"]);
 
@@ -147,12 +182,29 @@ function echoRpm(value: number, kind: "watts" | "cal_min", modality: string | nu
 }
 
 /** A target as the row shows it: on one line, and as a number-over-detail pair for narrow screens. */
-export function goalDisplay(goal: number, durationSeconds: number, unit: string, modality: string | null | undefined): { text: string; main: string; sub: string | null } {
+export function goalDisplay(
+  goal: number, durationSeconds: number, unit: string, modality: string | null | undefined,
+  /** The part's target per minute as worked out, where the caller has it: the
+   *  per-minute figure and the runner's pace are then read from it, not from
+   *  the rounded amount. */
+  targetPerMin: number | null = null,
+): { text: string; main: string; sub: string | null } {
   if (isRateUnit(unit)) {
     const rpm = echoRpm(goal, "watts", modality);
     return { text: `~${Math.round(goal)} ${unit}${rpm ? ` (${rpm})` : ""}`, main: `~${Math.round(goal)} ${unit}`, sub: rpm };
   }
   const minutes = durationSeconds / 60;
+  if (isFineUnit(unit)) {
+    const rate = targetPerMin != null && targetPerMin > 0 ? targetPerMin : minutes > 0 ? goal / minutes : null;
+    const amount = `~${fineNumber(goal)} ${unit}`;
+    if (rate == null) return { text: amount, main: amount, sub: null };
+    const perMinText = `${fineNumber(rate)} ${unit}/min`;
+    const pace = runPace(rate, unit, modality);
+    // Pace-first when there is one, as a rower's split is: it is the number a runner holds.
+    return pace
+      ? { text: `${pace} · ${amount} (${perMinText})`, main: pace, sub: `${amount} · ${perMinText}` }
+      : { text: `${amount} (${perMinText})`, main: amount, sub: perMinText };
+  }
   const perMin = minutes > 0 ? Math.round(goal / minutes) : null;
   const goalStr = Math.round(goal);
   const shortUnit = unit === "meters" ? "m" : unit;
@@ -176,6 +228,10 @@ export function paceDisplay(rate: number, unit: string, modality: string | null 
   if (isRateUnit(unit)) {
     const rpm = echoRpm(rate, "watts", modality);
     return `${Math.round(rate)} ${unit}${rpm ? ` · ${rpm}` : ""}`;
+  }
+  if (isFineUnit(unit)) {
+    const pace = runPace(rate, unit, modality);
+    return `${fineNumber(rate)} ${unit}/min${pace ? ` · ${pace}` : ""}`;
   }
   const extra = unit === "meters" ? ergSplit(rate, modality) : unit === "cal" ? echoRpm(rate, "cal_min", modality) : null;
   return `${rate.toFixed(1)} ${unit}/min${extra ? ` · ${extra}` : ""}`;
@@ -204,8 +260,8 @@ export function baselineLine(trial: { total_output: number | null; calculated_rp
   }
   const rate = trial.calculated_rpm != null ? Number(trial.calculated_rpm) : null;
   if (rate == null || !(rate > 0)) return null;
-  const pace = `${rate.toFixed(1)} ${trial.units}/min`;
-  const extra = trial.units === "meters" ? ergSplit(rate, modality) : trial.units === "cal" ? echoRpm(rate, "cal_min", modality) : null;
+  const pace = `${isFineUnit(trial.units) ? fineNumber(rate) : rate.toFixed(1)} ${trial.units}/min`;
+  const extra = trial.units === "meters" ? ergSplit(rate, modality) : trial.units === "cal" ? echoRpm(rate, "cal_min", modality) : runPace(rate, trial.units, modality);
   return { total, pace, extra, figures: [total, pace, extra].filter(Boolean).join(" · ") };
 }
 
@@ -222,7 +278,7 @@ export function partGoals(parts: Array<{ type: string; block_index: number; dura
     seen.set(p.block_index, nth + 1);
     const row = rows.find((b) => b.blockIdx === p.block_index)?.rows.filter((r) => r.kind === "work")[nth] ?? null;
     if (!row || row.durationSeconds !== p.duration_seconds || row.goal == null) return null;
-    return `Goal: ~${Number.isInteger(row.goal) ? row.goal : row.goal.toFixed(1)} ${units}`;
+    return `Goal: ~${isFineUnit(units) ? fineNumber(row.goal) : Number.isInteger(row.goal) ? row.goal : row.goal.toFixed(1)} ${units}`;
   });
 }
 
@@ -274,8 +330,8 @@ export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayR
 
     const work = (key: string, label: string, seconds: number, paceLabel: string | null, ordinal: number, text: string, extra: Partial<DayRow> = {}): DayRow => {
       const p = machine && paceLabel ? machine.paceOf.get(`${blockIdx}|${paceLabel}|${ordinal}`) : undefined;
-      const goal = p == null ? null : isRateUnit(machine!.units) ? Math.round(p * 10) / 10 : Math.round(p * (seconds / 60) * 10) / 10;
-      const shown = goal == null ? null : goalDisplay(goal, seconds, machine!.units, machine!.modality);
+      const goal = p == null ? null : isRateUnit(machine!.units) ? Math.round(p * 10) / 10 : isFineUnit(machine!.units) ? Math.round(p * (seconds / 60) * 1000) / 1000 : Math.round(p * (seconds / 60) * 10) / 10;
+      const shown = goal == null ? null : goalDisplay(goal, seconds, machine!.units, machine!.modality, p ?? null);
       return { key, kind: "work", label, durationSeconds: seconds, goal, text, goal_text: shown?.text ?? null, goal_main: shown?.main ?? null, goal_sub: shown?.sub ?? null, ...extra };
     };
     const rest = (key: string, seconds: number, group?: number): DayRow =>

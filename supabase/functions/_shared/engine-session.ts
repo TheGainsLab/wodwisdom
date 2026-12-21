@@ -12,7 +12,7 @@
 
 import { workIncrement } from "./engine-block-resolve.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
-import { type DayRowBlock, isRateUnit, paceDisplay } from "./engine-day-rows.ts";
+import { type DayRowBlock, isFineUnit, isRateUnit, paceDisplay } from "./engine-day-rows.ts";
 
 function num(v: unknown, fallback = 0): number {
   if (typeof v === "number") return v;
@@ -110,7 +110,9 @@ export function scoreSession(day: CatalogEngineDay, modality: string, units: str
     const against = pace / trialPace;
     if (against < OFF_TARGET_LOW || against > OFF_BASELINE_HIGH) question = `That is ${Math.round(against * 100)}% of your time-trial pace. Check the number, then save it if it is right.`;
   }
-  const target_output = target == null ? null : Math.round(isRateUnit(units) ? target : target * (workMinutes(day) || Math.max(elapsedSeconds / 60, 1)));
+  // Whole units, except miles and kilometres: three decimals (a session is a few of them).
+  const targetOutput = target == null ? null : isRateUnit(units) ? target : target * (workMinutes(day) || Math.max(elapsedSeconds / 60, 1));
+  const target_output = targetOutput == null ? null : isFineUnit(units) ? Math.round(targetOutput * 1000) / 1000 : Math.round(targetOutput);
   return { work_seconds, pace, pace_text, target_pace: target, performance_ratio: ratio, target_output, question };
 }
 
@@ -144,7 +146,8 @@ export function partsSummary(scores: unknown, units: string): PartsSummary {
   let total: number | null = null;
   if (slots.length > 0 && filled.length === slots.length) {
     const sum = filled.reduce((a, b) => a + b, 0);
-    total = Math.round((isRateUnit(units) ? sum / filled.length : sum) * 10) / 10;
+    const places = isFineUnit(units) ? 1000 : 10;
+    total = Math.round((isRateUnit(units) ? sum / filled.length : sum) * places) / places;
   }
   let fade: PartsSummary["fade"] = null;
   if (filled.length >= 2 && filled[0] > 0) {
