@@ -13,7 +13,7 @@
 
 interface SavedPart { target_pace?: number | null; label?: string }
 
-const one = (x: number): string => String(Math.round(x * 10) / 10);
+import { unitNumber } from "./engine-day-rows.ts";
 
 /** Whether part-by-part targets were saved with the session. */
 export function hasSavedTargets(targets: unknown): boolean {
@@ -25,9 +25,10 @@ export function hasSavedTargets(targets: unknown): boolean {
  * "Work 4 × 250, 2 × 262.5" — the saved targets in the order they were shown,
  * equal neighbours counted together. "" when none were saved, when no part
  * had a target, or when every targeted part had the same one (the session's
- * one target already says it).
+ * one target already says it). `units` is the session's unit: miles and
+ * kilometres are written to three decimals (engine-day-rows.ts).
  */
-export function savedTargetsText(targets: unknown): string {
+export function savedTargetsText(targets: unknown, units: string | null = null): string {
   if (!hasSavedTargets(targets)) return "";
   const blocks = (targets as { blocks: SavedPart[][] }).blocks.filter((b) => Array.isArray(b));
   const distinct = new Set<string>();
@@ -37,7 +38,7 @@ export function savedTargetsText(targets: unknown): string {
     for (const part of block) {
       if (typeof part?.target_pace !== "number" || !(part.target_pace > 0)) continue;
       const label = typeof part.label === "string" && part.label ? part.label : "Part";
-      const pace = one(part.target_pace);
+      const pace = unitNumber(part.target_pace, units);
       distinct.add(pace);
       const last = runs[runs.length - 1];
       if (last && last.label === label && last.pace === pace) last.count += 1;

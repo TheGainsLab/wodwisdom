@@ -21,6 +21,7 @@ import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { hasSavedTargets } from "./engine-saved-targets.ts";
 import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
 import { resetCutoff } from "./engine-reset.ts";
+import { runPace, unitNumber } from "./engine-day-rows.ts";
 import { restartAtFor } from "./engine-restart.ts";
 import { type EngineDetailRows, ENGINE_POSITIONS_AHEAD, engineSettingsOf, type ProfileRow } from "./member-record.ts";
 
@@ -119,7 +120,7 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     // More than one marked current is said: the newest is the one shown (D94).
     const marked = rows.filter((t) => t.is_current === true).length;
     trialLines.push(current
-      ? `${head}${one(num(current.calculated_rpm)!)} ${paceUnit(units)}, from ${current.date}${marked > 1 ? ` (${marked} time trials are marked as in force here; this is the newest)` : ""}`
+      ? `${head}${unitNumber(num(current.calculated_rpm)!, units)} ${paceUnit(units)}${runPace(num(current.calculated_rpm)!, units, modality) ? ` (${runPace(num(current.calculated_rpm)!, units, modality)})` : ""}, from ${current.date}${marked > 1 ? ` (${marked} time trials are marked as in force here; this is the newest)` : ""}`
       : `${head}none`);
   }
   const trialMachines = new Set(trials.map((t) => String(t.modality)));
@@ -190,8 +191,8 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
       const of = rows.filter((s) => s.units === units);
       const paces = of.map((s) => num(s.actual_pace)).filter((x): x is number => x != null);
       const outputs = of.map((s) => num(s.total_output)).filter((x): x is number => x != null);
-      if (paces.length) bits.push(`best pace ${one(Math.max(...paces))} ${paceUnit(units)}`, `average pace ${one(mean(paces))} ${paceUnit(units)}`);
-      if (outputs.length) bits.push(`average output ${one(mean(outputs))} ${units}`);
+      if (paces.length) bits.push(`best pace ${unitNumber(Math.max(...paces), units)} ${paceUnit(units)}`, `average pace ${unitNumber(mean(paces), units)} ${paceUnit(units)}`);
+      if (outputs.length) bits.push(`average output ${unitNumber(mean(outputs), units)} ${units}`);
     }
     typeLines.push(`- ${nameOfType(type)} on ${words(modality)}: ${bits.join("; ")}`);
   }
