@@ -39,7 +39,6 @@ export interface AnalyticsTrial {
 
 // ─── Row helpers (moved from the page) ──────────────────────────────────────
 
-/** Pace for a session: the logged pace, else output over total work time. */
 /** A session's total work time in seconds. The day page saves it as
  *  `total_work_time`; this file read `total_work_seconds`, which nothing
  *  writes, so until 2026-11-26 every session's work time read as missing and
@@ -51,13 +50,11 @@ export function workSeconds(s: AnalyticsSession): number | null {
   return typeof v === "number" && v > 0 ? v : null;
 }
 
+/** Pace for a session: the pace saved with it. A session saved with none has
+ *  none; it is not worked out afterwards from its output and time (D96, D115).
+ *  No completed session lacks one (checked 2026-12-20). */
 export function calculatePace(s: AnalyticsSession): number | null {
-  if (s.actual_pace) return s.actual_pace;
-  const tws = workSeconds(s);
-  if (s.total_output && tws != null && tws > 0) {
-    return s.total_output / (tws / 60);
-  }
-  return null;
+  return s.actual_pace ? s.actual_pace : null;
 }
 
 /** Work:rest decimal → the label analytics groups by. */
@@ -127,7 +124,7 @@ export interface EnergySystemPaces {
   systems: number | null;    // mean anaerobic pace ÷ mean max_aerobic_power pace
   peak: number | null;       // best pace across sessions and trials
   average: number | null;    // mean pace across sessions and trials
-  units: string;
+  units: string | null;
 }
 
 /** The unit a machine's figures are reported in: the unit of most of its
@@ -165,7 +162,8 @@ export function energySystemPaces(sessions: AnalyticsSession[], trials: Analytic
     systems: anaerobicAvg && maxAerobicAvg ? anaerobicAvg / maxAerobicAvg : null,
     peak: all.length ? Math.max(...all) : null,
     average: mean(all),
-    units: unit ?? modSessions[0]?.units ?? modTrials[0]?.units ?? "cal",
+    // The unit as saved. With none saved there is none to show: "cal" is not put in its place (D109).
+    units: unit ?? modSessions[0]?.units ?? modTrials[0]?.units ?? null,
   };
 }
 
@@ -240,12 +238,14 @@ export function heartRate(sessions: AnalyticsSession[], trials: AnalyticsTrial[]
     for (const s of dtSessions) {
       const pace = calculatePace(s); const avgHR = s.average_heart_rate;
       const tws = workSeconds(s);
-      const durMin = tws != null ? tws / 60 : 0;
       if (pace && avgHR && avgHR > 0) {
         efficiencies.push((pace / avgHR) * 1000);
+        // Load needs the session's intensity against a time trial on its own
+        // machine and unit, and its work time. With either missing the session
+        // has no load: an intensity of 1 or a length of one minute is not put
+        // in its place (D109). 31 of 730 sessions had no such trial, 2026-12-20.
         const baseline = latestTrialPace(trials, s.modality ?? "", s.units ?? null);
-        const intensity = baseline && baseline > 0 ? pace / baseline : 1;
-        loads.push(Math.pow(intensity, 3) * avgHR * Math.sqrt(durMin || 1));
+        if (baseline && baseline > 0 && tws != null) loads.push(Math.pow(pace / baseline, 3) * avgHR * Math.sqrt(tws / 60));
       }
     }
     return {

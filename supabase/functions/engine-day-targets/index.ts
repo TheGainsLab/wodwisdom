@@ -50,9 +50,10 @@ Deno.serve(async (req) => {
     if ("error" in day) return json({ error: day.error, position: day.position }, 404);
     const { workout, position } = day;
 
-    // The machine: given, else the athlete's most recent current trial.
-    let modality = body.modality ?? null, units = body.units ?? null;
-    if (!modality) { modality = day.trials[0]?.modality ?? null; units = day.trials[0]?.units ?? null; }
+    // The machine is the one the member picked and the page sent. None sent
+    // is none picked: the machine of their latest time trial is not put in
+    // its place (owner: the member always picks the machine).
+    const modality = body.modality || null, units = body.modality ? (body.units ?? null) : null;
 
     // rows: the day page's call. Every machine the member has a time trial on
     // comes back in the one answer, with its rows finished, so switching
@@ -72,7 +73,7 @@ Deno.serve(async (req) => {
       };
       if (!modality) return json({ user_id: userId, workout: { id: workout.id, day_type: workout.day_type, program_type: workout.program_type, day_number: workout.day_number, position }, flag: day.flag, ...extra });
     }
-    if (!modality) return json({ error: "no machine: pass modality/units or record a time trial", position }, 400);
+    if (!modality) return json({ error: "no machine: pass modality and units", position }, 400);
 
     const m = asked ?? await machineTargets(supa, day, modality, units);
     return json({

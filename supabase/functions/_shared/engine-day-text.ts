@@ -6,6 +6,15 @@
  *   "10 x (1:30 Work @ 85–105%, 1:30 Rest); 15:00 of work"
  */
 import { type CatalogEngineDay, type ResolvedSegment, resolveSegments, sessionSeconds } from "./engine-block-resolve.ts";
+import { type StructuredDay, structureLine } from "./engine-structure.ts";
+
+/** The structure in the day screen's own words first (one wording for the
+ *  member and the Coach, D47), then every segment with its length and
+ *  intensity, which the screen's line does not carry. */
+const withScreenLine = (day: CatalogEngineDay, segments: string) => {
+  const shown = structureLine(day as unknown as StructuredDay);
+  return shown ? `${shown} (segment by segment: ${segments})` : segments;
+};
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 /** "70–70%" is one number written as a range: say "70%". */
@@ -56,7 +65,7 @@ const workSeconds = (segs: ResolvedSegment[]) => segs.filter((s) => s.type === "
 export function describeEngineDay(day: CatalogEngineDay): string {
   const segs = resolveSegments(day);
   if (segs.length === 0) return "";
-  return `${dayParts(segs, true).join("; then ")}; ${clock(workSeconds(segs))} of work`;
+  return `${withScreenLine(day, dayParts(segs, true).join("; then "))}; ${clock(workSeconds(segs))} of work`;
 }
 
 /** How long the day's work is, rest left out: "16:00 of work". Added up from
@@ -71,7 +80,8 @@ export function describeEngineDayWork(day: CatalogEngineDay): string {
  *  which carries its own target and result. `intensity` adds the intensity
  *  the day asked for: "10 x (1:30 Work @ 85–105%, 1:30 Rest)". */
 export function describeEngineDayPattern(day: CatalogEngineDay, opts: { intensity?: boolean } = {}): string {
-  return dayParts(resolveSegments(day), opts.intensity === true, true).join("; then ");
+  const segments = dayParts(resolveSegments(day), opts.intensity === true, true).join("; then ");
+  return segments ? withScreenLine(day, segments) : "";
 }
 
 /** A length in words: "28 minutes", "23 minutes 30 seconds". */

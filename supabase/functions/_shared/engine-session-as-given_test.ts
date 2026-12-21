@@ -69,13 +69,14 @@ Deno.test("3. the work and rest are not worked out from the saved totals", () =>
   // The same workout, with saved totals that are wrong in every way.
   const a = formatEngineSession({ ...session(), workout: EQUAL });
   const b = formatEngineSession({ ...session({ workout_data: { total_intervals: 7, total_rest_time: 999, total_work_time: 900, avg_work_rest_ratio: 1, intervals_completed: 3 } }), workout: EQUAL });
-  const pattern = (l: string) => l.slice(l.indexOf("5 x"), l.indexOf(")") + 1);
-  assertEquals(pattern(a), "5 x (3:00 Work @ 80–110%, 1:00 Rest)");
+  const pattern = (l: string) => l.slice(l.indexOf("5 rounds"), l.indexOf("))") + 2);
+  assertEquals(pattern(a), "5 rounds · 3:00 work / 1:00 rest (segment by segment: 5 x (3:00 Work @ 80–110%, 1:00 Rest))");
   assertEquals(pattern(b), pattern(a));
   // The old divided figure, "5x180s/48s", is gone, with or without a workout.
   for (const l of [a, b, formatEngineSession({ ...session(), workout: null })]) assert(!/\d+x\d+s\/\d+s/.test(l), l);
   // What the chat is given on an Engine day is unchanged: targets and the total stay.
-  assertEquals(describeEngineDay(EQUAL), "5 x (3:00 Work @ 80–110%, 1:00 Rest); 15:00 of work");
+  // The screen's own line first (one wording for the member and the Coach), then every segment.
+  assertEquals(describeEngineDay(EQUAL), "5 rounds · 3:00 work / 1:00 rest (segment by segment: 5 x (3:00 Work @ 80–110%, 1:00 Rest)); 15:00 of work");
 });
 
 Deno.test("4. which stored workout a session was", () => {
@@ -131,4 +132,12 @@ Deno.test("5. the pattern reaches the member's text", async () => {
   }), "u", { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS });
   const text = memberTextFromRecord(record).text;
   assert(/Engine Interval: C2 Row Erg[^\n]*5 x \(3:00 Work @ 80–110%, 1:00 Rest\)[^\n]*3487 meters/.test(text), text.split("\n").filter((l) => l.includes("Engine")).join("\n"));
+});
+
+Deno.test("the Coach is given the structure in the day screen's own words", async () => {
+  const { structureLine, describeWorkout } = await import("./engine-structure.ts");
+  // The line the Coach reads is made of the very lines the day page is sent.
+  assertEquals(structureLine(EQUAL as never), describeWorkout(EQUAL as never).blocks.map((b) => b.long).join("; "));
+  assert(describeEngineDay(EQUAL).startsWith(structureLine(EQUAL as never)));
+  assert(structureLine(MIXED as never).startsWith("Block 1: "));
 });

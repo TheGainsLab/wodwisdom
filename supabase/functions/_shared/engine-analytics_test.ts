@@ -21,8 +21,9 @@ const sessions: AnalyticsSession[] = [
   S({ date: "2026-10-01", day_type: "time_trial", actual_pace: 15, total_output: 150 }),
 ];
 
-Deno.test("helpers: pace falls back to output over work time; work:rest buckets", () => {
-  assertEquals(calculatePace(S({ total_output: 120, workout_data: { total_work_seconds: 600 } })), 12);
+Deno.test("helpers: a session's pace is the pace saved with it, never worked out afterwards; work:rest buckets", () => {
+  assertEquals(calculatePace(S({ actual_pace: null, total_output: 120, workout_data: { total_work_seconds: 600 } })), null);
+  assertEquals(calculatePace(S({ actual_pace: 12 })), 12);
   assertEquals(formatWorkRestRatio(1.0), "1:1");
   assertEquals(formatWorkRestRatio(0.33), "1:3");
   assertEquals(formatWorkRestRatio(3), "3:1");

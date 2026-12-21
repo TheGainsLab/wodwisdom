@@ -60,7 +60,7 @@ export interface MachineAnswer {
     systems: string | null;
     peak: string | null;
     average: string | null;
-    units: string;
+    units: string | null;
   };
   /** Per day type, newest first. */
   history: Record<string, { count_text: string; output: DatedBar[]; pace: DatedBar[]; output_unit: string; pace_unit: string }>;
@@ -144,7 +144,7 @@ function machineAnswer(reg: AnswerSession[], trials: AnswerTrial[], modality: st
         id: s.id ?? String(i),
         date: s.date,
         day: s.sequence_position ?? s.program_day_number ?? null,
-        line: `Pace in ${s.units ?? "cal"}/min${target > 0 ? ` · ${Math.round((actual / target) * 100)}% of target` : ""}`,
+        line: `Pace${s.units ? ` in ${s.units}/min` : ""}${target > 0 ? ` · ${Math.round((actual / target) * 100)}% of target` : ""}`,
         target: compact(target),
         actual: compact(actual),
         target_bar: (target / maxPace) * 100,
@@ -181,8 +181,8 @@ function machineAnswer(reg: AnswerSession[], trials: AnswerTrial[], modality: st
       baselines: trials.filter((t) => t.is_current === true && t.modality === modality).map((t, i) => ({
         id: t.id ?? String(i),
         output: t.total_output ?? 0,
-        unit_line: `${t.units ?? "cal"} in 10 min`,
-        pace: t.calculated_rpm != null ? `${compact(t.calculated_rpm)} ${t.units ?? "cal"}/min` : null,
+        unit_line: t.units ? `${t.units} in 10 min` : "10 min",
+        pace: t.calculated_rpm != null ? `${compact(t.calculated_rpm)}${t.units ? ` ${t.units}/min` : " per min"}` : null,
       })),
     },
     heart_rate: heartRateBars(reg, trials, modality),
