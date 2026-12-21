@@ -1,0 +1,74 @@
+{
+ "KATB9": {
+  "workout": "emom",
+  "version": "coach_post",
+  "draft": 1,
+  "file": 1
+ },
+ "MN2MX": {
+  "workout": "emom",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "file": 2
+ },
+ "WHFS8": {
+  "workout": "emom",
+  "version": "odd_layout",
+  "draft": 3,
+  "file": 3
+ },
+ "PQNEF": {
+  "workout": "emom",
+  "version": "odd_layout",
+  "draft": 2,
+  "file": 4
+ },
+ "N6EGP": {
+  "workout": "emom",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "file": 5
+ },
+ "XFG7F": {
+  "workout": "emom",
+  "version": "shorthand",
+  "draft": 1,
+  "file": 6
+ },
+ "GT6HY": {
+  "workout": "emom",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "file": 7
+ },
+ "D3RQ8": {
+  "workout": "emom",
+  "version": "shorthand",
+  "draft": 3,
+  "file": 8
+ },
+ "3J2AC": {
+  "workout": "emom",
+  "version": "coach_post",
+  "draft": 3,
+  "file": 9
+ },
+ "D9CY5": {
+  "workout": "emom",
+  "version": "odd_layout",
+  "draft": 1,
+  "file": 10
+ },
+ "HS9D8": {
+  "workout": "emom",
+  "version": "coach_post",
+  "draft": 2,
+  "file": 11
+ },
+ "GKVFB": {
+  "workout": "emom",
+  "version": "shorthand",
+  "draft": 2,
+  "file": 12
+ }
+}

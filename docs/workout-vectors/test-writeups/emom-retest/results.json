@@ -1,0 +1,68 @@
+{
+ "means": {
+  "shorthand": {
+   "olympic_lifting": 0.0,
+   "powerlifting_strength": 0.0,
+   "posterior_chain": 2.0,
+   "upper_body_pressing": 6.67,
+   "gymnastics_pulling": 12.0,
+   "gymnastics_pressing": 0.0,
+   "midline": 3.33,
+   "skill_coordination": 3.0,
+   "squat_cycling": 15.67,
+   "aerobic_capacity": 18.67,
+   "anaerobic_capacity": 20.67,
+   "mixed_modal_conditioning": 18.0
+  },
+  "kg_abbrev": {
+   "olympic_lifting": 0.0,
+   "powerlifting_strength": 0.0,
+   "posterior_chain": 1.33,
+   "upper_body_pressing": 7.33,
+   "gymnastics_pulling": 12.33,
+   "gymnastics_pressing": 0.0,
+   "midline": 4.33,
+   "skill_coordination": 3.67,
+   "squat_cycling": 17.33,
+   "aerobic_capacity": 18.67,
+   "anaerobic_capacity": 20.67,
+   "mixed_modal_conditioning": 14.33
+  },
+  "odd_layout": {
+   "olympic_lifting": 0.0,
+   "powerlifting_strength": 0.0,
+   "posterior_chain": 1.67,
+   "upper_body_pressing": 6.0,
+   "gymnastics_pulling": 12.0,
+   "gymnastics_pressing": 0.0,
+   "midline": 3.0,
+   "skill_coordination": 3.0,
+   "squat_cycling": 15.67,
+   "aerobic_capacity": 18.33,
+   "anaerobic_capacity": 23.33,
+   "mixed_modal_conditioning": 17.0
+  },
+  "coach_post": {
+   "olympic_lifting": 0.0,
+   "powerlifting_strength": 0.0,
+   "posterior_chain": 1.33,
+   "upper_body_pressing": 6.67,
+   "gymnastics_pulling": 12.33,
+   "gymnastics_pressing": 0.0,
+   "midline": 4.0,
+   "skill_coordination": 3.67,
+   "squat_cycling": 14.67,
+   "aerobic_capacity": 18.0,
+   "anaerobic_capacity": 20.67,
+   "mixed_modal_conditioning": 18.67
+  }
+ },
+ "pairs": {
+  "shorthand|kg_abbrev": 4.333333333333332,
+  "shorthand|odd_layout": 2.666666666666667,
+  "shorthand|coach_post": 2.333333333333335,
+  "kg_abbrev|odd_layout": 5.666666666666666,
+  "kg_abbrev|coach_post": 4.333333333333334,
+  "odd_layout|coach_post": 4.333333333333332
+ }
+}
