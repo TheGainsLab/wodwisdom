@@ -1,0 +1,722 @@
+{
+ "GF96S": {
+  "workout": "fran",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 1
+ },
+ "ZTUMV": {
+  "workout": "cindy",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 1
+ },
+ "248MM": {
+  "workout": "amrap_triplet",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 1
+ },
+ "52GDE": {
+  "workout": "rft_run_dl_hspu",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 1
+ },
+ "4TEE6": {
+  "workout": "intervals",
+  "version": "odd_layout",
+  "draft": 1,
+  "batch": 1
+ },
+ "P5JKC": {
+  "workout": "emom",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 1
+ },
+ "SEQD8": {
+  "workout": "chipper",
+  "version": "odd_layout",
+  "draft": 1,
+  "batch": 1
+ },
+ "RVZTH": {
+  "workout": "ladder",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 1
+ },
+ "MAMHS": {
+  "workout": "partner",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 1
+ },
+ "HLNDF": {
+  "workout": "rest_heavy",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 1
+ },
+ "JNTPN": {
+  "workout": "fran",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 2
+ },
+ "25ZAR": {
+  "workout": "cindy",
+  "version": "name_only",
+  "draft": 1,
+  "batch": 2
+ },
+ "P26ZT": {
+  "workout": "amrap_triplet",
+  "version": "odd_layout",
+  "draft": 1,
+  "batch": 2
+ },
+ "5CUQJ": {
+  "workout": "rft_run_dl_hspu",
+  "version": "odd_layout",
+  "draft": 1,
+  "batch": 2
+ },
+ "FCDHE": {
+  "workout": "intervals",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 2
+ },
+ "C723T": {
+  "workout": "emom",
+  "version": "odd_layout",
+  "draft": 1,
+  "batch": 2
+ },
+ "33F99": {
+  "workout": "chipper",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 2
+ },
+ "JRFAL": {
+  "workout": "ladder",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 2
+ },
+ "MFLUB": {
+  "workout": "partner",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 2
+ },
+ "X4XD5": {
+  "workout": "rest_heavy",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 2
+ },
+ "5ELXW": {
+  "workout": "fran",
+  "version": "name_only",
+  "draft": 1,
+  "batch": 3
+ },
+ "GL454": {
+  "workout": "cindy",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 3
+ },
+ "X8JYZ": {
+  "workout": "amrap_triplet",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 3
+ },
+ "SSVWL": {
+  "workout": "rft_run_dl_hspu",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 3
+ },
+ "G9MHW": {
+  "workout": "intervals",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 3
+ },
+ "7CGQ9": {
+  "workout": "emom",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 3
+ },
+ "N73Q9": {
+  "workout": "chipper",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 3
+ },
+ "2ZX23": {
+  "workout": "ladder",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 3
+ },
+ "9VCMD": {
+  "workout": "partner",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 3
+ },
+ "W8DXC": {
+  "workout": "rest_heavy",
+  "version": "odd_layout",
+  "draft": 1,
+  "batch": 3
+ },
+ "BMLSF": {
+  "workout": "fran",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 4
+ },
+ "W2VXX": {
+  "workout": "cindy",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 4
+ },
+ "F4RUA": {
+  "workout": "amrap_triplet",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 4
+ },
+ "4T93Z": {
+  "workout": "rft_run_dl_hspu",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 4
+ },
+ "MNRHW": {
+  "workout": "intervals",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 4
+ },
+ "LYRA7": {
+  "workout": "emom",
+  "version": "kg_abbrev",
+  "draft": 1,
+  "batch": 4
+ },
+ "DRN95": {
+  "workout": "chipper",
+  "version": "coach_post",
+  "draft": 1,
+  "batch": 4
+ },
+ "UUBXQ": {
+  "workout": "ladder",
+  "version": "odd_layout",
+  "draft": 1,
+  "batch": 4
+ },
+ "WHRBF": {
+  "workout": "partner",
+  "version": "odd_layout",
+  "draft": 1,
+  "batch": 4
+ },
+ "WFRMZ": {
+  "workout": "rest_heavy",
+  "version": "shorthand",
+  "draft": 1,
+  "batch": 4
+ },
+ "NHHK9": {
+  "workout": "fran",
+  "version": "name_only",
+  "draft": 2,
+  "batch": 1
+ },
+ "C4LUB": {
+  "workout": "cindy",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 1
+ },
+ "9RDDY": {
+  "workout": "amrap_triplet",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 1
+ },
+ "WFCUK": {
+  "workout": "rft_run_dl_hspu",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 1
+ },
+ "ER2U8": {
+  "workout": "intervals",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 1
+ },
+ "GUP6E": {
+  "workout": "emom",
+  "version": "odd_layout",
+  "draft": 2,
+  "batch": 1
+ },
+ "NYUUQ": {
+  "workout": "chipper",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 1
+ },
+ "GA6EN": {
+  "workout": "ladder",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 1
+ },
+ "JYKEP": {
+  "workout": "partner",
+  "version": "odd_layout",
+  "draft": 2,
+  "batch": 1
+ },
+ "LK5VZ": {
+  "workout": "rest_heavy",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 1
+ },
+ "M5MJL": {
+  "workout": "fran",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 2
+ },
+ "8PGTJ": {
+  "workout": "cindy",
+  "version": "name_only",
+  "draft": 2,
+  "batch": 2
+ },
+ "YSKFE": {
+  "workout": "amrap_triplet",
+  "version": "odd_layout",
+  "draft": 2,
+  "batch": 2
+ },
+ "N3HAM": {
+  "workout": "rft_run_dl_hspu",
+  "version": "odd_layout",
+  "draft": 2,
+  "batch": 2
+ },
+ "JM5RQ": {
+  "workout": "intervals",
+  "version": "odd_layout",
+  "draft": 2,
+  "batch": 2
+ },
+ "Z3SJH": {
+  "workout": "emom",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 2
+ },
+ "8P9RG": {
+  "workout": "chipper",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 2
+ },
+ "3V7D4": {
+  "workout": "ladder",
+  "version": "odd_layout",
+  "draft": 2,
+  "batch": 2
+ },
+ "QCXCK": {
+  "workout": "partner",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 2
+ },
+ "NNBFR": {
+  "workout": "rest_heavy",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 2
+ },
+ "FVBKK": {
+  "workout": "fran",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 3
+ },
+ "AJKF2": {
+  "workout": "cindy",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 3
+ },
+ "UUNVN": {
+  "workout": "amrap_triplet",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 3
+ },
+ "P9AYJ": {
+  "workout": "rft_run_dl_hspu",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 3
+ },
+ "BP3BQ": {
+  "workout": "intervals",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 3
+ },
+ "JDYKB": {
+  "workout": "emom",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 3
+ },
+ "H54E2": {
+  "workout": "chipper",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 3
+ },
+ "QH9KC": {
+  "workout": "ladder",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 3
+ },
+ "ZJYDJ": {
+  "workout": "partner",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 3
+ },
+ "X6PXF": {
+  "workout": "rest_heavy",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 3
+ },
+ "RBSSW": {
+  "workout": "fran",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 4
+ },
+ "PTMJ7": {
+  "workout": "cindy",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 4
+ },
+ "GVJT5": {
+  "workout": "amrap_triplet",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 4
+ },
+ "DX9GN": {
+  "workout": "rft_run_dl_hspu",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 4
+ },
+ "CVXH3": {
+  "workout": "intervals",
+  "version": "shorthand",
+  "draft": 2,
+  "batch": 4
+ },
+ "8PLMW": {
+  "workout": "emom",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 4
+ },
+ "DSAEJ": {
+  "workout": "chipper",
+  "version": "odd_layout",
+  "draft": 2,
+  "batch": 4
+ },
+ "UWUXK": {
+  "workout": "ladder",
+  "version": "kg_abbrev",
+  "draft": 2,
+  "batch": 4
+ },
+ "5SKG5": {
+  "workout": "partner",
+  "version": "coach_post",
+  "draft": 2,
+  "batch": 4
+ },
+ "4NT8B": {
+  "workout": "rest_heavy",
+  "version": "odd_layout",
+  "draft": 2,
+  "batch": 4
+ },
+ "LMWLP": {
+  "workout": "fran",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 1
+ },
+ "T2MXM": {
+  "workout": "cindy",
+  "version": "name_only",
+  "draft": 3,
+  "batch": 1
+ },
+ "S9NNT": {
+  "workout": "amrap_triplet",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 1
+ },
+ "8HCMW": {
+  "workout": "rft_run_dl_hspu",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 1
+ },
+ "VRP5Y": {
+  "workout": "intervals",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 1
+ },
+ "WVNBM": {
+  "workout": "emom",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 1
+ },
+ "Z4CZD": {
+  "workout": "chipper",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 1
+ },
+ "W7XVY": {
+  "workout": "ladder",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 1
+ },
+ "J6TGU": {
+  "workout": "partner",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 1
+ },
+ "SNV8H": {
+  "workout": "rest_heavy",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 1
+ },
+ "HZ2TN": {
+  "workout": "fran",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 2
+ },
+ "RKFVC": {
+  "workout": "cindy",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 2
+ },
+ "PTJQS": {
+  "workout": "amrap_triplet",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 2
+ },
+ "GCCUU": {
+  "workout": "rft_run_dl_hspu",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 2
+ },
+ "V8Q3B": {
+  "workout": "intervals",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 2
+ },
+ "2WFTM": {
+  "workout": "emom",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 2
+ },
+ "ZXGVU": {
+  "workout": "chipper",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 2
+ },
+ "U8MYD": {
+  "workout": "ladder",
+  "version": "odd_layout",
+  "draft": 3,
+  "batch": 2
+ },
+ "KTG8M": {
+  "workout": "partner",
+  "version": "odd_layout",
+  "draft": 3,
+  "batch": 2
+ },
+ "WYTN3": {
+  "workout": "rest_heavy",
+  "version": "odd_layout",
+  "draft": 3,
+  "batch": 2
+ },
+ "P7UT9": {
+  "workout": "fran",
+  "version": "name_only",
+  "draft": 3,
+  "batch": 3
+ },
+ "FMG2U": {
+  "workout": "cindy",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 3
+ },
+ "MJ3ST": {
+  "workout": "amrap_triplet",
+  "version": "odd_layout",
+  "draft": 3,
+  "batch": 3
+ },
+ "P3R5D": {
+  "workout": "rft_run_dl_hspu",
+  "version": "odd_layout",
+  "draft": 3,
+  "batch": 3
+ },
+ "F9QM2": {
+  "workout": "intervals",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 3
+ },
+ "PJFJY": {
+  "workout": "emom",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 3
+ },
+ "5Q4H5": {
+  "workout": "chipper",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 3
+ },
+ "TCANK": {
+  "workout": "ladder",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 3
+ },
+ "QN922": {
+  "workout": "partner",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 3
+ },
+ "QR44Q": {
+  "workout": "rest_heavy",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 3
+ },
+ "PFAYA": {
+  "workout": "fran",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 4
+ },
+ "2W2G3": {
+  "workout": "cindy",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 4
+ },
+ "VMDCH": {
+  "workout": "amrap_triplet",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 4
+ },
+ "XEXRT": {
+  "workout": "rft_run_dl_hspu",
+  "version": "shorthand",
+  "draft": 3,
+  "batch": 4
+ },
+ "PC3H7": {
+  "workout": "intervals",
+  "version": "odd_layout",
+  "draft": 3,
+  "batch": 4
+ },
+ "4X6JT": {
+  "workout": "emom",
+  "version": "odd_layout",
+  "draft": 3,
+  "batch": 4
+ },
+ "YJYGX": {
+  "workout": "chipper",
+  "version": "odd_layout",
+  "draft": 3,
+  "batch": 4
+ },
+ "Z494U": {
+  "workout": "ladder",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 4
+ },
+ "66VC9": {
+  "workout": "partner",
+  "version": "kg_abbrev",
+  "draft": 3,
+  "batch": 4
+ },
+ "LQMDR": {
+  "workout": "rest_heavy",
+  "version": "coach_post",
+  "draft": 3,
+  "batch": 4
+ }
+}
