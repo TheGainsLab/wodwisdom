@@ -15,6 +15,7 @@ import { withoutArchivedDays } from "./program-archive.ts";
 import { describeEngineDayPattern, describeEngineDayWork } from "./engine-day-text.ts";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { savedTargetsText } from "./engine-saved-targets.ts";
+import { unitNumber } from "./engine-day-rows.ts";
 import { pullRecentTraining, type RecentTrainingRows } from "./member-record.ts";
 
 export interface WorkoutLogRow {
@@ -318,7 +319,7 @@ export function formatEngineSession(session: EngineSessionRow): string {
   if (session.actual_pace) {
     const pace = parseFloat(session.actual_pace);
     if (!isNaN(pace)) {
-      parts.push(`@${Math.round(pace * 10) / 10} ${session.units}/min`);
+      parts.push(`@${unitNumber(pace, session.units)} ${session.units}/min`);
     }
   }
 
@@ -328,9 +329,9 @@ export function formatEngineSession(session: EngineSessionRow): string {
     const target = parseFloat(session.target_pace);
     if (!isNaN(ratio) && !isNaN(target)) {
       const pct = Math.round(ratio * 100);
-      parts.push(`target ${Math.round(target * 10) / 10}, ${pct}% of target`);
+      parts.push(`target ${unitNumber(target, session.units)}, ${pct}% of target`);
       // The targets as they were shown, part by part, when they differ: read from what was saved with the session (D111).
-      const shown = savedTargetsText(session.targets);
+      const shown = savedTargetsText(session.targets, session.units);
       if (shown) parts.push(`targets as shown, ${session.units}/min: ${shown}`);
     }
   }
