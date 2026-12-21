@@ -685,6 +685,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     const segs = layout?.parts ?? [];
     if (segs.length === 0) {
       // Edge case: go straight to logging
+      track('log_started', { kind: 'engine', via: 'no_timer' });
       setStage('logging');
       return;
     }
@@ -715,6 +716,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     setIntervalScores(segs.filter(s => s.type === 'work').map(() => ''));
     setIntervalsOpen(false);
     setTotalIsAuto(false);
+    // The path most sessions take (it fired nothing until 2026-12-21, so a
+    // session logged this way looked like it had no start at all).
+    track('log_started', { kind: 'engine', via: 'no_timer' });
     setStage('logging');
   };
 
@@ -745,6 +749,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
     if (!endAsked) { setEndAsked(true); return; }
     setEndAsked(false);
     setIsPaused(true);
+    track('log_started', { kind: 'engine', via: 'timer_skipped' });
     setStage('logging');
   };
 
@@ -1389,7 +1394,7 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
         <div className="engine-timer" style={{ color: 'var(--text)' }}>{formatTime(totalElapsed)}</div>
         <button
           className="engine-btn engine-btn-primary"
-          onClick={() => { track('log_started', { kind: 'engine' }); setStage('logging'); }}
+          onClick={() => { track('log_started', { kind: 'engine', via: 'timer_done' }); setStage('logging'); }}
         >
           Log your result →
         </button>

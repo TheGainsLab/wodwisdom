@@ -197,7 +197,7 @@ export default function AdminReportsPage({ session }: { session: Session }) {
 
                 <TrafficSection />
 
-                <Section title="Behavior — last 7 days" sub="From the in-app event log (stage D, capturing from Jul 18, 2026). Counts grow as events flow; zeros before the first deploy are expected.">
+                <Section title="Behavior — last 7 days" sub="From the in-app event log (capturing from Jul 18, 2026). Members only: admin accounts are left out. The programming funnel, profile saves and upgrade taps count from Dec 21, 2026.">
                   {behavior ? (
                     <table style={{ borderCollapse: 'collapse', width: '100%' }}>
                       <tbody>
@@ -206,10 +206,27 @@ export default function AdminReportsPage({ session }: { session: Session }) {
                           viewed <strong>{behavior.engine_funnel?.viewed ?? 0}</strong>
                           {' → '}timer <strong>{behavior.engine_funnel?.timer_started ?? 0}</strong>
                           {' → '}log form <strong>{behavior.engine_funnel?.log_started ?? 0}</strong>
+                          {behavior.engine_funnel?.log_no_timer != null && <> ({behavior.engine_funnel.log_no_timer} without the timer)</>}
                           {' → '}logged <strong>{behavior.engine_funnel?.logged ?? 0}</strong>
                         </td></tr>
+                        {behavior.program_funnel && (
+                          <tr><td style={tdStyle}>Programming funnel</td><td style={tdStyle}>
+                            day opened <strong>{behavior.program_funnel.viewed ?? 0}</strong>
+                            {' → '}Log opened <strong>{behavior.program_funnel.log_started ?? 0}</strong>
+                            {' → '}logs <strong>{behavior.program_funnel.logged ?? 0}</strong>
+                          </td></tr>
+                        )}
+                        {behavior.profile && (
+                          <tr><td style={tdStyle}>Profile</td><td style={{ ...tdStyle, whiteSpace: 'normal' }}>
+                            <strong>{behavior.profile.started_users ?? 0}</strong> members began editing
+                            {' · '}saves <strong>{behavior.profile.saves_ok ?? 0}</strong>
+                            {' · '}failed saves <strong>{behavior.profile.saves_failed ?? 0}</strong>
+                            {(behavior.profile.saves_failed ?? 0) > 0 && <span style={{ color: 'var(--text-dim)', fontSize: 12 }}> — {kv(behavior.profile.failed_on)}</span>}
+                          </td></tr>
+                        )}
                         <tr><td style={tdStyle}>Nutrition methods</td><td style={tdStyle}>{kv(behavior.nutrition_methods)}</td></tr>
                         <tr><td style={tdStyle}>Paywall hits</td><td style={tdStyle}>{kv(behavior.paywall_hits)}</td></tr>
+                        {behavior.upgrade_taps && <tr><td style={tdStyle}>Upgrade taps</td><td style={tdStyle}>{kv(behavior.upgrade_taps)}</td></tr>}
                         <tr><td style={tdStyle}>Billing portal opened</td><td style={{ ...tdStyle, whiteSpace: 'normal' }}>
                           {Array.isArray(behavior.billing_portal) && behavior.billing_portal.length > 0
                             ? behavior.billing_portal.join(', ')
@@ -225,7 +242,7 @@ export default function AdminReportsPage({ session }: { session: Session }) {
                         </td></tr>
                         <tr><td style={tdStyle}>Top routes</td><td style={{ ...tdStyle, whiteSpace: 'normal' }}>{kv(behavior.top_routes)}</td></tr>
                         <tr><td style={tdStyle}>Also</td><td style={tdStyle}>
-                          eval re-reads {behavior.other?.eval_viewed ?? 0} · profile opens {behavior.other?.profile_started ?? 0} · shares {behavior.other?.share_used ?? 0} · install prompts {behavior.other?.install_prompts ?? 0}
+                          eval re-reads {behavior.other?.eval_viewed ?? 0} · profile edits begun {behavior.other?.profile_started ?? 0} · shares {behavior.other?.share_used ?? 0} · install prompts {behavior.other?.install_prompts ?? 0}
                         </td></tr>
                       </tbody>
                     </table>

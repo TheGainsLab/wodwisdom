@@ -19,6 +19,7 @@ import { loadStimulusNotes } from '../lib/stimulusNotes';
 import { loggedHead, loggedLines, loggedOneLine } from '../lib/loggedBlockSummary';
 import BlockLog, { type DayLogController, type SavedBlockSnapshot, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
+import { track } from '../lib/appEvents';
 import { formatMovementName } from '../lib/movementName';
 
 interface ProgramBlock {
@@ -1852,7 +1853,15 @@ function V3BlockCard({ block, onUpdateMovement: saveMovement, onUpdateBlock: sav
               <button
                 type="button"
                 className={`block-edit-toggle${logPanelOpen ? ' block-coach-toggle--open' : ''}`}
-                onClick={() => { const n = !logPanelOpen; setLogPanelOpen(n); if (n) onEnsureCoaching?.(); }}
+                onClick={() => {
+                  const n = !logPanelOpen;
+                  setLogPanelOpen(n);
+                  if (n) {
+                    onEnsureCoaching?.();
+                    // Opening a block to log it, not to edit what is saved.
+                    if (!fullyLogged) track('log_started', { kind: 'program', block: block.block_type });
+                  }
+                }}
                 aria-expanded={logPanelOpen}
                 aria-label={fullyLogged ? 'Edit log' : 'Log block'}
               >

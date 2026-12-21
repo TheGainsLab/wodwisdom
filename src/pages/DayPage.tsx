@@ -11,6 +11,7 @@ import {
 } from './ProgramDetailPage';
 import type { BlockForm, DayLogController, SaveBlockPayload, SavedBlockSnapshot } from '../components/blockLog';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
+import { track } from '../lib/appEvents';
 import type { DayLogAnswer, DayLogState } from '../../supabase/functions/_shared/day-log-answer.ts';
 import type { PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
 
@@ -82,6 +83,10 @@ export default function DayPage(_props: { session: Session }) {
       }
       if (!active) return;
       setBlocks(blks);
+      // Once per day opened (not when the coach's change re-reads it), and
+      // only a day that can be logged: an archived program's day is a look back.
+      const archived = !!(wkRow as { programs?: { archived_at?: string | null } } | null)?.programs?.archived_at;
+      if (loadedDay.current !== workoutId && wkRow && blks.length > 0 && !archived) track('workout_viewed', { kind: 'program' });
       loadedDay.current = workoutId;
       setLoading(false);
     })();

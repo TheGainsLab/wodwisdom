@@ -10,18 +10,45 @@ import { supabase } from './supabase';
  * patterns into props.
  *
  *   page_view             { path }        feature touch + session depth
- *   workout_viewed        { kind, day? }  the train-without-log numerator
- *   timer_started         { day? }        did the workout happen in-app
- *   log_started           { kind }        friction: started vs submitted is
- *                                         derivable by joining real logs
+ *   workout_viewed        { kind }        the train-without-log numerator.
+ *                                         kind: engine | program (a day
+ *                                         that can be logged, once per open)
+ *   timer_started         { kind }        did the workout happen in-app
+ *   log_started           { kind, via?, block? }
+ *                                         friction: started vs submitted is
+ *                                         derivable by joining real logs.
+ *                                         engine: via = timer_done |
+ *                                         timer_skipped | no_timer, so every
+ *                                         way into the results form is
+ *                                         counted. program: block = the
+ *                                         block type whose Log was opened
+ *   engine_calibration_trial_started { kind }
+ *                                         is the calibration trial taken up
  *   nutrition_method      { method }      photo/barcode/search earn-keep
  *   eval_viewed           {}              does the eval have a shelf life
- *   paywall_hit           { feature }     which locked doors get knocked on
+ *   paywall_hit           { feature, at? } which locked doors get knocked on.
+ *                                         feature: engine | nutrition |
+ *                                         programming (at: step3, the locked
+ *                                         profile step, when it is opened)
+ *   upgrade_tapped        { plan, from }  which pitch sends people to
+ *                                         checkout. from: step3 | evaluation
  *   install_prompt        { outcome }     shown/accepted/dismissed
  *   billing_portal_opened {}              pre-churn intent, days early
  *   client_error          { path, msg }   silent breakage made visible
- *   profile_started       {}              the eval funnel's missing middle
+ *   profile_started       { step_done }   the eval funnel's missing middle:
+ *                                         the FIRST EDIT of a visit to the
+ *                                         profile (it was the page opening
+ *                                         until 2026-12-21, which only
+ *                                         repeated page_view). step_done =
+ *                                         the saved profile's highest
+ *                                         finished step, 0-3
+ *   profile_save          { ok, step_done?, review?, why?, field? }
+ *                                         does a save go through, and what
+ *                                         stops it. why: refused | network;
+ *                                         field: the one the server named
  *   share_used            { kind }        word-of-mouth machinery usage
+ *
+ * Written by the server, not from here: chat_topic_blocked (chat function).
  *
  * Fire-and-forget: failures are swallowed, offline events drop (v1 —
  * the derivable-by-join design keeps the important truths intact).
@@ -37,10 +64,12 @@ type AppEvent =
   | 'nutrition_method'
   | 'eval_viewed'
   | 'paywall_hit'
+  | 'upgrade_tapped'
   | 'install_prompt'
   | 'billing_portal_opened'
   | 'client_error'
   | 'profile_started'
+  | 'profile_save'
   | 'share_used';
 
 export function track(event: AppEvent, props: Record<string, string | number | boolean> = {}): void {
