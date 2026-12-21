@@ -75,7 +75,7 @@ Deno.test("the lookup reads and saves nothing; the chat mounts it for a Programm
   for (const one of ["trainedDayLogs(", "v3DaysFromRows(", "evidenceFromRecord(", "evidenceDayParts(", "weekLabel(", "runningWeek(d) === week"]) assert(src.includes(one), one);
   assertEquals(buildReadProgramDaysTool().input_schema.required, ["days"]);
   const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
-  assert(chat.includes('const lookupTool = (userTier === "ai_programming" || userTier === "all_access") && R.program.status !== "failed" && R.program.data.program?.id'));
+  assert(chat.includes('const lookupTool = (userTier === "ai_programming" || userTier === "all_access") && R.program.status !== "failed" && R.trained.status !== "failed" && R.program.data.program?.id'));
   assertEquals(chat.split("...(lookupTool ? [lookupTool] : []),").length - 1, 2);
   assert(chat.includes("if (lookupsMade >= LOOKUPS_PER_MESSAGE) {") && chat.includes("const readText = await readProgramDays(supa, record, tu.input);") && chat.includes("answer(readText);"));
   assert(chat.includes("read it with read_program_days before you answer") && chat.includes("Never describe a workout you have not been given or read."));

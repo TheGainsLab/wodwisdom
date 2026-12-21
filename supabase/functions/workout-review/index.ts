@@ -36,7 +36,7 @@ Rules:
 - Warmup and cooldown blocks do not need emphasis — they don't drive adaptation.
 - Use recent training to note fatigue or progression context.
 - WRITER'S DAY INTENT (when provided): anchor your Training Intent to this framing rather than re-deriving from the prescription.
-- Where the profile section says "No profile data": give general advice and suggest they add lifts/skills on their Profile for personalized scaling.
+- Where the profile section says "None on file.": coach the workout as it is written, say nothing about what this athlete can lift or do, and suggest they add their lifts and skills on their Profile for scaling that fits them. Where it says the profile could not be read, say so and do the same.
 - Be concise and practical. Athlete-focused voice.`;
 
 const METCON_PROMPT = `You are an expert CrossFit coach preparing an athlete for a conditioning workout. Coach ONLY the Metcon / Conditioning portion of the workout below. The day's other blocks may appear as FULL DAY context — factor their fatigue and interference (shared muscle groups, grip, spine load, sequencing) into your advice, but never coach or restate them.
@@ -132,7 +132,7 @@ ${BRIEFING_NUMBERS_RULE}
 - time_domain carries ONLY net-new strategy, in words: pacing, how the work should feel, and the judgment call. NEVER restate the scheme, sets, reps, %, rounds, or rest intervals — those are already shown to the athlete on the workout card. If you have nothing strategic to add beyond the prescription, keep time_domain to a single short sentence.
 - FULL DAY context (when provided) informs your advice — fatigue, interference, sequencing — but is never coached: no cues, faults, or strategy for other blocks, and mention another block only when it changes what you'd say about this one.
 - STRUCTURED PRESCRIPTION (when provided): treat its fields as authoritative over any numbers parsed from the prose in WORKOUT.
-- Where the profile section says "No profile data": give general advice and suggest they add lifts/skills on their Profile for personalized scaling.
+- Where the profile section says "None on file.": coach the workout as it is written, say nothing about what this athlete can lift or do, and suggest they add their lifts and skills on their Profile for scaling that fits them. Where it says the profile could not be read, say so and do the same.
 - THE ATHLETE'S EVALUATION (when provided) is the assessment they were shown on their profile. It is not the plan their program follows: do not say a block serves a ranked priority. Never propose changing the programmed session.
 - The athlete's goal, what they wrote about injuries, the movements they avoid, the equipment they do not have and their notes for their coach are in the profile section when they have entered them. Write your cues and scaling for THIS athlete: never cue around equipment they do not have, and respect what they said about an injury.`;
 
@@ -689,6 +689,15 @@ Deno.serve(async (req) => {
     const record = await loadMemberRecord(supa, user.id, { blockColumns: BLOCK_COLUMNS, movementColumns: MOVEMENT_COLUMNS, month: "member" }, ["account", "engine_detail", "coach_changes"]);
     const R = record.sections;
     if (R.profile.status === "failed") console.error("[workout-review] profile could not be read:", R.profile.error);
+    // An account that could not be read is not an account with no access:
+    // nothing is written and the member is asked to try again.
+    if (R.account!.status === "failed") {
+      console.error(JSON.stringify({ tag: "account_read_failed", fn: "workout-review", user: user.id, effect: "no briefing written", error: R.account!.error ?? null }));
+      return new Response(
+        JSON.stringify({ error: "We couldn't load your account. Please try again.", code: "ACCOUNT_UNAVAILABLE" }),
+        { status: 503, headers: { ...cors, "Content-Type": "application/json" } },
+      );
+    }
     const account = R.account!.data;
 
     // THE MEMBER'S TEXT (2026-12-07): the same sections the chat reads,
@@ -697,8 +706,10 @@ Deno.serve(async (req) => {
     // with them.
     const file = memberTextFromRecord(record, { reader: "coach" });
     const has = (k: string) => file.sections.some((sec) => sec.key === k);
-    const NO_PROFILE = "=== THEIR PROFILE ===\nNo profile data.\n\n";
-    const memberText = (has("profile") ? "" : NO_PROFILE) +
+    // The profile section is always in the file: what is saved, "None on
+    // file.", or that it could not be read (member-record-text.ts). No
+    // stand-in is written here.
+    const memberText =
       sectionsText(file, COACH_SECTIONS) +
       (has("profile") ? "\n" + MEMBER_PROFILE_RULES_BRIEFING : "") +
       (has("standings") ? STANDINGS_RULES_COACH : "") +

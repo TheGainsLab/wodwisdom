@@ -466,6 +466,17 @@ Deno.serve(async (req) => {
       }
     }
 
+    // On an Engine day everything said comes from their Engine record. One
+    // that could not be read is not one with nothing in it: the message is
+    // not answered and the member is asked to try again.
+    if (engineCoachingMode && record.sections.engine_detail!.status === "failed") {
+      console.error(JSON.stringify({ tag: "engine_read_failed", fn: "chat", user: user.id, effect: "message not answered", error: record.sections.engine_detail!.error ?? null }));
+      return new Response(
+        JSON.stringify({ error: "We couldn't load your Engine training. Please try again.", code: "ENGINE_UNAVAILABLE" }),
+        { status: 503, headers: { ...cors, "Content-Type": "application/json" } }
+      );
+    }
+
     // "Pace this" with no time trial on the machine and unit picked (owner,
     // 2026-12-19): the app's own fixed answer, worked out here from their
     // record, and the AI is not asked. The exchange is saved like any other,
@@ -1031,7 +1042,7 @@ Deno.serve(async (req) => {
     // The coach's lookup of a written day outside the month it is given in
     // full (2026-12-17). Mounted for a Programming member with a program: the
     // readers of THE WHOLE PROGRAM, which lists the weeks it can name.
-    const lookupTool = (userTier === "ai_programming" || userTier === "all_access") && R.program.status !== "failed" && R.program.data.program?.id
+    const lookupTool = (userTier === "ai_programming" || userTier === "all_access") && R.program.status !== "failed" && R.trained.status !== "failed" && R.program.data.program?.id
       ? buildReadProgramDaysTool()
       : null;
 

@@ -392,7 +392,8 @@ async function stageSkeleton(
         console.warn(`[generate-program-v3] week ${weekNum}: re-plan failed, filling from the stored skeleton:`, e instanceof Error ? e.message : String(e));
         // Did the NOTES ask for this re-plan? With no drift they were the
         // only trigger. With drift the classifier was never asked, so ask it
-        // now (failure path only; an error answers "fill").
+        // now (failure path only). A question that cannot be asked fails the
+        // job, which is tried again: it is never taken for "fill".
         const notesNeededIt = notes.length > 0 &&
           (drift.length === 0 || (await classifyNotesForReplan(notes)) === "replan");
         replan = { failed: true, notesNeededIt };

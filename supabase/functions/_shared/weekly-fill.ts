@@ -119,12 +119,16 @@ export const REPLAN_SYSTEM =
   "cannot change it. " +
   "Reply with exactly one word: replan or fill.";
 
-/** Cheap classifier (Haiku). Any failure → 'fill' (the safe, cheaper path). */
+/** Cheap classifier (Haiku). A failure is not an answer: it throws, the week
+ *  job fails and is tried again on the job's own schedule (week-retry.ts), so a
+ *  member's notes are never passed over because the question could not be asked. */
 export async function classifyNotesForReplan(notes: string[]): Promise<"replan" | "fill"> {
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
-  if (!apiKey || notes.length === 0) return "fill";
+  if (notes.length === 0) return "fill";
+  if (!apiKey) throw new Error("re-plan question not asked: no API key");
+  let resp: Response;
   try {
-    const resp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
+    resp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
@@ -134,13 +138,15 @@ export async function classifyNotesForReplan(notes: string[]): Promise<"replan" 
         messages: [{ role: "user", content: notes.map((n) => `- ${n}`).join("\n") }],
       }),
     }, 10_000);
-    if (!resp.ok) return "fill";
-    const data = await resp.json();
-    const text = ((data.content ?? []).find((b: { type?: string }) => b.type === "text")?.text ?? "").trim().toLowerCase();
-    return text.startsWith("replan") ? "replan" : "fill";
-  } catch {
-    return "fill";
+  } catch (e) {
+    throw new Error(`re-plan question not answered: ${e instanceof Error ? e.message : String(e)}`);
   }
+  if (!resp.ok) throw new Error(`re-plan question not answered: HTTP ${resp.status}`);
+  const data = await resp.json().catch(() => null);
+  const text = String(((data?.content ?? []) as Array<{ type?: string; text?: string }>).find((b) => b.type === "text")?.text ?? "").trim().toLowerCase();
+  if (text.startsWith("replan")) return "replan";
+  if (text.startsWith("fill")) return "fill";
+  throw new Error(`re-plan question not answered: the reply was neither word`);
 }
 
 export const WEEK_CLOCK_DAYS = 7;
