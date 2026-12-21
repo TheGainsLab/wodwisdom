@@ -77,7 +77,7 @@ describe('Engine day: the timer survives leaving the page', () => {
     await waitFor(() => expect(back.getByText('Skip to End')).toBeTruthy(), { timeout: 8000 });
     expect(back.getByText('Pause')).toBeTruthy();
     expect(back.queryByText('See workout')).toBeNull();
-    expect(document.body.classList.contains('engine-timer-live')).toBe(true);
+    await waitFor(() => expect(document.body.classList.contains('engine-timer-live')).toBe(true));
 
     // Ended: on the results form the tab bar is back and nothing is kept.
     fireEvent.click(back.getByText('Skip to End'));
