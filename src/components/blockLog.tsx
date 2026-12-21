@@ -104,17 +104,10 @@ export interface DayLogController {
 }
 
 // ── helpers ──
-// Match the coach review's common_faults to a movement by fuzzy name (same as
-// the old logger). Coaching is lazy — empty until the review loads.
-const normalizeName = (name: string): string => name.toLowerCase().replace(/[-\s'']/g, '').replace(/[^a-z0-9]/g, '');
+// A movement's faults are the ones the server matched to it when it paired
+// the briefing with the day (review-pairing.ts). Empty until the briefing loads.
 function faultsForMovement(coaching: ReviewBlock | null | undefined, movementName: string): string[] {
-  if (!coaching?.cues_and_faults) return [];
-  const n = normalizeName(movementName);
-  for (const cf of coaching.cues_and_faults) {
-    const rn = normalizeName(cf.movement);
-    if (rn === n || rn.includes(n) || n.includes(rn)) return cf.common_faults ?? [];
-  }
-  return [];
+  return coaching?.movement_faults?.[movementName] ?? [];
 }
 
 const inputStyle: React.CSSProperties = {

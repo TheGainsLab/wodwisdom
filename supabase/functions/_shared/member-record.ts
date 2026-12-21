@@ -290,29 +290,58 @@ export interface CalendarRows {
   blocks: Array<{ id: string; log_id: string; block_type: string | null; sort_order: number; score: string | null; rx: boolean | null; rpe: number | null; performed_date: string | null; sets_logged: number }>;
   /** The stored program days the logs point at. */
   days: Array<{ id: string; program_id: string; archived: boolean }>;
-  written: Array<{ program_workout_id: string; block_type: string | null; sort_order: number }>;
+  written: Array<{ program_workout_id: string; block_type: string | null; sort_order: number; format: string | null }>;
   archivedProgramIds: string[];
   engineDates: string[];
   activityDates: string[];
-  schedule: Array<{ id: string; scheduled_date: string; archived: boolean | null }>;
+  schedule: Array<{
+    id: string; scheduled_date: string; archived: boolean | null;
+    program: { program_workout_id: string; program_id: string; week_num: number; day_num: number; program_name: string | null } | null;
+    engine: { engine_workout_id: string; day_type: string | null; day_number: number | null; program_type: string | null; engine_position: number | null; engine_program: string | null } | null;
+  }>;
+  engineSessions: Array<{ id: string; date: string; modality: string | null; units: string | null; actual_pace: number | null; total_output: number | null }>;
+  timeTrials: Array<{ date: string; modality: string | null; units: string | null; calculated_rpm: number | null; total_output: number | null }>;
+  /** The Engine program they are on, and its days. */
+  engine: { track: string | null; days: EngineProgramDay[] };
+  /** The logged sets of the newest RECENT_SESSIONS_READ sessions. */
+  entries: Array<{ block_id: string; movement: string; sets: number | null; reps: number | null; reps_completed: number | null; hold_seconds: number | null; weight: number | null; weight_unit: string | null; sort_order: number }>;
+  hasProgramming: boolean;
 }
+/** How many of the newest sessions have their sets read for the Recent
+ *  workouts lines: the page lists the newest 200 sessions. */
+export const RECENT_SESSIONS_READ = 200;
 
 /** Everything the Training Log's calendar is worked out from: every log the
  *  member has, not a recent window. */
 export async function pullCalendarRows(supa: SupabaseClient, userId: string): Promise<CalendarRows> {
   type Log = CalendarRows["logs"][number];
-  const [logs, programs, engine, activities, scheduleRows] = await Promise.all([
+  type ScheduleRead = {
+    id: string; scheduled_date: string; program_workout_id: string | null; engine_workout_id: string | null;
+    engine_position: number | null; engine_program: string | null;
+    program_workouts: { program_id: string; week_num: number; day_num: number; programs: { name: string | null } | null } | null;
+    engine_workouts: { id: string; day_type: string | null; day_number: number | null; program_type: string | null } | null;
+  };
+  type EngineSessionRead = CalendarRows["engineSessions"][number];
+  const [logs, programs, engine, activities, scheduleRows, timeTrials, profile, hasProgramming] = await Promise.all([
     everyRow<Log>("workout_logs", (from, to) =>
       supa.from("workout_logs").select("id, source_id, workout_date, status").eq("user_id", userId).order("id").range(from, to)),
     everyRow<{ id: string; archived_at: string | null }>("programs", (from, to) =>
       supa.from("programs").select("id, archived_at").eq("user_id", userId).order("id").range(from, to)),
-    everyRow<{ date: string }>("engine_workout_sessions", (from, to) =>
-      supa.from("engine_workout_sessions").select("id, date").eq("user_id", userId).eq("completed", true).order("id").range(from, to)),
+    everyRow<EngineSessionRead>("engine_workout_sessions", (from, to) =>
+      supa.from("engine_workout_sessions").select("id, date, modality, units, actual_pace, total_output").eq("user_id", userId).eq("completed", true).order("id").range(from, to)),
     everyRow<{ date: string }>("athlete_activities", (from, to) =>
       supa.from("athlete_activities").select("id, date").eq("user_id", userId).order("id").range(from, to)),
-    everyRow<{ id: string; scheduled_date: string; program_workout_id: string | null; engine_workout_id: string | null; program_workouts: { program_id: string } | null; engine_workouts: { id: string } | null }>("training_schedule", (from, to) =>
-      supa.from("training_schedule").select("id, scheduled_date, program_workout_id, engine_workout_id, program_workouts(program_id), engine_workouts(id)").eq("user_id", userId).order("id").range(from, to)),
+    everyRow<ScheduleRead>("training_schedule", (from, to) =>
+      supa.from("training_schedule").select("id, scheduled_date, program_workout_id, engine_workout_id, engine_position, engine_program, program_workouts(program_id, week_num, day_num, programs(name)), engine_workouts(id, day_type, day_number, program_type)").eq("user_id", userId).order("id").range(from, to)),
+    everyRow<CalendarRows["timeTrials"][number]>("engine_time_trials", (from, to) =>
+      supa.from("engine_time_trials").select("id, date, modality, units, calculated_rpm, total_output").eq("user_id", userId).order("id").range(from, to)),
+    pullProfileRow(supa, userId),
+    pullEntitled(supa, userId, "programming"),
   ]);
+  // The Engine program they are on, and its days: a scheduled Engine day's
+  // number is read against it (schedule-text.ts scheduledEngineDay).
+  const track = engineSettingsOf(profile).track;
+  const engineDays = track ? await pullEngineProgramDays(supa, track) : [];
   const archivedProgramIds = programs.filter((p) => p.archived_at != null).map((p) => p.id);
   const archived = new Set(archivedProgramIds);
   const mine = new Set(programs.map((p) => p.id));
@@ -321,7 +350,9 @@ export async function pullCalendarRows(supa: SupabaseClient, userId: string): Pr
   const dayIds = [...new Set(logs.map((l) => l.source_id).filter((id): id is string => !!id))];
   // Fifty logs or days a read, each read paged: a log or a day has a handful
   // of blocks.
-  const [blockReads, dayReads, writtenReads] = await Promise.all([
+  // Recent workouts shows one line per movement: the sets of the newest sessions.
+  const recentIds = logs.slice().sort((a, b) => b.workout_date.localeCompare(a.workout_date) || b.id.localeCompare(a.id)).slice(0, RECENT_SESSIONS_READ).map((l) => l.id);
+  const [blockReads, dayReads, writtenReads, entryReads] = await Promise.all([
     Promise.all(inGroupsOf(logIds, 50).map((ids) =>
       everyRow<{ id: string; log_id: string; block_type: string | null; sort_order: number; score: string | null; rx: boolean | null; rpe: number | null; performed_date: string | null; workout_log_entries?: Array<{ count: number }> | null }>("workout_log_blocks", (from, to) =>
         supa.from("workout_log_blocks")
@@ -332,8 +363,13 @@ export async function pullCalendarRows(supa: SupabaseClient, userId: string): Pr
       everyRow<{ id: string; program_id: string }>("program_workouts", (from, to) =>
         supa.from("program_workouts").select("id, program_id").in("id", ids).order("id").range(from, to)))),
     Promise.all(inGroupsOf(dayIds, 50).map((ids) =>
-      everyRow<{ program_workout_id: string; block_type: string | null; sort_order: number }>("program_blocks_v2", (from, to) =>
-        supa.from("program_blocks_v2").select("id, program_workout_id, block_type, sort_order").in("program_workout_id", ids).order("id").range(from, to)))),
+      everyRow<{ program_workout_id: string; block_type: string | null; sort_order: number; scheme_format: { format?: string | null } | null }>("program_blocks_v2", (from, to) =>
+        supa.from("program_blocks_v2").select("id, program_workout_id, block_type, sort_order, scheme_format").in("program_workout_id", ids).order("id").range(from, to)))),
+    // A set marked not done is not logged work and is left out.
+    Promise.all(inGroupsOf(recentIds, 50).map((ids) =>
+      everyRow<CalendarRows["entries"][number] & { block_id: string | null }>("workout_log_entries", (from, to) =>
+        supa.from("workout_log_entries").select("id, block_id, movement, sets, reps, reps_completed, hold_seconds, weight, weight_unit, sort_order")
+          .or("completed.is.null,completed.eq.true").in("log_id", ids).order("id").range(from, to)))),
   ]);
 
   // A day counts as the member's only when its program is theirs.
@@ -346,7 +382,7 @@ export async function pullCalendarRows(supa: SupabaseClient, userId: string): Pr
       performed_date: b.performed_date, sets_logged: b.workout_log_entries?.[0]?.count ?? 0,
     })),
     days,
-    written: writtenReads.flat().filter((w) => stored.has(w.program_workout_id)).map((w) => ({ program_workout_id: w.program_workout_id, block_type: w.block_type, sort_order: w.sort_order })),
+    written: writtenReads.flat().filter((w) => stored.has(w.program_workout_id)).map((w) => ({ program_workout_id: w.program_workout_id, block_type: w.block_type, sort_order: w.sort_order, format: typeof w.scheme_format?.format === "string" ? w.scheme_format.format : null })),
     archivedProgramIds,
     engineDates: engine.map((e) => e.date),
     activityDates: activities.map((a) => a.date),
@@ -354,7 +390,21 @@ export async function pullCalendarRows(supa: SupabaseClient, userId: string): Pr
     // with its workout: a row whose day or workout is gone is not shown.
     schedule: scheduleRows
       .filter((s) => (s.program_workout_id && s.program_workouts) || (s.engine_workout_id && s.engine_workouts))
-      .map((s) => ({ id: s.id, scheduled_date: s.scheduled_date, archived: s.program_workout_id && s.program_workouts ? archived.has(s.program_workouts.program_id) : null })),
+      .map((s) => ({
+        id: s.id, scheduled_date: s.scheduled_date,
+        archived: s.program_workout_id && s.program_workouts ? archived.has(s.program_workouts.program_id) : null,
+        program: s.program_workout_id && s.program_workouts
+          ? { program_workout_id: s.program_workout_id, program_id: s.program_workouts.program_id, week_num: s.program_workouts.week_num, day_num: s.program_workouts.day_num, program_name: s.program_workouts.programs?.name?.trim() || null }
+          : null,
+        engine: s.engine_workout_id && s.engine_workouts
+          ? { engine_workout_id: s.engine_workout_id, day_type: s.engine_workouts.day_type, day_number: s.engine_workouts.day_number, program_type: s.engine_workouts.program_type, engine_position: s.engine_position, engine_program: s.engine_program }
+          : null,
+      })),
+    engineSessions: engine,
+    timeTrials,
+    engine: { track, days: engineDays },
+    entries: entryReads.flat().filter((e): e is CalendarRows["entries"][number] => typeof e.block_id === "string"),
+    hasProgramming,
   };
 }
 
@@ -460,6 +510,9 @@ export interface PoolRows {
   scheduledDayIds: string[];
   scheduledEngineIds: string[];
   engineDayNumbers: Array<number | null>;
+  /** Their Engine program's days, the catalog days those serve, and the
+   *  months unlocked for them as saved; null when they are on no Engine program. */
+  engine: { days: EngineProgramDay[]; catalog: Array<{ id: string; day_number: number; day_type: string }>; monthsUnlocked: number | null } | null;
 }
 
 /** What the add-training list is worked out from, beside the member's logs:
@@ -467,7 +520,7 @@ export interface PoolRows {
  *  already on the calendar, and which Engine days have been done. */
 export async function pullPoolRows(supa: SupabaseClient, userId: string, programIds: string[]): Promise<PoolRows> {
   type Day = PoolRows["days"][number];
-  const [dayReads, schedule, engine] = await Promise.all([
+  const [dayReads, schedule, engine, profile] = await Promise.all([
     Promise.all(inGroupsOf(programIds, 50).map((ids) =>
       everyRow<Day>("program_workouts", (from, to) =>
         supa.from("program_workouts").select("id, program_id, week_num, day_num, sort_order, status").in("program_id", ids).order("id").range(from, to)))),
@@ -475,7 +528,14 @@ export async function pullPoolRows(supa: SupabaseClient, userId: string, program
       supa.from("training_schedule").select("id, program_workout_id, engine_workout_id").eq("user_id", userId).order("id").range(from, to)),
     everyRow<{ program_day_number: number | null }>("engine_workout_sessions", (from, to) =>
       supa.from("engine_workout_sessions").select("id, program_day_number").eq("user_id", userId).eq("completed", true).order("id").range(from, to)),
+    pullProfileRow(supa, userId),
   ]);
+  const track = engineSettingsOf(profile).track;
+  const engineDays = track ? await pullEngineProgramDays(supa, track) : [];
+  const catalog = track
+    ? (await pullEngineCatalogDays(supa, engineDays.map((d) => d.engine_workout_day_number).filter((n): n is number => n != null))) as unknown as Array<{ id: string; day_number: number; day_type: string }>
+    : [];
+  const months = (profile as Record<string, unknown> | null)?.engine_months_unlocked;
   const days = dayReads.flat();
   const writtenReads = await Promise.all(inGroupsOf(days.filter((d) => d.status !== "outline").map((d) => d.id), 50).map((ids) =>
     everyRow<{ program_workout_id: string; block_type: string | null; block_label: string | null; block_scheme: string | null; sort_order: number; program_movements_v2: Array<{ movement: string; sort_order: number }> | null }>("program_blocks_v2", (from, to) =>
@@ -487,6 +547,7 @@ export async function pullPoolRows(supa: SupabaseClient, userId: string, program
     scheduledDayIds: schedule.map((s) => s.program_workout_id).filter((id): id is string => !!id),
     scheduledEngineIds: schedule.map((s) => s.engine_workout_id).filter((id): id is string => !!id),
     engineDayNumbers: engine.map((e) => e.program_day_number),
+    engine: track ? { days: engineDays, catalog: catalog.map((w) => ({ id: w.id, day_number: w.day_number, day_type: w.day_type })), monthsUnlocked: typeof months === "number" && Number.isFinite(months) ? months : null } : null,
   };
 }
 

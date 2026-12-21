@@ -13,7 +13,7 @@ import Nav from '../components/Nav';
 import CoachNotesBox from '../components/CoachNotesBox';
 import { loadCoachNotes, type CoachNote } from '../lib/coachNotes';
 import WorkoutBlocksDisplay, { BlockContent } from '../components/WorkoutBlocksDisplay';
-import { BlockCoachingBody, coachingForBlockType, CHEVRON_DOWN, type ReviewBlock } from '../components/reviewCoaching';
+import { BlockCoachingBody, coachingForBlock, CHEVRON_DOWN, type ReviewBlock } from '../components/reviewCoaching';
 import { useWorkoutReview } from '../lib/useWorkoutReview';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
 import { noteReadBy } from '../../supabase/functions/_shared/note-readers.ts';
@@ -1646,7 +1646,7 @@ export function V3DayView({ blocks, sourceId, workoutText, logging, readOnly, on
           onAddMovement={onAddMovement}
           onRemoveMovement={onRemoveMovement}
           canCoach={canCoach}
-          coaching={coachingForBlockType(review, b.block_type)}
+          coaching={coachingForBlock(review, b.sort_order)}
           coachingLoading={loading}
           coachingError={error}
           onEnsureCoaching={generate}

@@ -10,12 +10,13 @@ interface WorkoutCalendarProps {
   selectedDate?: string | null;
   /** Called when a day with workouts is tapped */
   onDayClick?: (dateKey: string) => void;
-  /**
-   * Optional per-date status for distinct scheduled-vs-completed styling.
-   * When provided, a date is clickable/styled if it has a status OR a count.
-   * Omit for the original count-only behavior (existing callers unaffected).
-   */
+  /** Each date's mark, as the server worked it out (training-calendar). */
   dayStatus?: Record<string, DayStatus>;
+  /** Dates with something scheduled, per month ("YYYY-MM"): the server's count. */
+  scheduledInMonth?: Record<string, number>;
+  /** The member's own date today ("YYYY-MM-DD"), from the server. Until it is
+   *  known no date is marked as today and none is offered for adding. */
+  today?: string | null;
   /** Dates with an outside activity: marked on their own, not as trained. */
   outsideDates?: Set<string>;
   /** Allow navigating into future months (scheduled days live in the future). */
@@ -39,7 +40,7 @@ function getIntensity(count: number): number {
   return 3;
 }
 
-export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClick, dayStatus, outsideDates, allowFuture }: WorkoutCalendarProps) {
+export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClick, dayStatus, outsideDates, allowFuture, scheduledInMonth, today: memberToday }: WorkoutCalendarProps) {
   const today = new Date();
   const [year, setYear] = useState(today.getFullYear());
   const [month, setMonth] = useState(today.getMonth());
@@ -57,16 +58,13 @@ export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClic
   };
 
   const isCurrentMonth = year === today.getFullYear() && month === today.getMonth();
-  const todayKey = toKey(today.getFullYear(), today.getMonth(), today.getDate());
+  const todayKey = memberToday ?? null;
 
   // Month stat: days scheduled. ("Days completed" was removed, founder
   // 2026-12-12: the calendar is a record of what was done, and each trained
   // date carries its own mark. Counting trained days belongs to Analytics.)
-  let daysScheduled = 0;
-  for (let d = 1; d <= daysInMonth; d++) {
-    const st = dayStatus?.[toKey(year, month, d)];
-    if (st === 'scheduled' || st === 'both') daysScheduled++;
-  }
+  // The count is the server's.
+  const daysScheduled = scheduledInMonth?.[toKey(year, month, 1).slice(0, 7)] ?? 0;
 
   return (
     <div className="wc-container">
@@ -92,17 +90,16 @@ export default function WorkoutCalendar({ workoutCounts, selectedDate, onDayClic
           const key = toKey(year, month, day);
           const count = workoutCounts[key] || 0;
           const intensity = getIntensity(count);
-          const isToday = isCurrentMonth && day === today.getDate();
+          const isToday = key === todayKey;
           const isSelected = selectedDate === key;
           const status = dayStatus?.[key];
           const outside = !!outsideDates?.has(key);
           const hasContent = count > 0 || !!status || outside;
-          // Trained = the prominent state (solid fill + check). Driven by status
-          // when provided, else by count for plain heat-map callers.
-          const isTrained = status ? (status === 'trained' || status === 'both') : count > 0;
+          // Trained = the prominent state (solid fill + check): the server's mark.
+          const isTrained = status === 'trained' || status === 'both';
           // With allowFuture (the calendar-first add flow), empty today-forward
           // dates are also tappable so the parent can open an "Add" panel.
-          const addable = !!allowFuture && key >= todayKey;
+          const addable = !!allowFuture && todayKey != null && key >= todayKey;
           const clickable = hasContent || addable;
           const statusClass = status ? ` wc-cell--${status}` : outside ? ' wc-cell--outside' : '';
           const title = status === 'scheduled' ? 'Scheduled'

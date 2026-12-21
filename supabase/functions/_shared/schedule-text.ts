@@ -11,6 +11,7 @@
  */
 import type { EngineProgramRows } from "./member-record.ts";
 import { weekLabel } from "./program-position-answer.ts";
+import { scheduledEngineDay } from "./scheduled-engine-day.ts";
 
 type Row = Record<string, unknown>;
 
@@ -47,11 +48,8 @@ export function scheduleText(
     const unnamed = `- ${date}: something is scheduled that is not a day of the program they are on, nor a day of their Engine program as it was read`;
     if (typeof r.engine_workout_id !== "string" || !catalog || !engine) { out.push(unnamed); continue; }
     const type = catalog.day_type ? typeName.get(catalog.day_type) ?? catalog.day_type.replace(/_/g, " ") : "";
-    const saved = typeof r.engine_position === "number" && typeof r.engine_program === "string" && r.engine_program === track ? r.engine_position : null;
-    const written = typeof catalog.program_type === "string" && catalog.program_type.startsWith("gen:");
-    const at = written ? [] : engine.days.filter((d) => d.engine_workout_day_number === catalog.day_number);
-    if (saved == null && !written && at.length === 0) { out.push(unnamed); continue; }
-    const position = saved ?? (at.length === 1 ? at[0].program_sequence_order : null);
+    const { position, inProgram } = scheduledEngineDay(r, catalog, track, engine.days);
+    if (!inProgram) { out.push(unnamed); continue; }
     out.push(position != null
       ? `- ${date}: Engine Day ${position}${type ? ` (${type})` : ""}`
       : `- ${date}: an Engine day${type ? ` (${type})` : ""}; which day of their program it is was not saved with it`);

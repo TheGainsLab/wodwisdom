@@ -185,6 +185,12 @@ export interface PoolAnswer {
   engine_done: Record<string, number>;
   /** The Engine days already on the calendar. */
   engine_scheduled_ids: string[];
+  /** The Engine days that can be put on the calendar: the days of their
+   *  program in the months unlocked for them, less the ones already on it,
+   *  in program order, each with how many times it has been done. Empty when
+   *  they are on no Engine program, or no unlocked month is saved for them
+   *  (a missing number is locked, as on the Engine day screen). */
+  engine_days: Array<{ id: string; position: number; day_number: number; month: number; day_type: string; done: number }>;
 }
 
 /** What a day holds, in a line: its strength lift and its metcon. */
@@ -210,6 +216,13 @@ export function poolAnswer(input: {
   scheduledEngineIds: readonly string[];
   /** The Engine day number of each completed Engine session. */
   engineDayNumbers: ReadonlyArray<number | null>;
+  /** Their Engine program's days, the catalog days those serve, and the
+   *  months unlocked for them as saved. */
+  engine?: {
+    days: ReadonlyArray<{ program_sequence_order: number; engine_workout_day_number: number | null; month: number | null }>;
+    catalog: ReadonlyArray<{ id: string; day_number: number; day_type: string }>;
+    monthsUnlocked: number | null;
+  } | null;
 }): PoolAnswer {
   const programs = input.programs.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)).map((p) => ({ id: p.id, name: p.name ?? "Program" }));
   const nameOf = new Map(programs.map((p) => [p.id, p.name]));
@@ -232,5 +245,14 @@ export function poolAnswer(input: {
 
   const engine_done: Record<string, number> = {};
   for (const n of input.engineDayNumbers) if (n != null) engine_done[String(n)] = (engine_done[String(n)] ?? 0) + 1;
-  return { programs, program_days, engine_done, engine_scheduled_ids: [...new Set(input.scheduledEngineIds)] };
+  const onCalendar = new Set(input.scheduledEngineIds);
+  const catalogDay = new Map((input.engine?.catalog ?? []).map((w) => [w.day_number, w]));
+  const unlocked = input.engine?.monthsUnlocked ?? null;
+  const engine_days: PoolAnswer["engine_days"] = [];
+  for (const d of (input.engine?.days ?? []).slice().sort((a, b) => a.program_sequence_order - b.program_sequence_order)) {
+    const w = d.engine_workout_day_number != null ? catalogDay.get(d.engine_workout_day_number) : undefined;
+    if (!w || d.month == null || unlocked == null || d.month > unlocked || onCalendar.has(w.id)) continue;
+    engine_days.push({ id: w.id, position: d.program_sequence_order, day_number: w.day_number, month: d.month, day_type: w.day_type, done: engine_done[String(w.day_number)] ?? 0 });
+  }
+  return { programs, program_days, engine_done, engine_scheduled_ids: [...onCalendar], engine_days };
 }
