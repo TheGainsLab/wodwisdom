@@ -1,39 +1,20 @@
 import { useState } from 'react';
-import type { GridRowData, SkillCostRow } from '../lib/performanceGrid';
+import type { SummaryGridRow, SummarySkill } from '../../supabase/functions/_shared/competition-summary-answer.ts';
 
-// Renders the 4×3 performance grid and the skill-cost table (founder spec,
-// 2026-10-03): every cell a percentile + its count, counts always visible,
-// nothing suppressed. Shared by the admin card now; athlete analytics next.
+// Every figure here is the server's (competition-summary.ts gridAnswer): the
+// rounded percentile and count in each cell, which time length is marked as
+// the weakest, and each skill's cost. This file draws them.
 
 const COL_LABELS = ['Short', 'Medium', 'Long', 'All'];
 
-function fmtPct(p: number | null): string {
-  return p === null ? '—' : String(Math.round(p));
-}
-
-/** The weakest time-domain column in the All row, flagged red when it sits
- *  meaningfully (≥10pp) under the row's All cell. Deterministic, no prose. */
-function weakColumn(rows: GridRowData[]): number | null {
-  const all = rows.find((r) => r.key === 'all');
-  if (!all) return null;
-  const overall = all.cells[3]?.pct;
-  if (overall == null) return null;
-  let worst: number | null = null;
-  for (let i = 0; i < 3; i++) {
-    const c = all.cells[i];
-    if (c.pct == null) continue;
-    if (worst === null || c.pct < (all.cells[worst].pct as number)) worst = i;
-  }
-  if (worst !== null && (all.cells[worst].pct as number) <= overall - 10) return worst;
-  return null;
-}
-
-export function PerformanceGrid({ title, subtitle, rows }: {
+export function PerformanceGrid({ title, subtitle, rows, weakest }: {
   title: string;
   subtitle: string;
-  rows: GridRowData[];
+  rows: SummaryGridRow[];
+  /** Which of short / medium / long is marked as the weakest, or null. */
+  weakest: number | null;
 }) {
-  const hot = weakColumn(rows);
+  const hot = weakest;
   return (
     <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 16px 12px', flex: '1 1 320px', minWidth: 0 }}>
       <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 2 }}>{title}</div>
@@ -53,7 +34,7 @@ export function PerformanceGrid({ title, subtitle, rows }: {
               <td style={{ fontSize: 11.5, color: 'var(--text-dim)', fontWeight: 600, width: 76 }}>{row.label}</td>
               {row.cells.map((cell, i) => {
                 const isAllCol = i === 3;
-                const isHot = hot === i && cell.pct != null;
+                const isHot = hot === i && cell.percentile != null;
                 return (
                   <td key={i} style={{
                     background: isAllCol ? 'var(--surface2, rgba(255,255,255,0.06))' : 'var(--bg, #101013)',
@@ -61,9 +42,9 @@ export function PerformanceGrid({ title, subtitle, rows }: {
                     borderRadius: 7, padding: '7px 4px', textAlign: 'center',
                   }}>
                     <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14.5, fontWeight: 700, color: isHot ? 'var(--accent)' : 'var(--text)' }}>
-                      {fmtPct(cell.pct)}
+                      {cell.percentile ?? '—'}
                     </div>
-                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{cell.n > 0 ? `${cell.n} ev` : ''}</div>
+                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{cell.workouts > 0 ? `${cell.workouts} ev` : ''}</div>
                   </td>
                 );
               })}
@@ -75,7 +56,7 @@ export function PerformanceGrid({ title, subtitle, rows }: {
   );
 }
 
-export function SkillCostTable({ rows, overallLabel }: { rows: SkillCostRow[]; overallLabel: string }) {
+export function SkillCostTable({ rows, overallLabel }: { rows: SummarySkill[]; overallLabel: string }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   if (rows.length === 0) return null;
   return (
@@ -86,8 +67,8 @@ export function SkillCostTable({ rows, overallLabel }: { rows: SkillCostRow[]; o
       </div>
       {rows.map((r) => {
         const isOpen = open.has(r.skill);
-        const costly = r.delta <= -10;
-        const mild = r.delta < -5 && !costly;
+        const costly = r.cost === 'costly';
+        const mild = r.cost === 'mild';
         const deltaColor = costly ? 'var(--accent)' : mild ? '#e8a33d' : 'var(--text-muted)';
         return (
           <div key={r.skill}>
@@ -104,18 +85,18 @@ export function SkillCostTable({ rows, overallLabel }: { rows: SkillCostRow[]; o
               }}
             >
               <span style={{ fontSize: 12, color: 'var(--text-dim)', flex: 1 }}>{r.skill}</span>
-              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13.5, fontWeight: 700, color: costly ? 'var(--accent)' : 'var(--text)' }}>{Math.round(r.pct)}</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>· {r.n} ev</span>
+              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13.5, fontWeight: 700, color: costly ? 'var(--accent)' : 'var(--text)' }}>{r.percentile}</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>· {r.workouts} ev</span>
               <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: deltaColor, width: 44, textAlign: 'right' }}>
-                {r.delta > 0 ? '+' : '−'}{Math.abs(Math.round(r.delta))}
+                {r.difference > 0 ? '+' : '−'}{Math.abs(r.difference)}
               </span>
               <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{isOpen ? '▴' : '▾'}</span>
             </div>
             {isOpen && (
               <div style={{ margin: '2px 0 8px', padding: '6px 12px 6px 14px', borderLeft: '2px solid var(--border)' }}>
-                {r.events.map((e, i) => (
+                {r.results.map((e, i) => (
                   <div key={i} style={{ fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.7, fontFamily: "'JetBrains Mono', monospace" }}>
-                    {e.label} · {Math.round(e.pct)}
+                    {e.label} · {e.percentile}
                   </div>
                 ))}
               </div>

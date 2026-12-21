@@ -72,7 +72,8 @@ const MOVEMENT_FIELDS: Record<string, (v: unknown) => boolean> = {
 };
 
 /** Pure: the fields to save, or the words for what is wrong with them. A new
- *  name always clears the tag, whatever was sent. */
+ *  name always clears the tag, whatever was sent; a scheme sets the reps to
+ *  its sum; a weight or unit change clears the percentage. */
 export function readMovementPatch(patch: unknown): { fields: Record<string, unknown> } | { problem: string } {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return { problem: W.field };
   const fields: Record<string, unknown> = {};
@@ -84,6 +85,11 @@ export function readMovementPatch(patch: unknown): { fields: Record<string, unkn
   }
   if (Object.keys(fields).length === 0) return { problem: W.field };
   if ("movement" in fields) fields.counts_toward = null;
+  // Worked out here, not by the page (build 20). Reps typed as a scheme
+  // ("21-15-9"): the reps are its sum. A weight or unit changed by hand: the
+  // percentage of a max belonged to the weight the program wrote, so it goes.
+  if (Array.isArray(fields.rep_scheme)) fields.reps = (fields.rep_scheme as number[]).reduce((a, b) => a + b, 0);
+  if ("weight" in fields || "weight_unit" in fields) fields.target_pct_1rm = null;
   return { fields };
 }
 

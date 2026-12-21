@@ -25,7 +25,7 @@ import { loadMemberProfile, pullMemberTimezone } from "../_shared/member-record.
 import { memberDay } from "../_shared/account-status.ts";
 import {
   ageBandFor, fetchPlacement, fetchWorkoutEntry, fieldOfDivision, fieldOfGender, fieldRefusal,
-  LOGGED_RESULT_REFUSALS, type LoggedResultRefusal, performedDate, placementColumns, SCORE_TYPES, type ScoreType,
+  LOGGED_RESULT_REFUSALS, type LoggedResultRefusal, performedDate, placementColumns, SCORE_TYPES, type ScoreType, scoreSent,
 } from "../_shared/logged-result.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -73,13 +73,18 @@ Deno.serve(async (req) => {
       ? body.competition_workout_id.trim()
       : "";
     const scoreType = typeof body.score_type === "string" ? body.score_type : "";
-    const scoreValue = typeof body.score_value === "number" ? body.score_value : NaN;
+    // The score as the number saved: a time is added up here from the
+    // minutes and seconds typed (build 20).
+    const sent = scoreSent(body);
     const finished = typeof body.finished === "boolean" ? body.finished : null;
     const notes = typeof body.notes === "string" && body.notes.trim() ? body.notes.trim() : null;
 
     if (!competitionWorkoutId) return refuse("MISSING_WORKOUT_ID");
     if (!SCORE_TYPES.includes(scoreType as ScoreType)) return refuse("INVALID_SCORE_TYPE");
-    if (!Number.isFinite(scoreValue) || scoreValue <= 0) return refuse("INVALID_SCORE_VALUE");
+    if ("refusal" in sent) {
+      return sent.refusal === "TIME_NOT_UNDER_CAP" ? json({ error: sent.error, code: sent.refusal }, 400) : refuse(sent.refusal);
+    }
+    const scoreValue = sent.value;
 
     // The profile, from the member record: gender is the field, age the age
     // band, body mass the power figures. Without it the field cannot be

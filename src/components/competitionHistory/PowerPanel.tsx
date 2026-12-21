@@ -125,6 +125,7 @@ export default function PowerPanel({
               bucket: row.time_length ?? undefined,
             }))}
             referenceValue={avgWPerKg}
+            peakValue={view.peak_w_per_kg}
             selectedKey={selected ? resultKey(selected) : null}
             onSelect={(k) => { const row = answer.rows[k]; if (row) open(row); }}
           />

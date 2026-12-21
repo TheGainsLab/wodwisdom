@@ -1,9 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
 import { useEntitlements } from '../hooks/useEntitlements';
-import { fetchProfileSteps } from '../lib/profileSteps';
-import { isSinceArchive } from '../lib/programArchive';
+import { fetchProfilePage } from '../lib/profileSteps';
 import { X } from 'lucide-react';
 
 // v2 (2026-10-08): timestamped dismissal that expires after 7 days — the
@@ -54,31 +52,14 @@ export default function ProfileBanner({ userId }: Props) {
       }
 
       // 3. T2 complete AND has at least one evaluation?
-      const [profileRes, evalRes, steps] = await Promise.all([
-        supabase
-          .from('athlete_profiles')
-          .select('programs_archived_at')
-          .eq('user_id', userId)
-          .maybeSingle(),
-        supabase
-          .from('profile_evaluations')
-          .select('id, created_at')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: false })
-          .limit(1),
-        // Whether step 2 is done: the server's answer (stage 5b).
-        fetchProfileSteps(),
-      ]);
+      // Whether step 2 is done and whether a finished evaluation counts (after
+      // a program archive, only one run since then): the server's answer.
+      const answer = await fetchProfilePage();
       if (cancelled) return;
       // Not known is not "unfinished": the banner asks for nothing it cannot see.
-      if (!steps) { setShouldShow(false); setChecking(false); return; }
-      // After a program archive (2026-11-21) only an evaluation run since
-      // then counts — a returner is prompted to run a fresh one.
-      const latestEval = evalRes.data?.[0] as { created_at?: string } | undefined;
-      const hasEvaluation = !!latestEval && isSinceArchive(
-        latestEval.created_at,
-        (profileRes.data as { programs_archived_at?: string | null } | null)?.programs_archived_at,
-      );
+      if (!answer) { setShouldShow(false); setChecking(false); return; }
+      const steps = answer.steps;
+      const hasEvaluation = answer.page.has_evaluation;
       if (steps.tier2.complete && hasEvaluation) {
         setShouldShow(false);
       } else {

@@ -148,17 +148,11 @@ function workoutsOf(
 
 const labelOf = (w: Workout) => `${w.year} ${LEVEL_WORDS[w.stage] ?? w.stage} ${w.name}${w.logged ? " (logged)" : ""}`;
 
-export function summaryAnswer(
-  competed: Tier4AllResultsEntry[],
-  logged: SummaryLoggedRow[],
-  catalog: SummaryCatalogWorkout[],
-): SummaryAnswer {
-  const workouts = workoutsOf(competed, logged, catalog);
-  const placed = workouts.filter((w): w is Workout & { worldwide: number } => w.worldwide != null);
-
-  const source: GridSourceRow[] = placed.map((w) => ({
-    timeDomain: w.timeLength, percentile: w.worldwide, hasBarbell: w.hasBarbell, skills: w.skills, label: labelOf(w),
-  }));
+/** The grid as shown, from its source rows: each cell's percentile and
+ *  count, the weakest time length when it is far enough under the overall,
+ *  and each skill's cost. The one place these are worked out: the member's
+ *  competition summary and the admin's view of a member both use it. */
+export function gridAnswer(source: GridSourceRow[]): Pick<SummaryAnswer, "grid_workouts" | "columns" | "grid" | "weakest_column" | "skills"> {
   const rows = computeGrid(source);
   const all = rows.find((r) => r.key === "all")!.cells;
   const overall = all[3].pct;
@@ -179,6 +173,58 @@ export function summaryAnswer(
     cost: s.delta <= -COSTLY_GAP ? "costly" : s.delta < -MILD_GAP ? "mild" : null,
     results: inGrid.filter((r) => r.skills.includes(s.skill)).map((r) => ({ label: r.label, percentile: Math.round(r.percentile) })),
   }));
+  return {
+    grid_workouts: inGrid.length,
+    columns: ["Short", "Medium", "Long", "All"],
+    grid: rows.map((r) => ({
+      key: r.key,
+      label: r.label,
+      cells: r.cells.map((c) => ({ percentile: c.pct == null ? null : Math.round(c.pct), workouts: c.n })),
+    })),
+    weakest_column: weakest,
+    skills,
+  };
+}
+
+/** The admin's view of one member: their logged program metcons that carry a
+ *  percentile, and their official results by cohort percentile. */
+export function trainingGridSource(blocks: ReadonlyArray<{ workout_date: string; block_label: string | null; time_domain: string | null; percentile: number; movements: string[] }>): GridSourceRow[] {
+  return blocks.map((b) => ({
+    timeDomain: timeLengthOf(b.time_domain),
+    percentile: b.percentile,
+    hasBarbell: hasBarbellMovementNames(b.movements),
+    skills: skillsInMovementNames(b.movements),
+    label: `${b.workout_date}${b.block_label ? ` · ${b.block_label}` : ""}`,
+  }));
+}
+const STAGE_SHORT: Record<string, string> = { open: "Open", quarterfinals: "QF", semifinals: "Semis", regional: "Regionals", games: "Games" };
+export function cohortGridSource(results: Tier4AllResultsEntry[]): GridSourceRow[] {
+  return results
+    .filter((r) => r?.result?.valid && typeof r.result.cohort_percentile === "number")
+    .map((r) => {
+      const movements = Array.isArray(r.workout?.movements) ? r.workout.movements : [];
+      return {
+        timeDomain: timeLengthOf(r.workout?.time_domain?.bucket),
+        percentile: r.result.cohort_percentile,
+        hasBarbell: hasBarbellEquipment(movements.map((m) => (m as { equipment?: string[] | null }).equipment ?? [])),
+        skills: skillsInMovementNames(movements.map((m) => String(m?.name ?? ""))),
+        label: `${r.year} ${STAGE_SHORT[r.stage] ?? r.stage} · ${r.workout_name}`,
+      };
+    });
+}
+
+export function summaryAnswer(
+  competed: Tier4AllResultsEntry[],
+  logged: SummaryLoggedRow[],
+  catalog: SummaryCatalogWorkout[],
+): SummaryAnswer {
+  const workouts = workoutsOf(competed, logged, catalog);
+  const placed = workouts.filter((w): w is Workout & { worldwide: number } => w.worldwide != null);
+
+  const source: GridSourceRow[] = placed.map((w) => ({
+    timeDomain: w.timeLength, percentile: w.worldwide, hasBarbell: w.hasBarbell, skills: w.skills, label: labelOf(w),
+  }));
+  const shown = gridAnswer(source);
 
   const best = [...placed]
     .sort((a, b) => b.worldwide - a.worldwide || b.year - a.year || a.id.localeCompare(b.id))
@@ -193,17 +239,25 @@ export function summaryAnswer(
       logged: w.logged,
     }));
 
+  return { total_workouts: workouts.length, ...shown, best };
+}
+
+/** A percentile as it is shown: one decimal place. Worked out here, once, for every screen. */
+export function percentileText(p: unknown): string | null {
+  return typeof p === "number" && Number.isFinite(p) ? p.toFixed(1) : null;
+}
+
+/** The service's bundle with each percentile also written as it is shown, so no screen rounds one. */
+export function bundleAsShown<T extends { competition_summary?: unknown; recent_raw_results?: unknown }>(bundle: T): T {
+  const cs = bundle.competition_summary as Record<string, unknown> | null | undefined;
+  const recent = bundle.recent_raw_results;
   return {
-    total_workouts: workouts.length,
-    grid_workouts: inGrid.length,
-    columns: ["Short", "Medium", "Long", "All"],
-    grid: rows.map((r) => ({
-      key: r.key,
-      label: r.label,
-      cells: r.cells.map((c) => ({ percentile: c.pct == null ? null : Math.round(c.pct), workouts: c.n })),
-    })),
-    weakest_column: weakest,
-    skills,
-    best,
+    ...bundle,
+    competition_summary: cs && typeof cs === "object"
+      ? { ...cs, latest_percentile_text: percentileText(cs.latest_percentile) }
+      : cs,
+    recent_raw_results: Array.isArray(recent)
+      ? recent.map((r) => (r && typeof r === "object" ? { ...r, percentile_text: percentileText((r as Record<string, unknown>).percentile) } : r))
+      : recent,
   };
 }

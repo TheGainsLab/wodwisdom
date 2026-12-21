@@ -6,8 +6,7 @@ import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { MessageSquare, Trophy, Flame, Dumbbell, Apple, BookOpen, Gauge, User, ChevronRight, Lock, Settings, Shield } from 'lucide-react';
 import type { PositionAnswer } from '../../supabase/functions/_shared/program-position-answer.ts';
-import { isSinceArchive } from '../lib/programArchive';
-import { fetchProfileSteps } from '../lib/profileSteps';
+import { fetchProfilePage } from '../lib/profileSteps';
 import { READY_TO_GENERATE } from '../lib/profileFormRules';
 import InstallPrompt from '../components/InstallPrompt';
 
@@ -37,6 +36,8 @@ export default function HomePage({ session }: { session: Session }) {
   // Step 3 (Make it Personal) is filled in, by the profile page's own rule.
   const [step3Done, setStep3Done] = useState(false);
   const [hasEvaluation, setHasEvaluation] = useState(false);
+  // Holds the Engine and not Programming: the server's answer.
+  const [engineOnly, setEngineOnly] = useState(false);
   const [hasProgram, setHasProgram] = useState(false);
   // Their next program day, from the server (program-position).
   const [nextUp, setNextUp] = useState<PositionAnswer | null>(null);
@@ -56,35 +57,31 @@ export default function HomePage({ session }: { session: Session }) {
     (async () => {
       setLoading(true);
       try {
-        const [progRes, profileRes, evalRes, steps] = await Promise.all([
+        const [progRes, profileRes, answer] = await Promise.all([
           // Archived programs (2026-11-21) are kept to look back on but are not
           // "a program": a returner sees what a new subscriber sees.
           supabase.from('programs').select('id').eq('user_id', session.user.id).neq('committed', false).is('archived_at', null).limit(1),
-          supabase.from('athlete_profiles').select('lifts, skills, conditioning, competition_athlete_id, programs_archived_at, engine_program_version').eq('user_id', session.user.id).maybeSingle(),
-          // Finished evaluations only, as the profile page counts them: one still
-          // being written, or one that failed, is not an evaluation yet.
-          supabase.from('profile_evaluations').select('id, created_at').eq('user_id', session.user.id).eq('status', 'complete').order('created_at', { ascending: false }).limit(1),
-          // Which profile steps are done: the server's answer, never worked
-          // out here (stage 5b). Unknown (null) leaves every step not shown as done.
-          fetchProfileSteps(),
+          supabase.from('athlete_profiles').select('competition_athlete_id, engine_program_version').eq('user_id', session.user.id).maybeSingle(),
+          // Which profile steps are done, whether the profile holds any numbers,
+          // whether a finished evaluation counts, and which story Home tells: the
+          // server's answer, never worked out here. Unknown (null) leaves every
+          // step not shown as done.
+          fetchProfilePage(),
         ]);
         if (cancelled) return;
         if (profileRes.data) {
-          const d = profileRes.data as { lifts?: Record<string, unknown>; skills?: Record<string, unknown>; conditioning?: Record<string, unknown>; competition_athlete_id?: string | null; programs_archived_at?: string | null; engine_program_version?: string | null };
+          const d = profileRes.data as { competition_athlete_id?: string | null; engine_program_version?: string | null };
           setHasEngineProgram(!!d.engine_program_version);
-          const hasLifts = d.lifts && Object.values(d.lifts).some((v) => typeof v === 'number' && v > 0);
-          const hasSkills = d.skills && Object.values(d.skills).some((v) => v && v !== 'none');
-          const hasConditioning = d.conditioning && Object.values(d.conditioning).some((v) => !!v);
-          setHasProfile(!!(hasLifts || hasSkills || hasConditioning));
           setHasCompetitionLink(!!d.competition_athlete_id);
         }
+        const steps = answer?.steps ?? null;
         setBasicsDone(steps?.tier1.complete === true);
         setProfileReviewed(steps?.tier2.complete === true);
         setStep3Done(steps?.tier3.complete === true);
+        setHasProfile(answer?.page.has_profile_data === true);
         // After an archive only an evaluation run since then counts.
-        const latestEval = evalRes.data?.[0] as { created_at?: string } | undefined;
-        const archivedAt = (profileRes.data as { programs_archived_at?: string | null } | null)?.programs_archived_at ?? null;
-        setHasEvaluation(!!latestEval && isSinceArchive(latestEval.created_at, archivedAt));
+        setHasEvaluation(answer?.page.has_evaluation === true);
+        setEngineOnly(answer?.page.engine_only === true);
         setHasProgram(!!(progRes.data && progRes.data.length > 0));
         if (progRes.data && progRes.data.length > 0) {
           // Read after the page is up; a failed read leaves the plain card.
@@ -110,7 +107,6 @@ export default function HomePage({ session }: { session: Session }) {
   // them. They get an Engine hero instead (set up → train); the profile and
   // evaluation stay one tile away. Programming / All Access keep this card:
   // the evaluation is required for a program.
-  const engineOnly = !isAdmin && hasEngine && !hasProgramming;
   const showWelcomeCard = !hasEvaluation && !engineOnly;
 
   // ── Context card: the single most relevant next action. ──
@@ -137,12 +133,10 @@ export default function HomePage({ session }: { session: Session }) {
           also: { label: 'See the whole program', to: `/programs/${nextUp.program_id}` },
         };
       }
-      if (nextUp && nextUp.days_left_behind > 0) {
-        // Nothing is next, but earlier days were left untrained: do not say every day is logged.
-        return { kicker: 'AI Programming', title: "You're up to date", body: 'You have trained to the end of what is written. Your next week is written from what you logged and what you tell your coach.', cta: 'Open my program', to: `/programs/${nextUp.program_id}` };
-      }
-      if (nextUp) {
-        return { kicker: 'AI Programming', title: "You're up to date", body: 'Every written day has training logged. Your next week is written from what you logged and what you tell your coach.', cta: 'Open my program', to: `/programs/${nextUp.program_id}` };
+      // Nothing is next: the card's words are the server's (it does not say
+      // every day is logged when earlier days were left untrained).
+      if (nextUp?.up_to_date) {
+        return { kicker: 'AI Programming', title: nextUp.up_to_date.title, body: nextUp.up_to_date.body, cta: 'Open my program', to: `/programs/${nextUp.program_id}` };
       }
       return { title: "Today's training", body: 'Pick up your program — view your calendar, start a session, and log your results.', cta: 'Open My Programs', to: '/programs' };
     }

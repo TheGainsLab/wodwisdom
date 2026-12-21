@@ -60,7 +60,7 @@ describe('logging a competition result: the server saves it whole', () => {
   });
 
   it('saved but the placement could not be had: the result shows, with no percentile', async () => {
-    const { view, logged } = await open(() => ({ result: { id: 'r1', avg_power_watts: null, avg_w_per_kg: null }, placement: null }));
+    const { view, logged } = await open(() => ({ result: { id: 'r1', score_value: 300, avg_power_watts: null, avg_w_per_kg: null }, placement: null }));
     fireEvent.change(view.getByPlaceholderText('reps'), { target: { value: '300' } });
     fireEvent.click(view.getByText('Log result'));
     await waitFor(() => expect(view.container.textContent).toContain('300 reps'));

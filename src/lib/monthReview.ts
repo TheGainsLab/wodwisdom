@@ -24,7 +24,10 @@ export interface ProgramReview {
   skills: ReviewBlock;
   metcons: ReviewMetcon[];
   outside: ReviewOutside[];
+  /** Every count shown beside a list, counted by the server. */
+  counts: { weeks: Record<string, number>; strength: ReviewBlockCounts; accessory: ReviewBlockCounts; skills: ReviewBlockCounts; metcons: number; outside: number };
 }
+export interface ReviewBlockCounts { items: number; notes: number; sessions: Record<string, number> }
 
 export interface EngineReviewSession {
   date: string; machine: string; structure: string; output: string; pace: string; target: string;
@@ -38,6 +41,8 @@ export interface EngineReview {
   machines: Array<{ name: string; sessions: number }>;
   timeTrials: EngineReviewSession[];
   types: Array<{ name: string; sessions: EngineReviewSession[] }>;
+  /** Every count shown beside a list, counted by the server. */
+  counts: { weeks: Record<string, number>; machines: number; time_trials: number; sessions: number; types: Record<string, number> };
 }
 
 export interface ReviewList {

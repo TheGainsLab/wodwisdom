@@ -93,6 +93,12 @@ export interface ProfilePageAnswer {
   needs_basics: boolean;
   /** Their programs were archived once: only an evaluation since then counts. */
   is_returner: boolean;
+  /** Any lift above zero, any skill rated above none, or any benchmark saved. */
+  has_profile_data: boolean;
+  /** A finished evaluation run since their most recent archive exists (shown or not). */
+  has_evaluation: boolean;
+  /** Holds the Engine and not Programming (and is not an admin): Home tells the Engine story. */
+  engine_only: boolean;
   evaluation: {
     /** Credits as saved; null when none is saved. */
     credits: number | null;
@@ -162,6 +168,12 @@ export function profilePageAnswer(rows: ProfilePageRows, now: Date = new Date())
     units: p.units === "kg" ? "kg" : p.units === "lbs" ? "lbs" : null,
     needs_basics: !(typeof p.gender === "string" && p.gender !== "") || p.bodyweight == null || p.bodyweight === "" || p.age == null || !Number.isFinite(Number(p.age)),
     is_returner: archivedAt != null,
+    has_profile_data:
+      Object.values(lifts).some((v) => typeof v === "number" && v > 0) ||
+      Object.values((p.skills && typeof p.skills === "object" ? p.skills : {}) as Record<string, unknown>).some((v) => !!v && v !== "none") ||
+      Object.values(cond).some((v) => !!v),
+    has_evaluation: rows.evaluations.some((e) => e.status === "complete" && isSinceArchive(e.created_at, archivedAt)),
+    engine_only: !isAdmin && rows.features.includes("engine") && !programming,
     evaluation: {
       credits, has_credit,
       can_run: steps.canRunEval && has_credit,

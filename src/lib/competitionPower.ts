@@ -9,6 +9,9 @@ import { createContext, useContext } from 'react';
 export interface PowerFigure {
   watts: number;
   w_per_kg: number | null;
+  /** The two figures as the server wrote them for the share card. */
+  watts_text: string;
+  w_per_kg_text: string | null;
   basis: 'your_bodyweight' | 'standard_body_mass' | 'as_logged';
   basis_words: string;
 }
@@ -31,6 +34,8 @@ export interface PowerRow {
 export interface PowerView {
   workouts: number;
   average_w_per_kg: number | null;
+  /** The highest W/kg among them, from the server; null with no workouts. */
+  peak_w_per_kg: number | null;
   ranked: string[];
   oldest_first: string[];
 }

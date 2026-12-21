@@ -251,7 +251,13 @@ export default function DayPage(_props: { session: Session }) {
       previous = b.movements[idx];
       return { ...b, movements: b.movements.map((m, i) => i === idx ? { ...m, ...patch } : m) };
     }));
-    try { await programEdit({ action: 'movement_update', movement_id: movementId, patch }); }
+    try {
+      // What was saved is the server's answer: it works out the reps of a
+      // scheme and clears the percentage on a hand-typed weight (build 20).
+      const said = await programEdit({ action: 'movement_update', movement_id: movementId, patch }) as { saved?: Partial<ProgramMovementV2> } | null;
+      const saved = said?.saved;
+      if (saved) setBlocks(prev => prev.map(b => ({ ...b, movements: b.movements.map(m => m.id === movementId ? { ...m, ...saved } : m) })));
+    }
     catch (e) {
       const restore = previous;
       if (restore) setBlocks(prev => prev.map(b => ({ ...b, movements: b.movements.map(m => m.id === movementId ? restore : m) })));

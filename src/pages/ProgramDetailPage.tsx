@@ -16,7 +16,6 @@ import WorkoutBlocksDisplay, { BlockContent } from '../components/WorkoutBlocksD
 import { BlockCoachingBody, coachingForBlock, CHEVRON_DOWN, type ReviewBlock } from '../components/reviewCoaching';
 import { useWorkoutReview } from '../lib/useWorkoutReview';
 import { loadStimulusNotes } from '../lib/stimulusNotes';
-import { noteReadBy } from '../../supabase/functions/_shared/note-readers.ts';
 import { loggedHead, loggedLines, loggedOneLine } from '../lib/loggedBlockSummary';
 import BlockLog, { type DayLogController, type SavedBlockSnapshot, isLoggableBlock, isRowLoggerBlock } from '../components/blockLog';
 import { formatArchiveDate } from '../lib/programArchive';
@@ -156,26 +155,6 @@ export interface BlockProposal {
   movements: BlockProposalMovement[];
 }
 
-/** Mirror save-program-v3's reconcileReps: rep_scheme present → reps = sum.
- *  A one-element scheme next to sets>1 collapses to plain reps (the shape
- *  that under-logged Rx); a lone element without sets stays — metcon
- *  convention uses [10] for one AMRAP round. */
-export function reconcileReps(
-  reps: number | null | undefined,
-  repScheme: number[] | null | undefined,
-  sets?: number | null,
-): { reps: number | null; rep_scheme: number[] | null } {
-  if (!Array.isArray(repScheme) || repScheme.length === 0) {
-    return { reps: reps ?? null, rep_scheme: null };
-  }
-  const cleaned = repScheme.filter((n) => Number.isFinite(n) && n > 0 && n <= 1000);
-  if (cleaned.length === 0) return { reps: reps ?? null, rep_scheme: null };
-  if (cleaned.length === 1 && typeof sets === 'number' && sets > 1) {
-    return { reps: cleaned[0], rep_scheme: null };
-  }
-  return { reps: cleaned.reduce((a, b) => a + b, 0), rep_scheme: cleaned };
-}
-
 const DAY_TYPE_LABELS: Record<string, string> = {
   strength: 'Strength Day',
   metcon: 'Metcon Day',
@@ -250,15 +229,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const monthFilter = searchParams.get('month') ? parseInt(searchParams.get('month')!, 10) : null;
-  const { isAdmin, hasFeature, hasEngineAccess } = useEntitlements(session.user.id);
-  // Who reads a "tell your coach" note, for THIS member (note-readers.ts):
-  // the Engine reads notes only with AI Sequencing on.
-  const [aiSequencing, setAiSequencing] = useState(false);
-  useEffect(() => {
-    supabase.from('athlete_profiles').select('engine_ai_sequencing').eq('user_id', session.user.id).maybeSingle()
-      .then(({ data }) => setAiSequencing(data?.engine_ai_sequencing === true), () => {});
-  }, [session.user.id]);
-  const notesReadBy = noteReadBy({ hasProgramming: true, hasEngine: hasEngineAccess || hasFeature('engine'), aiSequencing });
+  const { isAdmin } = useEntitlements(session.user.id);
   // "Tell your coach" notes (founder, 2026-11-12): written under a week's
   // days, surfaced in the collapsed row and a one-line summary up top.
   const [coachNotes, setCoachNotes] = useState<CoachNote[]>([]);
@@ -299,6 +270,9 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
   // badges and which weeks carry a "tell your coach" box. The page draws it.
   const [position, setPosition] = useState<PositionAnswer | null>(null);
   const [positionFailed, setPositionFailed] = useState(false);
+  // Who reads a "tell your coach" note, for THIS member: the server's words
+  // (the Engine reads notes only with AI Sequencing on).
+  const notesReadBy = position?.notes_read_by ?? undefined;
   const readPosition = async (): Promise<PositionAnswer | null> => {
     if (!id) return null;
     const { data, error } = await supabase.functions.invoke('program-position', { body: { program_id: id } });
@@ -401,7 +375,19 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
       }
       return next;
     });
-    try { await programEdit({ action: 'movement_update', movement_id: movementId, patch }); }
+    try {
+      // What was saved is the server's answer: it works out the reps of a
+      // scheme and clears the percentage on a hand-typed weight (build 20).
+      const said = await programEdit({ action: 'movement_update', movement_id: movementId, patch }) as { saved?: Partial<ProgramMovementV2> } | null;
+      const saved = said?.saved;
+      if (saved) setV3BlocksByWorkout(prev => {
+        const next = new Map(prev);
+        for (const [wid, blocks] of next) {
+          next.set(wid, blocks.map(b => ({ ...b, movements: b.movements.map(m => m.id === movementId ? { ...m, ...saved } : m) })));
+        }
+        return next;
+      });
+    }
     catch (e) {
       const restore = previous;
       if (restore) setV3BlocksByWorkout(prev => {
@@ -1410,7 +1396,8 @@ export function v3BlocksToProse(blocks: ProgramBlockV2[]): string {
       const repStr = formatRepPrescription(m);
       if (repStr) parts.push(repStr);
     }
-    if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? 'lbs'}`);
+    // The unit as saved; with none saved, none is shown.
+    if (m.weight != null) parts.push(`${m.weight}${m.weight_unit ?? ''}`);
     if (m.rpe != null) parts.push(`RPE ${m.rpe}`);
     if (m.time_seconds != null) parts.push(formatDuration(m.time_seconds));
     if (hasDistance) parts.push(formatDistance(m));
@@ -1991,7 +1978,7 @@ export function movementToLine(m: BlockProposalMovement): string {
   }
   if (m.weight != null) {
     const pct = m.target_pct_1rm != null ? ` (${Math.round(m.target_pct_1rm)}%)` : '';
-    parts.push(`${m.weight}${m.weight_unit ?? 'lbs'}${pct}`);
+    parts.push(`${m.weight}${m.weight_unit ?? ''}${pct}`);
   }
   if (m.rpe != null) parts.push(`RPE ${m.rpe}`);
   if (m.time_seconds != null) parts.push(formatDuration(m.time_seconds));
@@ -2013,7 +2000,7 @@ function V3MovementRow({ movement, logged }: { movement: ProgramMovementV2; logg
   }
   if (movement.weight != null) {
     const pct = movement.target_pct_1rm != null ? ` (${Math.round(movement.target_pct_1rm)}%)` : '';
-    parts.push(`${movement.weight}${movement.weight_unit ?? 'lbs'}${pct}`);
+    parts.push(`${movement.weight}${movement.weight_unit ?? ''}${pct}`);
   }
   if (movement.rpe != null) parts.push(`RPE ${movement.rpe}`);
   if (movement.time_seconds != null) parts.push(formatDuration(movement.time_seconds));
@@ -2078,7 +2065,9 @@ function V3MovementEditRow({ movement, onUpdate, onRemove }: {
   const [sets, setSets] = useState<string>(movement.sets != null ? String(movement.sets) : '');
   const [reps, setReps] = useState<string>(repsToText(movement));
   const [weight, setWeight] = useState<string>(movement.weight != null ? String(movement.weight) : '');
-  const [unit, setUnit] = useState<'lbs' | 'kg'>((movement.weight_unit as 'lbs' | 'kg') ?? 'lbs');
+  // The unit as saved; with none saved the picker shows none until one is chosen.
+  const savedUnit: 'lbs' | 'kg' | '' = movement.weight_unit === 'lbs' || movement.weight_unit === 'kg' ? movement.weight_unit : '';
+  const [unit, setUnit] = useState<'lbs' | 'kg' | ''>(savedUnit);
   const [scaling, setScaling] = useState(movement.scaling_note ?? '');
   // Cardio metcon movements measure work as distance or calories, not reps.
   // Surface the right field so editing PRESERVES the measure instead of
@@ -2133,12 +2122,14 @@ function V3MovementEditRow({ movement, onUpdate, onRemove }: {
   // cleared); multiple numbers ("21-15-9") → rep_scheme with reps = sum.
   const commitReps = async () => {
     const parts = reps.split(/[^0-9]+/).map(s => s.trim()).filter(Boolean).map(Number).filter(n => Number.isFinite(n) && n > 0);
-    const patch = parts.length === 0 ? reconcileReps(null, null)
-      : parts.length === 1 ? reconcileReps(parts[0], null)
-      : reconcileReps(null, parts);
-    const cur = reconcileReps(movement.reps, movement.rep_scheme);
-    if (patch.reps === cur.reps && JSON.stringify(patch.rep_scheme) === JSON.stringify(cur.rep_scheme)) return;
-    try { await onUpdate(movement.id, { reps: patch.reps, rep_scheme: patch.rep_scheme }); }
+    // What was typed is sent as typed; the server works out the reps of a scheme.
+    const typed = parts.length === 0 ? [] : parts;
+    const stored = Array.isArray(movement.rep_scheme) && movement.rep_scheme.length > 0 ? movement.rep_scheme : movement.reps != null ? [movement.reps] : [];
+    if (JSON.stringify(typed) === JSON.stringify(stored)) return;
+    const patch: Partial<ProgramMovementV2> = parts.length === 0 ? { reps: null, rep_scheme: null }
+      : parts.length === 1 ? { reps: parts[0], rep_scheme: null }
+      : { rep_scheme: parts };
+    try { await onUpdate(movement.id, patch); }
     catch { setReps(repsToText(movement)); }
   };
 
@@ -2147,17 +2138,16 @@ function V3MovementEditRow({ movement, onUpdate, onRemove }: {
     const next = trimmed === '' ? null : Number(trimmed);
     if (next != null && Number.isNaN(next)) { setWeight(movement.weight != null ? String(movement.weight) : ''); return; }
     if (next === (movement.weight ?? null)) return;
-    // The percentage of 1RM was worked out for the old weight; a weight typed
-    // by hand no longer matches it, so it goes (it used to stay: "115 lb (72%)").
-    try { await onUpdate(movement.id, { weight: next, target_pct_1rm: null }); }
+    // The percentage of 1RM belonged to the old weight: the server clears it.
+    try { await onUpdate(movement.id, { weight: next }); }
     catch { setWeight(movement.weight != null ? String(movement.weight) : ''); }
   };
 
   const commitUnit = async (nextUnit: 'lbs' | 'kg') => {
     setUnit(nextUnit);
-    if (nextUnit === (movement.weight_unit ?? 'lbs')) return;
-    try { await onUpdate(movement.id, { weight_unit: nextUnit, target_pct_1rm: null }); }
-    catch { setUnit((movement.weight_unit as 'lbs' | 'kg') ?? 'lbs'); }
+    if (nextUnit === savedUnit) return;
+    try { await onUpdate(movement.id, { weight_unit: nextUnit }); }
+    catch { setUnit(savedUnit); }
   };
 
   const commitScaling = async () => {
@@ -2316,6 +2306,7 @@ function V3MovementEditRow({ movement, onUpdate, onRemove }: {
           value={unit}
           onChange={e => commitUnit(e.target.value as 'lbs' | 'kg')}
         >
+          {unit === '' && <option value="" disabled>unit</option>}
           <option value="lbs">lbs</option>
           <option value="kg">kg</option>
         </select>

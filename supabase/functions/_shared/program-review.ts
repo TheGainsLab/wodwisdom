@@ -117,6 +117,27 @@ export interface ProgramReview {
   skills: ReviewBlock;
   metcons: ReviewMetcon[];
   outside: ReviewOutside[];
+  /** Every count the page shows beside a list, counted here (build 20). */
+  counts: {
+    /** Days trained in each week, by week number. */
+    weeks: Record<string, number>;
+    strength: ReviewBlockCounts;
+    accessory: ReviewBlockCounts;
+    skills: ReviewBlockCounts;
+    metcons: number;
+    outside: number;
+  };
+}
+
+export interface ReviewBlockCounts {
+  items: number;
+  notes: number;
+  /** Sessions per lift, movement or skill, by its name. */
+  sessions: Record<string, number>;
+}
+
+function blockCounts(b: ReviewBlock): ReviewBlockCounts {
+  return { items: b.items.length, notes: b.notes.length, sessions: Object.fromEntries(b.items.map((i) => [i.name, i.sessions.length])) };
 }
 
 // ── The counting ─────────────────────────────────────────────────────────────
@@ -327,6 +348,7 @@ export function programReview(input: ProgramReviewInput): ProgramReview {
     : [];
 
   const weekNums = [...new Set(written.map((d) => d.week_num))].sort((a, b) => a - b);
+  const strength = block("strength"), accessory = block("accessory"), skills = block("skills");
   return {
     month,
     from,
@@ -340,11 +362,19 @@ export function programReview(input: ProgramReviewInput): ProgramReview {
           .map((d) => ({ day: d.day_num, trained: trainedDay.has(d.id) })),
       })),
     },
-    strength: block("strength"),
-    accessory: block("accessory"),
-    skills: block("skills"),
+    strength,
+    accessory,
+    skills,
     metcons,
     outside,
+    counts: {
+      weeks: Object.fromEntries(weekNums.map((week) => [String(week), written.filter((d) => d.week_num === week && trainedDay.has(d.id)).length])),
+      strength: blockCounts(strength),
+      accessory: blockCounts(accessory),
+      skills: blockCounts(skills),
+      metcons: metcons.length,
+      outside: outside.length,
+    },
   };
 }
 

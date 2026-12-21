@@ -221,6 +221,7 @@ export default function MetconsTab({ answer }: Props) {
         <WkgBarChart
           items={programDurationBars}
           referenceValue={answer.avg_wkg}
+          peakValue={answer.peak_wkg}
           selectedKey={selected}
           onSelect={(k) => setSelected(prev => (prev === k ? null : k))}
         />

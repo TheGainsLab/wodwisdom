@@ -7,8 +7,7 @@ import { programEdit } from '../lib/programEdit';
 import { useEntitlements } from '../hooks/useEntitlements';
 import Nav from '../components/Nav';
 import { Zap, Brain, Calendar } from 'lucide-react';
-import { isSinceArchive } from '../lib/programArchive';
-import { fetchProfileSteps } from '../lib/profileSteps';
+import { fetchProfilePage } from '../lib/profileSteps';
 import { READY_TO_GENERATE } from '../lib/profileFormRules';
 
 interface Program {
@@ -47,58 +46,32 @@ export default function ProgramsListPage({ session }: { session: Session }) {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [progData, profileRes, evalRes, steps] = await Promise.all([
+      const [progData, answer, countsRes] = await Promise.all([
         supabase
           .from('programs')
-          .select('id, name, created_at, source, generated_months, archived_at, program_workouts(month_number)')
+          .select('id, name, created_at, source, generated_months, archived_at')
           .eq('user_id', session.user.id)
           .neq('committed', false)
           .order('created_at', { ascending: false }),
-        supabase
-          .from('athlete_profiles')
-          .select('lifts, skills, conditioning, programs_archived_at')
-          .eq('user_id', session.user.id)
-          .maybeSingle(),
-        supabase
-          .from('profile_evaluations')
-          .select('id, created_at')
-          .eq('user_id', session.user.id)
-          // Finished evaluations only, as the profile page counts them.
-          .eq('status', 'complete')
-          .order('created_at', { ascending: false })
-          .limit(1),
-        // Whether step 3 is done: the server's answer (stage 5b).
-        fetchProfileSteps(),
+        // Step 3 done, whether the profile holds any numbers and whether a
+        // finished evaluation counts: the server's answer.
+        fetchProfilePage(),
+        // Workouts per program and per month: counted by the server.
+        supabase.functions.invoke('training-overview', { body: { want: 'programs' } }),
       ]);
-      setStep3Done(steps?.tier3.complete === true);
-
-      // Check profile has meaningful data
-      if (profileRes.data) {
-        const d = profileRes.data;
-        const hasLifts = d.lifts && Object.values(d.lifts).some((v: any) => v > 0);
-        const hasSkills = d.skills && Object.values(d.skills).some((v: any) => v && v !== 'none');
-        const hasConditioning = d.conditioning && Object.values(d.conditioning).some((v: any) => v);
-        setHasProfile(!!(hasLifts || hasSkills || hasConditioning));
-      }
-
+      setStep3Done(answer?.steps.tier3.complete === true);
+      setHasProfile(answer?.page.has_profile_data === true);
       // After an archive only an evaluation run since then counts — a
       // returner is sent to run a fresh one, like a new subscriber.
-      const latestEval = evalRes.data?.[0] as { created_at?: string } | undefined;
-      setHasEvaluation(!!latestEval && isSinceArchive(latestEval.created_at, profileRes.data?.programs_archived_at));
+      setHasEvaluation(answer?.page.has_evaluation === true);
 
       if (progData.data) {
-        const all: Program[] = progData.data.map((p: any) => {
-          const rows: { month_number?: number }[] = p.program_workouts ?? [];
-          const monthCounts: Record<number, number> = {};
-          for (const r of rows) {
-            const m = r.month_number ?? 1;
-            monthCounts[m] = (monthCounts[m] ?? 0) + 1;
-          }
-          return {
-            ...p,
-            workout_count: rows.length,
-            month_counts: monthCounts,
-          };
+        type Counts = { id: string; workouts: number; months: Array<{ month: number; workouts: number }> };
+        const counts = new Map(((countsRes.data as { programs?: Counts[] } | null)?.programs ?? []).map((c) => [c.id, c]));
+        const all: Program[] = (progData.data as Program[]).map((p) => {
+          const c = counts.get(p.id);
+          // Counts not read: none is shown for that program.
+          return { ...p, workout_count: c?.workouts, month_counts: c ? Object.fromEntries(c.months.map((m) => [m.month, m.workouts])) : undefined };
         });
         setPrograms(all.filter((p) => !p.archived_at));
         setArchivedPrograms(all.filter((p) => !!p.archived_at));
@@ -356,8 +329,9 @@ export default function ProgramsListPage({ session }: { session: Session }) {
                   return months.map(month => {
                     const isMonthCard = month > 0;
                     const label = isMonthCard ? `Month ${month}` : p.name;
-                    const count = isMonthCard ? (p.month_counts?.[month] ?? 0) : (p.workout_count ?? 0);
-                    const workoutLabel = `${count} workout${count !== 1 ? 's' : ''}`;
+                    // The server's count; when it was not read, none is shown.
+                    const count = isMonthCard ? p.month_counts?.[month] : p.workout_count;
+                    const workoutLabel = count == null ? '' : `${count} workout${count !== 1 ? 's' : ''}`;
 
                     return (
                       <div

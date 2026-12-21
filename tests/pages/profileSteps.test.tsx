@@ -6,12 +6,14 @@
 import { describe, it, expect } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import { openPage, expectNoCrash, access, USER } from './harness';
+import { profilePageOf } from './profileSteps';
 import HomePage from '../../src/pages/HomePage';
 import AthletePage from '../../src/pages/AthletePage';
 
 const done = { complete: true, missing: [] };
 const open = (missing: string[]) => ({ complete: false, missing });
-const answer = (s: Record<string, unknown>) => () => ({ signed_in: true, profile_steps: { highestCompleteTier: 0, nextTier: 1, canRunEval: false, canRunPrograms: false, ...s } });
+// The steps are whatever the test makes the server say; the rest of the answer is the server's own rule on the row.
+const answer = (s: Record<string, unknown>) => () => ({ signed_in: true, profile_page: profilePageOf({ athlete_profiles: [{ ...ROW }], user_entitlements: access('programming') }, USER).profile_page, profile_steps: { highestCompleteTier: 0, nextTier: 1, canRunEval: false, canRunPrograms: false, ...s } });
 
 // A row the old Home rule called "step 1 done" (age, bodyweight, gender) and
 // "step 2 done" (the stamp). The page must not look at it for that.

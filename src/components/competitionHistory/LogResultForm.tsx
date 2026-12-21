@@ -114,17 +114,15 @@ export default function LogResultForm({
     return () => { cancelled = true; };
   }, [workout.competition_workout_id]);
 
-  const buildRow = (): { score_type: ScoringUnit; score_value: number; finished: boolean | null } | string => {
+  // What was typed, as typed. A time goes as its minutes and seconds: the
+  // server adds them up and checks a finished time against the cap.
+  const buildRow = (): { score_type: ScoringUnit; score_value?: number; minutes?: number; seconds?: number; finished: boolean | null } | string => {
     if (showTime) {
       const m = min === '' ? 0 : parseInt(min, 10);
       const s = sec === '' ? 0 : parseInt(sec, 10);
       if (isNaN(m) || isNaN(s) || s < 0 || s > 59 || m < 0) return 'Enter a valid time.';
-      const total = m * 60 + s;
-      if (total <= 0) return 'Enter a valid time.';
-      if (dual && finishedUnderCap && workout.time_cap_seconds != null && total >= workout.time_cap_seconds) {
-        return `If you finished, your time must be under the ${fmtCap(workout.time_cap_seconds)}.`;
-      }
-      return { score_type: 'time', score_value: total, finished: dual ? true : null };
+      if (m === 0 && s === 0) return 'Enter a valid time.';
+      return { score_type: 'time', minutes: m, seconds: s, finished: dual ? true : null };
     }
     if (showReps) {
       const r = parseInt(reps, 10);
@@ -150,7 +148,7 @@ export default function LogResultForm({
     if (typeof built === 'string') { setError(built); return; }
     setSaving(true);
     type Said = {
-      result?: { id: string; avg_power_watts: number | null; avg_w_per_kg: number | null };
+      result?: { id: string; score_value: number; avg_power_watts: number | null; avg_w_per_kg: number | null };
       placement?: PlacementResult | null;
       error?: string;
     };
@@ -160,7 +158,9 @@ export default function LogResultForm({
         body: {
           competition_workout_id: workout.competition_workout_id,
           score_type: built.score_type,
-          score_value: built.score_value,
+          ...(built.score_type === 'time'
+            ? { minutes: built.minutes, seconds: built.seconds, ...(dual && workout.time_cap_seconds != null ? { time_cap_seconds: workout.time_cap_seconds } : {}) }
+            : { score_value: built.score_value }),
           finished: built.finished,
           ...(performedAt ? { performed_at: performedAt } : {}),
           notes: notes.trim() || null,
@@ -182,7 +182,8 @@ export default function LogResultForm({
     onLogged(workout.competition_workout_id);
     setLogged({
       type: built.score_type,
-      value: built.score_value,
+      // The score as the server saved it.
+      value: said.result.score_value,
       watts: said.result.avg_power_watts ?? null,
       wPerKg: said.result.avg_w_per_kg ?? null,
     });

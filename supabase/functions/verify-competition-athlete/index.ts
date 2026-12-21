@@ -16,6 +16,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { fetchTier4Bundle } from "../_shared/fetch-tier4-bundle.ts";
+import { bundleAsShown } from "../_shared/competition-summary.ts";
 import { ATHLETEDATA_PUBLIC_TIER } from "../_shared/feature-flags.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -111,7 +112,7 @@ Deno.serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ bundle }),
+      JSON.stringify({ bundle: bundleAsShown(bundle) }),
       { status: 200, headers: { ...cors, "Content-Type": "application/json" } },
     );
   } catch (err) {

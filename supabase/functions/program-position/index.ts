@@ -18,6 +18,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import {
+  featuresInForce,
+  pullAccount,
   pullCoachNotes,
   pullDayOutline,
   pullDayProgramId,
@@ -26,6 +28,7 @@ import {
   pullPositionDays,
   pullPositionLogs,
   pullPositionProgram,
+  pullProfileRow,
   pullSavedBlockCounts,
   pullWrittenBlockKinds,
 } from "../_shared/member-record.ts";
@@ -61,12 +64,19 @@ Deno.serve(async (req) => {
     if (!program) return json({ position: null });
 
     const now = new Date();
-    const [days, monthStarts, job, allNotes] = await Promise.all([
+    const [days, monthStarts, job, allNotes, account, profile] = await Promise.all([
       pullPositionDays(supa, program.id),
       pullMonthStarts(supa, program.id),
       program.archived_at ? Promise.resolve(null) : pullJobInFlight(supa, user.id, new Date(now.getTime() - JOB_QUIET_MS).toISOString()),
       pullCoachNotes(supa, user.id, 1000),
+      // Who reads a note: their Engine access and whether AI Sequencing is on.
+      pullAccount(supa, user.id),
+      pullProfileRow(supa, user.id),
     ]);
+    const noteReaders = {
+      hasEngine: (account.person as { role?: string | null } | null)?.role === "admin" || featuresInForce(account, now).has("engine"),
+      aiSequencing: profile?.engine_ai_sequencing === true,
+    };
     const logs = await pullPositionLogs(supa, user.id, days.map((d) => d.id));
     const isV3 = program.program_version === "v3";
     const inProgressDays = [...new Set(logs.filter((l) => l.status === "in_progress" && l.source_id).map((l) => l.source_id as string))];
@@ -88,6 +98,7 @@ Deno.serve(async (req) => {
         monthStarts,
         job,
         notes: allNotes,
+        noteReaders,
         nextBlocks: () => outline,
         now,
       }),

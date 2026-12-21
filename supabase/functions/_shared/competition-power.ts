@@ -54,6 +54,14 @@ export interface PowerFigure {
   basis: PowerBasis;
   /** The words every screen uses for the basis. */
   basis_words: string;
+  /** The two figures as written on the share card: "1,234" and "3.0". */
+  watts_text: string;
+  w_per_kg_text: string | null;
+}
+
+/** A power figure with the text the share card writes. */
+function written(p: Omit<PowerFigure, "watts_text" | "w_per_kg_text">): PowerFigure {
+  return { ...p, watts_text: p.watts.toLocaleString("en-US"), w_per_kg_text: p.w_per_kg == null ? null : p.w_per_kg.toFixed(1) };
 }
 
 /** What the screens show about one result. */
@@ -84,6 +92,8 @@ export interface PowerView {
   workouts: number;
   /** Two decimals; null with no workouts. */
   average_w_per_kg: number | null;
+  /** The highest W/kg among them, two decimals; null with no workouts. */
+  peak_w_per_kg: number | null;
   /** Row keys, highest W/kg first. */
   ranked: string[];
   /** Row keys in competition order: year, level, workout. */
@@ -130,15 +140,15 @@ function competedRead(e: Tier4AllResultsEntry, memberKg: number | null): Worked 
       const seconds = joules / watts;
       const own = (joules + body * (memberKg / standard - 1)) / seconds;
       wPerKg = own / memberKg;
-      power = { watts: Math.round(own), w_per_kg: round(wPerKg, 1), basis: "your_bodyweight", basis_words: "at your bodyweight" };
+      power = written({ watts: Math.round(own), w_per_kg: round(wPerKg, 1), basis: "your_bodyweight", basis_words: "at your bodyweight" });
     } else {
       wPerKg = finite(r.avg_w_per_kg);
-      power = {
+      power = written({
         watts: Math.round(watts),
         w_per_kg: wPerKg == null ? null : round(wPerKg, 1),
         basis: "standard_body_mass",
         basis_words: standard == null ? "at standard body mass" : `at standard body mass (${standard} kg)`,
-      };
+      });
     }
   }
   // Top 1% of the age division, timed workouts only: same work, less time.
@@ -165,12 +175,12 @@ function loggedRead(row: LoggedPowerRow): Worked {
   return {
     wPerKg: watts == null ? null : wPerKg,
     read: {
-      power: watts == null ? null : {
+      power: watts == null ? null : written({
         watts: Math.round(watts),
         w_per_kg: wPerKg == null ? null : round(wPerKg, 1),
         basis: "as_logged",
         basis_words: "as logged",
-      },
+      }),
       top1_age_division_w_per_kg: null,
       at_or_above_top1: false,
       athletes_beaten: beaten(row.field_size, row.worldwide_rank),
@@ -233,6 +243,7 @@ export function powerAnswer(
     return {
       workouts: inView.length,
       average_w_per_kg: inView.length ? round(inView.reduce((s, r) => s + r.wPerKg, 0) / inView.length, 2) : null,
+      peak_w_per_kg: inView.length ? round(Math.max(...inView.map((r) => r.wPerKg)), 2) : null,
       ranked: ranked.map((r) => r.key),
       oldest_first: oldest.map((r) => r.key),
     };

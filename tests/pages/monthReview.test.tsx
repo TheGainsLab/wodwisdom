@@ -27,6 +27,14 @@ const PROGRAM: ProgramReview = {
   skills: { items: [{ name: 'Double Under', total: '230 reps', sessions: [{ date: '2026-11-02', lines: [{ what: '3×50', weight: '', pct: '' }], effort: null, note: null }] }], notes: [] },
   metcons: [{ date: '2026-11-03', format: 'AMRAP 8', lines: ['Ski Erg — 12 cal', 'Burpee — 8 reps'], result: '4+2', capped: false, effort: 8, rx: true, note: 'Paced it' }],
   outside: [],
+  // The server's counts (build 20): the page shows these, it counts nothing.
+  counts: {
+    weeks: { '1': 2, '2': 1 },
+    strength: { items: 8, notes: 1, sessions: { 'Back Squat': 2, Snatch: 1, Clean: 1, Jerk: 1, Deadlift: 1, 'Bench Press': 1, 'Push Press': 1, 'Front Squat': 1 } },
+    accessory: { items: 0, notes: 0, sessions: {} },
+    skills: { items: 1, notes: 0, sessions: { 'Double Under': 1 } },
+    metcons: 1, outside: 0,
+  },
 };
 
 const ENGINE: EngineReview = {
@@ -35,6 +43,7 @@ const ENGINE: EngineReview = {
   machines: [{ name: 'Echo Bike', sessions: 2 }],
   timeTrials: [{ date: '2026-11-02', machine: 'Echo Bike', structure: '10 min', output: '92 cal', pace: '9.2 cal/min', target: '', intervals: [], effort: 9, heartRate: '' }],
   types: [{ name: 'Max Aerobic Power', sessions: [{ date: '2026-11-03', machine: 'Echo Bike', structure: '5 × 3:00 on, 3:00 rest', output: '145 cal', pace: '9.7 cal/min', target: 'target 8.7 · 111% of target', intervals: ['30', '29'], effort: 7, heartRate: 'avg 150 / peak 171' }] }],
+  counts: { weeks: { '1': 2 }, machines: 1, time_trials: 1, sessions: 1, types: { 'Max Aerobic Power': 1 } },
 };
 
 const open = (path: string, answer: unknown) => openPage({

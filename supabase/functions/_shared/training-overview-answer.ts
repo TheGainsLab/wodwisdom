@@ -256,3 +256,36 @@ export function poolAnswer(input: {
   }
   return { programs, program_days, engine_done, engine_scheduled_ids: [...onCalendar], engine_days };
 }
+
+// ── The program list's counts (build 20) ─────────────────────────────────────
+
+export interface ProgramCounts {
+  id: string;
+  /** Written days in the whole program. A day still in outline (a week not written yet) is not a workout. */
+  workouts: number;
+  /** Every month the program has a row in, in order, with its written days. */
+  months: Array<{ month: number; workouts: number }>;
+}
+
+/** How many workouts each program holds, in all and per month. Counted here;
+ *  the program list page used to count the rows itself. */
+export function programCounts(
+  programIds: readonly string[],
+  days: ReadonlyArray<{ program_id: string; month_number: number | null; status: string | null }>,
+): ProgramCounts[] {
+  return programIds.map((id) => {
+    const mine = days.filter((d) => d.program_id === id);
+    const byMonth = new Map<number, number>();
+    for (const d of mine) {
+      // A day saved with no month is in no month (none exists today).
+      const month = d.month_number;
+      if (month == null) continue;
+      byMonth.set(month, (byMonth.get(month) ?? 0) + (d.status === "outline" ? 0 : 1));
+    }
+    return {
+      id,
+      workouts: mine.filter((d) => d.status !== "outline").length,
+      months: [...byMonth.entries()].sort((x, y) => x[0] - y[0]).map(([month, workouts]) => ({ month, workouts })),
+    };
+  });
+}

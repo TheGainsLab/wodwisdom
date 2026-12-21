@@ -205,3 +205,33 @@ export async function fetchPlacement(
   if (score.age_band) body.age_band = score.age_band;
   return readPlacement(await service(`/workouts/${encodeURIComponent(competitionWorkoutId)}/placement`, { method: "POST", body }));
 }
+
+// ── The score as sent (build 20) ─────────────────────────────────────────────
+
+/** "12:00 cap", or "the cap" when its length is not known. */
+function capWords(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} cap`;
+}
+
+/**
+ * The score the member typed, as the number that is saved. A time is sent as
+ * the minutes and seconds typed and added up here (the form used to add them
+ * up itself). `time_cap_seconds` is the cap the form showed for a workout a
+ * member can finish or be capped on: a finished time must be under it.
+ */
+export function scoreSent(body: Record<string, unknown>): { value: number } | { refusal: "INVALID_SCORE_VALUE" } | { refusal: "TIME_NOT_UNDER_CAP"; error: string } {
+  if (body.score_type === "time" && (body.minutes !== undefined || body.seconds !== undefined)) {
+    const whole = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
+    const m = whole(body.minutes), sec = whole(body.seconds);
+    if (m == null || sec == null || sec > 59) return { refusal: "INVALID_SCORE_VALUE" };
+    const total = m * 60 + sec;
+    if (total <= 0) return { refusal: "INVALID_SCORE_VALUE" };
+    const cap = typeof body.time_cap_seconds === "number" && Number.isInteger(body.time_cap_seconds) && body.time_cap_seconds > 0 ? body.time_cap_seconds : null;
+    if (body.finished === true && cap != null && total >= cap) {
+      return { refusal: "TIME_NOT_UNDER_CAP", error: `If you finished, your time must be under the ${capWords(cap)}.` };
+    }
+    return { value: total };
+  }
+  const v = typeof body.score_value === "number" ? body.score_value : NaN;
+  return Number.isFinite(v) && v > 0 ? { value: v } : { refusal: "INVALID_SCORE_VALUE" };
+}

@@ -7,7 +7,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   reviewDay, reviewSpan,
-  type EngineReview, type EngineReviewSession, type ProgramReview, type ReviewBlock, type ReviewMetcon,
+  type EngineReview, type EngineReviewSession, type ProgramReview, type ReviewBlock, type ReviewBlockCounts, type ReviewMetcon,
 } from '../lib/monthReview';
 
 const FIRST = 6;
@@ -52,7 +52,7 @@ function Section({ title, count, children }: { title: string; count?: string; ch
 
 // Counts only, no "of N" (founder, 2026-12-12): the review credits what was
 // done. The dots still show which days of each week were trained.
-function Attendance({ count, label, weeks }: { count: number; label: string; weeks: Array<{ week: number; days: Array<{ label: number; on: boolean }> }> }) {
+function Attendance({ count, label, weeks }: { count: number; label: string; weeks: Array<{ week: number; count: number; days: Array<{ label: number; on: boolean }> }> }) {
   return (
     <Section title="Attendance">
       <div className="mr-big"><b>{count}</b><span>{label}</span></div>
@@ -60,7 +60,7 @@ function Attendance({ count, label, weeks }: { count: number; label: string; wee
         <div className="mr-week" key={w.week}>
           <span className="mr-week-label">Week {w.week}</span>
           <span>{w.days.map((d) => <span key={d.label} className={`mr-dot${d.on ? ' on' : ''}`}>{d.label}</span>)}</span>
-          <span className="mr-week-count">{w.days.filter((d) => d.on).length}</span>
+          <span className="mr-week-count">{w.count}</span>
         </div>
       ))}
     </Section>
@@ -69,13 +69,14 @@ function Attendance({ count, label, weeks }: { count: number; label: string; wee
 
 // ── The program ──────────────────────────────────────────────────────────────
 
-function Block({ title, unit, block, kind }: { title: string; unit: [string, string]; block: ReviewBlock; kind: 'strength' | 'accessory' | 'skills' }) {
+// Counts are the server's (review.counts): the page counts nothing.
+function Block({ title, unit, block, counts, kind }: { title: string; unit: [string, string]; block: ReviewBlock; counts: ReviewBlockCounts; kind: 'strength' | 'accessory' | 'skills' }) {
   if (block.items.length === 0) return null;
   return (
-    <Section title={title} count={plural(block.items.length, unit[0], unit[1])}>
+    <Section title={title} count={plural(counts.items, unit[0], unit[1])}>
       <FirstSix items={block.items}>
         {(item) => (
-          <Item key={item.name} head={<span>{item.name}</span>} right={kind === 'skills' && item.total ? item.total : plural(item.sessions.length, 'session')}>
+          <Item key={item.name} head={<span>{item.name}</span>} right={kind === 'skills' && item.total ? item.total : plural(counts.sessions[item.name], 'session')}>
             {item.sessions.map((s, i) => (
               <div key={`${s.date}-${i}`}>
                 {s.lines.map((l, j) => (
@@ -94,7 +95,7 @@ function Block({ title, unit, block, kind }: { title: string; unit: [string, str
         )}
       </FirstSix>
       {block.notes.length > 0 && (
-        <Item className="mr-notes" head={<span>Notes</span>} right={block.notes.length}>
+        <Item className="mr-notes" head={<span>Notes</span>} right={counts.notes}>
           <FirstSix items={block.notes}>
             {(n, i) => (
               <div className="mr-note" key={`${n.date}-${i}`}>
@@ -132,18 +133,18 @@ export function ProgramReviewView({ review }: { review: ProgramReview }) {
       <Attendance
         count={review.attendance.trained}
         label="days trained"
-        weeks={review.attendance.weeks.map((w) => ({ week: w.week, days: w.days.map((d) => ({ label: d.day, on: d.trained })) }))}
+        weeks={review.attendance.weeks.map((w) => ({ week: w.week, count: review.counts.weeks[String(w.week)], days: w.days.map((d) => ({ label: d.day, on: d.trained })) }))}
       />
-      <Block title="Strength" unit={['lift', 'lifts']} block={review.strength} kind="strength" />
-      <Block title="Accessory" unit={['movement', 'movements']} block={review.accessory} kind="accessory" />
-      <Block title="Skills" unit={['skill', 'skills']} block={review.skills} kind="skills" />
+      <Block title="Strength" unit={['lift', 'lifts']} block={review.strength} counts={review.counts.strength} kind="strength" />
+      <Block title="Accessory" unit={['movement', 'movements']} block={review.accessory} counts={review.counts.accessory} kind="accessory" />
+      <Block title="Skills" unit={['skill', 'skills']} block={review.skills} counts={review.counts.skills} kind="skills" />
       {review.metcons.length > 0 && (
-        <Section title="Metcons" count={`${review.metcons.length} logged`}>
+        <Section title="Metcons" count={`${review.counts.metcons} logged`}>
           <FirstSix items={review.metcons}>{(m, i) => <Metcon key={`${m.date}-${i}`} m={m} />}</FirstSix>
         </Section>
       )}
       {review.outside.length > 0 && (
-        <Section title="Outside the program" count={`${review.outside.length} logged`}>
+        <Section title="Outside the program" count={`${review.counts.outside} logged`}>
           <FirstSix items={review.outside}>
             {(a, i) => (
               <div className="mr-ses mr-outside" key={`${a.date}-${i}`}>
@@ -180,7 +181,6 @@ function EngineSession({ s }: { s: EngineReviewSession }) {
 
 export function EngineReviewView({ review }: { review: EngineReview }) {
   const span = reviewSpan(review.from, review.to);
-  const trained = review.types.reduce((n, t) => n + t.sessions.length, 0);
   return (
     <div className="mr">
       <h1 className="mr-title">Engine: month {review.month} in review</h1>
@@ -188,17 +188,17 @@ export function EngineReviewView({ review }: { review: EngineReview }) {
       <Attendance
         count={review.attendance.completed}
         label="days completed"
-        weeks={review.attendance.weeks.map((w) => ({ week: w.week, days: w.days.map((d) => ({ label: d.position, on: d.done })) }))}
+        weeks={review.attendance.weeks.map((w) => ({ week: w.week, count: review.counts.weeks[String(w.week)], days: w.days.map((d) => ({ label: d.position, on: d.done })) }))}
       />
       {review.machines.length > 0 && (
-        <Section title="Machines" count={`${review.machines.length} used`}>
+        <Section title="Machines" count={`${review.counts.machines} used`}>
           <FirstSix items={review.machines}>
             {(m) => <div className="mr-row" key={m.name}><span>{m.name}</span><span className="mr-right"><i>{plural(m.sessions, 'session')}</i></span></div>}
           </FirstSix>
         </Section>
       )}
       {review.timeTrials.length > 0 && (
-        <Section title="Time trials" count={`${review.timeTrials.length} done`}>
+        <Section title="Time trials" count={`${review.counts.time_trials} done`}>
           {review.timeTrials.map((t, i) => (
             <div className="mr-row" key={`${t.date}-${i}`}>
               <span>{t.machine}<br /><small>{[reviewDay(t.date), t.structure].filter(Boolean).join(' · ')}</small></span>
@@ -208,10 +208,10 @@ export function EngineReviewView({ review }: { review: EngineReview }) {
         </Section>
       )}
       {review.types.length > 0 && (
-        <Section title="Sessions by type of day" count={plural(trained, 'session')}>
+        <Section title="Sessions by type of day" count={plural(review.counts.sessions, 'session')}>
           <FirstSix items={review.types}>
             {(t) => (
-              <Item key={t.name} head={<span>{t.name}</span>} right={plural(t.sessions.length, 'session')}>
+              <Item key={t.name} head={<span>{t.name}</span>} right={plural(review.counts.types[t.name], 'session')}>
                 {t.sessions.map((s, i) => <EngineSession key={`${s.date}-${i}`} s={s} />)}
               </Item>
             )}
