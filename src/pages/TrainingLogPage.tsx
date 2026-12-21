@@ -486,7 +486,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
   const hasCardio = (cardio?.cards.length ?? 0) > 0;
   // ── Metcons: worked out on the server (training-lifts, want "metcons");
   // asked each time the tab is opened.
-  const [metcons, setMetcons] = useState<(MetconsAnswer & { bodyweight_on_file: boolean }) | null>(null);
+  const [metcons, setMetcons] = useState<(MetconsAnswer & { power_notice: string | null }) | null>(null);
   const [metconsFailed, setMetconsFailed] = useState(false);
   useEffect(() => {
     if (view !== 'analytics' || tab !== 'metcons') return;
@@ -494,7 +494,7 @@ export default function TrainingLogPage({ session }: { session: Session }) {
       setMetconsFailed(false);
       const { data, error } = await supabase.functions.invoke('training-lifts', { body: { want: 'metcons' } });
       if (error || !data || (data as { error?: string }).error) { setMetconsFailed(true); return; }
-      setMetcons(data as MetconsAnswer & { bodyweight_on_file: boolean });
+      setMetcons(data as MetconsAnswer & { power_notice: string | null });
     })();
   }, [view, tab]);
   // After a set is changed or removed from a ledger: ask again for the tab on screen.

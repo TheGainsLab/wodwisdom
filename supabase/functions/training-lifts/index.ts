@@ -34,7 +34,8 @@ import { memberDay } from "../_shared/account-status.ts";
 import { LIFT_WINDOWS, type LiftWindow, strengthAnswer } from "../_shared/training-strength-answer.ts";
 import { accessoryAnswer } from "../_shared/training-accessory-answer.ts";
 import { cardioAnswer, skillsAnswer } from "../_shared/training-skills-answer.ts";
-import { metconsAnswer } from "../_shared/training-metcons-answer.ts";
+import { metconsAnswer, powerNotice } from "../_shared/training-metcons-answer.ts";
+import { normalizeGender } from "../_shared/metcon-workcalc.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -58,7 +59,9 @@ Deno.serve(async (req) => {
       // A profile that cannot be read is a failed answer, not "no bodyweight".
       if (profile.status === "failed") throw new Error("profile could not be read");
       const bw = Number(profile.data?.bodyweight);
-      return json({ ...metconsAnswer(rows), bodyweight_on_file: Number.isFinite(bw) && bw > 0 });
+      const bodyweight = Number.isFinite(bw) && bw > 0;
+      const gender = normalizeGender(profile.data?.gender ?? null) != null;
+      return json({ ...metconsAnswer(rows), bodyweight_on_file: bodyweight, power_notice: powerNotice({ bodyweight, gender }) });
     }
     if (body.want !== "strength" && body.want !== "accessory" && body.want !== "skills") return json({ error: "Missing want" }, 400);
     if (!LIFT_WINDOWS.includes(body.window as LiftWindow)) return json({ error: "Missing window" }, 400);

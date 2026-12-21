@@ -39,7 +39,6 @@ import { dayText, writtenBlockLabel, writtenBlockText } from "../_shared/day-tex
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
 
 const BLOCK_TYPES = [
   "warm-up",
@@ -265,6 +264,8 @@ Deno.serve(async (req) => {
     // a block that is no longer written as the page showed it, or a member
     // whose unit cannot be read, stops the save with nothing changed.
     let builtEntries: Entry[] | null = null;
+    // The written rows the entries were built from: the power step reads the workout's shape from them.
+    let writtenRows: Awaited<ReturnType<typeof pullWrittenMovements>> | null = null;
     if (Array.isArray(block.movements)) {
       if (!written) {
         return new Response(
@@ -279,6 +280,7 @@ Deno.serve(async (req) => {
         });
       }
       const movements = await pullWrittenMovements(supa, [written.id]);
+      writtenRows = movements;
       builtEntries = entriesFromTaps({
         block: { id: written.id, sort_order: written.sort_order, block_type: written.block_type, scheme_format: written.scheme_format, movements },
         sent: block.movements,
@@ -624,8 +626,8 @@ Deno.serve(async (req) => {
 
     // Background: compute metcon power (joules/watts) for this block when it
     // is a metcon. Best-effort — never affects the response.
-    if (ANTHROPIC_API_KEY && insertedBlock?.id && block.type === "metcon") {
-      const apiKey = ANTHROPIC_API_KEY;
+    // No AI is called: the workout's shape is read by code from its saved format.
+    if (insertedBlock?.id && block.type === "metcon") {
       const savedBlockId = insertedBlock.id;
       const task = (async () => {
         const metconInput: MetconBlockInput = {
@@ -636,12 +638,13 @@ Deno.serve(async (req) => {
           capped_reps: cappedReps,
           time_cap_seconds: fromWritten ? savedCap : (block.time_cap_seconds ?? null),
           movements: powerMovements(blockEntries),
+          scheme_format: fromWritten ? (fromWritten.scheme_format ?? null) : null,
+          written: fromWritten ? writtenRows : null,
         };
         try {
           const outcome = await metconPowerOutcome(
             metconInput,
             { bodyweight: apr?.bodyweight ?? null, units: apr?.units ?? null, gender: apr?.gender ?? null },
-            apiKey,
           );
           if (outcome.ok) {
             const power = outcome.power;

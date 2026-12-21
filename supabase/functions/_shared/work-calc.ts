@@ -48,10 +48,11 @@ export interface WorkCalcResult {
   watts: number | null;
   w_per_kg: number | null;
   /** Body mass actually used; body_mass_was_default=false confirms ours was applied. */
-  body_mass_kg_used: number;
-  body_mass_was_default: boolean;
-  /** "per_workout" (for-time) | "per_round" (AMRAP). */
-  unit: string;
+  body_mass_kg_used: number | null;
+  /** Null when the reply does not say. */
+  body_mass_was_default: boolean | null;
+  /** "per_workout" (for-time) | "per_round" (AMRAP); null when the reply does not say. */
+  unit: string | null;
   /** v1.1+: "computed" when total_joules is the athlete's real effort;
    *  "amrap_needs_score_reps" / "amrap_variable_rounds" when it's a per-round
    *  figure. null on v1 (field absent) — disambiguate with `unit` there. */
@@ -143,9 +144,9 @@ export async function computeWork(
       total_joules: totalJoules,
       watts: num(json.watts),
       w_per_kg: num(json.w_per_kg),
-      body_mass_kg_used: num(json.body_mass_kg_used) ?? 0,
-      body_mass_was_default: json.body_mass_was_default === true,
-      unit: typeof json.unit === "string" ? json.unit : "per_workout",
+      body_mass_kg_used: num(json.body_mass_kg_used),
+      body_mass_was_default: typeof json.body_mass_was_default === "boolean" ? json.body_mass_was_default : null,
+      unit: typeof json.unit === "string" ? json.unit : null,
       compute_status: typeof json.compute_status === "string" ? json.compute_status : null,
       fully_modeled: json.fully_modeled === true,
       fully_computed: json.fully_computed === true,

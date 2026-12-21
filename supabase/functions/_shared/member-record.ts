@@ -490,7 +490,7 @@ export interface MetconRows {
     rpe: number | null; capped: boolean | null; time_domain: string | null;
     avg_power_watts: number | string | null; avg_w_per_kg: number | string | null; joules: number | string | null;
     work_seconds: number | string | null; notes: string | null; performed_date: string | null; sort_order: number | null;
-    body_mass_was_default: boolean | null;
+    body_mass_was_default: boolean | null; power_skip_reason: string | null;
   }>;
   lines: Array<{ id: string; block_id: string | null; movement: string | null; faults_observed: string[] | null; sort_order: number | null }>;
 }
@@ -503,7 +503,7 @@ export async function pullMetconRows(supa: SupabaseClient, userId: string): Prom
   const blockReads = await Promise.all(inGroupsOf(logs.map((l) => l.id), 50).map((ids) =>
     everyRow<MetconRows["blocks"][number]>("workout_log_blocks", (from, to) =>
       supa.from("workout_log_blocks")
-        .select("id, log_id, block_label, block_text, score, rx, rpe, capped, time_domain, avg_power_watts, avg_w_per_kg, joules, work_seconds, notes, performed_date, sort_order, body_mass_was_default")
+        .select("id, log_id, block_label, block_text, score, rx, rpe, capped, time_domain, avg_power_watts, avg_w_per_kg, joules, work_seconds, notes, performed_date, sort_order, body_mass_was_default, power_skip_reason")
         .eq("block_type", "metcon").in("log_id", ids).order("id").range(from, to))));
   const blocks = blockReads.flat();
   const lineReads = await Promise.all(inGroupsOf(blocks.map((b) => b.id), 50).map((ids) =>
@@ -1841,7 +1841,7 @@ export interface WrittenDayBlockRow {
   block_type: string | null;
   block_label: string | null;
   block_scheme: string | null;
-  scheme_format: { format?: string | null; minutes?: number | null; rounds?: number | null; stations?: number[][] | null } | null;
+  scheme_format: { format?: string | null; minutes?: number | null; rounds?: number | null; rounds_pattern?: number[] | null; stations?: number[][] | null } | null;
   block_intent: { focus?: string | null } | null;
   time_cap_seconds: number | null;
 }
