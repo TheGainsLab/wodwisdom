@@ -75,7 +75,8 @@ Deno.test("D124: a week that is due says what the server knows, and a time only 
   // The retry time has passed: the next run takes it.
   assertEquals(weekArrival({ ...due, retryAt: "2026-12-08T23:00:00Z" }), { text: WEEK_DUE_NOW, by: null });
   assertEquals(weekArrival({ ...due, beingWritten: true }), { text: WEEK_BEING_WRITTEN, by: null });
-  for (const t of [WEEK_DUE_NOW, WEEK_DUE_RETRY, WEEK_BEING_WRITTEN]) assert(!/within the hour|few minutes|hourly/.test(t), t);
+  for (const t of [WEEK_DUE_NOW, WEEK_DUE_RETRY, WEEK_BEING_WRITTEN]) assert(!/within the hour|few minutes/.test(t), t);
+  assertEquals(WEEK_DUE_NOW, "Due now. It is written at the next hourly run.");
   // The retry time is the weekly job's own: one failed week job, started 02:00, waits an hour less the slack.
   const jobs = [{ status: "failed", created_at: "2026-12-09T02:00:00Z", month: 1, isWeekJob: true }];
   const months = [{ month_number: 1, created_at: BUILT, last_fill_error: null, last_fill_attempt_at: "2026-12-09T02:00:00Z" }, { month_number: 2, created_at: BUILT }];

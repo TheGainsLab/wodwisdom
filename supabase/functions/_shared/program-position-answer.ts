@@ -220,8 +220,11 @@ export function weekWrittenBy(monthStartedAt: string | null | undefined, weekInM
 // What a member is told about a week that is not written yet (D124, owner
 // 2026-12-19): what the server knows, and a time only when the server has
 // one. No "within the hour", no "in a few minutes": neither is measured.
+// "hourly" is the weekly job's schedule, confirmed by the owner from the
+// database on 2026-12-21 (weekly-programming-cron, "17 * * * *"). The
+// schedule is not in this repository: if it changes, this sentence must.
 export const WEEK_BEING_WRITTEN = "Being written now.";
-export const WEEK_DUE_NOW = "Due now. It is written at the next run.";
+export const WEEK_DUE_NOW = "Due now. It is written at the next hourly run.";
 /** After an attempt that failed: {date} is the day the weekly job tries again (week-retry.ts). */
 export const WEEK_DUE_RETRY = "Due. The last attempt to write it did not finish; it is tried again on {date}.";
 
