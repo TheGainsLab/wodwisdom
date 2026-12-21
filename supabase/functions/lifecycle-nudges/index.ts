@@ -36,6 +36,7 @@ import {
   unsubscribeUrl,
 } from "../_shared/checkout-emails.ts";
 import { requireCronKey } from "../_shared/cron-auth.ts";
+import { pullArchivedAt, pullShownEvaluation } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -155,19 +156,20 @@ async function runEvalFollowupSweep(supa: SupabaseClient): Promise<SweepResult> 
   let sent = 0;
   let failed = 0;
   for (const c of (data ?? []) as Candidate[]) {
-    const { data: evalRow } = await supa
-      .from("profile_evaluations")
-      .select("structured_evaluation")
-      .eq("user_id", c.user_id)
-      .eq("status", "complete")
-      .eq("initiated_by", "user")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const se = (evalRow?.structured_evaluation ?? null) as
-      | { headline_takeaway?: string }
-      | null;
-    const headline = se?.headline_takeaway?.trim() || null;
+    // The evaluation the member was shown, by the one read every reader
+    // uses (member-record.ts): finished, shown to them, and run since their
+    // archive. One that could not be read is not "no evaluation": no email
+    // goes out, and the member is still a candidate at the next sweep.
+    let headline: string | null = null;
+    try {
+      const shown = await pullShownEvaluation(supa, c.user_id, await pullArchivedAt(supa, c.user_id));
+      const said = (shown?.structured as { headline_takeaway?: unknown } | null)?.headline_takeaway;
+      headline = typeof said === "string" && said.trim() ? said.trim() : null;
+    } catch (e) {
+      console.error(JSON.stringify({ tag: "eval_followup_evaluation_unread", fn: "lifecycle-nudges", user: c.user_id, effect: "no email sent this sweep", error: e instanceof Error ? e.message : String(e) }));
+      failed++;
+      continue;
+    }
 
     const unsubUrl = await unsubscribeUrl(c.user_id);
     const html = headline

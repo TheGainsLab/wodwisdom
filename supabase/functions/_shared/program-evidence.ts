@@ -98,6 +98,11 @@ export function summarizeEvidence(days: EvidenceDay[], now: Date = new Date()): 
 }
 
 /** The heading of the evidence, and the title of its section in the member's file. */
+/** The same heading in the member's file, where the lines are one month's:
+ *  the month THEIR PROGRAM gives ("that month"), not the whole program. The
+ *  months before it are not in the file; the Coach reads a day of one with
+ *  its lookup, and the builders are given the month before in its own sections. */
+export const EVIDENCE_HEADING_MONTH = "WHAT THE ATHLETE ACTUALLY DID on the written days of that month (what was lifted and logged; skip reasons are in the athlete's own words)";
 export const EVIDENCE_HEADING = "WHAT THE ATHLETE ACTUALLY DID in this program so far (what was lifted and logged; skip reasons are in the athlete's own words)";
 
 /**

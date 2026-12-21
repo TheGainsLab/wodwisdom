@@ -57,7 +57,7 @@ import { nextWeekLine, weekLabel } from "./program-position-answer.ts";
 import { COACH_CHANGES_READ_LIMIT, COACH_NOTES_READ_LIMIT, currentMonthOf, engineSettingsOf, loadMemberRecord, LOGGED_COMPETITION_READ_LIMIT, type MemberRecord, SCHEDULE_READ_LIMIT, type Section, TIME_TRIALS_READ_LIMIT, zoneOfRecord } from "./member-record.ts";
 import { type MemberProfileRow, memberProfileText, type OnFileProfile } from "./profile-on-file.ts";
 import { engineSectionText } from "./engine-section.ts";
-import { EVIDENCE_HEADING, writtenDaysEvidence } from "./program-evidence.ts";
+import { EVIDENCE_HEADING_MONTH, writtenDaysEvidence } from "./program-evidence.ts";
 import { SCHEDULE_TITLE, scheduleText } from "./schedule-text.ts";
 import { STANDINGS_TITLE, standingsText } from "./standings.ts";
 import type { RawProfileRow } from "./athlete-model.ts";
@@ -387,7 +387,7 @@ export function memberTextFromRecord(record: MemberRecord, input: MemberTextInpu
     { key: "program_day", title: "THE PROGRAM DAY OPEN ON THEIR SCREEN", text: input.programDay ?? "" },
     { key: "coach_changes", title: COACH_CHANGES_TITLE, text: coachChanges, read: !!r.coach_changes },
     { key: "last_month_metcons", title: "THE METCONS OF THE MONTH BEFORE THAT", text: lastMetcons, read: true },
-    { key: "did", title: EVIDENCE_HEADING, text: did, read: true },
+    { key: "did", title: EVIDENCE_HEADING_MONTH, text: did, read: true },
     { key: "logged", title: did.trim() ? `WHAT ELSE THEY LOGGED (the last ${MEMBER_TEXT_LOG_DAYS} days)` : `WHAT THEY LOGGED (the last ${MEMBER_TEXT_LOG_DAYS} days)`, text: logged, read: true },
     { key: "outside", title: "TRAINING OUTSIDE THE PROGRAM", text: outside, read: true },
     { key: "add_ons", title: "ADD-ONS", text: addOnsSection(profile), read: !profileUnread },
