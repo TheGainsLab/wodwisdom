@@ -63,7 +63,16 @@ Deno.test("every figure is sent under a name that says what it is; no vague perc
   const b: any = bundle(1);
   assertEquals(f.fitness_signature, b.fitness_signature);
   assertEquals(f.movement_competency, b.movement_competency);
-  assertEquals(f.power_profile, b.power_profile);
+  // Power is the figures the member's screens show, never the service's
+  // wattage at its standard body mass (owner, 2026-12-20).
+  assertEquals("power_profile" in f, false);
+  assertEquals(f.power, null); // this bundle did not come through the member record
+  const shown = { workouts_with_power: 1, basis: [{ basis_words: "at your bodyweight", workouts: 1 }] };
+  assertEquals((namedCompetitionFigures({ ...b, power_shown: shown }) as any).power, shown);
+  const shownText = competitionHistoryText({ ...b, power_shown: shown });
+  for (const gone of ["avg_power_watts", "population body-mass estimate", "power_profile"]) assert(!shownText.includes(gone), gone);
+  assert(shownText.includes('"basis_words":"at your bodyweight"'), "power as shown");
+  assert(COMPETITION_RULES.includes("Each power figure states its basis: say the basis when you cite one"));
 });
 
 Deno.test("the service's definitions lead the text, in one wording", () => {
@@ -78,7 +87,8 @@ Deno.test("the service's definitions lead the text, in one wording", () => {
     "short is under 8 minutes, medium 8 to 15, long 15 or more",
     "at least 185 lb (men) or 130 lb (women)",
     "not from reps anyone saw them do",
-    "default body mass of 84 kg (men) or 64 kg (women)",
+    "the same figures their Power screen shows",
+    "'at standard body mass' is the service's figure at 84 kg (men) or 64 kg (women)",
   ]) assert(COMPETITION_DEFINITIONS.includes(said), said);
   // The document the definitions come from is kept in the repository.
   assert(read("../../../docs/competition_service_field_definitions.md").includes("**Cohort** = same gender × age division × workout."));

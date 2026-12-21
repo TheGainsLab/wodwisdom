@@ -16,7 +16,7 @@
  *  - Athletes beaten is the worldwide field size minus the rank (D73).
  *  - The time length is the label the service sends, unchanged (D78).
  */
-import type { Tier4AllResultsEntry } from "./fetch-tier4-bundle.ts";
+import type { Tier4AllResultsEntry, Tier4PowerProfile } from "./fetch-tier4-bundle.ts";
 
 export const STANDARD_MASS_KG: Record<number, number> = { 1: 84, 2: 64 };
 /** The share card says "Top X% worldwide" only from this worldwide percentile (D75). */
@@ -256,5 +256,66 @@ export function powerAnswer(
     rows,
     results,
     views: { any: view(null), short: view("short"), medium: view("medium"), long: view("long") },
+  };
+}
+
+// ── The same figures, for every reader that is not a screen ─────────────────
+
+/** Competition power as the Coach and the program writers read it: the
+ *  figures the Power screen shows, worked out by powerAnswer above, and the
+ *  service's own ranks (which are not wattages). Owner, 2026-12-20: a reader
+ *  is never given a different wattage from the one the member sees. */
+export interface PowerForReaders {
+  /** Workouts with a power figure. */
+  workouts_with_power: number;
+  /** How many of those figures are on each basis, in the screen's words. */
+  basis: Array<{ basis_words: string; workouts: number }>;
+  /** Average and peak watts per kg, for all workouts and by time length. */
+  by_time_length: Record<"any" | "short" | "medium" | "long", { workouts: number; average_w_per_kg: number | null; peak_w_per_kg: number | null }>;
+  /** The workout with the highest watts per kg; null with none. */
+  peak_result: { workout_name: string; year: number; stage: string; logged_by_the_athlete: boolean; watts: number; w_per_kg: number | null; basis_words: string } | null;
+  /** The competition service's ranks of the athlete's power among their own
+   *  gender and division, and the direction of its trend. Null when the
+   *  service sent no power profile. */
+  service_ranks: {
+    overall_cohort_percentile: number | null;
+    by_time_domain: Record<string, { n_results: number; cohort_percentile: number | null }>;
+    by_modality: Record<string, { n_results: number; cohort_percentile: number | null }>;
+    trend: { direction: string; from_year: number; to_year: number; confidence: string } | null;
+  } | null;
+}
+
+export function powerForReaders(answer: PowerAnswer, service: Tier4PowerProfile | null): PowerForReaders {
+  const keys = answer.views.any.ranked;
+  const counts = new Map<string, number>();
+  for (const k of keys) {
+    const words = answer.results[k]?.power?.basis_words;
+    if (words) counts.set(words, (counts.get(words) ?? 0) + 1);
+  }
+  const slim = (v: PowerView) => ({ workouts: v.workouts, average_w_per_kg: v.average_w_per_kg, peak_w_per_kg: v.peak_w_per_kg });
+  const top = keys[0];
+  const topPower = top ? answer.results[top]?.power ?? null : null;
+  const ranks = (cells: Record<string, { n_results: number; cohort_percentile: number | null }> | undefined) =>
+    Object.fromEntries(Object.entries(cells ?? {}).map(([k, c]) => [k, { n_results: c.n_results, cohort_percentile: c.cohort_percentile }]));
+  return {
+    workouts_with_power: answer.with_power,
+    basis: [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([basis_words, workouts]) => ({ basis_words, workouts })),
+    by_time_length: { any: slim(answer.views.any), short: slim(answer.views.short), medium: slim(answer.views.medium), long: slim(answer.views.long) },
+    peak_result: top && topPower
+      ? {
+        workout_name: answer.rows[top].workout_name, year: answer.rows[top].year, stage: answer.rows[top].stage,
+        logged_by_the_athlete: answer.rows[top].logged, watts: topPower.watts, w_per_kg: topPower.w_per_kg, basis_words: topPower.basis_words,
+      }
+      : null,
+    service_ranks: service
+      ? {
+        overall_cohort_percentile: service.overall?.cohort_percentile ?? null,
+        by_time_domain: ranks(service.by_time_domain),
+        by_modality: ranks(service.by_modality),
+        trend: service.watts_trend
+          ? { direction: service.watts_trend.direction, from_year: service.watts_trend.from_year, to_year: service.watts_trend.to_year, confidence: service.watts_trend.confidence }
+          : null,
+      }
+      : null,
   };
 }

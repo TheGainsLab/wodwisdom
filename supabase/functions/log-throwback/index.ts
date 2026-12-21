@@ -20,6 +20,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { hasCompetitionLogAccess } from "../_shared/athletedata-access.ts";
+import { powerNote } from "../_shared/training-metcons-answer.ts";
 import { computeWork } from "../_shared/work-calc.ts";
 import { loadMemberProfile, pullMemberTimezone } from "../_shared/member-record.ts";
 import { memberDay } from "../_shared/account-status.ts";
@@ -120,12 +121,19 @@ Deno.serve(async (req) => {
     let watts: number | null = null;
     let wPerKg: number | null = null;
     let bodyMassKgUsed: number | null = null;
-    if (workoutCatalogId) {
+    // The line the member is shown when no power is stored for want of a
+    // bodyweight (the wording is training-metcons-answer.ts, one for both).
+    let powerNoteSaid: string | null = null;
+    if (workoutCatalogId && bodyMassKg == null) {
+      // Owner, 2026-12-20: with no bodyweight on file no power is stored.
+      // The service is not asked: it would answer at its standard 84/64 kg.
+      powerNoteSaid = powerNote("no_bodyweight");
+    } else if (workoutCatalogId && bodyMassKg != null) {
       const result = await computeWork(
         { workout_catalog_id: workoutCatalogId },
         {
           gender,
-          body_mass_kg: bodyMassKg ?? undefined,
+          body_mass_kg: bodyMassKg,
           time_seconds: scoreType === "time" ? scoreValue : undefined,
           score_reps: scoreType === "reps" ? scoreValue : undefined,
         },
@@ -139,13 +147,18 @@ Deno.serve(async (req) => {
         //   - fully_modeled → no un-modeled movement. compute_status alone is
         //     not enough: an un-modeled movement still reports "computed" but
         //     with an understated total_joules (its work silently dropped).
-        // Fail either check → leave the power columns null.
-        const usable = result.compute_status === "computed" && result.fully_modeled;
+        // And only when the service confirms the bodyweight sent is the one
+        // it used: its flag says so, or the mass it reports is the one sent.
+        // Fail any check → leave the power columns null.
+        const used = result.body_mass_kg_used;
+        const sameMass = used == null || Math.abs(used - bodyMassKg) < 0.001;
+        const confirmed = result.body_mass_was_default !== true && sameMass && (result.body_mass_was_default === false || used != null);
+        const usable = result.compute_status === "computed" && result.fully_modeled && confirmed;
         if (usable) {
           joules = result.total_joules;
           watts = result.watts;
           wPerKg = result.w_per_kg;
-          bodyMassKgUsed = result.body_mass_kg_used != null && result.body_mass_kg_used > 0 ? result.body_mass_kg_used : bodyMassKg;
+          bodyMassKgUsed = bodyMassKg;
         }
       }
     } else {
@@ -194,7 +207,7 @@ Deno.serve(async (req) => {
       return json({ error: "INSERT_FAILED" }, 500);
     }
 
-    return json({ result: row, placement }, 200);
+    return json({ result: row, placement, power_note: powerNoteSaid }, 200);
   } catch (err) {
     console.error("[log-throwback] unexpected error:", err);
     return json({ error: "INTERNAL" }, 500);

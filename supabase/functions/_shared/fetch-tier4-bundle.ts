@@ -436,6 +436,10 @@ export interface Tier4Bundle {
   fitness_signature?: Tier4FitnessSignature;
   // Present only when requested via ?include=power_profile (upstream sql/134).
   power_profile?: Tier4PowerProfile;
+  /** Not from the service: competition power as the member's screens show
+   *  it, worked out when the member record is read (competition-power.ts).
+   *  Every reader that is not a screen reads power from here. */
+  power_shown?: import("./competition-power.ts").PowerForReaders;
 }
 
 /**

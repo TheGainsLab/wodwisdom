@@ -61,7 +61,7 @@ export const COMPETITION_DEFINITIONS = [
   "- closable_gaps: workout types where the athlete scores below their own overall level, biggest first. gap_vs_overall_pp is the overall percentile minus that type's, in points.",
   "- stage_progression: the farthest stage reached each season, and that season's overall cohort percentile.",
   "- movement_competency gap_signal (likely_has, likely_lacking, inconclusive, thin_evidence, no_data): read from how the athlete PLACED on workouts with that movement, not from reps anyone saw them do.",
-  "- power (joules, watts, watts per kg): mechanical work for the result at a default body mass of 84 kg (men) or 64 kg (women), not the athlete's own. A power cohort_percentile is the average cohort percentile across the same results.",
+  "- power: watts and watts per kg for the athlete's results, the same figures their Power screen shows. basis says what each figure is worked out at: 'at your bodyweight' is the service's work rescaled to the bodyweight on the athlete's profile; 'at standard body mass' is the service's figure at 84 kg (men) or 64 kg (women), used when no bodyweight is on file or a result cannot be rescaled; 'as logged' is a workout the athlete logged themselves, at the bodyweight on file that day. service_ranks are the competition service's: a power cohort_percentile is the average cohort percentile across the same results.",
 ].join("\n");
 
 /** Pure: the linked history as sent, without who the athlete is, with the
@@ -77,7 +77,9 @@ export function namedCompetitionFigures(bundle: Tier4Bundle): Obj {
     character_affinity: list(bundle.character_affinity).map((c) => renamed(c, ...AVG)),
     fitness_signature: bundle.fitness_signature ?? null,
     movement_competency: bundle.movement_competency ?? null,
-    power_profile: bundle.power_profile ?? null,
+    // The figures the member's screens show (member-record.ts works them
+    // out once); the service's wattages at its standard mass are not sent.
+    power: bundle.power_shown ?? null,
     recent_results: list(bundle.recent_raw_results).slice(0, COMPETITION_TEXT_LIMIT).map((r) =>
       renamed(renamed(r, "percentile", "cohort_percentile"), "rank", "rank_in_division")),
   };
@@ -97,7 +99,6 @@ export function competitionHistoryText(bundle: Tier4Bundle): string {
     "LINKED COMPETITION HISTORY — the athlete's REAL CrossFit competition data " +
     "(Open / Quarterfinals / Games results, movement affinities, fitness signature, " +
     "and power profile). " +
-    "Power figures use a population body-mass estimate unless the athlete's bodyweight is known. " +
     `Shown here: ${shown(recent.length)} results of the latest season, newest first, and ${shown(affinity.length)} movement categories. ` +
     "What is not shown is not known here.\n" +
     COMPETITION_DEFINITIONS + "\n" +
@@ -153,7 +154,7 @@ export const COMPETITION_RULES =
   "programming question with SPECIFIC evidence — cite real results, percentiles and movements. " +
   "Whenever you state a percentile, say which it is: 'worldwide' for a worldwide percentile, 'in your age division' for a cohort percentile. Never call a cohort percentile worldwide, and never state one without saying which. " +
   "A gap_signal is a read from placements: say the results suggest it, never that the athlete has or lacks the movement. " +
-  "The power figures are worked out at a default body mass: never give one as an exact " +
+  "Each power figure states its basis: say the basis when you cite one, and never give one as an exact " +
   "prescription. Never invent results beyond what is provided there. " +
   "A workout they logged themselves was done outside competition: say so when you cite one, and never present it as an official result. Its second percentile is their age group's. " +
   "When it says their linked results could not be read just now, tell the athlete that if they ask about them, and state no linked result.";

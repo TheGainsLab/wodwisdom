@@ -91,7 +91,7 @@ export default function LogResultForm({
 
   // Post-submit: the logged score + the placement payoff.
   const [logged, setLogged] = useState<
-    { type: ScoringUnit; value: number; watts: number | null; wPerKg: number | null } | null
+    { type: ScoringUnit; value: number; watts: number | null; wPerKg: number | null; powerNote: string | null } | null
   >(null);
   const [placement, setPlacement] = useState<PlacementResult | null>(null);
   const [placementUnavailable, setPlacementUnavailable] = useState(false);
@@ -150,6 +150,8 @@ export default function LogResultForm({
     type Said = {
       result?: { id: string; score_value: number; avg_power_watts: number | null; avg_w_per_kg: number | null };
       placement?: PlacementResult | null;
+      /** The server's line when no power was stored for want of a bodyweight. */
+      power_note?: string | null;
       error?: string;
     };
     let said: Said | null = null;
@@ -186,6 +188,7 @@ export default function LogResultForm({
       value: said.result.score_value,
       watts: said.result.avg_power_watts ?? null,
       wPerKg: said.result.avg_w_per_kg ?? null,
+      powerNote: said.power_note ?? null,
     });
     if (said.placement) setPlacement(said.placement);
     else setPlacementUnavailable(true);
@@ -288,6 +291,11 @@ export default function LogResultForm({
             {logged.watts != null && (
               <div style={{ marginTop: 4, fontSize: 13, color: 'var(--text-dim)' }}>
                 {Math.round(logged.watts)} W{logged.wPerKg != null ? ` · ${logged.wPerKg.toFixed(2)} W/kg` : ''}
+              </div>
+            )}
+            {logged.powerNote && (
+              <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                {logged.powerNote}
               </div>
             )}
 
