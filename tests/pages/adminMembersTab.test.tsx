@@ -31,8 +31,14 @@ const LIST = [
   row('s2', 'Sky Program', 'subscriber', 'quiet', { entitlements: ['programming', 'ai_chat'], is_paid_subscriber: true }),
 ];
 const OUTCOMES = [{ stage: 'profile_started', emailed: 40, moved_on: 6, subscribed: 2 }];
-const open = (path = '/admin', list: unknown[] = LIST, outcomes: unknown = OUTCOMES) => openPage({
-  data: { userId: USER, tables: { profiles: [{ id: USER, role: 'admin' }] }, rpc: { admin_user_list_v2: list, admin_overview_stats: {}, admin_continuum_population: null, ...(outcomes === undefined ? {} : { admin_stage_outcomes: outcomes }) } },
+const SIGNALS = [
+  { user_id: 'p2', kind: 'paywall', last_at: '2026-12-20T10:00:00Z', times: 3, detail: 'engine' },
+  { user_id: 'p2', kind: 'checkout', last_at: '2026-12-19T10:00:00Z', times: 1, detail: 'all_access' },
+  { user_id: 'p2', kind: 'buying_intent', last_at: '2026-12-18T10:00:00Z', times: 1, detail: null },
+  { user_id: 's2', kind: 'billing_portal', last_at: '2026-12-21T10:00:00Z', times: 1, detail: null },
+];
+const open = (path = '/admin', list: unknown[] = LIST, outcomes: unknown = OUTCOMES, signals: unknown = SIGNALS) => openPage({
+  data: { userId: USER, tables: { profiles: [{ id: USER, role: 'admin' }] }, rpc: { admin_user_list_v2: list, admin_overview_stats: {}, admin_continuum_population: null, admin_stage_outcomes: outcomes, admin_member_signals: signals } },
   path, route: '/admin', element: (s) => <AdminPage session={s} />,
 });
 type Page = Awaited<ReturnType<typeof open>>;
@@ -102,6 +108,29 @@ describe('Admin: the Members tab', () => {
     fireEvent.click(chip(page, 'Profile')!);
     expect(page.getByText(/to go ·/)).toBeTruthy();
     expect(page.queryByText(/later moved on/)).toBeNull();
+  });
+
+  it('shows what a member did lately, two at most, and filters to the members who did something', async () => {
+    const page = await open();
+    await ready(page);
+    expect(page.getByText(/^hit a paywall \(engine\) ×3 · /)).toBeTruthy();
+    expect(page.getByText(/^opened checkout, did not pay \(all access\) · /)).toBeTruthy();
+    expect(page.queryByText(/^asked about buying/)).toBeNull(); // the third is on the hover
+    expect(page.getByText('and 1 more')).toBeTruthy();
+    expect(page.getByText(/^opened billing · /)).toBeTruthy();
+
+    expect(chip(page, 'Has a signal')?.textContent).toBe('Has a signal 2');
+    fireEvent.click(chip(page, 'Has a signal')!);
+    expect(page.getByText('Quinn Ready')).toBeTruthy();
+    expect(page.getByText('Sky Program')).toBeTruthy();
+    expect(page.queryByText('Pat Ready')).toBeNull();
+  });
+
+  it('offers no signal filter when there are no signals (before the migration runs)', async () => {
+    const page = await open('/admin', LIST, OUTCOMES, null);
+    await ready(page);
+    expect(chip(page, 'Has a signal')).toBeUndefined();
+    expect(page.queryByText(/hit a paywall/)).toBeNull();
   });
 
   it('filters by product, with a count on each, and has no Subscribers row', async () => {

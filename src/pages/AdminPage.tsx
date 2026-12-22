@@ -174,6 +174,18 @@ const STAGE_NEEDS: Record<string, string> = {
   'churned/older': 'Stopped paying more than 30 days ago.',
 };
 
+/** A recent moment worth knowing before writing to a member (admin_member_signals). */
+type Signal = { user_id: string; kind: string; last_at: string; times: number; detail: string | null };
+const SIGNAL_LABELS: Record<string, string> = {
+  paywall: 'hit a paywall', upgrade: 'tapped upgrade', checkout: 'opened checkout, did not pay',
+  billing_portal: 'opened billing', save_failed: 'a save failed', buying_intent: 'asked about buying',
+};
+const signalText = (g: Signal): string => {
+  const times = Number(g.times) > 1 ? ` ×${g.times}` : '';
+  const what = g.detail && g.kind !== 'save_failed' ? ` (${g.detail.replace(/_/g, ' ')})` : '';
+  return `${SIGNAL_LABELS[g.kind] ?? g.kind}${what}${times} · ${new Date(g.last_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+};
+
 /** A share as a whole percent, worked out for display only. */
 const STAGE_OUTCOME_PCT = (part: number, whole: number): string => `${Math.round((part * 100) / whole)}%`;
 
@@ -251,6 +263,9 @@ export default function AdminPage({ session }: { session: Session }) {
   const [users, setUsers] = useState<any[]>([]);
   // Per stage: of the people you emailed there, how many later reached a
   // further stage and how many went on to pay (admin_stage_outcomes).
+  // Per member: what they did in the last 14 days, newest first.
+  const [signals, setSignals] = useState<Record<string, Signal[]>>({});
+  const [signalOnly, setSignalOnly] = useState(() => searchParams.get('sig') === '1');
   const [outcomes, setOutcomes] = useState<Array<{ stage: string; emailed: number; moved_on: number; subscribed: number }>>([]);
   const [viewFilter, setViewFilter] = useState<string | null>(() => searchParams.get('view'));
   const [userSearch, setUserSearch] = useState(() => searchParams.get('q') ?? '');
@@ -277,12 +292,13 @@ export default function AdminPage({ session }: { session: Session }) {
     if (userSearch) p.set('q', userSearch);
     if (userSort !== 'last_active') p.set('sort', userSort);
     if (productFilter !== 'all') p.set('product', productFilter);
+    if (signalOnly) p.set('sig', '1');
     if (competitionFilter !== 'all') p.set('comp', competitionFilter);
     if (stageFilter !== 'all') p.set('stage', stageFilter);
     if (stageFilter !== 'all' && groupFilter !== 'all') p.set('group', groupFilter);
     if (dupNamesOnly) p.set('dup', '1');
     setSearchParams(p, { replace: true });
-  }, [activeTab, viewFilter, userSearch, userSort, productFilter, competitionFilter, stageFilter, groupFilter, dupNamesOnly, setSearchParams]);
+  }, [activeTab, viewFilter, userSearch, userSort, productFilter, signalOnly, competitionFilter, stageFilter, groupFilter, dupNamesOnly, setSearchParams]);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
@@ -323,6 +339,11 @@ export default function AdminPage({ session }: { session: Session }) {
           // the function is not there, and the list still shows.
           const out = await supabase.rpc('admin_stage_outcomes');
           setOutcomes(Array.isArray(out.data) ? out.data : []);
+          // The same: no signals, and no signal filter, until its migration runs.
+          const sig = await supabase.rpc('admin_member_signals', { p_days: 14 });
+          const byMember: Record<string, Signal[]> = {};
+          for (const g of (Array.isArray(sig.data) ? sig.data : []) as Signal[]) (byMember[g.user_id] ??= []).push(g);
+          setSignals(byMember);
           break;
         }
       }
@@ -437,6 +458,7 @@ export default function AdminPage({ session }: { session: Session }) {
     if (stageFilter !== 'all' && stageOfUser(u).stage !== stageFilter) return false;
     if (stageFilter !== 'all' && groupFilter !== 'all' && stageOfUser(u).group !== groupFilter) return false;
     if (productFilter !== 'all' && !(u.entitlements ?? []).includes(productFilter)) return false;
+    if (signalOnly && !signals[u.id]) return false;
     if (competitionFilter === 'linked' && !u.competition_linked) return false;
     if (competitionFilter === 'not_linked' && u.competition_linked) return false;
     if (dupNamesOnly && dupCountFor(u) < 2) return false;
@@ -563,6 +585,22 @@ export default function AdminPage({ session }: { session: Session }) {
                       {u.entitlements && u.entitlements.length > 0 && (
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
                           {u.entitlements.map((f: string) => <FeatureBadge key={f} feature={f} />)}
+                        </div>
+                      )}
+
+                      {/* Signals: the two newest things they did in the last 14
+                          days; the rest are on the hover. */}
+                      {signals[u.id] && (
+                        <div
+                          style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}
+                          title={signals[u.id].map(signalText).join('\n')}
+                        >
+                          {signals[u.id].slice(0, 2).map(g => (
+                            <span key={g.kind} style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent)', background: 'var(--accent-glow)', padding: '2px 8px', borderRadius: 4 }}>
+                              {signalText(g)}
+                            </span>
+                          ))}
+                          {signals[u.id].length > 2 && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>and {signals[u.id].length - 2} more</span>}
                         </div>
                       )}
 
@@ -962,6 +1000,16 @@ export default function AdminPage({ session }: { session: Session }) {
                       {key !== 'all' && <span style={{ opacity: 0.6 }}> {members.filter(u => (u.entitlements ?? []).includes(key)).length}</span>}
                     </button>
                   ))}
+                  {Object.keys(signals).length > 0 && (
+                    <button
+                      className={'source-btn ' + (signalOnly ? 'active' : '')}
+                      onClick={() => setSignalOnly(v => !v)}
+                      title="Members who hit a paywall, tapped upgrade, opened checkout or billing, had a save fail, or asked about buying, in the last 14 days"
+                    >
+                      {signalOnly ? '✓ ' : ''}Has a signal
+                      <span style={{ opacity: 0.6 }}> {members.filter(u => signals[u.id]).length}</span>
+                    </button>
+                  )}
                   <button
                     className={'source-btn ' + (moreOpen ? 'active' : '')}
                     onClick={() => setMoreOpen(v => !v)}
