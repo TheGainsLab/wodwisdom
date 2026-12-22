@@ -30,8 +30,9 @@ const LIST = [
   row('s1', 'Sam Engine', 'subscriber', 'active', { entitlements: ['engine', 'ai_chat'], is_paid_subscriber: true }),
   row('s2', 'Sky Program', 'subscriber', 'quiet', { entitlements: ['programming', 'ai_chat'], is_paid_subscriber: true }),
 ];
-const open = (path = '/admin', list: unknown[] = LIST) => openPage({
-  data: { userId: USER, tables: { profiles: [{ id: USER, role: 'admin' }] }, rpc: { admin_user_list_v2: list, admin_overview_stats: {}, admin_continuum_population: null } },
+const OUTCOMES = [{ stage: 'profile_started', emailed: 40, moved_on: 6, subscribed: 2 }];
+const open = (path = '/admin', list: unknown[] = LIST, outcomes: unknown = OUTCOMES) => openPage({
+  data: { userId: USER, tables: { profiles: [{ id: USER, role: 'admin' }] }, rpc: { admin_user_list_v2: list, admin_overview_stats: {}, admin_continuum_population: null, ...(outcomes === undefined ? {} : { admin_stage_outcomes: outcomes }) } },
   path, route: '/admin', element: (s) => <AdminPage session={s} />,
 });
 type Page = Awaited<ReturnType<typeof open>>;
@@ -81,6 +82,26 @@ describe('Admin: the Members tab', () => {
     expect(page.queryByText(/to go ·/)).toBeNull();
     expect(page.getByText('Rae Written')).toBeTruthy();
     expect(page.queryByText('not emailed by you')).toBeNull();
+  });
+
+  it('says what followed your emails at a stage, and nothing where there is no figure', async () => {
+    const page = await open();
+    await ready(page);
+    expect(page.queryByText(/later moved on/)).toBeNull(); // no stage chosen
+    fireEvent.click(chip(page, 'Profile')!);
+    expect(page.getByText('Of 40 people you emailed at this stage, 6 later moved on (15%) · 2 went on to pay')).toBeTruthy();
+    fireEvent.click(chip(page, 'ready to evaluate')!);
+    expect(page.getByText(/emailed at this stage \(all sub-groups\), 6 later moved on/)).toBeTruthy();
+    fireEvent.click(chip(page, 'Subscriber')!);
+    expect(page.queryByText(/later moved on/)).toBeNull(); // not counted for people already paying
+  });
+
+  it('still shows the list when the outcomes are not there (before the migration runs)', async () => {
+    const page = await open('/admin', LIST, null);
+    await ready(page);
+    fireEvent.click(chip(page, 'Profile')!);
+    expect(page.getByText(/to go ·/)).toBeTruthy();
+    expect(page.queryByText(/later moved on/)).toBeNull();
   });
 
   it('filters by product, with a count on each, and has no Subscribers row', async () => {
