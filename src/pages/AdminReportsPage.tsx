@@ -8,20 +8,12 @@ import TrafficSection from '../components/admin/TrafficSection';
  * /admin/reports — the reading room (reporting layer piece 3).
  *
  * Renders on demand what the emails deliver on schedule: weekly digest
- * history (trends from digest_runs), the subscriber-health table (the
- * repeatable ghost audit), the cohort funnel, and last month's revenue.
+ * history (trends from digest_runs), the cohort funnel, and last month's
+ * revenue. Subscriber health moved to the Members tab (2026-12-23).
  * All reads via the admin_report_* RPCs (is_current_user_admin-gated).
  */
 
 interface DigestRun { run_at: string; stats: Record<string, any> }
-interface HealthRow {
-  user_id: string; email: string | null; full_name: string | null;
-  features: string[] | null; source_kinds: string[] | null;
-  signup_at: string; last_sign_in_at: string | null;
-  last_training_at: string; last_any_activity_at: string;
-  pwa_installed: boolean;
-  engine_sessions: number; workouts: number; nutrition_entries: number; chat_questions: number;
-}
 interface CohortRow {
   cohort_week: string; signups: number; evaluated: number;
   opened_checkout: number; purchased: number; sources: Record<string, number>;
@@ -33,14 +25,6 @@ function d(iso: string | null): string {
   if (!iso) return '—';
   const t = new Date(iso);
   return t.getTime() < EPOCH_CUTOFF ? 'never' : t.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: '2-digit' });
-}
-
-function daysAgo(iso: string | null): string {
-  if (!iso) return '—';
-  const t = new Date(iso).getTime();
-  if (t < EPOCH_CUTOFF) return 'never';
-  const days = Math.floor((Date.now() - t) / 86400000);
-  return days === 0 ? 'today' : `${days}d ago`;
 }
 
 const kv = (obj: Record<string, number> | undefined | null) =>
@@ -68,7 +52,6 @@ export default function AdminReportsPage({ session }: { session: Session }) {
   const [navOpen, setNavOpen] = useState(false);
   const [adminCheck, setAdminCheck] = useState<'checking' | 'allowed' | 'denied'>('checking');
   const [runs, setRuns] = useState<DigestRun[]>([]);
-  const [health, setHealth] = useState<HealthRow[]>([]);
   const [cohorts, setCohorts] = useState<CohortRow[]>([]);
   const [revenue, setRevenue] = useState<Record<string, any> | null>(null);
   const [behavior, setBehavior] = useState<Record<string, any> | null>(null);
@@ -82,17 +65,15 @@ export default function AdminReportsPage({ session }: { session: Session }) {
       setAdminCheck(allowed ? 'allowed' : 'denied');
       if (!allowed) return;
 
-      const [r1, r2, r3, r4, r5] = await Promise.all([
+      const [r1, r3, r4, r5] = await Promise.all([
         supabase.rpc('admin_report_digest_history', { p_limit: 12 }),
-        supabase.rpc('admin_report_subscriber_health'),
         supabase.rpc('admin_report_cohorts', { p_weeks: 8 }),
         supabase.rpc('admin_report_monthly_revenue'),
         supabase.rpc('admin_report_behavior'),
       ]);
-      const firstError = r1.error ?? r2.error ?? r3.error ?? r4.error ?? r5.error;
+      const firstError = r1.error ?? r3.error ?? r4.error ?? r5.error;
       if (firstError) setError(firstError.message);
       setRuns((r1.data as DigestRun[]) ?? []);
-      setHealth((r2.data as HealthRow[]) ?? []);
       setCohorts((r3.data as CohortRow[]) ?? []);
       setRevenue((r4.data as Record<string, any>) ?? null);
       setBehavior((r5.data as Record<string, any>) ?? null);
@@ -147,30 +128,10 @@ export default function AdminReportsPage({ session }: { session: Session }) {
                   </table>
                 </Section>
 
-                <Section title="Subscriber health" sub="Every active entitled user, least-recently-active last. 'stripe' source = live subscription; anything else = legacy grant (possible zombie).">
-                  <table style={{ borderCollapse: 'collapse', width: '100%' }}>
-                    <thead><tr>
-                      <th style={thStyle}>Who</th><th style={thStyle}>Features</th><th style={thStyle}>Source</th>
-                      <th style={thStyle}>Signed up</th><th style={thStyle}>Last sign-in</th><th style={thStyle}>Last activity</th>
-                      <th style={thStyle}>Sessions</th><th style={thStyle}>Workouts</th><th style={thStyle}>PWA</th>
-                    </tr></thead>
-                    <tbody>
-                      {health.length === 0 && <tr><td style={tdStyle} colSpan={9}>No active subscribers found.</td></tr>}
-                      {health.map((h) => (
-                        <tr key={h.user_id}>
-                          <td style={tdStyle}>{h.email ?? h.user_id}</td>
-                          <td style={tdStyle}>{(h.features ?? []).join(', ')}</td>
-                          <td style={tdStyle}>{(h.source_kinds ?? []).join(', ')}</td>
-                          <td style={tdStyle}>{d(h.signup_at)}</td>
-                          <td style={tdStyle}>{daysAgo(h.last_sign_in_at)}</td>
-                          <td style={tdStyle}>{daysAgo(h.last_any_activity_at)}</td>
-                          <td style={tdStyle}>{h.engine_sessions}</td>
-                          <td style={tdStyle}>{h.workouts}</td>
-                          <td style={tdStyle}>{h.pwa_installed ? '✓' : ''}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <Section title="Subscriber health" sub="Who is paying, whether they still sign in and train, and whether the app is on their phone.">
+                  <a href="/admin?stage=subscriber" style={{ color: 'var(--accent)', fontSize: 13, fontWeight: 600 }}>
+                    Now on the Members tab, under Subscriber →
+                  </a>
                 </Section>
 
                 <Section title="Cohort funnel" sub="Per signup week: how far each cohort travelled. Acquisition sources fill in as tagged traffic arrives.">

@@ -133,6 +133,23 @@ describe('Admin: the Members tab', () => {
     expect(page.queryByText(/hit a paywall/)).toBeNull();
   });
 
+  it('carries what Outreach and Subscriber health had: the unsubscribed warning, sign-in, install, and a non-Stripe source', async () => {
+    const list = [
+      row('p1', 'Pat Ready', 'profile_started', 'eval_ready', { past_user: true, past_user_unsubscribed: true, last_sign_in_at: null, pwa_installed: false, entitlement_sources: null }),
+      row('s1', 'Sam Engine', 'subscriber', 'active', { entitlements: ['engine'], last_sign_in_at: '2026-12-19T00:00:00Z', pwa_installed: true, entitlement_sources: ['stripe'] }),
+      row('s2', 'Sky Program', 'subscriber', 'quiet', { entitlements: ['programming'], last_sign_in_at: null, pwa_installed: false, entitlement_sources: ['backfill'] }),
+    ];
+    const page = await open('/admin', list);
+    await ready(page);
+    expect(page.getByText('past user · unsubscribed')).toBeTruthy();
+    // Sign-in and install are said only for someone holding a product.
+    expect(page.getAllByText(/^signed in /).length).toBe(1);
+    expect(page.getAllByText('never signed in').length).toBe(1);
+    expect(page.getAllByText('app installed').length).toBe(1);
+    expect(page.getAllByText('app not installed').length).toBe(1);
+    expect(page.getAllByText('not a Stripe subscription').length).toBe(1);
+  });
+
   it('filters by product, with a count on each, and has no Subscribers row', async () => {
     const page = await open();
     await ready(page);

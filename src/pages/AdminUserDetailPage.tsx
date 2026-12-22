@@ -311,7 +311,7 @@ And if you're ready to finish what you started, your checkout is still there.
 };
 
 function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: string; userEmail: string; userName: string; hasEvaluation: boolean }) {
-  // ?outreach=1 (the /admin/outreach worklist links here with it) pre-checks
+  // ?outreach=1 (the Members tab's email button sends it for Signed up and Profile) pre-checks
   // the outreach tag so working the list marks each user handled on send.
   const [searchParams] = useSearchParams();
   const [outreach, setOutreach] = useState(searchParams.get('outreach') === '1');

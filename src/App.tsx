@@ -36,7 +36,6 @@ const AdminUserTimelinePage = lazy(() => import('./pages/AdminUserTimelinePage')
 const AdminActivityFeedPage = lazy(() => import('./pages/AdminActivityFeedPage'));
 const AdminOpsPage = lazy(() => import('./pages/AdminOpsPage'));
 const AdminResearchPage = lazy(() => import('./pages/AdminResearchPage'));
-const AdminOutreachPage = lazy(() => import('./pages/AdminOutreachPage'));
 const AdminRatingsPage = lazy(() => import('./pages/AdminRatingsPage'));
 const AdminReportsPage = lazy(() => import('./pages/AdminReportsPage'));
 const AdminWorkoutLogsPage = lazy(() => import('./pages/AdminWorkoutLogsPage'));
@@ -364,7 +363,8 @@ function AuthenticatedApp({ session }: { session: Session }) {
             <Route path="/admin/research" element={<AdminResearchPage session={session} />} />
             <Route path="/admin/program-score" element={<AdminProgramScorePage session={session} />} />
             <Route path="/admin/signatures" element={<AdminSignaturesPage session={session} />} />
-            <Route path="/admin/outreach" element={<AdminOutreachPage session={session} />} />
+            {/* The Outreach worklist is the Members tab's Profile stage (2026-12-23). */}
+            <Route path="/admin/outreach" element={<Navigate to="/admin?stage=profile_started" replace />} />
             <Route path="/admin/users/:id" element={<AdminUserDetailPage session={session} />} />
             <Route path="/admin/users/:id/timeline" element={<AdminUserTimelinePage session={session} />} />
             <Route path="/admin/users/:id/athlete-profile" element={<AdminAthleteProfilePage session={session} />} />
