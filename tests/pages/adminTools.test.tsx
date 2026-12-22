@@ -32,7 +32,9 @@ describe('Admin: the Tools group', () => {
     expect(names('Tools')).toEqual(['Ops Health →', 'Research Library →', 'Signatures →', 'Program Score →']);
 
     // The member pages stay where they were, and each link appears once.
-    for (const label of ['Activity Feed →', 'Reports →']) expect(page.getAllByText(label).length).toBe(1);
+    expect(page.getAllByText('Reports →').length).toBe(1);
+    // The feed is the Activity tab now (2026-12-23), not a link.
+    expect(page.queryByText('Activity Feed →')).toBeNull();
     // Outreach is the Members tab's Profile stage now (2026-12-23).
     expect(page.queryByText('Outreach →')).toBeNull();
     for (const label of ['Ops Health →', 'Research Library →', 'Signatures →', 'Program Score →']) expect(page.getAllByText(label).length).toBe(1);
