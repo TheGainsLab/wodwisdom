@@ -208,12 +208,14 @@ export default function AdminReportsPage({ session }: { session: Session }) {
                           {' → '}log form <strong>{behavior.engine_funnel?.log_started ?? 0}</strong>
                           {behavior.engine_funnel?.log_no_timer != null && <> ({behavior.engine_funnel.log_no_timer} without the timer)</>}
                           {' → '}logged <strong>{behavior.engine_funnel?.logged ?? 0}</strong>
+                          {behavior.engine_funnel?.viewed_users != null && <span style={{ color: 'var(--text-dim)', fontSize: 12 }}> · members: {behavior.engine_funnel.viewed_users} viewed → {behavior.engine_funnel.log_started_users ?? 0} opened the log form → {behavior.engine_funnel.logged_users ?? 0} logged</span>}
                         </td></tr>
                         {behavior.program_funnel && (
                           <tr><td style={tdStyle}>Programming funnel</td><td style={tdStyle}>
                             day opened <strong>{behavior.program_funnel.viewed ?? 0}</strong>
                             {' → '}Log opened <strong>{behavior.program_funnel.log_started ?? 0}</strong>
                             {' → '}logs <strong>{behavior.program_funnel.logged ?? 0}</strong>
+                            {behavior.program_funnel.viewed_users != null && <span style={{ color: 'var(--text-dim)', fontSize: 12 }}> · members: {behavior.program_funnel.viewed_users} opened a day → {behavior.program_funnel.log_started_users ?? 0} opened a Log → {behavior.program_funnel.logged_users ?? 0} logged</span>}
                           </td></tr>
                         )}
                         {behavior.profile && (
@@ -256,7 +258,17 @@ export default function AdminReportsPage({ session }: { session: Session }) {
                         <tr><td style={tdStyle}>New subscriptions</td><td style={tdStyle}><strong>{revenue.purchases?.count ?? 0}</strong></td></tr>
                         <tr><td style={tdStyle}>…by plan</td><td style={tdStyle}>{kv(revenue.purchases?.by_plan)}</td></tr>
                         <tr><td style={tdStyle}>…by currency</td><td style={tdStyle}>{kv(revenue.purchases?.by_currency)}</td></tr>
-                        <tr><td style={tdStyle}>Churn — chose to leave</td><td style={tdStyle}>{revenue.churn?.voluntary ?? 0}{revenue.churn?.avg_tenure_days != null ? ` (avg tenure ${revenue.churn.avg_tenure_days}d)` : ''}</td></tr>
+                        <tr><td style={tdStyle}>Churn — chose to leave</td><td style={{ ...tdStyle, whiteSpace: 'normal' }}>
+                          {revenue.churn?.voluntary ?? 0}
+                          {revenue.churn?.voluntary_app != null
+                            ? <>
+                                {' — '}<strong>{revenue.churn.voluntary_app}</strong> subscribed in this app
+                                {revenue.churn.median_tenure_days != null && <> (median tenure {revenue.churn.median_tenure_days}d)</>}
+                                {revenue.churn.tenure_bands && <span style={{ color: 'var(--text-dim)', fontSize: 12 }}> · first month {revenue.churn.tenure_bands.first_month ?? 0} · 1–3 months {revenue.churn.tenure_bands.one_to_three_months ?? 0} · longer {revenue.churn.tenure_bands.longer ?? 0}</span>}
+                                {(revenue.churn.voluntary_pre_app ?? 0) > 0 && <span style={{ color: 'var(--text-dim)', fontSize: 12 }}> · {revenue.churn.voluntary_pre_app} older than the app</span>}
+                              </>
+                            : revenue.churn?.avg_tenure_days != null ? ` (avg tenure ${revenue.churn.avg_tenure_days}d)` : ''}
+                        </td></tr>
                         <tr><td style={tdStyle}>Churn — payment died</td><td style={tdStyle}>{revenue.churn?.involuntary ?? 0}</td></tr>
                         <tr><td style={tdStyle}>Payment failures</td><td style={tdStyle}>{revenue.payment_failures ?? 0}</td></tr>
                         <tr><td style={tdStyle}>Refunds</td><td style={tdStyle}>{revenue.refunds?.count ?? 0} ({((revenue.refunds?.amount_cents ?? 0) / 100).toFixed(2)})</td></tr>

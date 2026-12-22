@@ -1,5 +1,6 @@
 import { Component } from 'react';
 import type { ReactNode, ErrorInfo } from 'react';
+import { reloadForStaleBundle, shouldReloadForStaleBundle } from '../lib/staleBundle';
 
 interface Props {
   children: ReactNode;
@@ -8,12 +9,15 @@ interface Props {
 
 interface State {
   hasError: boolean;
+  /** The page could not be fetched because this copy of the app is out of
+   *  date: the app is loading itself again (staleBundle.ts). */
+  reloading: boolean;
 }
 
 export default class ErrorBoundary extends Component<Props, State> {
-  state: State = { hasError: false };
+  state: State = { hasError: false, reloading: false };
 
-  static getDerivedStateFromError(): State {
+  static getDerivedStateFromError(): Partial<State> {
     return { hasError: true };
   }
 
@@ -24,10 +28,23 @@ export default class ErrorBoundary extends Component<Props, State> {
         track('client_error', { path: routePattern(window.location.pathname), msg: String(error.message ?? error).slice(0, 200) }));
     } catch { /* never compound a crash */ }
     console.error('[ErrorBoundary]', error, info.componentStack);
+    // An out-of-date copy that cannot fetch its next page: load the current
+    // one, once. A moment first, so the error above is recorded.
+    if (shouldReloadForStaleBundle(String(error?.message ?? error))) {
+      this.setState({ reloading: true });
+      window.setTimeout(reloadForStaleBundle, 400);
+    }
   }
 
   render() {
     if (this.state.hasError) {
+      if (this.state.reloading) {
+        return (
+          <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)' }}>
+            Getting the latest version…
+          </div>
+        );
+      }
       if (this.props.fallback) return this.props.fallback;
       return (
         <div style={{ padding: 32, textAlign: 'center', color: 'var(--text)' }}>
