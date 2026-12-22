@@ -20,7 +20,7 @@ export const TIMELINE_GROUPS: { key: string; label: string; types: string[] }[] 
   { key: 'workouts', label: 'Workouts', types: ['workout_log'] },
   { key: 'nutrition', label: 'Nutrition', types: ['nutrition_day'] },
   { key: 'programs', label: 'Programs', types: ['program_created'] },
-  { key: 'checkout', label: 'Checkout', types: ['checkout'] },
+  { key: 'checkout', label: 'Checkout & billing', types: ['checkout', 'billing'] },
   { key: 'email', label: 'Email', types: ['email'] },
 ];
 
@@ -45,6 +45,28 @@ export function eventColor(type: string): string {
   return DOT_COLORS[groupOf(type)] ?? '#94a3b8';
 }
 
+/** What happened to a subscription (billing_events.event_type). */
+const BILLING_TITLES: Record<string, string> = {
+  cancel_scheduled: 'Scheduled a cancellation',
+  cancel_unscheduled: 'Took back a cancellation',
+  canceled: 'Subscription ended',
+  payment_failed: 'Payment failed',
+  payment_churn: 'Subscription ended: payment failed',
+  refunded: 'Refunded',
+  dispute: 'Disputed a charge',
+};
+
+/** The member's own answers in the profile (member_profile_fields() in the
+ *  database), as words. */
+const PROFILE_FIELD_LABELS: Record<string, string> = {
+  age: 'age', height: 'height', bodyweight: 'bodyweight', gender: 'gender', units: 'units',
+  lifts: 'lifts', skills: 'skills', conditioning: 'conditioning', athletic_reviewed_at: 'athletic data saved',
+  days_per_week: 'days per week', session_length_minutes: 'session length', goal: 'goal',
+  equipment: 'equipment', gym_type: 'gym type', injuries_constraints: 'injuries', coaching_intake_raw: 'coaching answers',
+  years_training: 'years training', self_perception_level: 'level', training_split: 'training split',
+  tdee_override: 'calorie target', engine_goal: 'Engine goal', competition_athlete_id: 'competition link',
+};
+
 /** Primary line for an event. */
 export function eventTitle(ev: TimelineEvent): string {
   const d = ev.detail ?? {};
@@ -67,6 +89,7 @@ export function eventTitle(ev: TimelineEvent): string {
       ? `Checkout completed: ${d.plan ?? '?'}`
       : `Opened checkout: ${d.plan ?? '?'} (not completed)`;
     case 'entitlement': return `Access granted: ${d.feature ?? '?'}`;
+    case 'billing': return `${BILLING_TITLES[d.event] ?? d.event ?? 'Billing'}${d.plan ? `: ${d.plan}` : ''}`;
     case 'email': return `Email sent: ${d.subject ?? d.template_key ?? ''}`;
     default: return ev.type;
   }
@@ -76,6 +99,11 @@ export function eventTitle(ev: TimelineEvent): string {
 export function eventDetail(ev: TimelineEvent): string {
   const d = ev.detail ?? {};
   switch (ev.type) {
+    case 'profile_update':
+      // Which answers changed. Absent before the 2026-12-22 migration runs.
+      return Array.isArray(d.fields) ? d.fields.map((f: string) => PROFILE_FIELD_LABELS[f] ?? f).join(', ') : '';
+    case 'billing':
+      return d.tenure_days != null ? `after ${d.tenure_days} days` : '';
     case 'chat_question':
       return d.question ?? '';
     case 'coach_message': {
