@@ -51,7 +51,8 @@ describe('Admin: the Members tab', () => {
     const page = await open('/admin');
     await ready(page);
     expect(chip(page, 'Members')?.className).toContain('active');
-    expect(chip(page, 'Overview')).toBeTruthy();
+    expect(chip(page, 'Trends')).toBeTruthy();
+    expect(chip(page, 'Overview')).toBeUndefined();
   });
 
   it('a chosen stage says what its people need and splits them: to go first, the ones you emailed folded away', async () => {

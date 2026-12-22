@@ -4,9 +4,13 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import Nav from '../components/Nav';
 import ActivityFeed from '../components/admin/ActivityFeed';
+import ReportsSections from '../components/admin/ReportsSections';
 
-type Tab = 'overview' | 'engagement' | 'users' | 'activity';
-const TAB_LABELS: Record<Tab, string> = { users: 'Members', activity: 'Activity', overview: 'Overview', engagement: 'Engagement' };
+// 'engagement' holds the coach chat sections only, and keeps its key until it
+// becomes the Coach chat tab. Overview's totals are in Trends; an old
+// ?tab=overview link opens Trends.
+type Tab = 'users' | 'activity' | 'trends' | 'engagement' | 'tools';
+const TAB_LABELS: Record<Tab, string> = { users: 'Members', activity: 'Activity', trends: 'Trends', engagement: 'Engagement', tools: 'Tools' };
 
 interface ContinuumPopulationRegion { label: string; avg_m_measured: number | null; n_measured: number; avg_m_all: number | null; n_all: number }
 interface ContinuumPopulation { athletes_with_curve: number; regions: ContinuumPopulationRegion[] }
@@ -234,7 +238,8 @@ export default function AdminPage({ session }: { session: Session }) {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>(() => {
     const t = searchParams.get('tab');
-    return t === 'overview' || t === 'engagement' || t === 'activity' ? t : 'users';
+    if (t === 'overview') return 'trends';
+    return t === 'trends' || t === 'engagement' || t === 'activity' || t === 'tools' ? t : 'users';
   });
   const [error, setError] = useState('');
 
@@ -316,20 +321,21 @@ export default function AdminPage({ session }: { session: Session }) {
     setLoading(true);
     try {
       switch (tab) {
-        case 'overview': {
+        case 'trends': {
           const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-          const { data, error } = await supabase.rpc('admin_overview_stats', { tz });
-          if (error) throw new Error(error.message);
-          setOverviewStats(data);
-          // best-effort: the diagnostic must never block the overview
-          supabase.rpc('admin_continuum_population').then(({ data: pop }) => setContinuumPop((pop as ContinuumPopulation | null) ?? null), () => setContinuumPop(null));
+          const [stats, usage] = await Promise.all([
+            supabase.rpc('admin_overview_stats', { tz }),
+            supabase.rpc('admin_feature_usage', { days_back: engagementPeriod, tz }),
+          ]);
+          if (stats.error) throw new Error(stats.error.message);
+          if (usage.error) throw new Error(usage.error.message);
+          setOverviewStats(stats.data);
+          setFeatureUsage(usage.data);
           break;
         }
-        case 'engagement': {
-          const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-          const { data, error } = await supabase.rpc('admin_feature_usage', { days_back: engagementPeriod, tz });
-          if (error) throw new Error(error.message);
-          setFeatureUsage(data);
+        case 'tools': {
+          // best-effort: the diagnostic must never block the links
+          supabase.rpc('admin_continuum_population').then(({ data: pop }) => setContinuumPop((pop as ContinuumPopulation | null) ?? null), () => setContinuumPop(null));
           break;
         }
         case 'users': {
@@ -352,6 +358,15 @@ export default function AdminPage({ session }: { session: Session }) {
       setError(e.message);
     }
     setLoading(false);
+  };
+
+  // Feature usage for another period: only that section reloads. (It used to
+  // reload the whole tab, and with the period chosen before this one.)
+  const changeUsagePeriod = async (d: number) => {
+    setEngagementPeriod(d);
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const { data, error } = await supabase.rpc('admin_feature_usage', { days_back: d, tz });
+    if (error) setError(error.message); else setFeatureUsage(data);
   };
 
   const switchTab = (tab: Tab) => {
@@ -652,7 +667,7 @@ export default function AdminPage({ session }: { session: Session }) {
           <div className="source-toggle" style={{ marginLeft: 'auto' }}>
             {/* Members (the member list, key 'users') opens first: it is where the
                 work is. Overview and Engagement are the totals. */}
-            {(['users', 'activity', 'overview', 'engagement'] as const).map(tab => (
+            {(['users', 'activity', 'trends', 'engagement', 'tools'] as const).map(tab => (
               <button
                 key={tab}
                 className={'source-btn ' + (activeTab === tab ? 'active' : '')}
@@ -669,17 +684,16 @@ export default function AdminPage({ session }: { session: Session }) {
 
             {loading ? <div className="page-loading"><div className="loading-pulse" /></div> :
 
-            /* ===== Overview Tab ===== */
-            activeTab === 'overview' && overviewStats ? (
+            /* ===== Trends Tab: the business as a whole ===== */
+            activeTab === 'trends' && overviewStats && featureUsage ? (
               <>
-                <SectionHeader>Active Users</SectionHeader>
+                <SectionHeader>Active Members</SectionHeader>
                 <div className="admin-stats-grid">
                   <StatCard label="Today" value={overviewStats.active_today} />
                   <StatCard label="7 Days" value={overviewStats.active_7d} />
                   <StatCard label="30 Days" value={overviewStats.active_30d} />
-                  <StatCard label="Total Users" value={overviewStats.total_users} />
+                  <StatCard label="All Members" value={overviewStats.total_users} />
                 </div>
-                <LinkRow links={[['Reports', '/admin/reports']]} go={navigate} />
 
                 <SectionHeader>Signups</SectionHeader>
                 <div className="admin-stats-grid">
@@ -687,78 +701,77 @@ export default function AdminPage({ session }: { session: Session }) {
                   <StatCard label="Last 30 Days" value={overviewStats.new_signups_30d} onClick={() => openUserView('signups_30d')} />
                 </div>
 
-                <SectionHeader>Entitlements</SectionHeader>
-                <div className="admin-stats-grid">
-                  <StatCard label="Users with Access" value={overviewStats.users_with_entitlements} sub={`of ${overviewStats.total_users} total`} onClick={() => openUserView('with_access')} />
-                  {overviewStats.entitled_users && overviewStats.entitled_users.map((e: any) => (
-                    <StatCard key={e.feature} label={e.feature.replace(/_/g, ' ')} value={e.count} onClick={() => openUserView(`ent:${e.feature}`)} />
-                  ))}
-                </div>
+                {/* Weekly trend, cohorts, revenue and churn, behaviour, traffic. */}
+                <div style={{ marginTop: 28 }}><ReportsSections /></div>
 
-                <SectionHeader>Profile → Program Funnel</SectionHeader>
-                <div className="admin-stats-grid">
-                  <StatCard label="Profiles with Lifts" value={overviewStats.profiles_with_lifts} onClick={() => openUserView('with_lifts')} />
-                  <StatCard label="With Evaluation" value={overviewStats.profiles_with_evaluation} onClick={() => openUserView('with_eval')} />
-                  <StatCard label="With Program" value={overviewStats.profiles_with_program} onClick={() => openUserView('with_program')} />
-                  {/* Where people stalled. Counted by the server (they were one
-                      total minus another, subtracted here, and matched no list).
-                      '—' until the 2026-12-22 migration has run. */}
-                  <StatCard
-                    label="Lifts, No Eval"
-                    value={overviewStats.lifts_no_eval ?? '—'}
-                    sub="stalled before evaluation"
-                    onClick={() => openUserView('lifts_no_eval')}
-                  />
-                  <StatCard
-                    label="Eval, No Program"
-                    value={overviewStats.eval_no_program ?? '—'}
-                    sub="stalled before program"
-                    onClick={() => openUserView('eval_no_program')}
-                  />
-                </div>
-
-                {/* Not about members: the system's own checks and the content consoles. */}
-                <SectionHeader>Tools</SectionHeader>
-                <LinkRow links={[['Ops Health', '/admin/ops'], ['Research Library', '/admin/research'], ['Signatures', '/admin/signatures'], ['Program Score', '/admin/program-score']]} go={navigate} />
-              </>
-            ) :
-
-            /* ===== Engagement Tab ===== */
-            activeTab === 'engagement' && featureUsage ? (
-              <>
-                {/* Period selector */}
+                <SectionHeader>Feature usage</SectionHeader>
                 <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
                   {[7, 30, 90].map(d => (
                     <button
                       key={d}
                       className={'source-btn ' + (engagementPeriod === d ? 'active' : '')}
-                      onClick={() => { setEngagementPeriod(d); loadTab('engagement'); }}
+                      onClick={() => changeUsagePeriod(d)}
                     >
                       {d}d
                     </button>
                   ))}
                 </div>
 
-                <SectionHeader>Chat</SectionHeader>
+
+                <SectionHeader>Coach chat</SectionHeader>
                 <div className="admin-stats-grid">
                   <StatCard label="Questions" value={featureUsage.chat_questions} />
-                  <StatCard label="Users" value={featureUsage.chat_users} />
-                  <StatCard label="Input Tokens" value={Number(featureUsage.total_input_tokens).toLocaleString()} />
-                  <StatCard label="Output Tokens" value={Number(featureUsage.total_output_tokens).toLocaleString()} />
+                  <StatCard label="Members" value={featureUsage.chat_users} />
                 </div>
-                <div style={{ marginTop: 12 }}>
-                  <button
-                    onClick={() => navigate('/admin/ratings')}
-                    style={{
-                      background: 'var(--accent-glow)', color: 'var(--accent)',
-                      border: '1px solid var(--border)', borderRadius: 8,
-                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      fontFamily: "'Outfit', sans-serif",
-                    }}
-                  >
-                    View Chat Ratings →
-                  </button>
+
+                {/* Daily trend */}
+                {featureUsage.chat_by_day && featureUsage.chat_by_day.length > 0 && (
+                  <>
+                    <SectionHeader>Daily Questions</SectionHeader>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      {featureUsage.chat_by_day.map((d: any) => (
+                        <div key={d.day} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0' }}>
+                          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: 'var(--text-muted)', width: 52, flexShrink: 0 }}>
+                            {new Date(d.day).toLocaleDateString('en', { month: 'short', day: 'numeric' })}
+                          </span>
+                          <div className="admin-trend-bar" style={{ width: Math.max(2, (d.questions / maxTrend) * 200) }} />
+                          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: 'var(--text-dim)', width: 24 }}>{d.questions}</span>
+                          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: 'var(--text-muted)' }}>{d.users}u</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                <SectionHeader>Engine</SectionHeader>
+                <div className="admin-stats-grid">
+                  <StatCard label="Sessions" value={featureUsage.engine_sessions} />
+                  <StatCard label="Users" value={featureUsage.engine_users} />
                 </div>
+
+                <SectionHeader>Nutrition</SectionHeader>
+                <div className="admin-stats-grid">
+                  <StatCard label="Entries" value={featureUsage.nutrition_entries} />
+                  <StatCard label="Users" value={featureUsage.nutrition_users} />
+                  <StatCard label="Days Logged" value={featureUsage.nutrition_days_logged} />
+                </div>
+
+                <SectionHeader>Programs & Workouts</SectionHeader>
+                <div className="admin-stats-grid">
+                  <StatCard label="Programs Generated" value={featureUsage.programs_generated} />
+                  <StatCard label="Evaluations Run" value={featureUsage.evaluations_run} />
+                  <StatCard label="Workouts Logged" value={featureUsage.workouts_logged} />
+                  <StatCard label="Workout Users" value={featureUsage.workout_users} />
+                </div>
+              </>
+            ) :
+
+            /* ===== Tools Tab: not about members ===== */
+            activeTab === 'tools' ? (
+              <>
+                {/* The system's own checks and the content consoles. */}
+                <SectionHeader>Tools</SectionHeader>
+                <LinkRow links={[['Ops Health', '/admin/ops'], ['Research Library', '/admin/research'], ['Signatures', '/admin/signatures'], ['Program Score', '/admin/program-score']]} go={navigate} />
 
                 {/* Conditioning continuum — population diagnostic (spec §3.6) */}
                 {continuumPop && (continuumPop.athletes_with_curve ?? 0) > 0 && (
@@ -783,6 +796,28 @@ export default function AdminPage({ session }: { session: Session }) {
                     </div>
                   </>
                 )}
+
+              </>
+            ) :
+
+            /* ===== Engagement Tab ===== */
+            activeTab === 'engagement' ? (
+              <>
+                {/* Coach chat only. Usage totals are in Trends; the token counts
+                    are gone. */}
+                <div>
+                  <button
+                    onClick={() => navigate('/admin/ratings')}
+                    style={{
+                      background: 'var(--accent-glow)', color: 'var(--accent)',
+                      border: '1px solid var(--border)', borderRadius: 8,
+                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                      fontFamily: "'Outfit', sans-serif",
+                    }}
+                  >
+                    View Chat Ratings →
+                  </button>
+                </div>
 
                 {/* AI Chat Insights — classified question labels */}
                 {chatInsights && (
@@ -868,45 +903,6 @@ export default function AdminPage({ session }: { session: Session }) {
                   </>
                 )}
 
-                {/* Daily trend */}
-                {featureUsage.chat_by_day && featureUsage.chat_by_day.length > 0 && (
-                  <>
-                    <SectionHeader>Daily Questions</SectionHeader>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      {featureUsage.chat_by_day.map((d: any) => (
-                        <div key={d.day} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0' }}>
-                          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: 'var(--text-muted)', width: 52, flexShrink: 0 }}>
-                            {new Date(d.day).toLocaleDateString('en', { month: 'short', day: 'numeric' })}
-                          </span>
-                          <div className="admin-trend-bar" style={{ width: Math.max(2, (d.questions / maxTrend) * 200) }} />
-                          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: 'var(--text-dim)', width: 24 }}>{d.questions}</span>
-                          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: 'var(--text-muted)' }}>{d.users}u</span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-                <SectionHeader>Engine</SectionHeader>
-                <div className="admin-stats-grid">
-                  <StatCard label="Sessions" value={featureUsage.engine_sessions} />
-                  <StatCard label="Users" value={featureUsage.engine_users} />
-                </div>
-
-                <SectionHeader>Nutrition</SectionHeader>
-                <div className="admin-stats-grid">
-                  <StatCard label="Entries" value={featureUsage.nutrition_entries} />
-                  <StatCard label="Users" value={featureUsage.nutrition_users} />
-                  <StatCard label="Days Logged" value={featureUsage.nutrition_days_logged} />
-                </div>
-
-                <SectionHeader>Programs & Workouts</SectionHeader>
-                <div className="admin-stats-grid">
-                  <StatCard label="Programs Generated" value={featureUsage.programs_generated} />
-                  <StatCard label="Evaluations Run" value={featureUsage.evaluations_run} />
-                  <StatCard label="Workouts Logged" value={featureUsage.workouts_logged} />
-                  <StatCard label="Workout Users" value={featureUsage.workout_users} />
-                </div>
               </>
             ) :
 

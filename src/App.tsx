@@ -36,7 +36,6 @@ const AdminUserTimelinePage = lazy(() => import('./pages/AdminUserTimelinePage')
 const AdminOpsPage = lazy(() => import('./pages/AdminOpsPage'));
 const AdminResearchPage = lazy(() => import('./pages/AdminResearchPage'));
 const AdminRatingsPage = lazy(() => import('./pages/AdminRatingsPage'));
-const AdminReportsPage = lazy(() => import('./pages/AdminReportsPage'));
 const AdminWorkoutLogsPage = lazy(() => import('./pages/AdminWorkoutLogsPage'));
 const AdminWorkoutLogDetailPage = lazy(() => import('./pages/AdminWorkoutLogDetailPage'));
 const AdminProgramsPage = lazy(() => import('./pages/AdminProgramsPage'));
@@ -356,7 +355,8 @@ function AuthenticatedApp({ session }: { session: Session }) {
             <Route path="/athletedata" element={<AthleteDataPage session={session} />} />
             <Route path="/admin" element={<AdminPage session={session} />} />
             <Route path="/admin/ratings" element={<AdminRatingsPage session={session} />} />
-            <Route path="/admin/reports" element={<AdminReportsPage session={session} />} />
+            {/* The reports are in the admin page's Trends tab (2026-12-23). */}
+            <Route path="/admin/reports" element={<Navigate to="/admin?tab=trends" replace />} />
             {/* The activity feed is a tab of the admin page (2026-12-23). */}
             <Route path="/admin/activity" element={<Navigate to="/admin?tab=activity" replace />} />
             <Route path="/admin/ops" element={<AdminOpsPage session={session} />} />

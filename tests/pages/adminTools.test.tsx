@@ -19,20 +19,21 @@ describe('Admin: the Tools group', () => {
   it('holds Ops Health, Research Library, Signatures and Program Score, and nothing about members', async () => {
     const page = await openPage({
       data: { userId: USER, tables: { profiles: [{ id: USER, role: 'admin' }] }, rpc: { admin_overview_stats: STATS, admin_continuum_population: null } },
-      path: '/admin?tab=overview', route: '/admin',
+      path: '/admin?tab=tools', route: '/admin',
       element: (s) => <AdminPage session={s} />,
     });
-    await waitFor(() => expect(page.getByText('Tools')).toBeTruthy());
+    // 'Tools' is the tab's button and the section's heading.
+    await waitFor(() => expect(page.getAllByText('Tools').length).toBe(2));
     expectNoCrash(page);
 
     const names = (heading: string) => {
-      const row = page.getByText(heading).nextElementSibling as HTMLElement;
+      const row = page.getAllByText(heading).find((el) => el.tagName !== 'BUTTON')!.nextElementSibling as HTMLElement;
       return Array.from(row.querySelectorAll('button')).map((b) => b.textContent);
     };
     expect(names('Tools')).toEqual(['Ops Health →', 'Research Library →', 'Signatures →', 'Program Score →']);
 
-    // The member pages stay where they were, and each link appears once.
-    expect(page.getAllByText('Reports →').length).toBe(1);
+    // Reports are the Trends tab now (2026-12-23), not a link.
+    expect(page.queryByText('Reports →')).toBeNull();
     // The feed is the Activity tab now (2026-12-23), not a link.
     expect(page.queryByText('Activity Feed →')).toBeNull();
     // Outreach is the Members tab's Profile stage now (2026-12-23).
