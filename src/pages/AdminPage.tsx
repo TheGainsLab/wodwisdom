@@ -125,27 +125,49 @@ function FeatureBadge({ feature }: { feature: string }) {
 // Pipeline stages, in funnel order. Keys mirror admin_user_list_v2's
 // pipeline_stage exactly — the RPC computes the stage live (no cron, no
 // stored status), the UI only labels and filters it.
+// 'emailed' was a stage until 2026-12-22: it said what we did, not what the
+// member did. It is now a sub-group of Evaluated (member_facts()).
 const PIPELINE_STAGES: Array<{ key: string; label: string; color: string }> = [
   { key: 'signed_up', label: 'Signed up', color: '#8a8878' },
   { key: 'profile_started', label: 'Profile', color: '#6ea8fe' },
   { key: 'evaluated', label: 'Evaluated', color: '#f0a050' },
-  { key: 'emailed', label: 'Emailed', color: '#b07ce8' },
   { key: 'checkout_started', label: 'Checkout', color: '#f1c40f' },
   { key: 'subscriber', label: 'Subscriber', color: '#2ec486' },
   { key: 'leaving', label: 'Leaving', color: '#e67e22' },
   { key: 'churned', label: 'Churned', color: '#e74c3c' },
 ];
 
-function StageBadge({ stage }: { stage: string | null }) {
+/** Sub-groups of a stage, in the order to show them (member_facts().sub_group). */
+const STAGE_GROUPS: Record<string, Array<[key: string, label: string]>> = {
+  signed_up: [['confirmed', 'email confirmed'], ['unconfirmed', 'not confirmed']],
+  profile_started: [['basics_missing', 'basics missing'], ['athletic_unsaved', 'athletic data not saved'], ['eval_ready', 'ready to evaluate']],
+  evaluated: [['not_emailed', 'not yet emailed'], ['emailed', 'follow-up sent']],
+  checkout_started: [['this_week', 'this week'], ['older', 'older']],
+  subscriber: [['not_started', 'not started'], ['active', 'active'], ['quiet', 'quiet 14+ days']],
+  leaving: [['active', 'still active'], ['quiet', 'quiet 14+ days']],
+  churned: [['recent', 'last 30 days'], ['older', 'older']],
+};
+const groupLabel = (stage: string | null, group: string | null): string =>
+  (STAGE_GROUPS[stage ?? ''] ?? []).find(([k]) => k === group)?.[1] ?? '';
+
+/** The member's stage as this page reads it. Before the 2026-12-22 migration
+ *  runs the list still says 'emailed', which is Evaluated with the follow-up sent. */
+function stageOfUser(u: { pipeline_stage?: string | null; stage_group?: string | null }): { stage: string | null; group: string | null } {
+  if (u.pipeline_stage === 'emailed') return { stage: 'evaluated', group: 'emailed' };
+  return { stage: u.pipeline_stage ?? null, group: u.stage_group ?? null };
+}
+
+function StageBadge({ stage, group }: { stage: string | null; group?: string | null }) {
   const spec = PIPELINE_STAGES.find(s => s.key === stage);
   if (!spec) return null;
+  const sub = groupLabel(stage, group ?? null);
   return (
     <span style={{
       fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5,
       color: spec.color, background: spec.color + '20',
       padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap', flexShrink: 0,
     }}>
-      {spec.label}
+      {spec.label}{sub ? <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}> · {sub}</span> : null}
     </span>
   );
 }
@@ -198,6 +220,10 @@ export default function AdminPage({ session }: { session: Session }) {
   const [subscriberFilter, setSubscriberFilter] = useState<SubscriberFilter>(() => (searchParams.get('subs') as SubscriberFilter) || 'all');
   const [competitionFilter, setCompetitionFilter] = useState<CompetitionFilter>(() => (searchParams.get('comp') as CompetitionFilter) || 'all');
   const [stageFilter, setStageFilter] = useState<string>(() => searchParams.get('stage') ?? 'all');
+  const [groupFilter, setGroupFilter] = useState<string>(() => searchParams.get('group') ?? 'all');
+  // Admin accounts are not members: left out of the list and of every count
+  // unless asked for (to find your own test account).
+  const [showAdmins, setShowAdmins] = useState(false);
   const [dupNamesOnly, setDupNamesOnly] = useState(() => searchParams.get('dup') === '1');
 
   // Mirror the users view into the URL. replace (not push) so filter clicks
@@ -211,9 +237,10 @@ export default function AdminPage({ session }: { session: Session }) {
     if (subscriberFilter !== 'all') p.set('subs', subscriberFilter);
     if (competitionFilter !== 'all') p.set('comp', competitionFilter);
     if (stageFilter !== 'all') p.set('stage', stageFilter);
+    if (stageFilter !== 'all' && groupFilter !== 'all') p.set('group', groupFilter);
     if (dupNamesOnly) p.set('dup', '1');
     setSearchParams(p, { replace: true });
-  }, [activeTab, viewFilter, userSearch, userSort, subscriberFilter, competitionFilter, stageFilter, dupNamesOnly, setSearchParams]);
+  }, [activeTab, viewFilter, userSearch, userSort, subscriberFilter, competitionFilter, stageFilter, groupFilter, dupNamesOnly, setSearchParams]);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
@@ -293,8 +320,9 @@ export default function AdminPage({ session }: { session: Session }) {
   // How many accounts share each display name (normalized) — the fingerprint of
   // spam signups (one name across many emails). Only names held by 2+ accounts
   // land in the map; a lookup miss means "unique name".
+  const members = showAdmins ? users : users.filter(u => u.role !== 'admin');
   const nameCounts = new Map<string, number>();
-  for (const u of users) {
+  for (const u of members) {
     const key = (u.full_name || '').trim().toLowerCase();
     if (!key) continue;
     nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
@@ -358,9 +386,10 @@ export default function AdminPage({ session }: { session: Session }) {
 
   // Filtered users
   const activeViewFilter = getViewFilter(viewFilter);
-  const filteredUsers = users.filter(u => {
+  const filteredUsers = members.filter(u => {
     if (activeViewFilter && !activeViewFilter.test(u)) return false;
-    if (stageFilter !== 'all' && u.pipeline_stage !== stageFilter) return false;
+    if (stageFilter !== 'all' && stageOfUser(u).stage !== stageFilter) return false;
+    if (stageFilter !== 'all' && groupFilter !== 'all' && stageOfUser(u).group !== groupFilter) return false;
     if (subscriberFilter === 'subscribers' && !u.is_paid_subscriber) return false;
     if (subscriberFilter === 'non_subscribers' && u.is_paid_subscriber) return false;
     if (competitionFilter === 'linked' && !u.competition_linked) return false;
@@ -456,18 +485,18 @@ export default function AdminPage({ session }: { session: Session }) {
                   <StatCard label="Profiles with Lifts" value={overviewStats.profiles_with_lifts} onClick={() => openUserView('with_lifts')} />
                   <StatCard label="With Evaluation" value={overviewStats.profiles_with_evaluation} onClick={() => openUserView('with_eval')} />
                   <StatCard label="With Program" value={overviewStats.profiles_with_program} onClick={() => openUserView('with_program')} />
-                  {/* The engagement lists: where people stalled. Values are the
-                      stat differences (close, not exact — a user can have an
-                      eval without lifts); the click-through list is exact. */}
+                  {/* Where people stalled. Counted by the server (they were one
+                      total minus another, subtracted here, and matched no list).
+                      '—' until the 2026-12-22 migration has run. */}
                   <StatCard
                     label="Lifts, No Eval"
-                    value={Math.max(0, (overviewStats.profiles_with_lifts ?? 0) - (overviewStats.profiles_with_evaluation ?? 0))}
+                    value={overviewStats.lifts_no_eval ?? '—'}
                     sub="stalled before evaluation"
                     onClick={() => openUserView('lifts_no_eval')}
                   />
                   <StatCard
                     label="Eval, No Program"
-                    value={Math.max(0, (overviewStats.profiles_with_evaluation ?? 0) - (overviewStats.profiles_with_program ?? 0))}
+                    value={overviewStats.eval_no_program ?? '—'}
                     sub="stalled before program"
                     onClick={() => openUserView('eval_no_program')}
                   />
@@ -730,19 +759,38 @@ export default function AdminPage({ session }: { session: Session }) {
                 <div className="source-toggle" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
                   {[{ key: 'all', label: 'All', color: '' }, ...PIPELINE_STAGES].map(s => {
                     const count = s.key === 'all'
-                      ? users.length
-                      : users.filter(u => u.pipeline_stage === s.key).length;
+                      ? members.length
+                      : members.filter(u => stageOfUser(u).stage === s.key).length;
                     return (
                       <button
                         key={s.key}
                         className={'source-btn ' + (stageFilter === s.key ? 'active' : '')}
-                        onClick={() => setStageFilter(s.key)}
+                        onClick={() => { setStageFilter(s.key); setGroupFilter('all'); }}
                       >
                         {s.label} <span style={{ opacity: 0.6 }}>{count}</span>
                       </button>
                     );
                   })}
                 </div>
+
+                {/* The chosen stage's sub-groups: who in it needs what. */}
+                {stageFilter !== 'all' && STAGE_GROUPS[stageFilter] && (
+                  <div className="source-toggle" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+                    {[['all', 'All'] as [string, string], ...STAGE_GROUPS[stageFilter]].map(([key, label]) => {
+                      const inStage = members.filter(u => stageOfUser(u).stage === stageFilter);
+                      const count = key === 'all' ? inStage.length : inStage.filter(u => stageOfUser(u).group === key).length;
+                      return (
+                        <button
+                          key={key}
+                          className={'source-btn ' + (groupFilter === key ? 'active' : '')}
+                          onClick={() => setGroupFilter(key)}
+                        >
+                          {label} <span style={{ opacity: 0.6 }}>{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Subscriber filter */}
                 <div className="source-toggle" style={{ marginBottom: 12 }}>
@@ -786,6 +834,13 @@ export default function AdminPage({ session }: { session: Session }) {
                   >
                     {dupNamesOnly ? '✓ ' : ''}Duplicate names only
                   </button>
+                  <button
+                    className={'source-btn ' + (showAdmins ? 'active' : '')}
+                    onClick={() => setShowAdmins(v => !v)}
+                    title="Admin accounts are left out of the list and of every count"
+                  >
+                    {showAdmins ? '✓ ' : ''}Show admin accounts
+                  </button>
                 </div>
 
                 {(() => {
@@ -797,7 +852,7 @@ export default function AdminPage({ session }: { session: Session }) {
                       {' · '}
                       {confirmed} confirmed, {unconfirmed} unconfirmed
                       {' · '}
-                      {users.filter(u => u.competition_linked).length} of {users.length} competition-linked
+                      {members.filter(u => u.competition_linked).length} of {members.length} competition-linked
                     </div>
                   );
                 })()}
@@ -847,7 +902,7 @@ export default function AdminPage({ session }: { session: Session }) {
                           <div style={{ fontSize: 14, fontWeight: 600 }}>{u.full_name || 'No name'}</div>
                           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{u.email}</div>
                         </div>
-                        <StageBadge stage={u.pipeline_stage} />
+                        <StageBadge stage={stageOfUser(u).stage} group={stageOfUser(u).group} />
                         {(() => {
                           // Email outreach indicator. Red = never, Yellow = stale (>14d), Green = recent (<=14d).
                           const count = Number(u.email_count ?? 0);

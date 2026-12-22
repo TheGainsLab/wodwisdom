@@ -29,13 +29,18 @@ interface OutreachRow {
   past_user_unsubscribed: boolean;
 }
 
-/** Where each athlete actually stalled (admin_outreach_list's stage CASE),
- *  in funnel order — each stage maps to a different manual-email angle. */
-const STAGES: { key: string; label: string; color: string }[] = [
+/** Where each athlete stalled, in funnel order: the profile's own steps
+ *  (member_facts().profile_step). Each maps to a different email angle.
+ *  An evaluation needs the basics and the athletic section saved, however
+ *  sparse (2026-10-05), so "needs lifts" and "needs conditioning" are no
+ *  longer steps: `old` keeps their labels only for the list as it reads
+ *  before the 2026-12-22 migration runs. */
+const STAGES: { key: string; label: string; color: string; old?: boolean }[] = [
   { key: 'no_activity', label: 'no activity', color: 'var(--text-muted)' },
   { key: 'started_basics', label: 'started basics', color: '#6ea8fe' },
-  { key: 'needs_lifts', label: 'needs lifts', color: '#b389f0' },
-  { key: 'needs_conditioning', label: 'needs conditioning', color: '#ff8c5a' },
+  { key: 'needs_athletic', label: 'athletic data not saved', color: '#b389f0' },
+  { key: 'needs_lifts', label: 'needs lifts', color: '#b389f0', old: true },
+  { key: 'needs_conditioning', label: 'needs conditioning', color: '#ff8c5a', old: true },
   { key: 'eval_ready', label: 'eval ready', color: '#2ec486' },
 ];
 const stageOf = (key: string) => STAGES.find((s) => s.key === key) ?? STAGES[0];
@@ -175,7 +180,7 @@ export default function AdminOutreachPage({ session }: { session: Session }) {
               >
                 all
               </button>
-              {STAGES.map((s) => (
+              {STAGES.filter((s) => !s.old || (stageCounts[s.key] ?? 0) > 0).map((s) => (
                 <button
                   key={s.key}
                   type="button"
