@@ -81,6 +81,28 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A row of buttons to other admin pages. */
+function LinkRow({ links, go }: { links: Array<[label: string, to: string]>; go: (to: string) => void }) {
+  return (
+    <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {links.map(([label, to]) => (
+        <button
+          key={to}
+          onClick={() => go(to)}
+          style={{
+            background: 'var(--accent-glow)', color: 'var(--accent)',
+            border: '1px solid var(--border)', borderRadius: 8,
+            padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+            fontFamily: "'Outfit', sans-serif",
+          }}
+        >
+          {label} →
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function FeatureBadge({ feature }: { feature: string }) {
   const colors: Record<string, string> = {
     ai_chat: '#2ec486',
@@ -413,85 +435,7 @@ export default function AdminPage({ session }: { session: Session }) {
                   <StatCard label="30 Days" value={overviewStats.active_30d} />
                   <StatCard label="Total Users" value={overviewStats.total_users} />
                 </div>
-                <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-                  <button
-                    onClick={() => navigate('/admin/activity')}
-                    style={{
-                      background: 'var(--accent-glow)', color: 'var(--accent)',
-                      border: '1px solid var(--border)', borderRadius: 8,
-                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      fontFamily: "'Outfit', sans-serif",
-                    }}
-                  >
-                    Activity Feed →
-                  </button>
-                  <button
-                    onClick={() => navigate('/admin/ops')}
-                    style={{
-                      background: 'var(--accent-glow)', color: 'var(--accent)',
-                      border: '1px solid var(--border)', borderRadius: 8,
-                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      fontFamily: "'Outfit', sans-serif",
-                    }}
-                  >
-                    Ops Health →
-                  </button>
-                  <button
-                    onClick={() => navigate('/admin/research')}
-                    style={{
-                      background: 'var(--accent-glow)', color: 'var(--accent)',
-                      border: '1px solid var(--border)', borderRadius: 8,
-                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      fontFamily: "'Outfit', sans-serif",
-                    }}
-                  >
-                    Research Library →
-                  </button>
-                  <button
-                    onClick={() => navigate('/admin/signatures')}
-                    style={{
-                      background: 'var(--accent-glow)', color: 'var(--accent)',
-                      border: '1px solid var(--border)', borderRadius: 8,
-                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      fontFamily: "'Outfit', sans-serif",
-                    }}
-                  >
-                    Signatures →
-                  </button>
-                  <button
-                    onClick={() => navigate('/admin/program-score')}
-                    style={{
-                      background: 'var(--accent-glow)', color: 'var(--accent)',
-                      border: '1px solid var(--border)', borderRadius: 8,
-                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      fontFamily: "'Outfit', sans-serif",
-                    }}
-                  >
-                    Program Score →
-                  </button>
-                  <button
-                    onClick={() => navigate('/admin/reports')}
-                    style={{
-                      background: 'var(--accent-glow)', color: 'var(--accent)',
-                      border: '1px solid var(--border)', borderRadius: 8,
-                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      fontFamily: "'Outfit', sans-serif",
-                    }}
-                  >
-                    Reports →
-                  </button>
-                  <button
-                    onClick={() => navigate('/admin/outreach')}
-                    style={{
-                      background: 'var(--accent-glow)', color: 'var(--accent)',
-                      border: '1px solid var(--border)', borderRadius: 8,
-                      padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      fontFamily: "'Outfit', sans-serif",
-                    }}
-                  >
-                    Outreach →
-                  </button>
-                </div>
+                <LinkRow links={[['Activity Feed', '/admin/activity'], ['Reports', '/admin/reports'], ['Outreach', '/admin/outreach']]} go={navigate} />
 
                 <SectionHeader>Signups</SectionHeader>
                 <div className="admin-stats-grid">
@@ -528,6 +472,10 @@ export default function AdminPage({ session }: { session: Session }) {
                     onClick={() => openUserView('eval_no_program')}
                   />
                 </div>
+
+                {/* Not about members: the system's own checks and the content consoles. */}
+                <SectionHeader>Tools</SectionHeader>
+                <LinkRow links={[['Ops Health', '/admin/ops'], ['Research Library', '/admin/research'], ['Signatures', '/admin/signatures'], ['Program Score', '/admin/program-score']]} go={navigate} />
               </>
             ) :
 
