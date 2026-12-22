@@ -341,8 +341,16 @@ function RowLogger({ block, controller, coaching, type, onSaved }: {
 
   const setTask = (k: string, patch: Partial<TaskState>) =>
     setStates((p) => ({ ...p, [k]: { ...p[k], ...patch } }));
+  // A movement's set rows: what was typed here, else the server's. The typed
+  // rows are taken once, when the logger opens. A movement that joins the
+  // block after that (the coach changes the block while its Log is open) has
+  // only the server's rows: without them Modify showed no sets for it, and
+  // before 2026-12-16 typing into one crashed the day page (2026-12-13, -15).
+  const sentRows = new Map<string, RowState[]>();
+  for (const t of form.tasks) for (const m of t.movements) sentRows.set(m.id, m.rows);
+  const rowsOf = (mId: string, typed: Record<string, RowState[]> = rows): RowState[] => typed[mId] ?? sentRows.get(mId) ?? [];
   const setRow = (mId: string, i: number, patch: Partial<RowState>) =>
-    setRows((p) => ({ ...p, [mId]: p[mId].map((r, j) => (j === i ? { ...r, ...patch } : r)) }));
+    setRows((p) => ({ ...p, [mId]: rowsOf(mId, p).map((r, j) => (j === i ? { ...r, ...patch } : r)) }));
   const toggleChip = (mId: string, f: string) =>
     setChecked((p) => {
       const cur = p[mId] ?? [];
@@ -368,7 +376,7 @@ function RowLogger({ block, controller, coaching, type, onSaved }: {
           claim: st.claim,
           rpe: st.rpe,
           faults: checked[m.id] ?? [],
-          rows: st.claim === 'mod' ? (rows[m.id] ?? []) : null,
+          rows: st.claim === 'mod' ? rowsOf(m.id) : null,
         });
       }
     }
@@ -413,7 +421,7 @@ function RowLogger({ block, controller, coaching, type, onSaved }: {
             {st.claim === 'mod' && st.expanded && t.map(({ m, fm }) => (
               <div key={m.id}>
                 {t.length > 1 && <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-dim)', marginTop: 6 }}>{formatMovementName(m.movement)}</div>}
-                <EditableRows rows={rows[m.id] ?? []} unitLabel={fm.unit_label} showWeight={showWeight} units={fm.weight_unit} onRow={(i, p) => setRow(m.id, i, p)} />
+                <EditableRows rows={rowsOf(m.id)} unitLabel={fm.unit_label} showWeight={showWeight} units={fm.weight_unit} onRow={(i, p) => setRow(m.id, i, p)} />
               </div>
             ))}
             <div style={{ marginTop: 8 }}>

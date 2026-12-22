@@ -7,6 +7,10 @@
  *  - Profile: profile_started fired when the page opened, which only repeated
  *    the page view. It is the first edit of a visit now, once; and a save
  *    says whether it went through.
+ *  - Programming day: it recorded a page view only. Opening a day that can
+ *    be logged is a workout view, and opening a block's Log is a log start.
+ *  - Step 3 of the profile is the programming paywall for a member without
+ *    it: opening the locked step is a paywall hit, and Upgrade is a tap.
  */
 import { describe, it, expect } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/react';
@@ -19,6 +23,7 @@ import { EntitlementsProvider } from '../../src/hooks/useEntitlements';
 import ErrorBoundary from '../../src/components/ErrorBoundary';
 import EngineTrainingDayPage from '../../src/pages/EngineTrainingDayPage';
 import AthletePage from '../../src/pages/AthletePage';
+import DayPage from '../../src/pages/DayPage';
 
 type Fake = ReturnType<typeof fakeSupabase>;
 const events = (fake: Fake, name: string) => fake.writes
@@ -113,6 +118,59 @@ describe('Profile: started means the first edit, and a save says how it went', (
     fireEvent.click(page.getByText(/^Save/, { selector: 'button.auth-btn' }));
     await waitFor(() => expect(events(page.fake, 'profile_save')).toEqual([expect.objectContaining({ ok: true, step_done: 1, review: false })]));
     expect(events(page.fake, 'profile_started').length).toBe(1);
+    expectNoCrash(page);
+  }, 30000);
+});
+
+describe('Programming day: opened, and a block\'s Log opened', () => {
+  it('a day that can be logged is one workout view; opening a Log is a log start with the block type', async () => {
+    const page = await openPage({
+      data: { userId: USER, tables: programTables({ weeks: [[1, 1, 'written'], [1, 2, 'outline']] }, ['programming', 'ai_chat', 'nutrition']) },
+      path: '/day/m1w1d1', route: '/day/:workoutId', element: (s) => <DayPage session={s} />,
+    });
+    await waitFor(() => expect(events(page.fake, 'workout_viewed')).toEqual([expect.objectContaining({ kind: 'program' })]));
+    expect(events(page.fake, 'log_started')).toEqual([]);
+
+    const log = page.getAllByRole('button', { name: 'Log block' })[0];
+    fireEvent.click(log);
+    await waitFor(() => expect(events(page.fake, 'log_started').length).toBe(1));
+    expect(events(page.fake, 'log_started')[0]).toMatchObject({ kind: 'program' });
+    expect(typeof events(page.fake, 'log_started')[0].block).toBe('string');
+    // Closing and opening it again is a second look, counted; the day is not viewed twice.
+    expect(events(page.fake, 'workout_viewed').length).toBe(1);
+    expectNoCrash(page);
+  }, 30000);
+});
+
+describe('Profile step 3: the programming paywall for a member without it', () => {
+  const STEPS12 = { user_id: USER, units: 'lbs', age: 30, height: 70, bodyweight: 180, gender: 'male', lifts: {}, skills: {}, conditioning: {}, equipment: {}, athletic_reviewed_at: '2026-12-01T00:00:00Z', eval_credits_remaining: 1 };
+  const open = async (features: string[]) => {
+    const base = programTables({ weeks: [] as never }, features);
+    const tables = { ...base, programs: [], program_workouts: [], program_month_skeletons: [], profile_evaluations: [], training_evaluations: [], athlete_profiles: [{ ...STEPS12 }] };
+    const page = await openPage({ data: { userId: USER, tables }, path: '/profile', route: '/profile', element: (s) => <AthletePage session={s} /> });
+    expectNoCrash(page);
+    return page;
+  };
+
+  it('without programming: opening the locked step is a paywall hit, and Upgrade is an upgrade tap', async () => {
+    const page = await open(['ai_chat']);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(events(page.fake, 'paywall_hit'), 'counted before the step was opened').toEqual([]);
+
+    fireEvent.click(page.getByText('Make it Personal'));
+    await waitFor(() => expect(events(page.fake, 'paywall_hit')).toEqual([expect.objectContaining({ feature: 'programming', at: 'step3' })]));
+    expect(events(page.fake, 'upgrade_tapped')).toEqual([]);
+
+    fireEvent.click(page.getByText('Upgrade →'));
+    await waitFor(() => expect(events(page.fake, 'upgrade_tapped')).toEqual([expect.objectContaining({ plan: 'programming', from: 'step3' })]));
+  }, 30000);
+
+  it('with programming: the step is open to them, so opening it is not a paywall hit', async () => {
+    const page = await open(['programming', 'ai_chat', 'nutrition']);
+    const card = page.queryByText('Make it Personal');
+    if (card) fireEvent.click(card);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(events(page.fake, 'paywall_hit')).toEqual([]);
     expectNoCrash(page);
   }, 30000);
 });
