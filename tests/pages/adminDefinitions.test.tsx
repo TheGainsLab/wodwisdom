@@ -54,6 +54,7 @@ describe('Admin: members, stages and sub-groups', () => {
     expect(page.queryByText('Ada Admin')).toBeNull();
     expect(chip(page, 'All')?.textContent).toBe('All 5');
 
+    fireEvent.click(chip(page, 'More filters')!);
     fireEvent.click(page.getByText('Show admin accounts'));
     expect(page.getByText('Ada Admin')).toBeTruthy();
     expect(chip(page, 'All')?.textContent).toBe('All 6');
@@ -80,11 +81,11 @@ describe('Admin: members, stages and sub-groups', () => {
     expect(page.getByText('Sam Quiet')).toBeTruthy();
     expect(page.queryByText('Sam Active')).toBeNull();
     // Each row says its sub-group beside its stage.
-    expect(page.getByText(/· quiet 14\+ days/)).toBeTruthy();
+    expect(page.getAllByText(/· quiet 14\+ days/).length).toBeGreaterThan(0);
   });
 
   it('shows the server\'s count of who stalled, not one total minus another', async () => {
-    const page = await openAdmin('/admin', { ...STATS, lifts_no_eval: 100, eval_no_program: 117 });
+    const page = await openAdmin('/admin?tab=overview', { ...STATS, lifts_no_eval: 100, eval_no_program: 117 });
     await waitFor(() => expect(page.getByText('Lifts, No Eval')).toBeTruthy());
     const tile = (label: string) => page.getByText(label).parentElement!.textContent;
     expect(tile('Lifts, No Eval')).toContain('100'); // 269 - 177 would be 92
@@ -92,7 +93,7 @@ describe('Admin: members, stages and sub-groups', () => {
   });
 
   it('shows a dash for those two until the server sends them', async () => {
-    const page = await openAdmin('/admin');
+    const page = await openAdmin('/admin?tab=overview');
     await waitFor(() => expect(page.getByText('Lifts, No Eval')).toBeTruthy());
     expect(page.getByText('Lifts, No Eval').parentElement!.textContent).toContain('—');
     expect(page.getByText('Lifts, No Eval').parentElement!.textContent).not.toContain('92');

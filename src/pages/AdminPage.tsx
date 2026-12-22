@@ -5,10 +5,10 @@ import { supabase } from '../lib/supabase';
 import Nav from '../components/Nav';
 
 type Tab = 'overview' | 'engagement' | 'users';
+const TAB_LABELS: Record<Tab, string> = { users: 'Members', overview: 'Overview', engagement: 'Engagement' };
 
 interface ContinuumPopulationRegion { label: string; avg_m_measured: number | null; n_measured: number; avg_m_all: number | null; n_all: number }
 interface ContinuumPopulation { athletes_with_curve: number; regions: ContinuumPopulationRegion[] }
-type SubscriberFilter = 'all' | 'subscribers' | 'non_subscribers';
 type CompetitionFilter = 'all' | 'linked' | 'not_linked';
 type UserSort = 'last_active' | 'signup_date' | 'question_count' | 'engine_sessions_count' | 'workouts_logged' | 'nutrition_days_logged' | 'total_tokens' | 'needs_contact';
 
@@ -147,6 +147,38 @@ const STAGE_GROUPS: Record<string, Array<[key: string, label: string]>> = {
   leaving: [['active', 'still active'], ['quiet', 'quiet 14+ days']],
   churned: [['recent', 'last 30 days'], ['older', 'older']],
 };
+/** What the people in a stage, or in one of its sub-groups, need. */
+const STAGE_NEEDS: Record<string, string> = {
+  signed_up: 'Made an account and have not started a profile.',
+  'signed_up/confirmed': 'Made an account and have not started a profile.',
+  'signed_up/unconfirmed': 'Never confirmed their email, so a message may not reach them.',
+  profile_started: 'Started a profile and have not run their free evaluation.',
+  'profile_started/basics_missing': 'Started the profile; the basics (age, height, bodyweight, gender, units) are not all in.',
+  'profile_started/athletic_unsaved': 'Basics done; the athletic data section has not been saved.',
+  'profile_started/eval_ready': 'Can run their free evaluation now and have not.',
+  evaluated: 'Ran their evaluation and have not opened checkout.',
+  'evaluated/not_emailed': 'Ran their evaluation; the automatic follow-up has not gone out yet.',
+  'evaluated/emailed': 'Ran their evaluation and got the automatic follow-up; have not opened checkout.',
+  checkout_started: 'Opened checkout and did not pay.',
+  'checkout_started/this_week': 'Opened checkout in the last 7 days and did not pay.',
+  'checkout_started/older': 'Opened checkout more than 7 days ago and did not pay.',
+  subscriber: 'Paying now.',
+  'subscriber/not_started': 'Paying, and have never logged an Engine session or a workout.',
+  'subscriber/active': 'Paying, and in the app within the last 14 days.',
+  'subscriber/quiet': 'Paying, with nothing in the app for 14 days or more.',
+  leaving: 'Paying, with a cancellation scheduled.',
+  'leaving/active': 'Cancellation scheduled; still using the app.',
+  'leaving/quiet': 'Cancellation scheduled; nothing in the app for 14 days or more.',
+  churned: 'Were paying and are not now.',
+  'churned/recent': 'Stopped paying within the last 30 days.',
+  'churned/older': 'Stopped paying more than 30 days ago.',
+};
+
+/** What a member can hold, in the order to offer it as a filter. */
+const PRODUCTS: Array<[feature: string, label: string]> = [
+  ['engine', 'Engine'], ['programming', 'Programming'], ['nutrition', 'Nutrition'], ['ai_chat', 'AI Coach'],
+];
+
 const groupLabel = (stage: string | null, group: string | null): string =>
   (STAGE_GROUPS[stage ?? ''] ?? []).find(([k]) => k === group)?.[1] ?? '';
 
@@ -186,7 +218,7 @@ export default function AdminPage({ session }: { session: Session }) {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>(() => {
     const t = searchParams.get('tab');
-    return t === 'users' || t === 'engagement' ? t : 'overview';
+    return t === 'overview' || t === 'engagement' ? t : 'users';
   });
   const [error, setError] = useState('');
 
@@ -217,7 +249,11 @@ export default function AdminPage({ session }: { session: Session }) {
   const [viewFilter, setViewFilter] = useState<string | null>(() => searchParams.get('view'));
   const [userSearch, setUserSearch] = useState(() => searchParams.get('q') ?? '');
   const [userSort, setUserSort] = useState<UserSort>(() => (searchParams.get('sort') as UserSort) || 'last_active');
-  const [subscriberFilter, setSubscriberFilter] = useState<SubscriberFilter>(() => (searchParams.get('subs') as SubscriberFilter) || 'all');
+  // What the member holds (an entitlement feature), or 'all'. The old
+  // Subscribers / Non-subscribers row said what the stage bar says.
+  const [productFilter, setProductFilter] = useState<string>(() => searchParams.get('product') ?? 'all');
+  const [moreOpen, setMoreOpen] = useState(() => searchParams.get('dup') === '1' || (searchParams.get('comp') ?? 'all') !== 'all');
+  const [showContacted, setShowContacted] = useState(false);
   const [competitionFilter, setCompetitionFilter] = useState<CompetitionFilter>(() => (searchParams.get('comp') as CompetitionFilter) || 'all');
   const [stageFilter, setStageFilter] = useState<string>(() => searchParams.get('stage') ?? 'all');
   const [groupFilter, setGroupFilter] = useState<string>(() => searchParams.get('group') ?? 'all');
@@ -230,17 +266,17 @@ export default function AdminPage({ session }: { session: Session }) {
   // never stack history entries — back always leaves the admin page.
   useEffect(() => {
     const p = new URLSearchParams();
-    if (activeTab !== 'overview') p.set('tab', activeTab);
+    if (activeTab !== 'users') p.set('tab', activeTab);
     if (viewFilter) p.set('view', viewFilter);
     if (userSearch) p.set('q', userSearch);
     if (userSort !== 'last_active') p.set('sort', userSort);
-    if (subscriberFilter !== 'all') p.set('subs', subscriberFilter);
+    if (productFilter !== 'all') p.set('product', productFilter);
     if (competitionFilter !== 'all') p.set('comp', competitionFilter);
     if (stageFilter !== 'all') p.set('stage', stageFilter);
     if (stageFilter !== 'all' && groupFilter !== 'all') p.set('group', groupFilter);
     if (dupNamesOnly) p.set('dup', '1');
     setSearchParams(p, { replace: true });
-  }, [activeTab, viewFilter, userSearch, userSort, subscriberFilter, competitionFilter, stageFilter, groupFilter, dupNamesOnly, setSearchParams]);
+  }, [activeTab, viewFilter, userSearch, userSort, productFilter, competitionFilter, stageFilter, groupFilter, dupNamesOnly, setSearchParams]);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
@@ -390,8 +426,7 @@ export default function AdminPage({ session }: { session: Session }) {
     if (activeViewFilter && !activeViewFilter.test(u)) return false;
     if (stageFilter !== 'all' && stageOfUser(u).stage !== stageFilter) return false;
     if (stageFilter !== 'all' && groupFilter !== 'all' && stageOfUser(u).group !== groupFilter) return false;
-    if (subscriberFilter === 'subscribers' && !u.is_paid_subscriber) return false;
-    if (subscriberFilter === 'non_subscribers' && u.is_paid_subscriber) return false;
+    if (productFilter !== 'all' && !(u.entitlements ?? []).includes(productFilter)) return false;
     if (competitionFilter === 'linked' && !u.competition_linked) return false;
     if (competitionFilter === 'not_linked' && u.competition_linked) return false;
     if (dupNamesOnly && dupCountFor(u) < 2) return false;
@@ -427,6 +462,143 @@ export default function AdminPage({ session }: { session: Session }) {
     ? Math.max(...featureUsage.chat_by_day.map((d: any) => d.questions), 1)
     : 1;
 
+  // A chosen stage is worked as a list: the people you have not written to
+  // yourself first, the ones you have folded away below. "Written to
+  // yourself" is an email from the composer (last_personal_email_at); the
+  // automatic ones reach nearly everyone. Until the list carries that column
+  // (the 2026-12-22 migration) the stage is shown as one list.
+  const knowsContact = users.some(u => u.personal_email_count !== undefined);
+  const splitList = stageFilter !== 'all' && knowsContact;
+  const toGo = filteredUsers.filter(u => !u.last_personal_email_at);
+  const contacted = filteredUsers.filter(u => !!u.last_personal_email_at);
+
+  const renderMemberRow = (u: (typeof users)[number]) => (
+                    <div
+                      key={u.id}
+                      onClick={() => navigate(`/admin/users/${u.id}`)}
+                      style={{
+                        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10,
+                        padding: '14px 18px', cursor: 'pointer', transition: 'border-color .15s',
+                      }}
+                      onMouseEnter={e => (e.currentTarget.style.borderColor = 'var(--border-light)')}
+                      onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--border)')}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}>{u.full_name || 'No name'}</div>
+                          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{u.email}</div>
+                        </div>
+                        <StageBadge stage={stageOfUser(u).stage} group={stageOfUser(u).group} />
+                        {(() => {
+                          // Email outreach indicator. Red = never, Yellow = stale (>14d), Green = recent (<=14d).
+                          const count = Number(u.email_count ?? 0);
+                          const lastAt = u.last_email_at ? new Date(u.last_email_at) : null;
+                          const daysSince = lastAt ? Math.floor((Date.now() - lastAt.getTime()) / 86400000) : null;
+                          const color = count === 0
+                            ? 'var(--danger, #e74c3c)'
+                            : daysSince != null && daysSince > 14
+                              ? '#f1c40f'
+                              : '#2ec486';
+                          const tooltip = count === 0
+                            ? 'Never emailed'
+                            : `${count} email${count !== 1 ? 's' : ''} · last ${lastAt!.toLocaleDateString()} (${daysSince}d ago)`;
+                          return (
+                            <span title={tooltip} aria-label={tooltip} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                              <span style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: '50%',
+                                background: color,
+                                flexShrink: 0,
+                                display: 'inline-block',
+                              }} />
+                              {/* Contact recency, spelled out for everyone —
+                                  non-subscribers are the sales worklist,
+                                  subscribers the retention one. */}
+                              <span style={{ fontSize: 10, fontWeight: 600, color, whiteSpace: 'nowrap' }}>
+                                {count === 0 ? 'no contact' : `${daysSince}d`}
+                              </span>
+                            </span>
+                          );
+                        })()}
+                        {dupCountFor(u) >= 2 && (
+                          <span
+                            title={`${dupCountFor(u)} accounts share the name "${u.full_name}"`}
+                            style={{ fontSize: 10, fontWeight: 700, color: '#e74c3c', background: '#e74c3c20', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
+                          >
+                            ⚠ {dupCountFor(u)}× name
+                          </span>
+                        )}
+                        {!u.email_confirmed && (
+                          <span
+                            title="Email never confirmed"
+                            style={{ fontSize: 10, fontWeight: 600, color: '#f1c40f', background: '#f1c40f20', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
+                          >
+                            unconfirmed
+                          </span>
+                        )}
+                        {u.competition_linked && (
+                          <span
+                            title={u.competition_athlete_label ? `Competition linked: ${u.competition_athlete_label}` : 'Competition linked'}
+                            style={{ fontSize: 10, fontWeight: 600, color: '#2ec486', background: '#2ec48620', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                          >
+                            🔗 {u.competition_athlete_label || 'Linked'}
+                          </span>
+                        )}
+                        {u.past_user && (
+                          <span
+                            title="Past customer — matched a Resend audience from the previous platforms"
+                            style={{ fontSize: 10, fontWeight: 600, color: '#b389f0', background: '#b389f020', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
+                          >
+                            past user
+                          </span>
+                        )}
+                        {u.role === 'admin' && (
+                          <span style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', color: 'var(--accent)', background: 'var(--accent-glow)', padding: '2px 8px', borderRadius: 4 }}>Admin</span>
+                        )}
+                        {/* Straight to the member's page and its email composer.
+                            The outreach tag ("never ran the free evaluation")
+                            is pre-checked only for the two stages it is true
+                            of; it used to be pre-checked for everyone. */}
+                        <button
+                          onClick={e => { e.stopPropagation(); navigate(`/admin/users/${u.id}${['signed_up', 'profile_started'].includes(stageOfUser(u).stage ?? '') ? '?outreach=1' : ''}`); }}
+                          title="Email this member (opens their page and the composer)"
+                          style={{
+                            fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 6,
+                            border: '1px solid var(--border)', background: 'var(--surface2)',
+                            color: 'var(--text-dim)', cursor: 'pointer', fontFamily: "'Outfit', sans-serif",
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          ✉ Message
+                        </button>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2"><polyline points="9 18 15 12 9 6" /></svg>
+                      </div>
+
+                      {/* Entitlements */}
+                      {u.entitlements && u.entitlements.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                          {u.entitlements.map((f: string) => <FeatureBadge key={f} feature={f} />)}
+                        </div>
+                      )}
+
+                      {/* Activity summary */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 11, color: 'var(--text-muted)', fontFamily: "'JetBrains Mono', monospace" }}>
+                        {u.question_count > 0 && <span>{u.question_count} questions</span>}
+                        {u.engine_sessions_count > 0 && <span>{u.engine_sessions_count} engine</span>}
+                        {u.nutrition_days_logged > 0 && <span>{u.nutrition_days_logged}d nutrition</span>}
+                        {u.workouts_logged > 0 && <span>{u.workouts_logged} workouts</span>}
+                        {u.programs_count > 0 && <span>{u.programs_count} program{u.programs_count > 1 ? 's' : ''}</span>}
+                        {u.last_active && (
+                          <span>last seen {new Date(u.last_active).toLocaleDateString()}</span>
+                        )}
+                        {!u.last_active && <span>never seen</span>}
+                        {u.last_personal_email_at && <span>you emailed {new Date(u.last_personal_email_at).toLocaleDateString()}</span>}
+                        {u.personal_email_count !== undefined && !u.last_personal_email_at && <span>not emailed by you</span>}
+                      </div>
+                    </div>
+  );
+
   return (
     <div className="app-layout">
       <Nav isOpen={navOpen} onClose={() => setNavOpen(false)} />
@@ -437,13 +609,15 @@ export default function AdminPage({ session }: { session: Session }) {
           </button>
           <h1>Admin</h1>
           <div className="source-toggle" style={{ marginLeft: 'auto' }}>
-            {(['overview', 'engagement', 'users'] as const).map(tab => (
+            {/* Members (the member list, key 'users') opens first: it is where the
+                work is. Overview and Engagement are the totals. */}
+            {(['users', 'overview', 'engagement'] as const).map(tab => (
               <button
                 key={tab}
                 className={'source-btn ' + (activeTab === tab ? 'active' : '')}
                 onClick={() => switchTab(tab)}
               >
-                {tab.charAt(0).toUpperCase() + tab.slice(1)}
+                {TAB_LABELS[tab]}
               </button>
             ))}
           </div>
@@ -792,56 +966,85 @@ export default function AdminPage({ session }: { session: Session }) {
                   </div>
                 )}
 
-                {/* Subscriber filter */}
-                <div className="source-toggle" style={{ marginBottom: 12 }}>
-                  {([
-                    ['all', 'All'],
-                    ['subscribers', 'Subscribers'],
-                    ['non_subscribers', 'Non-subscribers'],
-                  ] as const).map(([key, label]) => (
+                {/* Product: what the member holds. */}
+                <div className="source-toggle" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+                  {[['all', 'Any product'] as [string, string], ...PRODUCTS].map(([key, label]) => (
                     <button
                       key={key}
-                      className={'source-btn ' + (subscriberFilter === key ? 'active' : '')}
-                      onClick={() => setSubscriberFilter(key)}
+                      className={'source-btn ' + (productFilter === key ? 'active' : '')}
+                      onClick={() => setProductFilter(key)}
                     >
                       {label}
+                      {key !== 'all' && <span style={{ opacity: 0.6 }}> {members.filter(u => (u.entitlements ?? []).includes(key)).length}</span>}
                     </button>
                   ))}
-                </div>
-
-                {/* Competition linkage filter */}
-                <div className="source-toggle" style={{ marginBottom: 12 }}>
-                  {([
-                    ['all', 'All'],
-                    ['linked', 'Competition linked'],
-                    ['not_linked', 'Not linked'],
-                  ] as const).map(([key, label]) => (
-                    <button
-                      key={key}
-                      className={'source-btn ' + (competitionFilter === key ? 'active' : '')}
-                      onClick={() => setCompetitionFilter(key)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Abuse signal: isolate accounts sharing a display name. */}
-                <div className="source-toggle" style={{ marginBottom: 12 }}>
                   <button
-                    className={'source-btn ' + (dupNamesOnly ? 'active' : '')}
-                    onClick={() => setDupNamesOnly(v => !v)}
+                    className={'source-btn ' + (moreOpen ? 'active' : '')}
+                    onClick={() => setMoreOpen(v => !v)}
+                    title="Competition link, duplicate names, admin accounts"
                   >
-                    {dupNamesOnly ? '✓ ' : ''}Duplicate names only
-                  </button>
-                  <button
-                    className={'source-btn ' + (showAdmins ? 'active' : '')}
-                    onClick={() => setShowAdmins(v => !v)}
-                    title="Admin accounts are left out of the list and of every count"
-                  >
-                    {showAdmins ? '✓ ' : ''}Show admin accounts
+                    More filters {moreOpen ? '▴' : '▾'}
                   </button>
                 </div>
+
+                {/* The filters used now and then. */}
+                {moreOpen && (
+                  <>
+                    <div className="source-toggle" style={{ marginBottom: 12 }}>
+                      {([
+                        ['all', 'All'],
+                        ['linked', 'Competition linked'],
+                        ['not_linked', 'Not linked'],
+                      ] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          className={'source-btn ' + (competitionFilter === key ? 'active' : '')}
+                          onClick={() => setCompetitionFilter(key)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Abuse signal: isolate accounts sharing a display name. */}
+                    <div className="source-toggle" style={{ marginBottom: 12 }}>
+                      <button
+                        className={'source-btn ' + (dupNamesOnly ? 'active' : '')}
+                        onClick={() => setDupNamesOnly(v => !v)}
+                      >
+                        {dupNamesOnly ? '✓ ' : ''}Duplicate names only
+                      </button>
+                      <button
+                        className={'source-btn ' + (showAdmins ? 'active' : '')}
+                        onClick={() => setShowAdmins(v => !v)}
+                        title="Admin accounts are left out of the list and of every count"
+                      >
+                        {showAdmins ? '✓ ' : ''}Show admin accounts
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {/* The chosen stage as a list to get through: what these people
+                    need, and how many you have written to yourself. */}
+                {stageFilter !== 'all' && (
+                  <div style={{ marginBottom: 12, padding: '12px 16px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 8, justifyContent: 'space-between' }}>
+                      <div style={{ fontSize: 13, fontWeight: 700 }}>
+                        {PIPELINE_STAGES.find(x => x.key === stageFilter)?.label ?? stageFilter}
+                        {groupFilter !== 'all' && <span style={{ fontWeight: 500 }}> · {groupLabel(stageFilter, groupFilter)}</span>}
+                      </div>
+                      {knowsContact && (
+                        <div style={{ fontSize: 12, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                          {toGo.length} to go · {contacted.length} emailed by you
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                      {STAGE_NEEDS[groupFilter !== 'all' ? `${stageFilter}/${groupFilter}` : stageFilter] ?? ''}
+                    </div>
+                  </div>
+                )}
 
                 {(() => {
                   const confirmed = filteredUsers.filter(u => u.email_confirmed).length;
@@ -886,129 +1089,22 @@ export default function AdminPage({ session }: { session: Session }) {
                 })()}
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {filteredUsers.map(u => (
-                    <div
-                      key={u.id}
-                      onClick={() => navigate(`/admin/users/${u.id}`)}
-                      style={{
-                        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10,
-                        padding: '14px 18px', cursor: 'pointer', transition: 'border-color .15s',
-                      }}
-                      onMouseEnter={e => (e.currentTarget.style.borderColor = 'var(--border-light)')}
-                      onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--border)')}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 14, fontWeight: 600 }}>{u.full_name || 'No name'}</div>
-                          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{u.email}</div>
-                        </div>
-                        <StageBadge stage={stageOfUser(u).stage} group={stageOfUser(u).group} />
-                        {(() => {
-                          // Email outreach indicator. Red = never, Yellow = stale (>14d), Green = recent (<=14d).
-                          const count = Number(u.email_count ?? 0);
-                          const lastAt = u.last_email_at ? new Date(u.last_email_at) : null;
-                          const daysSince = lastAt ? Math.floor((Date.now() - lastAt.getTime()) / 86400000) : null;
-                          const color = count === 0
-                            ? 'var(--danger, #e74c3c)'
-                            : daysSince != null && daysSince > 14
-                              ? '#f1c40f'
-                              : '#2ec486';
-                          const tooltip = count === 0
-                            ? 'Never emailed'
-                            : `${count} email${count !== 1 ? 's' : ''} · last ${lastAt!.toLocaleDateString()} (${daysSince}d ago)`;
-                          return (
-                            <span title={tooltip} aria-label={tooltip} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                              <span style={{
-                                width: 8,
-                                height: 8,
-                                borderRadius: '50%',
-                                background: color,
-                                flexShrink: 0,
-                                display: 'inline-block',
-                              }} />
-                              {/* Contact recency, spelled out for everyone —
-                                  non-subscribers are the sales worklist,
-                                  subscribers the retention one. */}
-                              <span style={{ fontSize: 10, fontWeight: 600, color, whiteSpace: 'nowrap' }}>
-                                {count === 0 ? 'no contact' : `${daysSince}d`}
-                              </span>
-                            </span>
-                          );
-                        })()}
-                        {dupCountFor(u) >= 2 && (
-                          <span
-                            title={`${dupCountFor(u)} accounts share the name "${u.full_name}"`}
-                            style={{ fontSize: 10, fontWeight: 700, color: '#e74c3c', background: '#e74c3c20', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
-                          >
-                            ⚠ {dupCountFor(u)}× name
-                          </span>
-                        )}
-                        {!u.email_confirmed && (
-                          <span
-                            title="Email never confirmed"
-                            style={{ fontSize: 10, fontWeight: 600, color: '#f1c40f', background: '#f1c40f20', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
-                          >
-                            unconfirmed
-                          </span>
-                        )}
-                        {u.competition_linked && (
-                          <span
-                            title={u.competition_athlete_label ? `Competition linked: ${u.competition_athlete_label}` : 'Competition linked'}
-                            style={{ fontSize: 10, fontWeight: 600, color: '#2ec486', background: '#2ec48620', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}
-                          >
-                            🔗 {u.competition_athlete_label || 'Linked'}
-                          </span>
-                        )}
-                        {u.past_user && (
-                          <span
-                            title="Past customer — matched a Resend audience from the previous platforms"
-                            style={{ fontSize: 10, fontWeight: 600, color: '#b389f0', background: '#b389f020', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
-                          >
-                            past user
-                          </span>
-                        )}
-                        {u.role === 'admin' && (
-                          <span style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', color: 'var(--accent)', background: 'var(--accent-glow)', padding: '2px 8px', borderRadius: 4 }}>Admin</span>
-                        )}
-                        {/* Quick outreach: straight to the detail page's email
-                            composer with the outreach tag pre-checked. */}
-                        <button
-                          onClick={e => { e.stopPropagation(); navigate(`/admin/users/${u.id}?outreach=1`); }}
-                          title="Email this user (opens the composer, outreach-tagged)"
-                          style={{
-                            fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 6,
-                            border: '1px solid var(--border)', background: 'var(--surface2)',
-                            color: 'var(--text-dim)', cursor: 'pointer', fontFamily: "'Outfit', sans-serif",
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          ✉ Message
-                        </button>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2"><polyline points="9 18 15 12 9 6" /></svg>
-                      </div>
-
-                      {/* Entitlements */}
-                      {u.entitlements && u.entitlements.length > 0 && (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
-                          {u.entitlements.map((f: string) => <FeatureBadge key={f} feature={f} />)}
-                        </div>
-                      )}
-
-                      {/* Activity summary */}
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 11, color: 'var(--text-muted)', fontFamily: "'JetBrains Mono', monospace" }}>
-                        {u.question_count > 0 && <span>{u.question_count} questions</span>}
-                        {u.engine_sessions_count > 0 && <span>{u.engine_sessions_count} engine</span>}
-                        {u.nutrition_days_logged > 0 && <span>{u.nutrition_days_logged}d nutrition</span>}
-                        {u.workouts_logged > 0 && <span>{u.workouts_logged} workouts</span>}
-                        {u.programs_count > 0 && <span>{u.programs_count} program{u.programs_count > 1 ? 's' : ''}</span>}
-                        {u.last_active && (
-                          <span>last active {new Date(u.last_active).toLocaleDateString()}</span>
-                        )}
-                        {!u.last_active && <span>never active</span>}
-                      </div>
-                    </div>
-                  ))}
-                  {filteredUsers.length === 0 && <div className="empty-state"><p>No users found.</p></div>}
+                  {(splitList ? toGo : filteredUsers).map(renderMemberRow)}
+                  {filteredUsers.length === 0 && <div className="empty-state"><p>No members found.</p></div>}
+                  {splitList && toGo.length === 0 && filteredUsers.length > 0 && (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '8px 2px' }}>Nobody left to go in this group.</div>
+                  )}
+                  {splitList && contacted.length > 0 && (
+                    <>
+                      <button
+                        onClick={() => setShowContacted(v => !v)}
+                        style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: 12, fontWeight: 600, textAlign: 'left', padding: '8px 2px', fontFamily: "'Outfit', sans-serif" }}
+                      >
+                        {showContacted ? '▾' : '▸'} {showContacted ? 'Hide' : 'Show'} the {contacted.length} you have emailed
+                      </button>
+                      {showContacted && contacted.map(renderMemberRow)}
+                    </>
+                  )}
                 </div>
               </>
             ) : null}
