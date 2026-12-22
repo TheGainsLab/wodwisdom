@@ -1121,7 +1121,7 @@ export default function AthletePage({ session }: { session: Session }) {
             if (dr.intake && typeof dr.intake === 'object' && JSON.stringify(dr.intake) !== loadedIntakeRef.current) {
               setIntakeAnswers(dr.intake);
             }
-            if (dirtied) { markDirty(); draftRestored = true; }
+            if (dirtied) { markDirty(true); draftRestored = true; }
           }
         } catch { /* storage unavailable or corrupt draft — drafts are best-effort */ }
         setCompetitionAthleteId((d as any).competition_athlete_id ?? null);
@@ -1154,10 +1154,16 @@ export default function AthletePage({ session }: { session: Session }) {
   // always-dirty fresh-profile state, so the reminder never nags someone
   // who hasn't typed anything.
   const interactedRef = useRef(false);
-  const markDirty = () => {
+  const startedRef = useRef(false);
+  /** restored: an unsaved draft put back at load. The form is changed, so the
+   *  save prompt shows, but nothing was typed on this visit: not a start. */
+  const markDirty = (restored = false) => {
     // The first edit of a visit, not the page opening (the page view already
     // says that). step_done: how far the saved profile had got.
-    if (!interactedRef.current) track('profile_started', { step_done: steps?.highestCompleteTier ?? 0 });
+    if (!restored && !startedRef.current) {
+      startedRef.current = true;
+      track('profile_started', { step_done: steps?.highestCompleteTier ?? 0 });
+    }
     interactedRef.current = true;
     setIsDirty(true);
   };
