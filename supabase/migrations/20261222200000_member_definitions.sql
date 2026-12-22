@@ -615,7 +615,12 @@ GRANT EXECUTE ON FUNCTION admin_user_list_v2() TO authenticated;
 -- athletic section not yet saved), and "no evaluation" is the one rule, so a
 -- member whose only evaluation failed is listed.
 
-CREATE OR REPLACE FUNCTION public.admin_outreach_list()
+-- Dropped first: the function on the live database did not return the columns
+-- the repo's latest definition (20260928010000) says it does, so replacing it
+-- in place was refused ("cannot change return type of existing function").
+DROP FUNCTION IF EXISTS public.admin_outreach_list();
+
+CREATE FUNCTION public.admin_outreach_list()
 RETURNS TABLE (
   user_id uuid,
   email text,
