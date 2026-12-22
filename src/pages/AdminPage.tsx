@@ -174,6 +174,9 @@ const STAGE_NEEDS: Record<string, string> = {
   'churned/older': 'Stopped paying more than 30 days ago.',
 };
 
+/** A share as a whole percent, worked out for display only. */
+const STAGE_OUTCOME_PCT = (part: number, whole: number): string => `${Math.round((part * 100) / whole)}%`;
+
 /** What a member can hold, in the order to offer it as a filter. */
 const PRODUCTS: Array<[feature: string, label: string]> = [
   ['engine', 'Engine'], ['programming', 'Programming'], ['nutrition', 'Nutrition'], ['ai_chat', 'AI Coach'],
@@ -246,6 +249,9 @@ export default function AdminPage({ session }: { session: Session }) {
 
   // Users data
   const [users, setUsers] = useState<any[]>([]);
+  // Per stage: of the people you emailed there, how many later reached a
+  // further stage and how many went on to pay (admin_stage_outcomes).
+  const [outcomes, setOutcomes] = useState<Array<{ stage: string; emailed: number; moved_on: number; subscribed: number }>>([]);
   const [viewFilter, setViewFilter] = useState<string | null>(() => searchParams.get('view'));
   const [userSearch, setUserSearch] = useState(() => searchParams.get('q') ?? '');
   const [userSort, setUserSort] = useState<UserSort>(() => (searchParams.get('sort') as UserSort) || 'last_active');
@@ -313,6 +319,10 @@ export default function AdminPage({ session }: { session: Session }) {
           const { data, error } = await supabase.rpc('admin_user_list_v2');
           if (error) throw new Error(error.message);
           setUsers(data || []);
+          // Its own call, and allowed to fail: before the 2026-12-22 migration
+          // the function is not there, and the list still shows.
+          const out = await supabase.rpc('admin_stage_outcomes');
+          setOutcomes(Array.isArray(out.data) ? out.data : []);
           break;
         }
       }
@@ -1017,6 +1027,22 @@ export default function AdminPage({ session }: { session: Session }) {
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
                       {STAGE_NEEDS[groupFilter !== 'all' ? `${stageFilter}/${groupFilter}` : stageFilter] ?? ''}
                     </div>
+                    {/* What followed your emails at this stage. It is the whole
+                        stage's figure also with a sub-group chosen: which
+                        sub-group someone was in back then is not kept. */}
+                    {(() => {
+                      const o = outcomes.find(x => x.stage === stageFilter);
+                      if (!o || Number(o.emailed) === 0) return null;
+                      const emailed = Number(o.emailed), moved = Number(o.moved_on), paid = Number(o.subscribed);
+                      return (
+                        <div
+                          style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 6 }}
+                          title="Counts anyone who reached a later stage at any time after your first email to them at this stage, whether or not the email was the reason."
+                        >
+                          Of {emailed} {emailed === 1 ? 'person' : 'people'} you emailed at this stage{groupFilter !== 'all' ? ' (all sub-groups)' : ''}, {moved} later moved on ({STAGE_OUTCOME_PCT(moved, emailed)}) · {paid} went on to pay
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
