@@ -692,8 +692,6 @@ const NO_STEPS_YET: ProfileSteps = {
 };
 
 export default function AthletePage({ session }: { session: Session }) {
-  // Stage D: the eval funnel's missing middle (opened the profile page).
-  useEffect(() => { track('profile_started'); }, []);
   const [navOpen, setNavOpen] = useState(false);
   const [age, setAge] = useState<string>('');
   const [height, setHeight] = useState<string>('');
@@ -1156,7 +1154,13 @@ export default function AthletePage({ session }: { session: Session }) {
   // always-dirty fresh-profile state, so the reminder never nags someone
   // who hasn't typed anything.
   const interactedRef = useRef(false);
-  const markDirty = () => { interactedRef.current = true; setIsDirty(true); };
+  const markDirty = () => {
+    // The first edit of a visit, not the page opening (the page view already
+    // says that). step_done: how far the saved profile had got.
+    if (!interactedRef.current) track('profile_started', { step_done: steps?.highestCompleteTier ?? 0 });
+    interactedRef.current = true;
+    setIsDirty(true);
+  };
 
 
   // What the newest month of the current program is built around, in the
@@ -1523,6 +1527,7 @@ export default function AthletePage({ session }: { session: Session }) {
     };
 
     let said: Said | null = null;
+    let network = false;
     try {
       let r = await attempt();
       if (r.network) {
@@ -1530,11 +1535,16 @@ export default function AthletePage({ session }: { session: Session }) {
         r = await attempt();
       }
       said = r.said;
+      network = r.network;
     } finally {
       setSaving(false);
     }
 
     if (!said?.ok || !said.profile) {
+      // A save that did not go through: refused (with the field the server
+      // named, never what was typed) or lost on the way.
+      const refusedField = said?.problems?.[0]?.field;
+      track('profile_save', { ok: false, why: network ? 'network' : 'refused', ...(refusedField ? { field: String(refusedField).slice(0, 40) } : {}) });
       setError(said?.error || 'Your profile could not be saved. Try again.');
       // Open the section that holds the field the server refused.
       const fields = new Set((said?.problems ?? []).map((x) => x.field));
@@ -1551,6 +1561,7 @@ export default function AthletePage({ session }: { session: Session }) {
     }
     setSteps(stepsNow);
     setPage(pageNow);
+    track('profile_save', { ok: true, step_done: stepsNow.highestCompleteTier, review: form.review });
     const stored = said.profile as {
       lifts?: Record<string, number> | null; skills?: Record<string, SkillLevel> | null;
       conditioning?: Record<string, string | number> | null; equipment?: Record<string, boolean> | null;
@@ -1603,6 +1614,17 @@ export default function AthletePage({ session }: { session: Session }) {
   // `steps` is null only while the page is loading or has failed to load,
   // when none of the cards that read it are shown.
   const savedStatus: ProfileSteps = steps ?? NO_STEPS_YET;
+
+  // Step 3 is the programming paywall for a member without it: opening the
+  // locked card shows the pitch. Counted like the Engine and Nutrition ones.
+  const step3Locked = page?.step3.locked === true;
+  useEffect(() => {
+    if (t3Expanded && step3Locked) track('paywall_hit', { feature: 'programming', at: 'step3' });
+  }, [t3Expanded, step3Locked]);
+  const upgradeFromEvaluation = (plan: 'programming' | 'all_access' | 'engine') => {
+    track('upgrade_tapped', { plan, from: 'evaluation' });
+    navigate(`/checkout?plan=${plan}`);
+  };
 
   // Sections always arrive COLLAPSED (founder, 2026-10-08): the user gets
   // the page's shape first, then digs in. The accent `highlight` border on
@@ -2252,7 +2274,7 @@ export default function AthletePage({ session }: { session: Session }) {
                       </p>
                     </div>
                   }
-                  onUpgrade={() => navigate('/checkout?plan=programming')}
+                  onUpgrade={() => { track('upgrade_tapped', { plan: 'programming', from: 'step3' }); navigate('/checkout?plan=programming'); }}
                 >
                   {/* One-time Tier-3 intro (founder, 2026-10-10): the how-to for
                       the section, mirroring the account-confirmation welcome.
@@ -2967,14 +2989,14 @@ export default function AthletePage({ session }: { session: Session }) {
                                           {structured ? (
                                             <StructuredEvalView
                                               e={normalizeEvaluation(structured)}
-                                              onUpgrade={!isAdmin && !hasFeature('programming') ? (plan) => navigate(`/checkout?plan=${plan}`) : undefined}
+                                              onUpgrade={!isAdmin && !hasFeature('programming') ? upgradeFromEvaluation : undefined}
                                               hasEngine={hasFeature('engine')}
                                             />
                                           ) : (
                                             <div className="workout-review-section" style={{ marginTop: 0 }}>
                                               <div className="workout-review-content" dangerouslySetInnerHTML={{ __html: formatMarkdown(ev.analysis!) }} />
                                               <EvalUpgradeCta
-                                                onUpgrade={!isAdmin && !hasFeature('programming') ? (plan) => navigate(`/checkout?plan=${plan}`) : undefined}
+                                                onUpgrade={!isAdmin && !hasFeature('programming') ? upgradeFromEvaluation : undefined}
                                                 hasEngine={hasFeature('engine')}
                                               />
                                             </div>
