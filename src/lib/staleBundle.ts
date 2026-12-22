@@ -13,14 +13,20 @@
  * missing cannot reload the page in a loop.
  */
 
-const STALE_BUNDLE = /failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|unable to preload css/i;
+const STALE_BUNDLE = new RegExp([
+  'failed to fetch dynamically imported module',
+  'importing a module script failed',
+  'error loading dynamically imported module',
+  'unable to preload css',
+].join('|'), 'i');
 
 export function isStaleBundleError(message: string): boolean {
   return STALE_BUNDLE.test(message);
 }
 
 const KEY = 'gl_stale_bundle_reload_at';
-export const STALE_BUNDLE_RELOAD_GAP_MS = 5 * 60 * 1000;
+// Five minutes.
+export const STALE_BUNDLE_RELOAD_GAP_MS = 300000;
 
 /** True when the app should load itself again for this error. Says yes once
  *  per five minutes, and records that it did. No when storage is blocked: a

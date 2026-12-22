@@ -336,6 +336,7 @@
   "src/lib/qaLibrary.ts": 7,
   "src/lib/shareCard.ts": 5,
   "src/lib/signatureProfile.ts": 16,
+  "src/lib/staleBundle.ts": 1,
   "src/lib/stimulusNotes.ts": 2,
   "src/lib/useWorkoutReview.ts": 2,
   "src/lib/visitorSource.ts": 5,
