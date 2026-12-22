@@ -553,10 +553,16 @@ export default function AdminPage({ session }: { session: Session }) {
                         )}
                         {u.past_user && (
                           <span
-                            title="Past customer — matched a Resend audience from the previous platforms"
-                            style={{ fontSize: 10, fontWeight: 600, color: '#b389f0', background: '#b389f020', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
+                            title={u.past_user_unsubscribed
+                              ? 'Past customer who unsubscribed from email on a previous platform: think before writing to them'
+                              : 'Past customer — matched a Resend audience from the previous platforms'}
+                            style={{
+                              fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap',
+                              color: u.past_user_unsubscribed ? '#e8a33d' : '#b389f0',
+                              background: u.past_user_unsubscribed ? '#e8a33d20' : '#b389f020',
+                            }}
                           >
-                            past user
+                            {u.past_user_unsubscribed ? 'past user · unsubscribed' : 'past user'}
                           </span>
                         )}
                         {u.role === 'admin' && (
@@ -615,6 +621,18 @@ export default function AdminPage({ session }: { session: Session }) {
                           <span>last seen {new Date(u.last_active).toLocaleDateString()}</span>
                         )}
                         {!u.last_active && <span>never seen</span>}
+                        {/* What the Subscriber health table had: for someone
+                            holding a product, is it a live subscription, do
+                            they still sign in, is the app on their phone. */}
+                        {u.entitlement_sources && u.entitlements?.length > 0 && (
+                          <>
+                            <span>{u.last_sign_in_at ? `signed in ${new Date(u.last_sign_in_at).toLocaleDateString()}` : 'never signed in'}</span>
+                            <span>{u.pwa_installed ? 'app installed' : 'app not installed'}</span>
+                            {!u.entitlement_sources.includes('stripe') && (
+                              <span title={`Access from: ${u.entitlement_sources.join(', ')}`} style={{ color: '#e8a33d' }}>not a Stripe subscription</span>
+                            )}
+                          </>
+                        )}
                         {u.last_personal_email_at && <span>you emailed {new Date(u.last_personal_email_at).toLocaleDateString()}</span>}
                         {u.personal_email_count !== undefined && !u.last_personal_email_at && <span>not emailed by you</span>}
                       </div>
@@ -660,7 +678,7 @@ export default function AdminPage({ session }: { session: Session }) {
                   <StatCard label="30 Days" value={overviewStats.active_30d} />
                   <StatCard label="Total Users" value={overviewStats.total_users} />
                 </div>
-                <LinkRow links={[['Activity Feed', '/admin/activity'], ['Reports', '/admin/reports'], ['Outreach', '/admin/outreach']]} go={navigate} />
+                <LinkRow links={[['Activity Feed', '/admin/activity'], ['Reports', '/admin/reports']]} go={navigate} />
 
                 <SectionHeader>Signups</SectionHeader>
                 <div className="admin-stats-grid">

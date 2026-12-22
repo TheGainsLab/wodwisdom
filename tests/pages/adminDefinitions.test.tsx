@@ -16,7 +16,6 @@
 import { describe, it, expect } from 'vitest';
 import { fireEvent, waitFor } from '@testing-library/react';
 import AdminPage from '../../src/pages/AdminPage';
-import AdminOutreachPage from '../../src/pages/AdminOutreachPage';
 import { eventTitle, eventDetail, TIMELINE_GROUPS } from '../../src/components/admin/timelineEvents';
 import { openPage, expectNoCrash, USER } from './harness';
 
@@ -97,33 +96,6 @@ describe('Admin: members, stages and sub-groups', () => {
     await waitFor(() => expect(page.getByText('Lifts, No Eval')).toBeTruthy());
     expect(page.getByText('Lifts, No Eval').parentElement!.textContent).toContain('—');
     expect(page.getByText('Lifts, No Eval').parentElement!.textContent).not.toContain('92');
-  });
-});
-
-describe('Admin: Outreach sub-groups are the profile\'s own steps', () => {
-  const person = (n: number, stage: string) => ({
-    user_id: `u${n}`, email: `u${n}@example.com`, full_name: `Person ${n}`, signup_date: '2026-12-01T00:00:00Z', email_confirmed: true,
-    stage, last_email_at: null, handled: false, handled_at: null, past_user: false, past_user_unsubscribed: false,
-  });
-  const open = (rows: unknown[]) => openPage({
-    data: { userId: USER, tables: { profiles: [{ id: USER, role: 'admin' }] }, rpc: { admin_outreach_list: rows } },
-    path: '/admin/outreach', route: '/admin/outreach', element: (s) => <AdminOutreachPage session={s} />,
-  });
-
-  it('offers "athletic data not saved", and no "needs lifts" or "needs conditioning"', async () => {
-    const page = await open([person(1, 'needs_athletic'), person(2, 'eval_ready'), person(3, 'eval_ready')]);
-    await waitFor(() => expect(page.getByText('Person 1')).toBeTruthy());
-    expectNoCrash(page);
-    expect(page.getByText('athletic data not saved · 1')).toBeTruthy();
-    expect(page.getByText('eval ready · 2')).toBeTruthy();
-    expect(page.queryByText(/needs lifts ·/)).toBeNull();
-    expect(page.queryByText(/needs conditioning ·/)).toBeNull();
-  });
-
-  it('still names the old sub-groups for a list sent before the migration runs', async () => {
-    const page = await open([person(1, 'needs_conditioning')]);
-    await waitFor(() => expect(page.getByText('Person 1')).toBeTruthy());
-    expect(page.getByText('needs conditioning · 1')).toBeTruthy();
   });
 });
 
