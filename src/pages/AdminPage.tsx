@@ -3,9 +3,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import Nav from '../components/Nav';
+import ActivityFeed from '../components/admin/ActivityFeed';
 
-type Tab = 'overview' | 'engagement' | 'users';
-const TAB_LABELS: Record<Tab, string> = { users: 'Members', overview: 'Overview', engagement: 'Engagement' };
+type Tab = 'overview' | 'engagement' | 'users' | 'activity';
+const TAB_LABELS: Record<Tab, string> = { users: 'Members', activity: 'Activity', overview: 'Overview', engagement: 'Engagement' };
 
 interface ContinuumPopulationRegion { label: string; avg_m_measured: number | null; n_measured: number; avg_m_all: number | null; n_all: number }
 interface ContinuumPopulation { athletes_with_curve: number; regions: ContinuumPopulationRegion[] }
@@ -233,7 +234,7 @@ export default function AdminPage({ session }: { session: Session }) {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>(() => {
     const t = searchParams.get('tab');
-    return t === 'overview' || t === 'engagement' ? t : 'users';
+    return t === 'overview' || t === 'engagement' || t === 'activity' ? t : 'users';
   });
   const [error, setError] = useState('');
 
@@ -651,7 +652,7 @@ export default function AdminPage({ session }: { session: Session }) {
           <div className="source-toggle" style={{ marginLeft: 'auto' }}>
             {/* Members (the member list, key 'users') opens first: it is where the
                 work is. Overview and Engagement are the totals. */}
-            {(['users', 'overview', 'engagement'] as const).map(tab => (
+            {(['users', 'activity', 'overview', 'engagement'] as const).map(tab => (
               <button
                 key={tab}
                 className={'source-btn ' + (activeTab === tab ? 'active' : '')}
@@ -678,7 +679,7 @@ export default function AdminPage({ session }: { session: Session }) {
                   <StatCard label="30 Days" value={overviewStats.active_30d} />
                   <StatCard label="Total Users" value={overviewStats.total_users} />
                 </div>
-                <LinkRow links={[['Activity Feed', '/admin/activity'], ['Reports', '/admin/reports']]} go={navigate} />
+                <LinkRow links={[['Reports', '/admin/reports']]} go={navigate} />
 
                 <SectionHeader>Signups</SectionHeader>
                 <div className="admin-stats-grid">
@@ -910,7 +911,13 @@ export default function AdminPage({ session }: { session: Session }) {
             ) :
 
             /* ===== Users Tab ===== */
-            activeTab === 'users' ? (
+            activeTab === 'activity' ? (
+              <ActivityFeed
+                stages={PIPELINE_STAGES}
+                renderStage={(stage, group) => <StageBadge stage={stage} group={group} />}
+                onNavigate={navigate}
+              />
+            ) : activeTab === 'users' ? (
               <>
                 {/* Active tile-view filter (set by clicking a dashboard stat) */}
                 {activeViewFilter && (

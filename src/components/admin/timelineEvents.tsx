@@ -22,6 +22,10 @@ export const TIMELINE_GROUPS: { key: string; label: string; types: string[] }[] 
   { key: 'programs', label: 'Programs', types: ['program_created'] },
   { key: 'checkout', label: 'Checkout & billing', types: ['checkout', 'billing'] },
   { key: 'email', label: 'Email', types: ['email'] },
+  // The two below are in the cross-member feed only (app_events); the
+  // per-member timeline does not carry them, so their chips never show there.
+  { key: 'app', label: 'In the app', types: ['app_event'] },
+  { key: 'navigation', label: 'Navigation', types: ['page_view'] },
 ];
 
 const DOT_COLORS: Record<string, string> = {
@@ -35,6 +39,8 @@ const DOT_COLORS: Record<string, string> = {
   programs: '#38bdf8',
   checkout: '#fb923c',
   email: '#f87171',
+  app: '#e879f9',
+  navigation: '#64748b',
 };
 
 function groupOf(type: string): string {
@@ -67,6 +73,15 @@ const PROFILE_FIELD_LABELS: Record<string, string> = {
   tdee_override: 'calorie target', engine_goal: 'Engine goal', competition_athlete_id: 'competition link',
 };
 
+/** What a member did in the app (app_events.event), as words. */
+const APP_EVENT_TITLES: Record<string, string> = {
+  paywall_hit: 'Hit a paywall', upgrade_tapped: 'Tapped upgrade', billing_portal_opened: 'Opened billing',
+  profile_started: 'Started editing their profile', timer_started: 'Started a timer', log_started: 'Started logging',
+  engine_calibration_trial_started: 'Started a calibration trial', nutrition_method: 'Logged food',
+  install_prompt: 'Install prompt', share_used: 'Shared', chat_topic_blocked: 'Coach question blocked by topic',
+  page_view: 'Opened', workout_viewed: 'Viewed a workout', eval_viewed: 'Viewed their evaluation',
+};
+
 /** Primary line for an event. */
 export function eventTitle(ev: TimelineEvent): string {
   const d = ev.detail ?? {};
@@ -91,6 +106,11 @@ export function eventTitle(ev: TimelineEvent): string {
     case 'entitlement': return `Access granted: ${d.feature ?? '?'}`;
     case 'billing': return `${BILLING_TITLES[d.event] ?? d.event ?? 'Billing'}${d.plan ? `: ${d.plan}` : ''}`;
     case 'email': return `Email sent: ${d.subject ?? d.template_key ?? ''}`;
+    case 'app_event':
+      if (d.event === 'profile_save') return d.ok === false ? 'A profile save failed' : 'Saved their profile';
+      return APP_EVENT_TITLES[d.event] ?? String(d.event ?? 'In the app').replace(/_/g, ' ');
+    case 'page_view':
+      return d.event === 'page_view' ? `Opened ${d.path ?? 'a page'}` : APP_EVENT_TITLES[d.event] ?? 'Viewed a page';
     default: return ev.type;
   }
 }
@@ -133,6 +153,14 @@ export function eventDetail(ev: TimelineEvent): string {
     }
     case 'email':
       return d.status && d.status !== 'sent' ? `status: ${d.status}` : '';
+    case 'app_event':
+    case 'page_view': {
+      // Whatever the event carried besides its name and a path already in the title.
+      const parts = Object.entries(d)
+        .filter(([k, v]) => k !== 'event' && !(k === 'path' && d.event === 'page_view') && v !== null && v !== '' && typeof v !== 'object')
+        .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${String(v).replace(/_/g, ' ')}`);
+      return parts.join(' · ');
+    }
     default:
       return '';
   }

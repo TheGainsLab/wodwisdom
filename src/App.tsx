@@ -33,7 +33,6 @@ const AdminEngineResequencePage = lazy(() => import('./pages/AdminEngineResequen
 const AdminContinuumPage = lazy(() => import('./pages/AdminContinuumPage'));
 const AdminChatPage = lazy(() => import('./pages/AdminChatPage'));
 const AdminUserTimelinePage = lazy(() => import('./pages/AdminUserTimelinePage'));
-const AdminActivityFeedPage = lazy(() => import('./pages/AdminActivityFeedPage'));
 const AdminOpsPage = lazy(() => import('./pages/AdminOpsPage'));
 const AdminResearchPage = lazy(() => import('./pages/AdminResearchPage'));
 const AdminRatingsPage = lazy(() => import('./pages/AdminRatingsPage'));
@@ -358,7 +357,8 @@ function AuthenticatedApp({ session }: { session: Session }) {
             <Route path="/admin" element={<AdminPage session={session} />} />
             <Route path="/admin/ratings" element={<AdminRatingsPage session={session} />} />
             <Route path="/admin/reports" element={<AdminReportsPage session={session} />} />
-            <Route path="/admin/activity" element={<AdminActivityFeedPage session={session} />} />
+            {/* The activity feed is a tab of the admin page (2026-12-23). */}
+            <Route path="/admin/activity" element={<Navigate to="/admin?tab=activity" replace />} />
             <Route path="/admin/ops" element={<AdminOpsPage session={session} />} />
             <Route path="/admin/research" element={<AdminResearchPage session={session} />} />
             <Route path="/admin/program-score" element={<AdminProgramScorePage session={session} />} />
