@@ -19,7 +19,7 @@ describe('Admin: the Tools group', () => {
   it('holds Ops Health, Research Library, Signatures and Program Score, and nothing about members', async () => {
     const page = await openPage({
       data: { userId: USER, tables: { profiles: [{ id: USER, role: 'admin' }] }, rpc: { admin_overview_stats: STATS, admin_continuum_population: null } },
-      path: '/admin', route: '/admin',
+      path: '/admin?tab=overview', route: '/admin',
       element: (s) => <AdminPage session={s} />,
     });
     await waitFor(() => expect(page.getByText('Tools')).toBeTruthy());
