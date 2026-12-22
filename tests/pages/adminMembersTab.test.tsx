@@ -66,6 +66,10 @@ describe('Admin: the Members tab', () => {
     // An automatic email (everyone here has two) is not one of yours.
     expect(page.getAllByText('not emailed by you').length).toBe(2);
     expect(page.getAllByText(/^you emailed /).length).toBe(1);
+    // One statement of contact per row, and it is yours: no badge counting the automatic ones.
+    expect(page.queryByText('no contact')).toBeNull();
+    expect(page.queryByText(/competition-linked/)).toBeNull();
+    expect(page.getByText(/^3 members/)).toBeTruthy();
   });
 
   it('does not split a stage for a list that cannot say who you emailed (before the migration runs)', async () => {

@@ -446,8 +446,11 @@ export default function AdminPage({ session }: { session: Session }) {
       // Ascending by last contact, never-contacted at the very top — the
       // opposite polarity of every other sort, because this one is a to-do
       // list: the most neglected user is the most urgent row.
-      const av = a.last_email_at ? new Date(a.last_email_at).getTime() : -1;
-      const bv = b.last_email_at ? new Date(b.last_email_at).getTime() : -1;
+      // "Contact" is an email you wrote; a list without that column (before
+      // the 2026-12-22 migration) falls back to any email.
+      const at = (u: (typeof users)[number]) => u.personal_email_count !== undefined ? u.last_personal_email_at : u.last_email_at;
+      const av = at(a) ? new Date(at(a)).getTime() : -1;
+      const bv = at(b) ? new Date(at(b)).getTime() : -1;
       return av - bv;
     }
     if (spec.kind === 'date') {
@@ -489,38 +492,9 @@ export default function AdminPage({ session }: { session: Session }) {
                           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{u.email}</div>
                         </div>
                         <StageBadge stage={stageOfUser(u).stage} group={stageOfUser(u).group} />
-                        {(() => {
-                          // Email outreach indicator. Red = never, Yellow = stale (>14d), Green = recent (<=14d).
-                          const count = Number(u.email_count ?? 0);
-                          const lastAt = u.last_email_at ? new Date(u.last_email_at) : null;
-                          const daysSince = lastAt ? Math.floor((Date.now() - lastAt.getTime()) / 86400000) : null;
-                          const color = count === 0
-                            ? 'var(--danger, #e74c3c)'
-                            : daysSince != null && daysSince > 14
-                              ? '#f1c40f'
-                              : '#2ec486';
-                          const tooltip = count === 0
-                            ? 'Never emailed'
-                            : `${count} email${count !== 1 ? 's' : ''} · last ${lastAt!.toLocaleDateString()} (${daysSince}d ago)`;
-                          return (
-                            <span title={tooltip} aria-label={tooltip} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                              <span style={{
-                                width: 8,
-                                height: 8,
-                                borderRadius: '50%',
-                                background: color,
-                                flexShrink: 0,
-                                display: 'inline-block',
-                              }} />
-                              {/* Contact recency, spelled out for everyone —
-                                  non-subscribers are the sales worklist,
-                                  subscribers the retention one. */}
-                              <span style={{ fontSize: 10, fontWeight: 600, color, whiteSpace: 'nowrap' }}>
-                                {count === 0 ? 'no contact' : `${daysSince}d`}
-                              </span>
-                            </span>
-                          );
-                        })()}
+                        {/* No badge for "contacted": it counted automatic emails
+                            too and disagreed with the line below, which says
+                            whether you have written to them yourself. */}
                         {dupCountFor(u) >= 2 && (
                           <span
                             title={`${dupCountFor(u)} accounts share the name "${u.full_name}"`}
@@ -1051,11 +1025,9 @@ export default function AdminPage({ session }: { session: Session }) {
                   const unconfirmed = filteredUsers.length - confirmed;
                   return (
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
-                      {filteredUsers.length} user{filteredUsers.length !== 1 ? 's' : ''}
+                      {filteredUsers.length} member{filteredUsers.length !== 1 ? 's' : ''}
                       {' · '}
                       {confirmed} confirmed, {unconfirmed} unconfirmed
-                      {' · '}
-                      {members.filter(u => u.competition_linked).length} of {members.length} competition-linked
                     </div>
                   );
                 })()}
