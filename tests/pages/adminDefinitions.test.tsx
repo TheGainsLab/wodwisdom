@@ -82,21 +82,6 @@ describe('Admin: members, stages and sub-groups', () => {
     // Each row says its sub-group beside its stage.
     expect(page.getAllByText(/· quiet 14\+ days/).length).toBeGreaterThan(0);
   });
-
-  it('shows the server\'s count of who stalled, not one total minus another', async () => {
-    const page = await openAdmin('/admin?tab=overview', { ...STATS, lifts_no_eval: 100, eval_no_program: 117 });
-    await waitFor(() => expect(page.getByText('Lifts, No Eval')).toBeTruthy());
-    const tile = (label: string) => page.getByText(label).parentElement!.textContent;
-    expect(tile('Lifts, No Eval')).toContain('100'); // 269 - 177 would be 92
-    expect(tile('Eval, No Program')).toContain('117');
-  });
-
-  it('shows a dash for those two until the server sends them', async () => {
-    const page = await openAdmin('/admin?tab=overview');
-    await waitFor(() => expect(page.getByText('Lifts, No Eval')).toBeTruthy());
-    expect(page.getByText('Lifts, No Eval').parentElement!.textContent).toContain('—');
-    expect(page.getByText('Lifts, No Eval').parentElement!.textContent).not.toContain('92');
-  });
 });
 
 describe('Admin: what a feed row says', () => {

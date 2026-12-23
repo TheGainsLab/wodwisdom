@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { Session } from '@supabase/supabase-js';
-import { supabase } from '../lib/supabase';
-import Nav from '../components/Nav';
-import TrafficSection from '../components/admin/TrafficSection';
+import { supabase } from '../../lib/supabase';
+import TrafficSection from './TrafficSection';
 
 /**
- * /admin/reports — the reading room (reporting layer piece 3).
+ * The reports, as a block of the admin page's Trends tab (it was the page
+ * /admin/reports until 2026-12-23).
  *
  * Renders on demand what the emails deliver on schedule: weekly digest
  * history (trends from digest_runs), the cohort funnel, and last month's
@@ -48,9 +47,7 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
   );
 }
 
-export default function AdminReportsPage({ session }: { session: Session }) {
-  const [navOpen, setNavOpen] = useState(false);
-  const [adminCheck, setAdminCheck] = useState<'checking' | 'allowed' | 'denied'>('checking');
+export default function ReportsSections() {
   const [runs, setRuns] = useState<DigestRun[]>([]);
   const [cohorts, setCohorts] = useState<CohortRow[]>([]);
   const [revenue, setRevenue] = useState<Record<string, any> | null>(null);
@@ -59,12 +56,7 @@ export default function AdminReportsPage({ session }: { session: Session }) {
 
   useEffect(() => {
     (async () => {
-      const { data: profile } = await supabase
-        .from('profiles').select('role').eq('id', session.user.id).single();
-      const allowed = profile?.role === 'admin';
-      setAdminCheck(allowed ? 'allowed' : 'denied');
-      if (!allowed) return;
-
+      // The admin page has checked the role; each report checks it again itself.
       const [r1, r3, r4, r5] = await Promise.all([
         supabase.rpc('admin_report_digest_history', { p_limit: 12 }),
         supabase.rpc('admin_report_cohorts', { p_weeks: 8 }),
@@ -78,27 +70,9 @@ export default function AdminReportsPage({ session }: { session: Session }) {
       setRevenue((r4.data as Record<string, any>) ?? null);
       setBehavior((r5.data as Record<string, any>) ?? null);
     })();
-  }, [session.user.id]);
+  }, []);
 
   return (
-    <div className="app-layout">
-      <Nav isOpen={navOpen} onClose={() => setNavOpen(false)} />
-      <div className="main-content">
-        <header className="page-header">
-          <button className="menu-btn" onClick={() => setNavOpen(true)}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></svg>
-          </button>
-          <h1>Reports</h1>
-        </header>
-        <div className="page-body">
-          <div style={{ maxWidth: 1100, margin: '0 auto' }}>
-            {adminCheck === 'checking' && <div className="page-loading"><div className="loading-pulse" /></div>}
-            {adminCheck === 'denied' && (
-              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, color: 'var(--text-dim)', fontSize: 14, textAlign: 'center' }}>
-                You need admin access to view this page.
-              </div>
-            )}
-            {adminCheck === 'allowed' && (
               <>
                 {error && <div className="auth-error" style={{ display: 'block', marginBottom: 16 }}>{error}</div>}
 
@@ -126,12 +100,6 @@ export default function AdminReportsPage({ session }: { session: Session }) {
                       ))}
                     </tbody>
                   </table>
-                </Section>
-
-                <Section title="Subscriber health" sub="Who is paying, whether they still sign in and train, and whether the app is on their phone.">
-                  <a href="/admin?stage=subscriber" style={{ color: 'var(--accent)', fontSize: 13, fontWeight: 600 }}>
-                    Now on the Members tab, under Subscriber →
-                  </a>
                 </Section>
 
                 <Section title="Cohort funnel" sub="Per signup week: how far each cohort travelled. Acquisition sources fill in as tagged traffic arrives.">
@@ -240,11 +208,5 @@ export default function AdminReportsPage({ session }: { session: Session }) {
                   ) : <p style={{ fontSize: 13, color: 'var(--text-dim)' }}>Loading…</p>}
                 </Section>
               </>
-            )}
-            <div style={{ height: 40 }} />
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }
