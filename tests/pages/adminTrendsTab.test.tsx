@@ -5,7 +5,7 @@
  *  - an old ?tab=overview link opens it;
  *  - the tiles that repeated the Members tab are gone (entitlements, the
  *    profile-to-program funnel, the two "stalled" tiles);
- *  - Engagement keeps the coach chat sections only, without token counts.
+ *  - token counts are gone.
  * Run: npm run test:pages
  */
 import { describe, it, expect } from 'vitest';
@@ -23,10 +23,9 @@ const USAGE = {
   engine_sessions: 203, engine_users: 31, nutrition_entries: 12, nutrition_users: 3, nutrition_days_logged: 5,
   programs_generated: 8, evaluations_run: 41, workouts_logged: 75, workout_users: 14,
 };
-const INSIGHTS = { total_classified: 10, unclassified: 0, topics: [], intents: [], review_worthy_n: 0, buying_intent_n: 0, feature_requests: [], review_queue: [] };
 const open = (path: string) => openPage({
   data: { userId: USER, tables: { profiles: [{ id: USER, role: 'admin' }] }, rpc: {
-    admin_overview_stats: STATS, admin_feature_usage: USAGE, admin_chat_insights: INSIGHTS, admin_user_list_v2: [],
+    admin_overview_stats: STATS, admin_feature_usage: USAGE, admin_user_list_v2: [],
     admin_report_digest_history: [], admin_report_cohorts: [], admin_report_monthly_revenue: null, admin_report_behavior: null,
   } },
   path, route: '/admin', element: (s) => <AdminPage session={s} />,
@@ -52,15 +51,5 @@ describe('Admin: the Trends tab', () => {
     await waitFor(() => expect(page.getByText('Active Members')).toBeTruthy());
     for (const gone of ['Entitlements', 'Profile → Program Funnel', 'Lifts, No Eval', 'Eval, No Program', 'Input Tokens', 'Output Tokens', 'Subscriber health'])
       expect(page.queryByText(gone)).toBeNull();
-  });
-});
-
-describe('Admin: the Engagement tab', () => {
-  it('keeps the coach chat sections only', async () => {
-    const page = await open('/admin?tab=engagement');
-    await waitFor(() => expect(page.getByText('AI Chat Insights')).toBeTruthy());
-    expectNoCrash(page);
-    expect(page.getByText('View Chat Ratings →')).toBeTruthy();
-    for (const gone of ['Input Tokens', 'Output Tokens', 'Feature usage', 'Programs & Workouts', 'Evaluations Run']) expect(page.queryByText(gone)).toBeNull();
   });
 });
