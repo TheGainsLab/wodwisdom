@@ -126,15 +126,47 @@ const RUN_MACHINES = new Set(ENGINE_MACHINES.filter((m) => m.category === "Runni
 
 /** The pace a runner reads: "7:21 per mile", "4:34 per km". Worked out once,
  *  here, from the same per-minute figure the target is stored as. Running
- *  machines in miles or kilometres only; null otherwise. */
+ *  machines only. A run logged in metres reads per km (2026-12-23: metres per
+ *  minute is on no watch and no treadmill). Null otherwise. */
 export function runPace(perMin: number, unit: string | null | undefined, modality: string | null | undefined): string | null {
-  if (!isFineUnit(unit) || !modality || !RUN_MACHINES.has(modality)) return null;
+  if (!modality || !RUN_MACHINES.has(modality)) return null;
+  if (!isFineUnit(unit) && unit !== "meters") return null;
   if (!Number.isFinite(perMin) || perMin <= 0) return null;
-  const sec = 60 / perMin;
+  const sec = unit === "meters" ? 60000 / perMin : 60 / perMin;
   let m = Math.floor(sec / 60);
   let s = Math.round(sec % 60);
   if (s === 60) { m += 1; s = 0; }
   return `${m}:${String(s).padStart(2, "0")} per ${unit === "miles" ? "mile" : "km"}`;
+}
+
+/** Treadmills: the belt shows a speed, and a motorised one is set by it. */
+const TREADMILLS = new Set(["assault_runner", "trueform_treadmill", "motorized_treadmill", "other_treadmill", "trueform", "assault_runner_run"]);
+
+/** The speed a treadmill shows: "8.2 mph" in miles, "13.1 km/h" in kilometres
+ *  or metres. Treadmills only; null otherwise. */
+export function runSpeed(perMin: number, unit: string | null | undefined, modality: string | null | undefined): string | null {
+  if (!modality || !TREADMILLS.has(modality)) return null;
+  if (!Number.isFinite(perMin) || perMin <= 0) return null;
+  const perHour = unit === "miles" || unit === "kilometers" ? perMin * 60 : unit === "meters" ? (perMin * 60) / 1000 : null;
+  if (perHour == null) return null;
+  return `${(Math.round(perHour * 10) / 10).toFixed(1)} ${unit === "miles" ? "mph" : "km/h"}`;
+}
+
+/** What a runner reads for a pace: the pace, and on a treadmill its speed. */
+export function runReading(perMin: number, unit: string | null | undefined, modality: string | null | undefined): string | null {
+  const pace = runPace(perMin, unit, modality);
+  if (!pace) return null;
+  const speed = runSpeed(perMin, unit, modality);
+  return speed ? `${pace} · ${speed}` : pace;
+}
+
+/** Concept2 monitors show calories per hour. */
+const C2_MACHINES = new Set(["c2_row_erg", "c2_bike_erg", "c2_ski_erg"]);
+
+/** Calories per hour as a Concept2 monitor shows them: "1200 cal/hr". Concept2 machines only. */
+export function calPerHour(calPerMin: number, modality: string | null | undefined): string | null {
+  if (!modality || !C2_MACHINES.has(modality) || !Number.isFinite(calPerMin) || calPerMin <= 0) return null;
+  return `${Math.round(calPerMin * 60)} cal/hr`;
 }
 
 /** Machines whose monitor shows a /500m split. */
@@ -200,9 +232,11 @@ export function goalDisplay(
     if (rate == null) return { text: amount, main: amount, sub: null };
     const perMinText = `${fineNumber(rate)} ${unit}/min`;
     const pace = runPace(rate, unit, modality);
-    // Pace-first when there is one, as a rower's split is: it is the number a runner holds.
+    const speed = runSpeed(rate, unit, modality);
+    // Pace-first when there is one, as a rower's split is: it is the number a
+    // runner holds. On a treadmill the speed follows it: the number the belt is set to.
     return pace
-      ? { text: `${pace} · ${amount} (${perMinText})`, main: pace, sub: `${amount} · ${perMinText}` }
+      ? { text: `${[pace, speed].filter(Boolean).join(" · ")} · ${amount} (${perMinText})`, main: pace, sub: speed ? `${speed} · ${amount}` : `${amount} · ${perMinText}` }
       : { text: `${amount} (${perMinText})`, main: amount, sub: perMinText };
   }
   const perMin = minutes > 0 ? Math.round(goal / minutes) : null;
@@ -210,7 +244,20 @@ export function goalDisplay(
   const shortUnit = unit === "meters" ? "m" : unit;
   if (!perMin) return { text: `~${goalStr} ${unit}`, main: `~${goalStr} ${shortUnit}`, sub: null };
   const split = unit === "meters" ? ergSplit(perMin, modality) : null;
-  const rpm = unit === "cal" ? echoRpm(goal / minutes, "cal_min", modality) : null;
+  // Read from the target as worked out where the caller has it, not from the rounded amount.
+  const rate = targetPerMin != null && targetPerMin > 0 ? targetPerMin : goal / minutes;
+  // The Echo Bike's RPM, or a Concept2 monitor's calories per hour.
+  const rpm = unit === "cal" ? (echoRpm(goal / minutes, "cal_min", modality) ?? calPerHour(rate, modality)) : null;
+  // A run in metres: the pace per km leads, with a treadmill's speed.
+  const runPaceText = unit === "meters" ? runPace(rate, unit, modality) : null;
+  if (runPaceText) {
+    const speed = runSpeed(rate, unit, modality);
+    return {
+      text: `${[runPaceText, speed].filter(Boolean).join(" · ")} · ~${goalStr} ${unit} (${perMin} ${unit}/min)`,
+      main: runPaceText,
+      sub: speed ? `${speed} · ~${goalStr} ${shortUnit}` : `~${goalStr} ${shortUnit} · ${perMin} ${shortUnit}/min`,
+    };
+  }
   // Split-first when one exists: the split is the number the athlete holds on the monitor.
   if (split) {
     return { text: `${split} · ~${goalStr} ${unit} (${perMin} ${unit}/min)`, main: split, sub: `~${goalStr} ${shortUnit} · ${perMin} ${shortUnit}/min` };
@@ -230,10 +277,10 @@ export function paceDisplay(rate: number, unit: string, modality: string | null 
     return `${Math.round(rate)} ${unit}${rpm ? ` · ${rpm}` : ""}`;
   }
   if (isFineUnit(unit)) {
-    const pace = runPace(rate, unit, modality);
+    const pace = runReading(rate, unit, modality);
     return `${fineNumber(rate)} ${unit}/min${pace ? ` · ${pace}` : ""}`;
   }
-  const extra = unit === "meters" ? ergSplit(rate, modality) : unit === "cal" ? echoRpm(rate, "cal_min", modality) : null;
+  const extra = unit === "meters" ? (ergSplit(rate, modality) ?? runReading(rate, unit, modality)) : unit === "cal" ? (echoRpm(rate, "cal_min", modality) ?? calPerHour(rate, modality)) : null;
   return `${rate.toFixed(1)} ${unit}/min${extra ? ` · ${extra}` : ""}`;
 }
 
@@ -261,7 +308,9 @@ export function baselineLine(trial: { total_output: number | null; calculated_rp
   const rate = trial.calculated_rpm != null ? Number(trial.calculated_rpm) : null;
   if (rate == null || !(rate > 0)) return null;
   const pace = `${isFineUnit(trial.units) ? fineNumber(rate) : rate.toFixed(1)} ${trial.units}/min`;
-  const extra = trial.units === "meters" ? ergSplit(rate, modality) : trial.units === "cal" ? echoRpm(rate, "cal_min", modality) : runPace(rate, trial.units, modality);
+  const extra = trial.units === "meters" ? (ergSplit(rate, modality) ?? runReading(rate, trial.units, modality))
+    : trial.units === "cal" ? (echoRpm(rate, "cal_min", modality) ?? calPerHour(rate, modality))
+    : runReading(rate, trial.units, modality);
   return { total, pace, extra, figures: [total, pace, extra].filter(Boolean).join(" · ") };
 }
 
