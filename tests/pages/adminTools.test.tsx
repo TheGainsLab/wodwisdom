@@ -30,7 +30,8 @@ describe('Admin: the Tools group', () => {
       const row = page.getAllByText(heading).find((el) => el.tagName !== 'BUTTON')!.nextElementSibling as HTMLElement;
       return Array.from(row.querySelectorAll('button')).map((b) => b.textContent);
     };
-    expect(names('Tools')).toEqual(['Ops Health →', 'Research Library →', 'Signatures →', 'Program Score →']);
+    // Chat Ratings moved here when Engagement became Coach chat (2026-12-23).
+    expect(names('Tools')).toEqual(['Ops Health →', 'Research Library →', 'Signatures →', 'Program Score →', 'Chat Ratings →']);
 
     // Reports are the Trends tab now (2026-12-23), not a link.
     expect(page.queryByText('Reports →')).toBeNull();

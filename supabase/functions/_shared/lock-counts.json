@@ -142,7 +142,7 @@
   "supabase/functions/checkout-claim-account/index.ts profiles read": 2,
   "supabase/functions/checkout-claim-account/index.ts rpc:_do_claim_pending_subscription call": 1,
   "supabase/functions/checkout-claim-account/index.ts user_entitlements read": 1,
-  "supabase/functions/classify-chat-questions/index.ts chat_messages read": 2,
+  "supabase/functions/classify-chat-questions/index.ts chat_messages read": 3,
   "supabase/functions/clean-mainsite-examples/index.ts chunks read": 1,
   "supabase/functions/competition-catalog/index.ts profiles read": 1,
   "supabase/functions/competition-workout-detail/index.ts profiles read": 1,

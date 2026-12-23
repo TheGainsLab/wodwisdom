@@ -17,6 +17,8 @@ export interface FakeData {
   tables: Record<string, Row[]>;
   functions?: Record<string, unknown>;
   rpc?: Record<string, unknown>;
+  /** When given, every rpc call is pushed here, so a test can check what was asked for. */
+  rpcCalls?: Array<{ name: string; args: unknown }>;
 }
 
 function builder(rows: Row[], writes: { table: string; op: string; payload: unknown }[], table: string, failing: () => boolean = () => false) {
@@ -89,7 +91,10 @@ export function fakeSupabase(d: FakeData) {
     session,
     client: {
       from: (table: string) => builder(d.tables[table] ?? [], writes, table, () => failUpserts.has(table)),
-      rpc: (name: string) => Promise.resolve({ data: d.rpc?.[name] ?? null, error: null }),
+      rpc: (name: string, args?: unknown) => {
+        d.rpcCalls?.push({ name, args });
+        return Promise.resolve({ data: d.rpc?.[name] ?? null, error: null });
+      },
       // An answer may be fixed, or a function of what the page sent (a stand-in for the server function).
       functions: { invoke: (name: string, opts?: { body?: unknown }) => { const a = d.functions?.[name] ?? (name === 'engine-day-open' ? engineDayOpen(d.tables) : undefined); return Promise.resolve({ data: (typeof a === 'function' ? (a as (body: unknown, ctx: unknown) => unknown)(opts?.body, { writes, failing: (t: string) => failUpserts.has(t) }) : a) ?? null, error: null }); } },
       auth: {

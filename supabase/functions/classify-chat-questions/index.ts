@@ -13,6 +13,14 @@
  * the historical BACKFILL is the same function invoked repeatedly until
  * `remaining` hits 0 (each response reports it).
  *
+ * Themes (2026-12-23): each question also gets a finer THEME (what the member
+ * wants in that message) and three marks: the member's own pain or injury, a
+ * dispute with the coach or app, and not-English. The theme list came from a
+ * read of every typed question, and is the one the admin Coach chat tab filters
+ * by (src/components/admin/chatThemes.ts names them; the
+ * 20261223300000 migration lists them). After the new questions, a run spends
+ * any batches it has left on rows that have the old labels but no theme yet.
+ *
  * Self-healing: unclassified = "no row yet", so a failed run, a skipped
  * message, or a model misfire is simply retried on the next run. Messages the
  * model doesn't return labels for are left unclassified (not defaulted).
@@ -54,6 +62,11 @@ const MAX_A_CHARS = 1200;
 
 const TOPICS = new Set(["engine", "training", "body", "performance", "product", "other"]);
 const INTENTS = new Set(["question", "feature_request", "complaint", "praise"]);
+// Must match the CHECK in 20261223300000_coach_chat_themes.sql and chatThemes.ts.
+export const THEMES = new Set([
+  "D1", "D2", "D3", "D4", "D5", "C1", "C2", "C3", "C4", "C5", "C6", "A1", "A2", "B1", "B2",
+  "L1", "L2", "P1", "P2", "K1", "K2", "G1", "G2", "O1", "O2", "O3",
+]);
 
 const SYSTEM = `You classify questions that users asked a fitness coaching AI. For each numbered item (the user's QUESTION and the coach's ANSWER), assign labels.
 
@@ -75,10 +88,53 @@ buying_intent — true only if the user shows interest in paid plans, upgrades, 
 
 review_worthy — true if a human should review this exchange: the answer looks wrong, evasive, or hedgy; the question is injury/pain/medical territory; or the user is clearly frustrated.
 
+theme — exactly one code: the main thing the member wants in this message. The app sells "Year of the Engine" (conditioning on bike, rower, ski or run: day types, pacing targets, time trials) and AI-written strength, skills and metcon programs. A short reply takes the theme of what the coach's answer shows the conversation is about.
+Doing today's session
+- D1 pace and targets: what pace, RPE, heart rate, watts, calories or load to aim for; how to approach or pace a session or metcon
+- D2 targets in my units: asks for the targets converted (km/h, min/500m, cal/hr, per mile, RPM)
+- D3 what does the workout mean: how many reps or rounds, each side or total, rest, which variation, how the metcon flows, what an exercise is
+- D4 why this session, what's coming: purpose of a day type, how the program is built and progresses, what next week or month holds, when the next test is
+- D5 warm-up: asks for or about a warm-up
+Changing the program
+- C1 swap, equipment: change or remove something because they lack equipment or it is unavailable today
+- C2 swap, pain: change or remove something because of pain, injury or soreness
+- C3 swap or add, preference: change, remove, add or reorder for any other reason (dislike, wants more of something, short on time today, combining days)
+- C4 doesn't fit me: says the program or session is too long, too short, too easy, too hard, too light, too heavy, too much or too little volume
+- C5 doesn't match my goal, rebuild: the program ignores their stated goal, equipment or time overall; wants it regenerated, restructured, different days per week or a different style
+- C6 one-off workout: asks the coach to write a workout or plan outside the program
+After the session
+- A1 review what I did: asks for feedback on a logged session, or reports results, how it felt or what they did
+- A2 how do I compare, am I improving: benchmarks, percentiles, what is good or elite, expected progress, level, weakest area
+Body
+- B1 pain, injury, medical: describes or asks about pain, injury or a condition (when not mainly asking for a swap, which is C2)
+- B2 fatigue, recovery, food: tiredness, rest days, sleep, nutrition, body weight, supplements
+Fitting it into life
+- L1 combining with other training: mixing with classes, lifting or sport; ordering or spacing days; whether one kind of training hurts another; missed days
+- L2 which program or track: choosing between programs, versions, 3-day or 5-day, which machine to use for the program
+The app
+- P1 where is it, how do I: how to log, find, change settings, profile or equipment; how a feature works
+- P2 something is wrong or locked: a bug, missing data, access or billing problem, wrong content shown
+The coach itself
+- K1 what can you see or remember: asks whether the coach can see their program, logs, profile or earlier messages, or what it can do
+- K2 you're wrong: the message is mainly telling the coach its answer or number was wrong (only when no other theme fits better; dispute must be true)
+General knowledge
+- G1 training concepts and technique: general questions not about their own program
+- G2 for my gym or athletes: a coach or gym owner asking for material for other people
+Other
+- O1 telling the coach about me: giving background, goals, equipment, schedule; answering the coach's questions about themselves
+- O2 thanks, praise, greetings, small talk
+- O3 unclear: cannot tell
+
+pain — true if the message mentions the member's own pain, injury, soreness that limits them, or a medical condition.
+
+dispute — true if the member says the coach or the app got something wrong, or pushes back on its answer.
+
+not_english — true if the question is not written in English.
+
 A question comparing Engine outputs to peers is performance, not engine. When torn between engine and training, pick engine only if it's clearly about Engine conditioning work.
 
 Output ONLY a JSON array, no prose, no code fences:
-[{"i": 1, "topic": "engine", "intent": "question", "buying_intent": false, "review_worthy": false}, ...]
+[{"i": 1, "topic": "engine", "intent": "question", "buying_intent": false, "review_worthy": false, "theme": "D1", "pain": false, "dispute": false, "not_english": false}, ...]
 Include every item number you were given exactly once.`;
 
 interface MsgRow {
@@ -93,10 +149,14 @@ interface Label {
   intent: string;
   buying_intent: boolean;
   review_worthy: boolean;
+  theme: string;
+  mentions_pain: boolean;
+  disputes: boolean;
+  not_english: boolean;
 }
 
 /** Parse and validate the model's JSON array into per-item labels (1-based i). */
-function parseLabels(raw: string, count: number): Map<number, Label> {
+export function parseLabels(raw: string, count: number): Map<number, Label> {
   const out = new Map<number, Label>();
   const match = raw.match(/\[[\s\S]*\]/);
   if (!match) return out;
@@ -113,6 +173,11 @@ function parseLabels(raw: string, count: number): Map<number, Label> {
         intent,
         buying_intent: item?.buying_intent === true,
         review_worthy: item?.review_worthy === true,
+        // An unknown code is stored as "unclear" so the row is not asked about forever.
+        theme: THEMES.has(item?.theme) ? item.theme : "O3",
+        mentions_pain: item?.pain === true,
+        disputes: item?.dispute === true,
+        not_english: item?.not_english === true,
       });
     }
   } catch { /* unparseable → empty map → batch retried next run */ }
@@ -139,7 +204,7 @@ async function classifyBatch(rows: MsgRow[]): Promise<Map<number, Label>> {
       },
       body: JSON.stringify({
         model: MODELS.haiku,
-        max_tokens: 60 * rows.length + 100,
+        max_tokens: 90 * rows.length + 100,
         system: SYSTEM,
         messages: [{ role: "user", content: items }],
       }),
@@ -169,6 +234,7 @@ Deno.serve(async (req) => {
 
   let processed = 0;
   let inserted = 0;
+  let themed = 0; // older rows given a theme this run
   let batches = 0;
   const errors: string[] = [];
   // dry-run preview: ids + labels only, never question text.
@@ -219,6 +285,37 @@ Deno.serve(async (req) => {
         break;
       }
     }
+    // Batches left over go to rows labelled before themes existed: they have
+    // a row but no theme. Only the theme and its marks are written; the older
+    // labels stay as they were.
+    for (let b = batches; b < maxBatches && !dryRun && errors.length === 0; b++) {
+      // One read: messages whose labels row exists but has no theme.
+      const { data: msgs, error: msgErr } = await supa
+        .from("chat_messages")
+        .select("id, user_id, question, answer, chat_question_insights!inner(message_id)")
+        .is("chat_question_insights.theme", null)
+        .order("created_at", { ascending: true })
+        .limit(BATCH_SIZE);
+      if (msgErr) throw new Error(`theme select failed: ${msgErr.message}`);
+      const batch = ((msgs ?? []) as unknown as MsgRow[]).filter((m) => m.question);
+      if (batch.length === 0) break;
+
+      batches++;
+      const labels = await classifyBatch(batch);
+      if (labels.size === 0) {
+        errors.push(`theme batch ${batches}: model returned no usable labels`);
+        break;
+      }
+      for (const [i, l] of labels) {
+        const { error: upErr } = await supa
+          .from("chat_question_insights")
+          .update({ theme: l.theme, mentions_pain: l.mentions_pain, disputes: l.disputes, not_english: l.not_english })
+          .eq("message_id", batch[i - 1].id)
+          .is("theme", null);
+        if (upErr) throw new Error(`theme update failed: ${upErr.message}`);
+        themed++;
+      }
+    }
   } catch (e) {
     errors.push((e as Error).message);
   }
@@ -233,7 +330,7 @@ Deno.serve(async (req) => {
 
   return new Response(
     JSON.stringify(
-      { dry_run: dryRun, batches, processed, inserted, remaining: remaining ?? null, errors, ...(dryRun ? { preview } : {}) },
+      { dry_run: dryRun, batches, processed, inserted, themed, remaining: remaining ?? null, errors, ...(dryRun ? { preview } : {}) },
       null,
       2,
     ),
