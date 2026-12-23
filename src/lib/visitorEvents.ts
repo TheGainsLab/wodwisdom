@@ -18,7 +18,7 @@ import { deviceOf, isLikelyBot, sourceFrom } from './visitorSource';
  *   page_view        { path }                 which public pages get read
  *   calculator_used  { calculator, result }   which calculators get used
  *
- * Read back by admin_report_traffic() for /admin/reports.
+ * Read back by admin_report_traffic() for the admin page's Trends tab.
  *
  * Not recorded at all:
  *  - crawlers and automated browsers (isLikelyBot) — the ones that say so;
