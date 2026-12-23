@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 
 /**
- * Traffic — the public pages' visitors, for /admin/reports.
+ * Traffic — the public pages' visitors, for the admin page's Trends tab.
  *
  * Reads admin_report_traffic(p_days) (visitor_events + the visit id carried
  * in signup metadata). Signed-out visits only; crawlers that identify

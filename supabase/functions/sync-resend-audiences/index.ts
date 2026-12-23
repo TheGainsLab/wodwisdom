@@ -9,7 +9,7 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 // and rows that disappeared from an audience since the last sync are
 // removed for that audience. Read paths live in admin RPCs
 // (admin_past_user_audiences, admin_legacy_contacts_stats,
-// admin_outreach_list.past_user).
+// admin_user_list_v2.past_user).
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");

@@ -30,29 +30,30 @@ const USER_SORTS: { key: UserSort; label: string; kind: 'date' | 'number' | 'con
   { key: 'total_tokens', label: 'Tokens', kind: 'number' },
 ];
 
-// ── Tile → user-list view filters ──
+// ── Tile → member-list view filters ──
 //
 // Each key names a saved filter over admin_user_list_v2 rows; clicking a
-// mapped stat tile on Overview jumps to the Users tab with it applied, so
-// every dashboard number is one click from the people behind it. 'ent:<f>'
-// keys filter by active entitlement feature and are generated dynamically.
+// mapped tile on Trends jumps to the Members tab with it applied, so the
+// number is one click from the people behind it.
+//
+// The active filters use the server's own cut-off (admin_overview_stats):
+// midnight UTC of the admin's local date, less the days. last_active is the
+// same "active" the tile counts (member_facts().last_active_at).
+const activeSince = (daysBack: number) => {
+  const d = new Date();
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - daysBack * 86400000;
+};
+const activeTest = (daysBack: number) => (u: { last_active?: string | null }) => !!u.last_active && new Date(u.last_active).getTime() >= activeSince(daysBack);
 const VIEW_FILTERS: Record<string, { label: string; test: (u: any) => boolean }> = {
   signups_7d: { label: 'Signed up in the last 7 days', test: u => !!u.signup_date && Date.now() - new Date(u.signup_date).getTime() <= 7 * 86400000 },
   signups_30d: { label: 'Signed up in the last 30 days', test: u => !!u.signup_date && Date.now() - new Date(u.signup_date).getTime() <= 30 * 86400000 },
-  with_lifts: { label: 'Profiles with lifts', test: u => !!u.has_lifts },
-  with_eval: { label: 'Ran an evaluation', test: u => !!u.has_evaluation },
-  with_program: { label: 'Has a generated program', test: u => !!u.has_generated_program },
-  lifts_no_eval: { label: 'Lifts entered, no evaluation yet', test: u => !!u.has_lifts && !u.has_evaluation },
-  eval_no_program: { label: 'Evaluated, no program yet', test: u => !!u.has_evaluation && !u.has_generated_program },
-  with_access: { label: 'Users with access', test: u => (u.entitlements ?? []).length > 0 },
+  active_today: { label: 'Active today', test: activeTest(0) },
+  active_7d: { label: 'Active in the last 7 days', test: activeTest(7) },
+  active_30d: { label: 'Active in the last 30 days', test: activeTest(30) },
 };
 
 function getViewFilter(key: string | null): { label: string; test: (u: any) => boolean } | null {
   if (!key) return null;
-  if (key.startsWith('ent:')) {
-    const feature = key.slice(4);
-    return { label: `Entitlement: ${feature.replace(/_/g, ' ')}`, test: u => (u.entitlements ?? []).includes(feature) };
-  }
   return VIEW_FILTERS[key] ?? null;
 }
 
@@ -677,10 +678,10 @@ export default function AdminPage({ session }: { session: Session }) {
               <>
                 <SectionHeader>Active Members</SectionHeader>
                 <div className="admin-stats-grid">
-                  <StatCard label="Today" value={overviewStats.active_today} />
-                  <StatCard label="7 Days" value={overviewStats.active_7d} />
-                  <StatCard label="30 Days" value={overviewStats.active_30d} />
-                  <StatCard label="All Members" value={overviewStats.total_users} />
+                  <StatCard label="Today" value={overviewStats.active_today} onClick={() => openUserView('active_today')} />
+                  <StatCard label="7 Days" value={overviewStats.active_7d} onClick={() => openUserView('active_7d')} />
+                  <StatCard label="30 Days" value={overviewStats.active_30d} onClick={() => openUserView('active_30d')} />
+                  <StatCard label="All Members" value={overviewStats.total_users} onClick={() => { setViewFilter(null); switchTab('users'); }} />
                 </div>
 
                 <SectionHeader>Signups</SectionHeader>
