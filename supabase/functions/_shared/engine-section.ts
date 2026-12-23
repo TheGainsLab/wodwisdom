@@ -21,7 +21,7 @@ import type { CatalogEngineDay } from "./engine-block-resolve.ts";
 import { hasSavedTargets } from "./engine-saved-targets.ts";
 import { describeEngineDay, describeEngineDayLength } from "./engine-day-text.ts";
 import { resetCutoff } from "./engine-reset.ts";
-import { runPace, unitNumber } from "./engine-day-rows.ts";
+import { runReading, unitNumber } from "./engine-day-rows.ts";
 import { restartAtFor } from "./engine-restart.ts";
 import { type EngineDetailRows, ENGINE_POSITIONS_AHEAD, engineSettingsOf, type ProfileRow } from "./member-record.ts";
 
@@ -120,7 +120,7 @@ export function engineSectionText(profile: ProfileRow | null, engine: EngineDeta
     // More than one marked current is said: the newest is the one shown (D94).
     const marked = rows.filter((t) => t.is_current === true).length;
     trialLines.push(current
-      ? `${head}${unitNumber(num(current.calculated_rpm)!, units)} ${paceUnit(units)}${runPace(num(current.calculated_rpm)!, units, modality) ? ` (${runPace(num(current.calculated_rpm)!, units, modality)})` : ""}, from ${current.date}${marked > 1 ? ` (${marked} time trials are marked as in force here; this is the newest)` : ""}`
+      ? `${head}${unitNumber(num(current.calculated_rpm)!, units)} ${paceUnit(units)}${runReading(num(current.calculated_rpm)!, units, modality) ? ` (${runReading(num(current.calculated_rpm)!, units, modality)})` : ""}, from ${current.date}${marked > 1 ? ` (${marked} time trials are marked as in force here; this is the newest)` : ""}`
       : `${head}none`);
   }
   const trialMachines = new Set(trials.map((t) => String(t.modality)));

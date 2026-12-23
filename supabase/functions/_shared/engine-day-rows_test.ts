@@ -89,8 +89,8 @@ Deno.test("a target is written with what that machine's monitor shows", () => {
   assertEquals(goalDisplay(243, 120, "watts", "echo_bike"), { text: "~243 watts (≈60 RPM)", main: "~243 watts", sub: "≈60 RPM" });
   // Any other bike: no RPM.
   assertEquals(goalDisplay(40, 120, "cal", "assault_bike").text, "~40 cal (20 cal/min)");
-  // A run in metres has no split.
-  assertEquals(goalDisplay(800, 240, "meters", "outdoor_run").text, "~800 meters (200 meters/min)");
+  // A run in metres has no split: the pace per km leads (2026-12-23).
+  assertEquals(goalDisplay(800, 240, "meters", "outdoor_run"), { text: "5:00 per km · ~800 meters (200 meters/min)", main: "5:00 per km", sub: "~800 m · 200 m/min" });
 });
 
 Deno.test("several blocks are named in the text, with the rest between them", () => {
