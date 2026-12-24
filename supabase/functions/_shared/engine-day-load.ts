@@ -152,7 +152,7 @@ export async function machineTargets(supa: SupabaseClient, day: OpenEngineDay, m
     computed_at: new Date().toISOString(),
     blocks: targets.blocks.map((b) => b.segments.map((s) => ({ ...s[mode], block_index: b.block_index, label: s.label, round_index: s.round_index, duration_seconds: s.duration_seconds }))),
   };
-  const rows = dayRows(workout, { modality, units: units ?? "", paceOf: paceMap(targets, mode) });
+  const rows = dayRows(workout, { modality, units: units ?? "", paceOf: paceMap(targets, mode), trialPace });
   let weight = 0, sum = 0;
   for (const block of snapshot.blocks) for (const seg of block) {
     if (seg.target_pace != null && seg.target_pace > 0) { weight += seg.duration_seconds; sum += seg.duration_seconds * seg.target_pace; }

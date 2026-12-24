@@ -50,6 +50,8 @@ interface DayLayout {
   structure: LayoutLine[];
   summary: LayoutLine[];
   time_trial_line: string | null;
+  length_line?: string | null;
+  rest_line?: string | null;
 }
 /** The day as this page holds it: its id and type. Its lengths are in the layout. */
 interface OpenWorkout { id: string; day_type: string; set_rest_seconds: number | null }
@@ -198,10 +200,11 @@ function formatDuration(seconds: number): string {
 function GoalWithPace({ row }: { row: BreakdownRow }) {
   return (
     <>
-      <span className="goal-inline">{row.goal_text}</span>
+      <span className="goal-inline">{row.goal_text}{row.goal_share ? ` · ${row.goal_share}` : ''}</span>
       <span className="goal-stacked">
         <span className="goal-stacked-main">{row.goal_main}</span>
         {row.goal_sub && <span className="goal-stacked-sub">{row.goal_sub}</span>}
+        {row.goal_share && <span className="goal-stacked-sub">{row.goal_share}</span>}
       </span>
     </>
   );
@@ -1148,6 +1151,9 @@ export default function EngineTrainingDayPage({ session }: { session: Session })
                       {line.text}
                     </div>
                   ))}
+                  {/* How long the whole session runs, and what a rest is for. */}
+                  {layout?.length_line && <div style={{ fontSize: 14, color: 'var(--text-dim)' }}>{layout.length_line}</div>}
+                  {layout?.rest_line && <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{layout.rest_line}</div>}
                 </div>
               )}
 

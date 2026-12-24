@@ -6,7 +6,7 @@
 // page faults the move removed.
 import { assert, assertEquals } from "jsr:@std/assert";
 import type { CatalogEngineDay } from "./engine-block-resolve.ts";
-import { dayRows, goalDisplay, paceMap, rowLines } from "./engine-day-rows.ts";
+import { dayRows, goalDisplay, paceMap, rowLines, shareOfTrial } from "./engine-day-rows.ts";
 import { applyRocketB, dayTargets } from "./engine-targets.ts";
 
 const day = (blocks: Record<string, unknown>, extra: Record<string, unknown> = {}): CatalogEngineDay =>
@@ -106,4 +106,18 @@ Deno.test("the day page and the Coach page work no target out", () => {
   assert(page.includes("supabase.functions.invoke('engine-day-targets', { body: { workout_id: workout.id, rows: true"));
   const lib = read("lib/engineBreakdown.ts");
   assert(!lib.includes("export function buildBreakdown") && !lib.includes("Math.round"), "the browser's row file still does sums");
+});
+
+Deno.test("a targeted row says what share of the time trial its target is; rest and untargeted rows say nothing", () => {
+  const d = day({ block_1_params: { rounds: 2, workDuration: 120, restDuration: 60, paceRange: [0.85, 0.95] } });
+  // The share is the target against the trial, so a rolling adjustment shows in it: 20 x 0.90 x 1.1 = 19.8 a minute.
+  const targets = dayTargets(d, ctx(20, 1.1));
+  const rows = dayRows(d, { modality: "assault_bike", units: "cal", paceOf: paceMap(targets, "legacy"), trialPace: 20 })[0].rows;
+  assertEquals(rows.map((r) => r.goal_share), ["99% of your time trial", null, "99% of your time trial"]);
+  // The row's own wording is unchanged: the Coach's lines and the timer's goals read goal_text.
+  assertEquals(rows[0].goal_text, "~40 cal (20 cal/min)");
+  // No trial handed over, or no target: no share.
+  assertEquals(rowsFor(d, "assault_bike", "cal", 20)[0].rows[0].goal_share, null);
+  assertEquals(dayRows(d, null)[0].rows[0].goal_share, null);
+  assertEquals([shareOfTrial(null, 20), shareOfTrial(18, null), shareOfTrial(18, 0)], [null, null, null]);
 });
