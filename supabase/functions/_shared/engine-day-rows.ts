@@ -61,6 +61,8 @@ export interface DayRow {
   /** The same target in two lines for narrow screens: the number to hold, then the detail. */
   goal_main: string | null;
   goal_sub: string | null;
+  /** The target as a share of the time trial it comes from: "93% of your time trial". Null when there is no target. */
+  goal_share: string | null;
   /** Rows of one round share a group (the page wraps them together). */
   group?: number;
 }
@@ -334,11 +336,19 @@ export function partGoals(parts: Array<{ type: string; block_index: number; dura
 // ── The rows ────────────────────────────────────────────────────────────────
 
 /** The machine the rows are for, and the target pace of each work part. */
+/** A target as a share of the time trial it comes from, as the row shows it. */
+export function shareOfTrial(perMin: number | null, trialPace: number | null): string | null {
+  if (perMin == null || trialPace == null || !(perMin > 0) || !(trialPace > 0)) return null;
+  return `${Math.round((perMin / trialPace) * 100)}% of your time trial`;
+}
+
 export interface RowMachine {
   modality: string;
   units: string;
   /** `${block}|${label}|${n}`: the n-th part with that label in the block (Work, Base, Flux), units per minute. */
   paceOf: Map<string, number>;
+  /** The time trial the targets come from, units per minute: each target is shown as a share of it. */
+  trialPace?: number | null;
 }
 
 /** The pace of every targeted work part of a day, keyed the way the rows ask for it. */
@@ -381,10 +391,10 @@ export function dayRows(day: CatalogEngineDay, machine: RowMachine | null): DayR
       const p = machine && paceLabel ? machine.paceOf.get(`${blockIdx}|${paceLabel}|${ordinal}`) : undefined;
       const goal = p == null ? null : isRateUnit(machine!.units) ? Math.round(p * 10) / 10 : isFineUnit(machine!.units) ? Math.round(p * (seconds / 60) * 1000) / 1000 : Math.round(p * (seconds / 60) * 10) / 10;
       const shown = goal == null ? null : goalDisplay(goal, seconds, machine!.units, machine!.modality, p ?? null);
-      return { key, kind: "work", label, durationSeconds: seconds, goal, text, goal_text: shown?.text ?? null, goal_main: shown?.main ?? null, goal_sub: shown?.sub ?? null, ...extra };
+      return { key, kind: "work", label, durationSeconds: seconds, goal, text, goal_text: shown?.text ?? null, goal_main: shown?.main ?? null, goal_sub: shown?.sub ?? null, goal_share: shareOfTrial(p ?? null, machine?.trialPace ?? null), ...extra };
     };
     const rest = (key: string, seconds: number, group?: number): DayRow =>
-      ({ key, kind: "rest", label: "REST", durationSeconds: seconds, goal: null, text: null, goal_text: null, goal_main: null, goal_sub: null, ...(group != null ? { group } : {}) });
+      ({ key, kind: "rest", label: "REST", durationSeconds: seconds, goal: null, text: null, goal_text: null, goal_main: null, goal_sub: null, goal_share: null, ...(group != null ? { group } : {}) });
 
     if (bp.workProgression === "alternating_paces" && baseDur > 0 && fluxDur > 0) {
       // Flux: alternating WORK and FLUX parts.

@@ -29,6 +29,8 @@ export interface BreakdownRow {
   goal_text: string | null;
   goal_main: string | null;
   goal_sub: string | null;
+  /** "93% of your time trial": where the target comes from. */
+  goal_share?: string | null;
   /** Rows of one round share a group (the page wraps them together). */
   group?: number;
 }

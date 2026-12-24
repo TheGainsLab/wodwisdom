@@ -13,6 +13,7 @@
 
 import { blockCountOf, type CatalogEngineDay, resolveSegments, restSeconds, sessionSeconds, workIncrement } from "./engine-block-resolve.ts";
 import { describeWorkout } from "./engine-structure.ts";
+import { sessionLengthText } from "./engine-day-text.ts";
 
 /** One part the timer plays, in the shape the day page holds. */
 export interface TimerPart {
@@ -23,6 +24,9 @@ export interface TimerPart {
   label: string;
   intensity: string;
 }
+
+/** The owner's words for a rest (2026-12-24). */
+export const REST_LINE = "Rest is rest: stop moving, or move very slowly.";
 
 export interface LayoutLine { label: string | null; text: string }
 
@@ -42,6 +46,10 @@ export interface DayLayout {
   summary: LayoutLine[];
   /** Time trial only: "All-out effort for 10min." Null when the length is not stored. */
   time_trial_line: string | null;
+  /** "28 minutes in total (work plus rest)". Null when the day has no rest: the work minutes already say it. */
+  length_line: string | null;
+  /** What a rest is for (owner, 2026-12-24). Null when the day has no rest. */
+  rest_line: string | null;
 }
 
 /** 180 → "3min", 90 → "1m 30s", 45 → "45s": the preview's wording. */
@@ -82,6 +90,8 @@ export function dayLayout(day: CatalogEngineDay): DayLayout {
   }));
   const workSeconds = segments.filter((s) => s.type === "work").reduce((sum, s) => sum + s.duration_seconds, 0);
   const workMinutes = Math.round(workSeconds / 60);
+  const totalSeconds = sessionSeconds(segments);
+  const hasRest = totalSeconds > workSeconds;
   const st = describeWorkout(day);
   const many = st.blocks.length > 1;
   const raw = [day.block_1_params, day.block_2_params, day.block_3_params, day.block_4_params];
@@ -94,7 +104,7 @@ export function dayLayout(day: CatalogEngineDay): DayLayout {
   const trialWork = day.day_type === "time_trial" && raw[0] ? stored((raw[0] as SummaryParams).workDuration) : 0;
   return {
     parts,
-    total_seconds: sessionSeconds(segments),
+    total_seconds: totalSeconds,
     work_seconds: workSeconds,
     work_minutes: workMinutes,
     block_count: count,
@@ -102,5 +112,7 @@ export function dayLayout(day: CatalogEngineDay): DayLayout {
     structure: st.blocks.map((b, i) => ({ label: many ? `Block ${i + 1}` : null, text: b.long })),
     summary: summary.map((s) => ({ label: summary.length > 1 ? `Block ${s.index + 1}` : null, text: s.text })),
     time_trial_line: trialWork > 0 ? `All-out effort for ${lengthWords(trialWork)}.` : null,
+    length_line: hasRest ? `${sessionLengthText(totalSeconds)} in total (work plus rest)` : null,
+    rest_line: hasRest ? REST_LINE : null,
   };
 }

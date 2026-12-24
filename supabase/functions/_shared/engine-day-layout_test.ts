@@ -183,7 +183,7 @@ Deno.test("the baseline line is written by the server, for the machine the trial
 });
 
 Deno.test("the live goal of each timer part is the goal of the same Workout Details row", () => {
-  const row = (kind: "work" | "rest", durationSeconds: number, goal: number | null) => ({ key: "k", kind, label: "", durationSeconds, goal, text: null, goal_text: null, goal_main: null, goal_sub: null });
+  const row = (kind: "work" | "rest", durationSeconds: number, goal: number | null) => ({ key: "k", kind, label: "", durationSeconds, goal, text: null, goal_text: null, goal_main: null, goal_sub: null, goal_share: null });
   const rows = [{ blockIdx: 0, pace: "", rows: [row("work", 60, 28), row("rest", 30, null), row("work", 60, 32.5)] }, { blockIdx: 1, pace: "", rows: [row("work", 120, null), row("work", 90, 40)] }];
   const part = (type: string, block_index: number, duration_seconds: number) => ({ type, block_index, duration_seconds });
   assertEquals(partGoals([part("work", 0, 60), part("rest", 0, 30), part("work", 0, 60), part("block-rest", 0, 120), part("work", 1, 120), part("work", 1, 60)], rows, "cal"),
@@ -232,4 +232,14 @@ Deno.test("the colour of the result line is the server's call; the session's dat
   assert(save.includes("date: memberDay(zoneRead.timezone).date,") && !save.includes("sessionDate(") && !save.includes("body.date"));
   assert(save.includes("new MemberZoneError().message"));
   assert(!save.includes("engine_current_day as number | null) ?? 1"));
+});
+
+Deno.test("a day with rests says how long it runs in all and what a rest is for; a day without rests says neither", () => {
+  const withRest = dayLayout(day({}, { rounds: 4, workDuration: 180, restDuration: 90, paceRange: [0.9, 0.9] }));
+  assertEquals(withRest.length_line, "16 minutes 30 seconds in total (work plus rest)");
+  assertEquals(withRest.rest_line, "Rest is rest: stop moving, or move very slowly.");
+  const noRest = dayLayout(day({ day_type: "endurance" }, { rounds: 1, workDuration: 1800, paceRange: [0.7, 0.7] }));
+  assertEquals([noRest.length_line, noRest.rest_line], [null, null]);
+  const page = read("../../../src/pages/EngineTrainingDayPage.tsx");
+  assert(page.includes("layout.length_line") && page.includes("layout.rest_line"), "the day page shows both lines");
 });
