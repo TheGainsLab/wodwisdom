@@ -1,10 +1,10 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
-import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, noteExpiry, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
+import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, type CoachNote, noteExpiry, repeatedRequest, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
-import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullConversation, pullDayBlocks, pullProgramDay, pullSavedCoachAnswer } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullCoachNotes, pullConversation, pullDayBlocks, pullProgramDay, pullSavedCoachAnswer } from "../_shared/member-record.ts";
 import { accountStatus, coachAccountLines, COACH_DAILY_LIMIT, HISTORY_MESSAGES, HISTORY_WINDOW_MINUTES, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
@@ -990,7 +990,7 @@ Deno.serve(async (req) => {
         // days from a guess at where the member was; the guess was wrong for
         // anyone who skips days or trains them out of order.
         "- WHICH DAYS: you name the exact written days the change is for, in days, from THEIR PROGRAM DAYS (see WHAT A CHANGE CAN REACH). Work them out from the athlete's words and those facts. In a day chat the day open on their screen settles it: 'today' is that day and 'this week' is the untrained days of that day's week, and nothing else. Make that change without asking which week: the open day already answered it, however many other weeks have untrained days. In the Chat tab no day is open, so: when their words and the facts leave one reading (they name a day or a week; only one week has untrained days; they say 'from now on' or 'in my program', which is every untrained day, days \"all\"), make the change. When they leave more than one reading ('today' or 'this week' with untrained days in more than one week), ask ONCE, offering the real choices by name, with the weeks as THEIR PROGRAM DAYS numbers them ('Week 5 Days 3 and 5, or Week 6 Days 2 to 5?'). 'This week' NEVER means every untrained day: it is one week's days, and when you cannot tell which week, you ask before changing anything. A date they give ('until Sunday', 'tomorrow') names a program day only when their file shows that day scheduled on that date; never work days out from dates yourself. When it does not, ask which days they mean, by name. You may also ask one thing you truly need to know to make the change. Do not ask them to choose or approve what replaces something: the writer decides.\n" +
-        "- WEEKS NOT WRITTEN YET: keep says what happens there. 'none' when they mean only the days you named. 'next_week' when they mean the week after and it is NOT written yet (if it is written, name its days and keep 'none'). 'this_month' for the rest of this program month. 'forever' for good. With any of the three, also give request_to_keep, so those weeks are written from it for exactly that long. Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own. What goes in its place is decided when each week is written. If no written day is involved (a request about a week that is not written yet), call change_blocks with keep and request_to_keep and no days. Do not use propose_coach_note for a change to their training.\n" +
+        "- WEEKS NOT WRITTEN YET: keep says what happens there. 'none' when they mean only the days you named. 'next_week' when they mean the week after and it is NOT written yet (if it is written, name its days and keep 'none'). 'this_month' for the rest of this program month. 'forever' for good: 'going forward', 'from now on', 'further on', 'always', 'never' and 'until I say' all mean for good, never 'this_month'; 'this_month' is only for an athlete who names this month or this cycle. With any of the three, also give request_to_keep, so those weeks are written from it for exactly that long. Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own. What goes in its place is decided when each week is written. If no written day is involved (a request about a week that is not written yet), call change_blocks with keep and request_to_keep and no days. Do not use propose_coach_note for a change to their training.\n" +
         // One owner for each decision (founder, 2026-12-01). The coach used
         // to pick the blocks from a list and write an instruction per block.
         "- YOU SETTLE WHICH DAYS AND FOR HOW LONG; THE PROGRAM'S WRITER DECIDES THE REST: in request, give what the athlete asked for in their own words and add nothing: no replacement, no suggestion, no reason of your own. If they named a replacement, it is in their words already. The writer decides what goes in. You do NOT pick blocks and you do NOT write sets, reps or loads. The writer is given each day you name, whole (warm-up, skills, strength, accessory, metcon, cardio and cool-down alike), changes what the request touches on each, leaves the rest, and change_blocks tells you exactly what it changed on which day. A change can alter anything inside a block that exists, including adding work to it. The one thing it cannot do is create a new block or a new day, or delete one. The program does not add cardio sessions or cardio blocks: when the athlete asks for one to be added, tell them Year of the Engine is the program for that. A change to cardio that is already in their program, or to a metcon, is made as usual.\n" +
@@ -1802,7 +1802,18 @@ Deno.serve(async (req) => {
               let noteId: string | null = null;
               let noteErrText = "";
               if (keepIt && horizon && dryRun) noteId = "dry-run";
+              // The same request, kept for the same length and still in force,
+              // is not saved a second time: the receipt points at the one
+              // already saved (owner, 2026-12-24).
               if (keepIt && horizon && !dryRun) {
+                // Read now, through the member record's own reader: the first
+                // copy may have been saved seconds ago by the message before.
+                let mine: CoachNote[] = [];
+                try { mine = await pullCoachNotes(supa, userId); } catch (e) { console.error("[chat] saved requests could not be read before a save:", (e as Error).message); }
+                const same = repeatedRequest(mine, { text: request, horizon, programId: editPosition?.programId ?? null, month: editPosition?.month ?? null });
+                if (same) noteId = same.id;
+              }
+              if (keepIt && horizon && !dryRun && !noteId) {
                 const { data: noteRow, error: noteErr } = await supa
                   .from("coach_notes")
                   .insert({

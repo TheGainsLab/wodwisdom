@@ -204,3 +204,31 @@ Deno.test("marking a request used stores the week just written; before the colum
   await markNotesConsumed(supa(null) as never, [], "programming", { month: 1, week: 1 });
   assertEquals(calls.length, 0);
 });
+
+Deno.test("a request that only repeats a saved one is found, so it is not saved twice", async () => {
+  const { repeatedRequest, requestKey } = await import("./coach-notes.ts");
+  assertEquals(requestKey("  No Sit-Ups.  "), requestKey("no  sit-ups"));
+  const saved = [
+    note({ id: "a", text: "No sit-ups.", horizon: "until_removed" }),
+    note({ id: "b", text: "Cap metcons at 8 minutes", horizon: "this_month", program_id: "p1", month_number: 2 }),
+    note({ id: "c", text: "Easier week", horizon: "next_week", consumed_programming_at: "2026-11-12T11:00:00Z" }),
+    note({ id: "d", text: "More squats", horizon: "until_removed", expires_at: "2026-11-01T00:00:00Z" }),
+  ];
+  // The same words, kept for the same length: the one already saved.
+  assertEquals(repeatedRequest(saved, { text: "no sit-ups", horizon: "until_removed" }, now)?.id, "a");
+  // Kept for a different length, it is a different request.
+  assertEquals(repeatedRequest(saved, { text: "No sit-ups.", horizon: "next_week" }, now), null);
+  // This month: the same program and month only.
+  assertEquals(repeatedRequest(saved, { text: "Cap metcons at 8 minutes", horizon: "this_month", programId: "p1", month: 2 }, now)?.id, "b");
+  assertEquals(repeatedRequest(saved, { text: "Cap metcons at 8 minutes", horizon: "this_month", programId: "p1", month: 3 }, now), null);
+  // A next-week request already read, and one that has ended, are no longer in force: the new one is saved.
+  assertEquals(repeatedRequest(saved, { text: "Easier week", horizon: "next_week" }, now), null);
+  assertEquals(repeatedRequest(saved, { text: "More squats", horizon: "until_removed" }, now), null);
+  // Different words are a different request, and an empty one matches nothing.
+  assertEquals(repeatedRequest(saved, { text: "No sit-ups or V-ups", horizon: "until_removed" }, now), null);
+  assertEquals(repeatedRequest(saved, { text: "  ", horizon: "until_removed" }, now), null);
+  // The chat looks before it saves, and is told what "going forward" means.
+  const chat = Deno.readTextFileSync(new URL("../chat/index.ts", import.meta.url));
+  assert(chat.indexOf("repeatedRequest(mine") > 0 && chat.indexOf("repeatedRequest(mine") < chat.indexOf('source: "coach"'), "the look comes before the save");
+  assert(chat.includes("'going forward', 'from now on', 'further on', 'always', 'never' and 'until I say' all mean for good"));
+});
