@@ -26,7 +26,7 @@
  */
 
 import { blockHasWork, TRAINED_LOG_STATUSES } from "./day-trained-rule.ts";
-import { countsTowardDay } from "./day-block-count.ts";
+import { writtenBlockCounts } from "./day-block-count.ts";
 import { scheduledEngineDay } from "./scheduled-engine-day.ts";
 import { LB_PER_KG } from "./units.ts";
 
@@ -63,6 +63,8 @@ export interface CalendarWrittenBlock {
   sort_order: number;
   /** The format saved on the written block (scheme_format.format), when one was. */
   format?: string | null;
+  /** The member had the coach hide it: not counted (day-block-count.ts). */
+  hidden?: boolean | null;
 }
 
 export interface CalendarScheduleRow {
@@ -241,10 +243,10 @@ export function sessionLines(blockType: string | null, entries: readonly Calenda
 /** Pure: a written day's counted blocks, and whether each has work logged at
  *  its place. The one rule for "every counted block is logged". */
 export function dayProgress(
-  written: ReadonlyArray<{ block_type: string | null; sort_order: number }>,
+  written: ReadonlyArray<{ block_type: string | null; sort_order: number; hidden?: boolean | null }>,
   workedAt: ReadonlySet<number>,
 ): { total: number; logged: number; complete: boolean } {
-  const counted = written.filter((b) => b.block_type != null && countsTowardDay(b.block_type));
+  const counted = written.filter(writtenBlockCounts);
   const logged = counted.filter((b) => workedAt.has(b.sort_order)).length;
   return { total: counted.length, logged, complete: counted.length > 0 && logged === counted.length };
 }

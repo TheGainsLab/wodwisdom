@@ -92,6 +92,21 @@ describe('program day: what the day page says about where the day stands', () =>
     expect(page.queryByText('Review this session')).toBeNull();
   });
 
+  it('a hidden block is not shown, does not hold the day open, and one line says it is hidden', async () => {
+    const tables = programTables({ weeks: [[1, 1, 'written'], [1, 2, 'outline']], loggedDays: [1] }, ['programming', 'ai_chat']);
+    // The member logged the first two blocks and had the coach hide the third.
+    const kept = BLOCKS.slice(0, 2);
+    tables.workout_log_blocks = kept as never;
+    tables.workout_log_entries = ENTRIES.filter((e) => kept.some((b) => b.id === e.block_id)) as never;
+    (tables.program_blocks_v2 as Array<Record<string, unknown>>).find((b) => b.id === 'm1w1d1-b3')!.hidden = true;
+    const page = await openPage({ data: { userId: USER, tables }, path: '/day/m1w1d1', route: '/day/:workoutId', element: (s) => <DayPage session={s} /> });
+    await waitFor(() => expect(card()?.textContent).toMatch(/Day complete/));
+    expect(document.querySelector('.day-hidden-line')?.textContent).toBe('Metcon block hidden. Ask the coach to show it.');
+    // The hidden block's own text is nowhere on the page.
+    expect(page.container.textContent).not.toContain('AMRAP 12');
+    expectNoCrash(page);
+  });
+
   it('some blocks logged: how many, and which are left', async () => {
     const page = await openDay(1);
     await waitFor(() => expect(card()?.textContent).toMatch(/1 of 3 blocks logged\. Still to log: Metcon, Metcon\./));

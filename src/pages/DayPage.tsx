@@ -59,6 +59,7 @@ export default function DayPage(_props: { session: Session }) {
           .from('program_blocks_v2')
           .select('id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, sort_order, block_intent')
           .eq('program_workout_id', workoutId)
+          .eq('hidden', false) // a block the member had the coach hide is not shown
           .order('sort_order'),
       ]);
       if (!active) return;
@@ -454,6 +455,15 @@ export default function DayPage(_props: { session: Session }) {
                         {day.left_line}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* A block the member had the coach hide: one plain line, so it
+                    is not forgotten. Text only: hiding and showing are the
+                    coach's (owner, 2026-12-24). */}
+                {!archived && day?.hidden_line && (
+                  <div className="day-hidden-line" style={{ marginTop: 12, fontSize: 13, color: 'var(--text-dim)' }}>
+                    {day.hidden_line}
                   </div>
                 )}
 

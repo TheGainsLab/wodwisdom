@@ -598,6 +598,7 @@ export default function ProgramDetailPage({ session }: { session: Session }) {
           .from('program_blocks_v2')
           .select('id, program_workout_id, block_type, block_label, block_scheme, scheme_format, time_cap_seconds, block_notes, sort_order, block_intent')
           .in('program_workout_id', batch)
+          .eq('hidden', false) // a block the member had the coach hide is not shown
           .order('sort_order'),
       ) : Promise.resolve([]),
     ]);
