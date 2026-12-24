@@ -260,6 +260,7 @@ function SchedulePreview({ workoutId }: { workoutId: string }) {
         .from('program_blocks_v2')
         .select('id, block_type, block_label, block_scheme, time_cap_seconds, sort_order')
         .eq('program_workout_id', workoutId)
+        .eq('hidden', false) // a block the member had the coach hide is not shown
         .order('sort_order');
       const blockRows = (blocks as PreviewBlockRow[] | null) ?? [];
       let result: PreviewData;

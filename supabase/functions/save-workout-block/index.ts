@@ -608,6 +608,7 @@ Deno.serve(async (req) => {
         .from("program_blocks_v2")
         .select("id", { count: "exact", head: true })
         .eq("program_workout_id", sourceId)
+        .eq("hidden", false) // a hidden block is not counted (day-block-count.ts)
         .not("block_type", "in", UNCOUNTED_BLOCK_TYPES_FILTER);
 
       if (

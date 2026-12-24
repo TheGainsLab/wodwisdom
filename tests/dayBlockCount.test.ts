@@ -33,6 +33,9 @@ test('saving a block and the program position both count with the shared list', 
   // The in-progress "x/y blocks" badge is counted by the server now (stage
   // 4a, program-position); the program page draws it and counts nothing.
   const position = read('../supabase/functions/_shared/program-position-answer.ts');
-  assert.equal((position.match(/countsTowardDay\(b\.block_type\)/g) ?? []).length, 2);
+  // Saved blocks are counted by their type; written blocks by the rule that
+  // also leaves out a block the member had hidden (2026-12-24).
+  assert.equal((position.match(/countsTowardDay\(b\.block_type\)/g) ?? []).length, 1);
+  assert.equal((position.match(/writtenBlockCounts\(b\)/g) ?? []).length, 1);
   assert.doesNotMatch(read('../src/pages/ProgramDetailPage.tsx'), /UNCOUNTED_BLOCK_TYPES|workout_log_blocks/);
 });

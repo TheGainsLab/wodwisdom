@@ -27,7 +27,7 @@
  */
 
 import { noteReadBy } from "./note-readers.ts";
-import { countsTowardDay } from "./day-block-count.ts";
+import { countsTowardDay, writtenBlockCounts } from "./day-block-count.ts";
 import { type SavedBlock, TRAINED_LOG_STATUSES, trainedDayLogs } from "./day-trained-rule.ts";
 
 export interface PositionDay {
@@ -49,7 +49,7 @@ export interface PositionInput {
   /** Every saved block of the logs that are in progress or finished. */
   savedBlocks: SavedBlock[];
   /** One entry per written block of each day with a log in progress: its day and kind. */
-  writtenBlocks: Array<{ program_workout_id: string; block_type: string | null }>;
+  writtenBlocks: Array<{ program_workout_id: string; block_type: string | null; hidden?: boolean | null }>;
   /** When each month was built (program_month_skeletons.created_at). */
   monthStarts: Array<{ month_number: number; created_at: string | null; retry_at?: string | null }>;
   /** The member's program job still running, if one is, with the week (and
@@ -343,7 +343,7 @@ export function positionAnswer(input: PositionInput): PositionAnswer {
   }
   const totalByDay = new Map<string, number>();
   for (const b of input.writtenBlocks) {
-    if (b.block_type != null && countsTowardDay(b.block_type)) totalByDay.set(b.program_workout_id, (totalByDay.get(b.program_workout_id) ?? 0) + 1);
+    if (writtenBlockCounts(b)) totalByDay.set(b.program_workout_id, (totalByDay.get(b.program_workout_id) ?? 0) + 1);
   }
   const inProgress = new Map<string, PositionLog>();
   for (const l of logs) {

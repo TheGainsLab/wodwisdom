@@ -19,7 +19,7 @@
  * this answer, returned by the read (day-log) and by every save
  * (save-workout-block).
  */
-import { countsTowardDay } from "./day-block-count.ts";
+import { writtenBlockCounts } from "./day-block-count.ts";
 import { blockHasWork } from "./day-trained-rule.ts";
 import { loggedOneLine, type SavedBlockSnapshot } from "./logged-block-summary.ts";
 import { type BlockForm, blockForm, type FormMovement, type FormSchemeFormat, loggedMovementIds } from "./log-form.ts";
@@ -28,10 +28,19 @@ const LABEL: Record<string, string> = {
   skills: "Skills", strength: "Strength", accessory: "Accessory", metcon: "Metcon", cardio: "Cardio",
 };
 
+/** Pure: the one line that says a block is hidden and how to get it back. */
+export function hiddenLine(names: readonly string[]): string {
+  if (names.length === 0) return "";
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return names.length === 1 ? `${list} block hidden. Ask the coach to show it.` : `${list} blocks hidden. Ask the coach to show them.`;
+}
+
 /** One written block of the day. */
 export interface WrittenDayBlock {
   sort_order: number;
   block_type: string | null;
+  /** The member had the coach hide it: not shown, not counted. */
+  hidden?: boolean | null;
 }
 
 /** One saved block of the day's log, with its sets. */
@@ -53,6 +62,8 @@ export interface DayLogAnswer {
   count_line: string;
   /** "Still to log: Strength, Metcon." Empty when nothing is left. */
   left_line: string;
+  /** "Skills block hidden. Ask the coach to show it." Empty when none is hidden. */
+  hidden_line: string;
 }
 
 /** Was anything done in this saved block? */
@@ -73,8 +84,12 @@ export function dayLogAnswer(input: {
   units: "lbs" | "kg";
 }): DayLogAnswer {
   const counted = input.written
-    .filter((b) => b.block_type != null && countsTowardDay(b.block_type))
+    .filter(writtenBlockCounts)
     .sort((a, b) => a.sort_order - b.sort_order);
+  const hiddenNames = input.written
+    .filter((b) => b.hidden === true && b.block_type != null)
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map((b) => LABEL[b.block_type as string] ?? (b.block_type as string));
   const savedAt = new Map<number, SavedDayBlock>();
   for (const s of input.saved) savedAt.set(s.sort_order, s);
 
@@ -97,6 +112,7 @@ export function dayLogAnswer(input: {
     complete: counted.length > 0 && left.length === 0,
     count_line: `${logged.length} of ${counted.length} blocks logged.`,
     left_line: left.length ? `Still to log: ${left.map((b) => b.label).join(", ")}.` : "",
+    hidden_line: hiddenLine(hiddenNames),
   };
 }
 

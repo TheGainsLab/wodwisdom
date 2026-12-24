@@ -293,7 +293,7 @@ export interface CalendarRows {
   blocks: Array<{ id: string; log_id: string; block_type: string | null; sort_order: number; score: string | null; rx: boolean | null; rpe: number | null; performed_date: string | null; sets_logged: number }>;
   /** The stored program days the logs point at. */
   days: Array<{ id: string; program_id: string; archived: boolean }>;
-  written: Array<{ program_workout_id: string; block_type: string | null; sort_order: number; format: string | null }>;
+  written: Array<{ program_workout_id: string; block_type: string | null; sort_order: number; format: string | null; hidden: boolean | null }>;
   archivedProgramIds: string[];
   engineDates: string[];
   activityDates: string[];
@@ -366,8 +366,8 @@ export async function pullCalendarRows(supa: SupabaseClient, userId: string): Pr
       everyRow<{ id: string; program_id: string }>("program_workouts", (from, to) =>
         supa.from("program_workouts").select("id, program_id").in("id", ids).order("id").range(from, to)))),
     Promise.all(inGroupsOf(dayIds, 50).map((ids) =>
-      everyRow<{ program_workout_id: string; block_type: string | null; sort_order: number; scheme_format: { format?: string | null } | null }>("program_blocks_v2", (from, to) =>
-        supa.from("program_blocks_v2").select("id, program_workout_id, block_type, sort_order, scheme_format").in("program_workout_id", ids).order("id").range(from, to)))),
+      everyRow<{ program_workout_id: string; block_type: string | null; sort_order: number; hidden: boolean | null; scheme_format: { format?: string | null } | null }>("program_blocks_v2", (from, to) =>
+        supa.from("program_blocks_v2").select("id, program_workout_id, block_type, sort_order, hidden, scheme_format").in("program_workout_id", ids).order("id").range(from, to)))),
     // A set marked not done is not logged work and is left out.
     Promise.all(inGroupsOf(recentIds, 50).map((ids) =>
       everyRow<CalendarRows["entries"][number] & { block_id: string | null }>("workout_log_entries", (from, to) =>
@@ -385,7 +385,7 @@ export async function pullCalendarRows(supa: SupabaseClient, userId: string): Pr
       performed_date: b.performed_date, sets_logged: b.workout_log_entries?.[0]?.count ?? 0,
     })),
     days,
-    written: writtenReads.flat().filter((w) => stored.has(w.program_workout_id)).map((w) => ({ program_workout_id: w.program_workout_id, block_type: w.block_type, sort_order: w.sort_order, format: typeof w.scheme_format?.format === "string" ? w.scheme_format.format : null })),
+    written: writtenReads.flat().filter((w) => stored.has(w.program_workout_id)).map((w) => ({ program_workout_id: w.program_workout_id, block_type: w.block_type, sort_order: w.sort_order, hidden: w.hidden, format: typeof w.scheme_format?.format === "string" ? w.scheme_format.format : null })),
     archivedProgramIds,
     engineDates: engine.map((e) => e.date),
     activityDates: activities.map((a) => a.date),
@@ -609,11 +609,11 @@ export async function pullPositionLogs(supa: SupabaseClient, userId: string, wor
 }
 
 /** The kind of every written block of these days. */
-export async function pullWrittenBlockKinds(supa: SupabaseClient, workoutIds: string[]): Promise<Array<{ program_workout_id: string; block_type: string | null }>> {
-  const out: Array<{ program_workout_id: string; block_type: string | null }> = [];
+export async function pullWrittenBlockKinds(supa: SupabaseClient, workoutIds: string[]): Promise<Array<{ program_workout_id: string; block_type: string | null; hidden: boolean | null }>> {
+  const out: Array<{ program_workout_id: string; block_type: string | null; hidden: boolean | null }> = [];
   for (const res of await Promise.all(idGroups(workoutIds).map((ids) =>
-    supa.from("program_blocks_v2").select("program_workout_id, block_type").in("program_workout_id", ids)
-  ))) out.push(...((must(res, "program_blocks_v2") ?? []) as Array<{ program_workout_id: string; block_type: string | null }>));
+    supa.from("program_blocks_v2").select("program_workout_id, block_type, hidden").in("program_workout_id", ids)
+  ))) out.push(...((must(res, "program_blocks_v2") ?? []) as Array<{ program_workout_id: string; block_type: string | null; hidden: boolean | null }>));
   return out;
 }
 
@@ -1871,11 +1871,13 @@ export interface WrittenDayBlockRow {
   scheme_format: { format?: string | null; minutes?: number | null; rounds?: number | null; rounds_pattern?: number[] | null; stations?: number[][] | null } | null;
   block_intent: { focus?: string | null } | null;
   time_cap_seconds: number | null;
+  /** The member had the coach hide it (day-block-count.ts). */
+  hidden: boolean | null;
 }
 /** The written blocks of one program day, in page order. */
 export async function pullWrittenDayBlocks(supa: SupabaseClient, workoutId: string): Promise<WrittenDayBlockRow[]> {
   return (must(
-    await supa.from("program_blocks_v2").select("id, sort_order, block_type, block_label, block_scheme, scheme_format, block_intent, time_cap_seconds").eq("program_workout_id", workoutId).order("sort_order"),
+    await supa.from("program_blocks_v2").select("id, sort_order, block_type, block_label, block_scheme, scheme_format, block_intent, time_cap_seconds, hidden").eq("program_workout_id", workoutId).order("sort_order"),
     "program_blocks_v2",
   ) ?? []) as WrittenDayBlockRow[];
 }
