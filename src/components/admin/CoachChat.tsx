@@ -28,6 +28,7 @@ type Question = {
   stage: string | null; stage_group: string | null;
   asked_at: string; question: string; answer: string | null; screen: string | null;
   tap: boolean; theme: string | null; dispute: boolean; pain: boolean; not_english: boolean;
+  lasting?: boolean; kept?: boolean;
 };
 type SortKey = 'questions_7d' | 'questions_30d' | 'questions_total' | 'last_asked_at' | 'disputes' | 'pain';
 
@@ -64,7 +65,7 @@ export default function CoachChat({ stages, renderStage, onNavigate }: {
 
   // By question
   const [theme, setTheme] = useState('all');
-  const [mark, setMark] = useState<'all' | 'dispute' | 'pain'>('all');
+  const [mark, setMark] = useState<'all' | 'dispute' | 'pain' | 'not_kept'>('all');
   const [member, setMember] = useState<{ id: string; name: string } | null>(null);
   const [taps, setTaps] = useState(false);
   const [typed, setTyped] = useState('');
@@ -197,6 +198,7 @@ export default function CoachChat({ stages, renderStage, onNavigate }: {
             <Chip label="All" active={mark === 'all'} onClick={() => pick(setMark)('all')} />
             <Chip label="Disputes the coach" active={mark === 'dispute'} dot="#e0a030" onClick={() => pick(setMark)('dispute')} />
             <Chip label="Mentions pain" active={mark === 'pain'} dot="#e06060" onClick={() => pick(setMark)('pain')} />
+            <Chip label="Lasting request, nothing saved" active={mark === 'not_kept'} dot="#6090e0" onClick={() => pick(setMark)('not_kept')} />
             <Chip label={taps ? 'Button taps shown' : 'Button taps hidden'} active={taps} onClick={() => pick(setTaps)(!taps)} />
             {search && <Chip label={`“${search}” ✕`} active onClick={() => { setTyped(''); pick(setSearch)(''); }} />}
             {member && <Chip label={`Only ${member.name} ✕`} active onClick={() => pick(setMember)(null)} />}
@@ -218,6 +220,7 @@ export default function CoachChat({ stages, renderStage, onNavigate }: {
                 {q.theme && <Mark color="var(--text-muted)" text={themeLabel(q.theme)} />}
                 {q.dispute && <Mark color="#e0a030" text="dispute" />}
                 {q.pain && <Mark color="#e06060" text="pain" />}
+                {q.lasting && <Mark color="#6090e0" text={q.kept ? 'lasting request, saved' : 'lasting request, nothing saved'} />}
                 {q.tap && <Mark color="var(--text-muted)" text="button or short reply" />}
                 <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>
                   {q.screen && SCREENS[q.screen] ? `${SCREENS[q.screen]} · ` : ''}{when(q.asked_at)}

@@ -21,6 +21,12 @@
  * 20261223300000 migration lists them). After the new questions, a run spends
  * any batches it has left on rows that have the old labels but no theme yet.
  *
+ * Lasting requests (2026-12-24): each question also gets one more mark, set
+ * when the member asks for something to hold from now on. Whether anything was
+ * SAVED for it is not decided here: the admin read looks for a saved request
+ * near the message (the 20261224300000 migration). Nothing a member sees
+ * changes.
+ *
  * Self-healing: unclassified = "no row yet", so a failed run, a skipped
  * message, or a model misfire is simply retried on the next run. Messages the
  * model doesn't return labels for are left unclassified (not defaulted).
@@ -131,10 +137,12 @@ dispute — true if the member says the coach or the app got something wrong, or
 
 not_english — true if the question is not written in English.
 
+lasting — true if the member asks for something about their training to hold FROM NOW ON, beyond today's session: "from now on", "going forward", "always", "never", "no more", "stop giving me", "every week", "until I say", or a plain standing preference ("I don't want burpees in my program"). False for a change to today only, a question, or a fact about themselves with no request.
+
 A question comparing Engine outputs to peers is performance, not engine. When torn between engine and training, pick engine only if it's clearly about Engine conditioning work.
 
 Output ONLY a JSON array, no prose, no code fences:
-[{"i": 1, "topic": "engine", "intent": "question", "buying_intent": false, "review_worthy": false, "theme": "D1", "pain": false, "dispute": false, "not_english": false}, ...]
+[{"i": 1, "topic": "engine", "intent": "question", "buying_intent": false, "review_worthy": false, "theme": "D1", "pain": false, "dispute": false, "not_english": false, "lasting": false}, ...]
 Include every item number you were given exactly once.`;
 
 interface MsgRow {
@@ -153,6 +161,9 @@ interface Label {
   mentions_pain: boolean;
   disputes: boolean;
   not_english: boolean;
+  /** The member asked for something to hold from now on (2026-12-24). The
+   *  admin Coach chat tab lists the ones with no saved request beside them. */
+  lasting_request: boolean;
 }
 
 /** Parse and validate the model's JSON array into per-item labels (1-based i). */
@@ -178,6 +189,7 @@ export function parseLabels(raw: string, count: number): Map<number, Label> {
         mentions_pain: item?.pain === true,
         disputes: item?.dispute === true,
         not_english: item?.not_english === true,
+        lasting_request: item?.lasting === true,
       });
     }
   } catch { /* unparseable → empty map → batch retried next run */ }
@@ -204,7 +216,7 @@ async function classifyBatch(rows: MsgRow[]): Promise<Map<number, Label>> {
       },
       body: JSON.stringify({
         model: MODELS.haiku,
-        max_tokens: 90 * rows.length + 100,
+        max_tokens: 100 * rows.length + 100,
         system: SYSTEM,
         messages: [{ role: "user", content: items }],
       }),
@@ -309,7 +321,7 @@ Deno.serve(async (req) => {
       for (const [i, l] of labels) {
         const { error: upErr } = await supa
           .from("chat_question_insights")
-          .update({ theme: l.theme, mentions_pain: l.mentions_pain, disputes: l.disputes, not_english: l.not_english })
+          .update({ theme: l.theme, mentions_pain: l.mentions_pain, disputes: l.disputes, not_english: l.not_english, lasting_request: l.lasting_request })
           .eq("message_id", batch[i - 1].id)
           .is("theme", null);
         if (upErr) throw new Error(`theme update failed: ${upErr.message}`);
