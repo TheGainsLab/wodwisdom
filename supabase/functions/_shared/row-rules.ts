@@ -62,6 +62,17 @@ These categories are mutually exclusive at the movement level. A single workout 
 
 For AMRAP and EMOM metcon blocks, ALWAYS emit time_cap_seconds as the block's fixed clock window in seconds — "AMRAP 12" → 720, "EMOM 10" → 600. Their duration IS the clock, not an optional cap. For for-time / RFT metcons, time_cap_seconds is the cap the workout states.`;
 
+/** Each side or total (owner, 2026-12-24): members kept asking the coach
+ *  "is that 10 each leg?" and "each arm or alternating?". Nothing stored says
+ *  a movement is one-sided, so the writer says it, in one of two fixed forms. */
+export const ONE_SIDED_NOTE_RULE = `ONE-SIDED AND ALTERNATING MOVEMENTS — ALWAYS SAY WHICH. Athletes ask "is that each side or total?"; the note answers it before they ask.
+Any movement done one side at a time (single-arm or single-leg work, lunges, step-ups, pistols, a snatch, clean, press or row with ONE dumbbell or kettlebell) MUST have a scaling_note that STARTS with exactly one of these two forms:
+  - "N each side" — one side is finished before the other. N is the reps on ONE side. Example: reps 16 → "8 each side".
+  - "alternating, N total" — the sides alternate rep by rep. N is the reps field. Example: reps 16 → "alternating, 16 total".
+The reps field is always the TOTAL for the set or round, both sides together. Use no other wording for this ("per leg", "each arm", "e/s", "per side" are not used).
+A spec the note also holds goes after it, with a semicolon: "8 each side; 20-inch box".
+Never put either form on a two-sided movement (a barbell lift, a two-dumbbell press, a burpee).`;
+
 /** When a number is a weight and when it is a spec for scaling_note. */
 export const WEIGHT_FIELD_RULES = `FIELD-USE BY MOVEMENT TYPE — when to use weight vs scaling_note
 

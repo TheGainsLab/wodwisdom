@@ -21,7 +21,7 @@
  * in this text (founder, 2026-11-26).
  */
 
-import { DISTANCE_UNIT_RULES, HANDSTAND_WALK_RULE, SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES } from "./row-rules.ts";
+import { DISTANCE_UNIT_RULES, HANDSTAND_WALK_RULE, ONE_SIDED_NOTE_RULE, SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES } from "./row-rules.ts";
 import { EFFORT_NOTE, WRITER_RULE_LOADS } from "./writer-rules.ts";
 import {
   cyclingLoadBandsPrompt,
@@ -83,7 +83,9 @@ ${DISTANCE_UNIT_RULES}
 
 ${HANDSTAND_WALK_RULE}
 
-A movement's scaling_note is EMPTY by default. Use it only for a bare spec no other field can hold: a box height, a band, a deficit, the length of one shuttle or carry. No coaching cues, no pace, no scaling options.
+A movement's scaling_note is EMPTY by default. Use it only for a bare spec no other field can hold: a box height, a band, a deficit, the length of one shuttle or carry, and the each-side form below. No coaching cues, no pace, no scaling options.
+
+${ONE_SIDED_NOTE_RULE}
 
 format is the KIND of workout, for the month's format spread (a chipper and a 21-15-9 are both written down as for_time in scheme_format; format still says chipper or rep_scheme).
 
