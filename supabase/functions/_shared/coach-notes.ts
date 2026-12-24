@@ -132,6 +132,35 @@ export function activeNotes(
   });
 }
 
+/** Pure: a request's text as it is compared, so "No sit-ups." and "no  sit-ups" are one request. */
+export function requestKey(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!]+$/, "");
+}
+
+/**
+ * Pure: the saved request that a new one would only repeat, or null (owner,
+ * 2026-12-24: five members had the same request saved twice, seconds apart,
+ * after a short follow-up message). The same words, kept for the same length,
+ * still in force: for a this-month request the same program and month, for a
+ * next-week request one no product has read yet. A request kept for a
+ * different length is a different request and is saved.
+ */
+export function repeatedRequest<N extends Pick<CoachNote, "id" | "text" | "horizon" | "expires_at" | "program_id" | "month_number" | "consumed_engine_at" | "consumed_programming_at">>(
+  notes: N[],
+  next: { text: string; horizon: CoachNote["horizon"]; programId?: string | null; month?: number | null },
+  now: Date = new Date(),
+): N | null {
+  const key = requestKey(next.text);
+  if (!key) return null;
+  return notes.find((n) => {
+    if (n.horizon !== next.horizon || requestKey(n.text) !== key) return false;
+    if (n.expires_at && new Date(n.expires_at).getTime() <= now.getTime()) return false;
+    if (n.horizon === "this_month") return n.program_id === (next.programId ?? null) && n.month_number === (next.month ?? null);
+    if (n.horizon === "next_week") return !n.consumed_engine_at && !n.consumed_programming_at;
+    return true;
+  }) ?? null;
+}
+
 /**
  * Pure: the member's saved requests as plain lines, one per request. The one
  * text every AI is given (2026-12-06): the coach, the briefing, the Engine
