@@ -21,6 +21,9 @@ import type { PositionAnswer } from '../../supabase/functions/_shared/program-po
 // cards next. Engine days are separate (their own timer route).
 const MOVEMENT_SELECT = 'id, block_id, movement, sets, reps, rep_scheme, calories, cal_scheme, max_effort, weight, weight_unit, rpe, time_seconds, distance, distance_scheme, distance_unit, scaling_note, target_pct_1rm, sort_order';
 
+/** What "Review this session" asks the coach, as the member would have typed it. */
+const REVIEW_QUESTION = 'Review this session: how did I do today?';
+
 export default function DayPage(_props: { session: Session }) {
   const { workoutId } = useParams<{ workoutId: string }>();
   const navigate = useNavigate();
@@ -32,6 +35,8 @@ export default function DayPage(_props: { session: Session }) {
   const [reloadKey, setReloadKey] = useState(0);
   // The coach bar's target: wraps the chat so a tap can scroll + focus it.
   const chatRef = useRef<HTMLDivElement | null>(null);
+  // "Review this session": the finish card asks the coach for the member.
+  const [review, setReview] = useState<{ text: string } | null>(null);
   // The day whose blocks are on the page (see the day fetch below).
   const loadedDay = useRef<string | null>(null);
 
@@ -405,6 +410,22 @@ export default function DayPage(_props: { session: Session }) {
                             <span style={{ flex: 1 }}>{b.line || 'Logged'}</span>
                           </div>
                         ))}
+                        {/* One tap asks the coach to review the day, so nobody
+                            types the same request after every session (owner,
+                            2026-12-24). The reply appears in the chat below. */}
+                        {!archived && (
+                          <button
+                            type="button"
+                            className="auth-btn"
+                            style={{ marginTop: 12, padding: '9px 16px', fontSize: 13, background: 'var(--surface2)', color: 'var(--text)' }}
+                            onClick={() => {
+                              setReview({ text: REVIEW_QUESTION }); // a new object each tap: the chat sends once per object
+                              chatRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }}
+                          >
+                            Review this session
+                          </button>
+                        )}
                         {nextUp?.next && nextUp.next.day_id !== workoutId && (
                           <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                             <div style={{ fontSize: 13.5 }}>
@@ -439,7 +460,7 @@ export default function DayPage(_props: { session: Session }) {
                 {/* Ask the AI Coach about this day — the day is passed as context. */}
                 {!archived && (
                   <div ref={chatRef}>
-                    <CoachChat session={_props.session} workoutId={workoutId ?? null} onDayChanged={() => setReloadKey(k => k + 1)} />
+                    <CoachChat session={_props.session} workoutId={workoutId ?? null} onDayChanged={() => setReloadKey(k => k + 1)} ask={review} />
                   </div>
                 )}
 

@@ -7,7 +7,7 @@
  * Run: npm run test:pages
  */
 import { engineSessionSave } from './engineDayAnswer';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import DayPage from '../../src/pages/DayPage';
@@ -18,6 +18,7 @@ import { fakeSupabase } from './fakeSupabase';
 import { holder } from './holder';
 import { openPage, expectNoCrash, USER } from './harness';
 import { programTables } from './fixtures';
+import { CHAT_ENDPOINT } from '../../src/lib/supabase';
 
 const entry = (block: string, movement: string, o: Record<string, unknown>) => ({
   id: `${block}-${movement}-${o.set_number ?? 0}`, log_id: 'log-d1', block_id: block, movement, set_number: null, reps: null, hold_seconds: null,
@@ -61,6 +62,34 @@ describe('program day: what the day page says about where the day stands', () =>
     await waitFor(() => expect(page.container.textContent).toMatch(/Day 2/));
     await waitFor(() => expect(card()).toBeNull());
     expectNoCrash(page);
+  });
+
+  it('"Review this session" asks the coach for the member, once per tap, and only on a finished day', async () => {
+    const asked: string[] = [];
+    const sse = [{ type: 'delta', text: 'Solid day: every squat set held at 100 kg.' }, { type: 'done', message_id: 'm1' }].map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (String(url) === CHAT_ENDPOINT) { asked.push(JSON.parse(String(init?.body)).question); return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }); }
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    try {
+      const page = await openDay(3);
+      await waitFor(() => expect(card()?.textContent).toMatch(/Day complete/));
+      fireEvent.click(page.getByText('Review this session'));
+      await waitFor(() => expect(page.container.textContent).toContain('Solid day: every squat set held at 100 kg.'), { timeout: 4000 });
+      // The question is shown as the member's own, and went to the coach once.
+      expect(page.container.textContent).toContain('Review this session: how did I do today?');
+      expect(asked).toEqual(['Review this session: how did I do today?']);
+      fireEvent.click(page.getByText('Review this session'));
+      await waitFor(() => expect(asked.length).toBe(2), { timeout: 4000 });
+      expectNoCrash(page);
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  it('a day not finished has no review button', async () => {
+    const page = await openDay(2);
+    await waitFor(() => expect(card()?.textContent).toMatch(/2 of 3 blocks logged/));
+    expect(page.queryByText('Review this session')).toBeNull();
   });
 
   it('some blocks logged: how many, and which are left', async () => {

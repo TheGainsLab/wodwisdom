@@ -41,10 +41,14 @@ function formatMarkdown(text: string): string {
  * `onDayChanged` so the page refetches its blocks. Cards are in-session
  * only (the thread rehydrates text; the applied change lives in the day).
  */
-export default function CoachChat({ session, workoutId, onDayChanged }: {
+export default function CoachChat({ session, workoutId, onDayChanged, ask }: {
   session: Session;
   workoutId: string | null;
   onDayChanged?: () => void;
+  /** A question the page asks for the member (the "Review this session"
+   *  button). Sent once for each new object handed over; the text is what
+   *  the member would have typed. */
+  ask?: { text: string } | null;
 }) {
   const [messages, setMessages] = useState<CoachMessage[]>([]);
   const [input, setInput] = useState('');
@@ -116,13 +120,14 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
     }
   }, []);
 
-  const sendMessage = useCallback(async () => {
-    const question = input.trim();
+  const sendMessage = useCallback(async (preset?: unknown) => {
+    // The Send button hands over its click event: only a string is a question.
+    const question = (typeof preset === 'string' ? preset : input).trim();
     if (!question || isLoading) return;
 
     const userMsg: CoachMessage = { kind: 'text', role: 'user', content: question };
     setMessages(prev => [...prev, userMsg]);
-    setInput('');
+    if (typeof preset !== 'string') setInput(''); // a draft the member is typing is left alone
     setIsLoading(true);
 
     // The server reads the conversation from its own saved messages; this
@@ -284,6 +289,18 @@ export default function CoachChat({ session, workoutId, onDayChanged }: {
     }
     setIsLoading(false);
   }, [input, isLoading, messages, workoutId, onDayChanged]);
+
+  // The page's question is sent as if typed, once per tap. The newest send
+  // function is read from a ref so a re-render does not send it again.
+  const sendRef = useRef(sendMessage);
+  useEffect(() => { sendRef.current = sendMessage; }, [sendMessage]);
+  const lastAsk = useRef<{ text: string } | null>(null);
+  useEffect(() => {
+    if (!ask || ask === lastAsk.current) return;
+    lastAsk.current = ask;
+    void sendRef.current(ask.text);
+  }, [ask]);
+
 
   return (
     <div style={{ marginTop: 24, borderTop: '1px solid var(--border)', paddingTop: 20 }}>
