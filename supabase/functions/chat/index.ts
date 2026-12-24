@@ -4,7 +4,10 @@ import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, type CoachNote, noteExpir
 import { noteReadBy } from "../_shared/note-readers.ts";
 import { nextMonthLine } from "../_shared/next-month-text.ts";
 import { EVALUATION_RULES_COACH } from "../_shared/evaluation.ts";
-import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullCoachNotes, pullConversation, pullDayBlocks, pullProgramDay, pullSavedCoachAnswer } from "../_shared/member-record.ts";
+import { featuresInForce, loadMemberRecord, programmingCadenceOf, pullCoachNotes, pullConversation, pullDayBlocks, pullDayLogBlocks, pullDayLogId, pullHiddenBlockTypes, pullProgramDay, pullSavedCoachAnswer, pullWrittenBlockKinds } from "../_shared/member-record.ts";
+import { blocksToMark, buildHideBlocksTool, HIDDEN_BLOCKS_RULES, hiddenBlocksFacts, HIDE_BLOCKS_TOOL, HIDEABLE_BLOCK_TYPES, hideResultText, nextStanding, typesNamed } from "../_shared/hidden-blocks.ts";
+import { markBlocksHidden, saveHiddenBlockTypes } from "../_shared/hidden-blocks-save.ts";
+import { blockHasWork } from "../_shared/day-trained-rule.ts";
 import { accountStatus, coachAccountLines, COACH_DAILY_LIMIT, HISTORY_MESSAGES, HISTORY_WINDOW_MINUTES, usagePayload as usageOf, usedUp } from "../_shared/account-status.ts";
 import type { BlockPrescription } from "../_shared/v2-output-schema.ts";
 import { refreshChangedMetconsInBackground } from "../_shared/block-edit-after.ts";
@@ -675,6 +678,9 @@ Deno.serve(async (req) => {
     //    day chat never mounts the tool. See "What the coach may change" below.
     let editTool: ReturnType<typeof buildChangeBlocksTool> | null = null;
     let editContext: BlockEditContext | null = null;
+    // Hide or show blocks (owner, 2026-12-24; hidden-blocks.ts): mounted with
+    // change_blocks, for the same days.
+    let hideTool: ReturnType<typeof buildHideBlocksTool> | null = null;
     // The written days a change can reach (see editViewFromRecord).
     let editDays: ChangeDay[] = [];
     // Their program and its current month, and which of its weeks are written.
@@ -747,6 +753,20 @@ Deno.serve(async (req) => {
           editBlocksContext =
             `\n\nWHAT A CHANGE CAN REACH: the days marked not trained in THEIR PROGRAM DAYS${openWorkoutId ? ", and the day open on their screen now" : ""}. No others: a day they have trained is finished, and a week not written yet has nothing to change (a request can be kept for it: change_blocks with keep and request_to_keep).` +
             "\n\nCONSTRAINTS FOR ANY CHANGE: THEIR PROFILE holds them, once — the units, their 1RM lifts, the equipment they don't have, the movements not to program, and the injury note.";
+          hideTool = buildHideBlocksTool();
+          // What is hidden now, so the coach sees it marked. A read that
+          // fails leaves the section out; the tool still works.
+          try {
+            const [standing, kinds] = await Promise.all([
+              pullHiddenBlockTypes(supa, user.id),
+              pullWrittenBlockKinds(supa, view.days.map((d) => d.id)),
+            ]);
+            const nameOf = new Map(view.days.map((d) => [d.id, `${weekLabel(d.month_number ?? 1, d.week_num)} Day ${d.day_num}`]));
+            const hiddenFacts = hiddenBlocksFacts(standing, kinds, (id) => nameOf.get(id) ?? null);
+            if (hiddenFacts) editBlocksContext += "\n\n" + hiddenFacts;
+          } catch (err) {
+            console.error(JSON.stringify({ tag: "hidden_blocks_facts_failed", fn: "chat", user: user.id, error: err instanceof Error ? err.message : String(err) }));
+          }
         }
       } catch (err) {
         console.error("[chat] block-edit context failed (edits disabled this turn):", err);
@@ -993,7 +1013,7 @@ Deno.serve(async (req) => {
         "- WEEKS NOT WRITTEN YET: keep says what happens there. 'none' when they mean only the days you named. 'next_week' when they mean the week after and it is NOT written yet (if it is written, name its days and keep 'none'). 'this_month' for the rest of this program month. 'forever' for good: 'going forward', 'from now on', 'further on', 'always', 'never' and 'until I say' all mean for good, never 'this_month'; 'this_month' is only for an athlete who names this month or this cycle. With any of the three, also give request_to_keep, so those weeks are written from it for exactly that long. Write what THEY asked, in one short sentence, and nothing else: no replacements, no suggestions, no reasons of your own. What goes in its place is decided when each week is written. If no written day is involved (a request about a week that is not written yet), call change_blocks with keep and request_to_keep and no days. Do not use propose_coach_note for a change to their training.\n" +
         // One owner for each decision (founder, 2026-12-01). The coach used
         // to pick the blocks from a list and write an instruction per block.
-        "- YOU SETTLE WHICH DAYS AND FOR HOW LONG; THE PROGRAM'S WRITER DECIDES THE REST: in request, give what the athlete asked for in their own words and add nothing: no replacement, no suggestion, no reason of your own. If they named a replacement, it is in their words already. The writer decides what goes in. You do NOT pick blocks and you do NOT write sets, reps or loads. The writer is given each day you name, whole (warm-up, skills, strength, accessory, metcon, cardio and cool-down alike), changes what the request touches on each, leaves the rest, and change_blocks tells you exactly what it changed on which day. A change can alter anything inside a block that exists, including adding work to it. The one thing it cannot do is create a new block or a new day, or delete one. The program does not add cardio sessions or cardio blocks: when the athlete asks for one to be added, tell them Year of the Engine is the program for that. A change to cardio that is already in their program, or to a metcon, is made as usual.\n" +
+        "- YOU SETTLE WHICH DAYS AND FOR HOW LONG; THE PROGRAM'S WRITER DECIDES THE REST: in request, give what the athlete asked for in their own words and add nothing: no replacement, no suggestion, no reason of your own. If they named a replacement, it is in their words already. The writer decides what goes in. You do NOT pick blocks and you do NOT write sets, reps or loads. The writer is given each day you name, whole (warm-up, skills, strength, accessory, metcon, cardio and cool-down alike), changes what the request touches on each, leaves the rest, and change_blocks tells you exactly what it changed on which day. A change can alter anything inside a block that exists, including adding work to it. The one thing it cannot do is create a new block or a new day, or delete one. A block they do not want is hidden, not deleted: see HIDING A BLOCK. The program does not add cardio sessions or cardio blocks: when the athlete asks for one to be added, tell them Year of the Engine is the program for that. A change to cardio that is already in their program, or to a metcon, is made as usual.\n" +
         "- Keep each block's purpose unless the athlete asks to change it: same intent, time domain and stimulus. Shrink primary work rather than delete it.\n" +
         "- AFTER the change, tell them in ONE or two plain sentences what is now different: which week and days, what replaced what (as change_blocks reports it, not as you planned it), and whether later weeks follow it. Name the days ('Week 2 Days 2 to 5') so they can see which days you took them to mean. Do not list sets, reps or loads, and do not ask them to confirm. If it is not what they wanted, they say so and you change it again; do not defend what you did.\n" +
         // The record of each change is in their text (founder, 2026-12-10:
@@ -1015,7 +1035,8 @@ Deno.serve(async (req) => {
         "- If they say they DON'T have something a block uses, ask whether that is just today or for good unless they said: for today, make the swap; for good, change every block that uses it and send the profile update (propose_profile_update, equipment_dont_have) in the same message.\n" +
         "- A fact about them that changes (days per week, session length, their goal, an injury, equipment) is still a propose_profile_update card they apply; it re-plans the weeks of this month that are not written yet. Never tell them a change must wait for the next cycle.\n" +
         `- ${AIR_BIKE_NAME_RULE}\n` +
-        "- If the athlete keeps reversing recent changes, pause and help them decide what they actually want instead of changing it again."
+        "- If the athlete keeps reversing recent changes, pause and help them decide what they actually want instead of changing it again." +
+        HIDDEN_BLOCKS_RULES
       : "";
 
     // Chat → profile Apply (2026-10-24, the Mackenzie case): mounted in EVERY
@@ -1177,7 +1198,7 @@ Deno.serve(async (req) => {
       max_tokens: editTool ? 4096 : answerMaxTokens(answerLength),
       temperature: 0.3,
       stream: true,
-      tools: [...(editTool ? [editTool] : []), ...(lookupTool ? [lookupTool] : []), profileTool, noteTool, trackTool],
+      tools: [...(editTool ? [editTool] : []), ...(hideTool ? [hideTool] : []), ...(lookupTool ? [lookupTool] : []), profileTool, noteTool, trackTool],
       system: [
         { type: "text", text: systemShared, cache_control: { type: "ephemeral" } },
         { type: "text", text: systemAthleteSent, cache_control: { type: "ephemeral" } },
@@ -1214,7 +1235,7 @@ Deno.serve(async (req) => {
         model: claudeBody.model,
         system: [systemShared, systemAthleteSent, ...(context ? [context] : []), answerLengthDirective(answerLength)],
         ...(omitted ? { omitted: omitted.omitted, omit_not_found: omitted.missing } : {}),
-        tools: [...(editTool ? [editTool] : []), ...(lookupTool ? [lookupTool] : []), profileTool, noteTool, trackTool],
+        tools: [...(editTool ? [editTool] : []), ...(hideTool ? [hideTool] : []), ...(lookupTool ? [lookupTool] : []), profileTool, noteTool, trackTool],
         messages,
       }), { headers: { ...cors, "Content-Type": "application/json" } });
     }
@@ -1537,6 +1558,72 @@ Deno.serve(async (req) => {
                 continue;
               }
 
+              // ── Hide or show blocks (owner, 2026-12-24; hidden-blocks.ts) ──
+              // Saved at once. Nothing is deleted: the mark is set or cleared.
+              if (tu.name === HIDE_BLOCKS_TOOL && !tu.parse_failed) {
+                if (!hideTool) { answer("Blocks cannot be hidden from this chat, so NOTHING was changed. Tell the athlete nothing was changed.", true); continue; }
+                const hin = tu.input as { action?: unknown; block_types?: unknown; days?: unknown; going_forward?: unknown };
+                const act = hin.action === "hide" || hin.action === "show" ? hin.action : null;
+                const kinds = typesNamed(hin.block_types);
+                if (!act || kinds.types.length === 0 || kinds.refused.length > 0) {
+                  answer(`NOTHING was changed: give action "hide" or "show", and block_types from this list only: ${HIDEABLE_BLOCK_TYPES.join(", ")}.`, true);
+                  continue;
+                }
+                const forward = hin.going_forward === true;
+                const hNamed = hin.days == null ? { days: [] as ChangeDay[], refused: [] as string[] } : namedDays(editDays, hin.days);
+                if (hNamed.refused.length > 0) {
+                  answer(
+                    `NOTHING was changed: ${hNamed.refused.join(", ")} cannot be reached (not written yet, already trained, or not in this month). ` +
+                    `The days that can be reached are: ${editDays.length ? dayList(editDays) : "none"}. Name days from that list, or ask the athlete which they mean.`,
+                    true,
+                  );
+                  continue;
+                }
+                if (hNamed.days.length === 0 && !forward) {
+                  answer(`NOTHING was changed: name the days in days (or "all"), or set going_forward to true for the weeks still to be written. The days that can be reached are: ${editDays.length ? dayList(editDays) : "none"}.`, true);
+                  continue;
+                }
+                const hDayName = (id: string) => {
+                  const d = editDays.find((x) => x.id === id);
+                  return d ? `${weekLabel(d.month_number ?? 1, d.week_num)} Day ${d.day_num}` : null;
+                };
+                try {
+                  const dayIds = hNamed.days.map((d) => d.id);
+                  const written = dayIds.length ? await pullWrittenBlockKinds(supa, dayIds) : [];
+                  // A block with work logged in it is never hidden.
+                  const loggedAt = new Map<string, Set<number>>();
+                  if (act === "hide") {
+                    await Promise.all(dayIds.map(async (dayId) => {
+                      const logId = await pullDayLogId(supa, user.id, dayId);
+                      if (!logId) return;
+                      const saved = await pullDayLogBlocks(supa, logId);
+                      loggedAt.set(dayId, new Set(saved.filter((b) => blockHasWork({ block_type: b.block_type, score: b.score, sets_logged: b.entries.filter((e) => e.completed !== false).length, rx: b.rx, rpe: b.rpe })).map((b) => b.sort_order)));
+                    }));
+                  }
+                  const mark = blocksToMark(written, dayIds, kinds.types, act, loggedAt);
+                  const standingNow = forward ? await pullHiddenBlockTypes(supa, user.id) : [];
+                  const standingNext = forward ? nextStanding(standingNow, act, kinds.types) : [];
+                  const resultText = hideResultText({
+                    action: act, types: kinds.types, changed: mark.change, logged: mark.logged,
+                    daysNamed: dayIds.length, forward, standing: standingNext, dayName: hDayName,
+                  });
+                  if (dryRun) {
+                    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "dry_run_hide", action: act, block_types: kinds.types, days_named: hin.days ?? null, going_forward: forward, would_save: resultText })}\n\n`));
+                    answer("Dry run: nothing was saved. " + resultText);
+                    continue;
+                  }
+                  await markBlocksHidden(supa, mark.change.map((b) => b.id), act === "hide");
+                  if (forward) await saveHiddenBlockTypes(supa, user.id, standingNext);
+                  console.log(JSON.stringify({ tag: "blocks_hidden", fn: "chat", user: user.id, action: act, block_types: kinds.types, blocks: mark.change.length, kept_logged: mark.logged.length, going_forward: forward }));
+                  // The day on their screen is read again.
+                  if (mark.change.length > 0) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "blocks_hidden" })}\n\n`));
+                  answer(resultText);
+                } catch (e) {
+                  console.error(JSON.stringify({ tag: "hide_blocks_failed", fn: "chat", user: user.id, error: e instanceof Error ? e.message : String(e) }));
+                  answer("It could not be saved just now. Tell the athlete it was not saved and that they can ask again; do not say anything was hidden or shown.", true);
+                }
+                continue;
+              }
               if (tu.name === CHANGE_BLOCKS_TOOL && tu.parse_failed) {
                 // Most often the change ran out of room mid-way.
                 answer("The change could not be read, so NOTHING was changed. Call change_blocks again with a short request, or tell the athlete nothing has changed yet.", true);

@@ -243,6 +243,8 @@ export default function CoachChat({ session, workoutId, onDayChanged, ask }: {
                 });
               }
             }
+            // The coach hid or showed a block: the day reads its blocks again.
+            if (event.type === 'blocks_hidden') onDayChanged?.();
             const change = changeReceiptFromEvent(event);
             if (change) {
               // The change is already saved: refresh the day now. The receipt
