@@ -40,7 +40,7 @@
 
 import { AIR_BIKE_NAME_RULE, SKILL_RATINGS_PROMPT } from "./conditioning-definitions.ts";
 import { WRITER_RULE_LOADS } from "./writer-rules.ts";
-import { DISTANCE_UNIT_RULES, HANDSTAND_WALK_RULE, SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES } from "./row-rules.ts";
+import { DISTANCE_UNIT_RULES, HANDSTAND_WALK_RULE, SCHEME_FORMAT_RULES, WEIGHT_FIELD_RULES, WORK_SPECIFIER_RULES, ONE_SIDED_NOTE_RULE } from "./row-rules.ts";
 
 // The sample workout carries no barbell weight (2026-12-20, D98): the writer
 // gives a percentage and the lift it is of, and the app writes the weight.
@@ -145,7 +145,9 @@ For the warm-up/cool-down label, keep it a plain focus-area name — NEVER appen
 
 ${SKILL_RATINGS_PROMPT}
 
-ALTERNATING / UNILATERAL MOVEMENTS (pistols, single-arm DB work, lunges, step-ups): sets × reps must split evenly per side — even reps per set ("4×6, 3 each side"), or odd reps per set with an EVEN set count (4×5 alternating = 10 per arm across the block). NEVER odd sets × odd reps (5×3 alternating = 15 total — cannot split). If the count is per-leg rather than alternating, say "each leg" in the note, not "alternating."
+ALTERNATING / UNILATERAL MOVEMENTS (pistols, single-arm DB work, lunges, step-ups): sets × reps must split evenly per side — even reps per set ("4×6, 3 each side"), or odd reps per set with an EVEN set count (4×5 alternating = 10 per arm across the block). NEVER odd sets × odd reps (5×3 alternating = 15 total — cannot split).
+
+${ONE_SIDED_NOTE_RULE}
 
 ${HANDSTAND_WALK_RULE}
 
