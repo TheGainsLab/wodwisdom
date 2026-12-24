@@ -16,6 +16,7 @@ import { composeBlockScheme } from "./compose-block-scheme.ts";
 import { storedCountsToward } from "./counts-toward.ts";
 import type { SkeletonOutput } from "./v3-output-schema.ts";
 import { rollBackFailedWeekSave } from "./week-save-rollback.ts";
+import { pullHiddenBlockTypes } from "./member-record.ts";
 
 interface InsertedWorkout {
   id: string;
@@ -395,6 +396,10 @@ export async function saveProgramV3(
     }
 
     // 3. program_blocks_v2 — one row per block per day.
+    // The kinds of block this member asked the coach to hide from now on
+    // (owner, 2026-12-24; hidden-blocks.ts). Every block is still written
+    // and saved; one of a listed kind is saved hidden.
+    const hiddenTypes = new Set(await pullHiddenBlockTypes(supa, userId));
     const blockInserts: Array<Record<string, unknown>> = [];
     const blockKeys: string[] = [];
     for (const week of output.weeks) {
@@ -420,6 +425,7 @@ export async function saveProgramV3(
             ...((b as { stimulus_note?: string }).stimulus_note ? { stimulus_note: (b as { stimulus_note?: string }).stimulus_note } : {}),
             cardio_modality: b.cardio_modality ?? null,
             sort_order: bIdx,
+            hidden: hiddenTypes.has(b.block_type),
             block_intent: buildBlockIntent(skDay, b.block_type),
             expected_benchmark: (b as { expected_benchmark?: unknown }).expected_benchmark ?? null,
           });

@@ -69,7 +69,7 @@ Deno.test("every count of a day's written blocks uses the one rule, and each rea
   }
   const record = (repoFile("supabase/functions/_shared/member-record.ts") ?? "");
   assert(record.includes('"id, program_workout_id, block_type, sort_order, hidden, scheme_format"'), "the calendar's read asks for hidden");
-  assert(record.includes('"program_workout_id, block_type, hidden"'), "the position's read asks for hidden");
+  assert(record.includes('"id, program_workout_id, block_type, sort_order, hidden"'), "the position's read asks for hidden");
   assert(record.includes("block_intent, time_cap_seconds, hidden"), "the day's read asks for hidden");
   // The save that finishes a day counts the written blocks in the database: hidden ones are left out there too.
   const save = (repoFile("supabase/functions/save-workout-block/index.ts") ?? "");
@@ -83,4 +83,88 @@ Deno.test("the member's pages do not show a hidden block, and no page sets the m
     assert(!/hidden:\s*(true|false)/.test(src), `${f} does not set hidden`);
   }
   assert((repoFile("src/pages/DayPage.tsx") ?? "").includes("day.hidden_line"), "the day page shows the line");
+});
+
+// ── Part 2: the coach's tool (owner, 2026-12-24) ──
+import { blocksToMark, buildHideBlocksTool, HIDDEN_BLOCKS_RULES, hiddenBlocksFacts, HIDEABLE_BLOCK_TYPES, hideResultText, nextStanding, typesNamed } from "./hidden-blocks.ts";
+
+const B = (id: string, day: string, type: string, sort: number, hidden = false) =>
+  ({ id, program_workout_id: day, block_type: type, sort_order: sort, hidden });
+
+Deno.test("any kind of block can be hidden, strength and metcon included", () => {
+  for (const t of ["skills", "strength", "accessory", "metcon", "cardio", "warm-up", "cool-down"]) assert(HIDEABLE_BLOCK_TYPES.includes(t), t);
+  assertEquals(typesNamed(["Skills", "metcon", "skills", "nonsense", 4]), { types: ["skills", "metcon"], refused: ["nonsense"] });
+  const tool = buildHideBlocksTool();
+  assertEquals(tool.input_schema.properties.action.enum, ["hide", "show"]);
+});
+
+Deno.test("hide: the named kinds on the named days; a block with logged work is left and reported", () => {
+  const blocks = [B("a", "d1", "skills", 1), B("b", "d1", "strength", 2), B("c", "d2", "skills", 1), B("d", "d3", "skills", 1), B("e", "d2", "skills", 4, true)];
+  const out = blocksToMark(blocks, ["d1", "d2"], ["skills"], "hide", new Map([["d1", new Set([1])]]));
+  assertEquals(out.change.map((b) => b.id), ["c"]);
+  assertEquals(out.logged.map((b) => b.id), ["a"]);
+});
+
+Deno.test("show: only blocks that are hidden, of the named kinds, on the named days", () => {
+  const blocks = [B("a", "d1", "skills", 1, true), B("b", "d1", "accessory", 2, true), B("c", "d2", "skills", 1), B("d", "d3", "skills", 1, true)];
+  assertEquals(blocksToMark(blocks, ["d1", "d2"], ["skills"], "show").change.map((b) => b.id), ["a"]);
+});
+
+Deno.test("the standing list: hide adds, show takes away, in the writer's order", () => {
+  assertEquals(nextStanding([], "hide", ["accessory", "skills"]), ["skills", "accessory"]);
+  assertEquals(nextStanding(["skills", "accessory"], "show", ["skills"]), ["accessory"]);
+  assertEquals(nextStanding(["skills", "junk"], "hide", ["skills"]), ["skills"]);
+});
+
+Deno.test("the coach is told what is hidden now, and nothing when nothing is", () => {
+  const name = (id: string) => ({ d1: "Week 3 Day 1", d2: "Week 3 Day 2" } as Record<string, string>)[id] ?? null;
+  assertEquals(hiddenBlocksFacts([], [B("a", "d1", "skills", 1)], name), "");
+  const text = hiddenBlocksFacts(["skills"], [B("a", "d1", "skills", 1, true), B("b", "d1", "accessory", 3, true), B("c", "d2", "skills", 1)], name);
+  assert(text.includes("Week 3 Day 1: Skills and Accessory"), text);
+  assert(!text.includes("Week 3 Day 2"), text);
+  assert(text.includes("In every week still to be written: Skills hidden."), text);
+  assert(text.includes("you see them"), text);
+});
+
+Deno.test("what the coach is told was saved: what was hidden, what was not and why, and the weeks to come", () => {
+  const name = (id: string) => ({ d1: "Week 3 Day 1", d2: "Week 3 Day 2" } as Record<string, string>)[id] ?? null;
+  const text = hideResultText({
+    action: "hide", types: ["skills"], changed: [B("c", "d2", "skills", 1)], logged: [B("a", "d1", "skills", 1)],
+    daysNamed: 2, forward: true, standing: ["skills"], dayName: name,
+  });
+  assert(text.startsWith("SAVED."), text);
+  assert(text.includes("Hidden: Week 3 Day 2 (Skills)."), text);
+  assert(text.includes("NOT hidden, because work is already logged in it: Week 3 Day 1 (Skills)."), text);
+  assert(text.includes("every week still to be written has Skills hidden"), text);
+  assert(text.includes("Nothing was deleted."), text);
+  const none = hideResultText({ action: "show", types: ["skills"], changed: [], logged: [], daysNamed: 1, forward: false, standing: [], dayName: name });
+  assert(none.includes("No block was shown"), none);
+  assert(none.includes("The weeks still to be written were not changed."), none);
+});
+
+Deno.test("the coach is told to hide, never to promise a removal, and the tool is wired where blocks are changed", () => {
+  assert(HIDDEN_BLOCKS_RULES.includes("Say 'hidden', never 'removed' or 'deleted'"));
+  assert(HIDDEN_BLOCKS_RULES.includes("Do not promise that a week will be written without a block"));
+  const chat = repoFile("supabase/functions/chat/index.ts");
+  assert(chat.includes("HIDDEN_BLOCKS_RULES"), "the coach is given the rules");
+  assert(chat.includes("hideTool = buildHideBlocksTool()"), "the tool is mounted");
+  assertEquals((chat.match(/\.\.\.\(hideTool \? \[hideTool\] : \[\]\)/g) ?? []).length, 2, "both model calls carry the tool");
+  assert(chat.includes("blocksToMark(written, dayIds, kinds.types, act, loggedAt)"), "logged blocks are checked before hiding");
+});
+
+Deno.test("nothing deletes a block: the save only sets the mark, and a new week is saved with the member's list", () => {
+  const save = repoFile("supabase/functions/_shared/hidden-blocks-save.ts");
+  assert(!/\.delete\(/.test(save), "no delete");
+  assert(save.includes('.update({ hidden })'), "the mark is set or cleared");
+  const week = repoFile("supabase/functions/_shared/save-program-v3.ts");
+  assert(week.includes("hidden: hiddenTypes.has(b.block_type)"), "a new week's blocks carry the member's list");
+  const table = repoFile("supabase/migrations/20261224200000_member_hidden_block_types.sql");
+  assert(table.includes("enable row level security") && !/create policy/i.test(table), "no page can read or change the list");
+});
+
+Deno.test("no page hides or shows a block: only the coach's tool does", () => {
+  for (const f of ["src/pages/DayPage.tsx", "src/pages/ProgramDetailPage.tsx", "src/pages/TrainingLogPage.tsx", "src/components/CoachChat.tsx"]) {
+    const page = repoFile(f);
+    assert(!/hidden:\s*(true|false)/.test(page) && !page.includes("member_hidden_block_types"), f);
+  }
 });

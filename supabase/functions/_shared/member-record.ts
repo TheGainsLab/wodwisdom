@@ -608,13 +608,27 @@ export async function pullPositionLogs(supa: SupabaseClient, userId: string, wor
   return out;
 }
 
-/** The kind of every written block of these days. */
-export async function pullWrittenBlockKinds(supa: SupabaseClient, workoutIds: string[]): Promise<Array<{ program_workout_id: string; block_type: string | null; hidden: boolean | null }>> {
-  const out: Array<{ program_workout_id: string; block_type: string | null; hidden: boolean | null }> = [];
+/** Every written block of these days: its kind, its place and whether the
+ *  member had the coach hide it. */
+export interface WrittenBlockKind { id: string; program_workout_id: string; block_type: string | null; sort_order: number; hidden: boolean | null }
+export async function pullWrittenBlockKinds(supa: SupabaseClient, workoutIds: string[]): Promise<WrittenBlockKind[]> {
+  const out: WrittenBlockKind[] = [];
   for (const res of await Promise.all(idGroups(workoutIds).map((ids) =>
-    supa.from("program_blocks_v2").select("program_workout_id, block_type, hidden").in("program_workout_id", ids)
-  ))) out.push(...((must(res, "program_blocks_v2") ?? []) as Array<{ program_workout_id: string; block_type: string | null; hidden: boolean | null }>));
+    supa.from("program_blocks_v2").select("id, program_workout_id, block_type, sort_order, hidden").in("program_workout_id", ids)
+  ))) out.push(...((must(res, "program_blocks_v2") ?? []) as WrittenBlockKind[]));
   return out;
+}
+
+/** The kinds of block the member has asked to have hidden in every week
+ *  still to be written (hidden-blocks.ts). A read that fails is "none" and
+ *  is logged: a week is then written with nothing hidden, which the member
+ *  can see and ask the coach to put right; it never stops a week being
+ *  written or a message being answered. */
+export async function pullHiddenBlockTypes(supa: SupabaseClient, userId: string): Promise<string[]> {
+  const { data, error } = await supa.from("member_hidden_block_types").select("block_types").eq("user_id", userId).maybeSingle();
+  if (error) { console.error(JSON.stringify({ tag: "hidden_block_types_read_failed", user: userId, error: error.message })); return []; }
+  const list = (data as { block_types?: unknown } | null)?.block_types;
+  return Array.isArray(list) ? list.filter((t): t is string => typeof t === "string") : [];
 }
 
 /** When each month of a program was built, and, where its last attempt to
