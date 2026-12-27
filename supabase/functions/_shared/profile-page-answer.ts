@@ -24,8 +24,10 @@ export const GENERATE_REMINDER =
   "Before you generate: review your profile and update anything that has changed. Your program is built from your profile.";
 export const NO_CREDIT_NOTE = "Subscribers receive ongoing monthly analysis automatically.";
 export const EVALUATION_USED = { label: "Free AI Evaluation · Used", title: "You've used your free evaluation" } as const;
+// 2026-12-27: Step 2 saves as it is typed until it is finished, and the
+// floating "Save work in progress" pill is gone for those members.
 export const SAVE_BUTTONS_HELP =
-  'Not finished? "Save work in progress" keeps what you\'ve entered so you can come back. Tap this button when the section is done to unlock your evaluation.';
+  "Saved as you go. Leave and come back any time. Blanks are fine.";
 export const STEP3_PITCH = {
   title: "The fun part comes with AI Programming.",
   body: "Tell us what you're training for — a competition, a PR, just feeling fitter — and your schedule: how many days, how much time. We combine it with everything your evaluation found and build a program that actually fits who you are and what you're after.",

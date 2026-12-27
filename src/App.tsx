@@ -269,7 +269,8 @@ function AuthenticatedApp({ session }: { session: Session }) {
   //   Programming / All Access  → /profile   (evaluation required for a program;
   //                                           the goal set there carries to Engine)
   //   Engine                    → /engine    (the Engine setup is its intake)
-  //   nothing / Coach / Research → /welcome  (the intake screen)
+  //   Coach / Research only     → stays put (welcome marked seen)
+  //   nothing                   → /welcome  (the intake screen)
   // A paid route marks the welcome seen on arrival; the screen marks it on tap.
   const { hasEntitlement, isAdmin, loading: entLoading } = useEntitlements(session.user.id);
   // An admin's browser is left out of the public-page traffic numbers, signed
@@ -306,6 +307,13 @@ function AuthenticatedApp({ session }: { session: Session }) {
         if (paidTo) {
           await markWelcomeSeen(uid);
           navigate(paidTo, { replace: true });
+          return;
+        }
+        // Coach- or Research-only (2026-12-27): the welcome screen now offers
+        // the free evaluation and the training plans, with no row for what
+        // they bought, so they stay on the page they landed on.
+        if (hasEntitlement('ai_chat') || hasEntitlement('research_chat')) {
+          await markWelcomeSeen(uid);
           return;
         }
         navigate('/welcome', { replace: true });

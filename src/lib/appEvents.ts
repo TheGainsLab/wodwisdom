@@ -32,6 +32,17 @@ import { supabase } from './supabase';
  *                                         profile step, when it is opened)
  *   upgrade_tapped        { plan, from }  which pitch sends people to
  *                                         checkout. from: step3 | evaluation
+ *   welcome_choice        { choice }      which door a new account takes on
+ *                                         the welcome screen. choice:
+ *                                         evaluation | engine | programming |
+ *                                         all_access
+ *   eval_run_tapped       { blank }       is the evaluation started once it
+ *                                         is offered. blank: how many numbers
+ *                                         were still blank at the tap
+ *   eval_blank_answer     { answer }      what the blank-numbers question
+ *                                         costs. answer: add | run
+ *   offer_seen            { from }        does the offer under an evaluation
+ *                                         come into view. from: evaluation
  *   install_prompt        { outcome }     shown/accepted/dismissed
  *   billing_portal_opened {}              pre-churn intent, days early
  *   client_error          { path, msg }   silent breakage made visible
@@ -65,6 +76,10 @@ type AppEvent =
   | 'eval_viewed'
   | 'paywall_hit'
   | 'upgrade_tapped'
+  | 'welcome_choice'
+  | 'eval_run_tapped'
+  | 'eval_blank_answer'
+  | 'offer_seen'
   | 'install_prompt'
   | 'billing_portal_opened'
   | 'client_error'

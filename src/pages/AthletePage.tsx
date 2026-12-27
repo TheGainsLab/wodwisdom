@@ -2,7 +2,7 @@ import { accountSetting } from '../lib/accountSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { planOf, usePlanList } from '../hooks/useAccountStatus';
 import { track } from '../lib/appEvents';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, FunctionsHttpError } from '../lib/supabase';
 import { fetchProfilePage, profilePageFrom, stepsFrom, type ProfilePage, type ProfileSteps, type StepStatus } from '../lib/profileSteps';
@@ -24,6 +24,13 @@ import { NO_SAVE_EFFECT, type SaveEffectNotes } from '../lib/profileSaveEffect';
 /** The session length the slider starts on. It is a real value from the start, not a blank shown as 60
  *  (owner, 2026-12-19, D108): what the member sees is what is sent and saved. */
 const DEFAULT_SESSION_LENGTH_MINUTES = 60;
+/** How long after the last edit the numbers of an unfinished Step 2 are saved. */
+const AUTOSAVE_DELAY_MS = 1200;
+/** This device has shown this evaluation to the member. */
+const evalSeenKey = (id: string) => `eval-seen:${id}`;
+const evalWasSeen = (id: string): boolean => { try { return localStorage.getItem(evalSeenKey(id)) === '1'; } catch { return true; } };
+const markEvalSeen = (id: string) => { try { localStorage.setItem(evalSeenKey(id), '1'); } catch { /* storage unavailable */ } };
+
 /** A stored session length as the form holds it; none stored yet is the slider's start. */
 const sessionLengthText = (stored: number | null | undefined): string => String(stored ?? DEFAULT_SESSION_LENGTH_MINUTES);
 
@@ -107,10 +114,29 @@ function t3CounterStyle(len: number, show: boolean, max = 500): React.CSSPropert
 function StructuredEvalView({ e, onUpgrade, hasEngine = false }: { e: SafeEvaluation; onUpgrade?: (plan: 'programming' | 'all_access' | 'engine') => void; hasEngine?: boolean }) {
   // Stage D: does the eval have a shelf life (re-reads)?
   useEffect(() => { track('eval_viewed'); }, []);
+  const offerRef = useRef<HTMLDivElement | null>(null);
   return (
     <div style={{ fontSize: 13, lineHeight: 1.5 }}>
       {e.headline_takeaway && (
         <div style={{ fontWeight: 700, marginBottom: 12 }}>{e.headline_takeaway}</div>
+      )}
+      {/* The offer sits after the last recommendation (2026-12-27): a member
+          who does not read to the end never saw it. One line under the
+          headline jumps to it; it does not go to checkout itself. */}
+      {onUpgrade && (
+        <button
+          type="button"
+          onClick={() => offerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          style={{
+            display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+            background: 'var(--surface2)', border: '1px solid rgba(255,255,255,0.35)', borderRadius: 10,
+            padding: '12px 14px', marginBottom: 14, color: 'var(--text)', fontFamily: 'inherit',
+            fontSize: 13.5, fontWeight: 700, textAlign: 'left', cursor: 'pointer', minHeight: 44,
+          }}
+        >
+          <span>Turn this evaluation into your program</span>
+          <span style={{ color: 'var(--accent)', whiteSpace: 'nowrap' }}>See how ↓</span>
+        </button>
       )}
       {e.strengths.length > 0 && (
         <div style={{ marginBottom: 12 }}>
@@ -139,7 +165,9 @@ function StructuredEvalView({ e, onUpgrade, hasEngine = false }: { e: SafeEvalua
           </ol>
         </div>
       )}
-      <EvalUpgradeCta onUpgrade={onUpgrade} hasEngine={hasEngine} />
+      <div ref={offerRef} data-eval-offer>
+        <EvalUpgradeCta onUpgrade={onUpgrade} hasEngine={hasEngine} />
+      </div>
     </div>
   );
 }
@@ -154,9 +182,25 @@ function StructuredEvalView({ e, onUpgrade, hasEngine = false }: { e: SafeEvalua
 function EvalUpgradeCta({ onUpgrade, hasEngine = false }: { onUpgrade?: (plan: 'programming' | 'all_access' | 'engine') => void; hasEngine?: boolean }) {
   // Prices are the server's plan list. Until it answers, no price is shown.
   const plans = usePlanList();
+  // Does the offer come into view (2026-12-27)? Once per time it is shown.
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const offered = !!onUpgrade;
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!offered || !el || typeof IntersectionObserver === 'undefined') return;
+    let seen = false;
+    const io = new IntersectionObserver((entries) => {
+      if (seen || !entries.some((x) => x.isIntersecting)) return;
+      seen = true;
+      track('offer_seen', { from: 'evaluation' });
+      io.disconnect();
+    }, { threshold: 0.4 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [offered]);
   if (!onUpgrade) return null;
   return (
-        <div style={{ marginTop: 16, padding: '20px 22px', background: 'var(--surface2)', border: '1px solid rgba(255,255,255,0.35)', borderRadius: 10 }}>
+        <div ref={cardRef} style={{ marginTop: 16, padding: '20px 22px', background: 'var(--surface2)', border: '1px solid rgba(255,255,255,0.35)', borderRadius: 10 }}>
           <div style={{ fontSize: 17, fontWeight: 700, color: 'var(--text)', marginBottom: 12 }}>
             Turn This Evaluation Into Your Program
           </div>
@@ -552,6 +596,7 @@ function TierCard({
   cardRef,
   locked = false,
   lockMessage,
+  lockSummary,
   lockPitch,
   onUpgrade,
   highlight = false,
@@ -576,6 +621,10 @@ function TierCard({
   locked?: boolean;
   /** Replaces the "Unlocks: ..." line when locked. E.g., "Requires AI Programming subscription". */
   lockMessage?: string;
+  /** What the collapsed card of a locked step says under its title: what the
+   *  step gives, not what it asks for (2026-12-27). The lock message still
+   *  shows once the card is opened. */
+  lockSummary?: string;
   /** Optional sales pitch rendered above the lock message in the locked body —
    *  describes what the tier does, never invites actions locked users can't take. */
   lockPitch?: React.ReactNode;
@@ -650,7 +699,7 @@ function TierCard({
           </div>
           <h2 className="settings-card-title" style={{ marginBottom: 2 }}>{title}</h2>
           <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
-            {held ? held : locked && lockMessage ? lockMessage : unlocks}
+            {held ? held : locked && (lockSummary || lockMessage) ? (lockSummary || lockMessage) : unlocks}
           </div>
         </div>
         {!held && (
@@ -803,8 +852,13 @@ export default function AthletePage({ session }: { session: Session }) {
   const [saveEffect, setSaveEffect] = useState<SaveEffectNotes>(NO_SAVE_EFFECT);
   const [intakeSaving, setIntakeSaving] = useState(false);
   const [intakeError, setIntakeError] = useState('');
+  // The save Step 2 makes by itself (see quietSave): lost its connection last
+  // time, and a nudge to run again after an edit made while one was on its way.
+  const [autosaveOffline, setAutosaveOffline] = useState(false);
+  const [autosaveKick, setAutosaveKick] = useState(0);
 
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { hasFeature, isAdmin } = useEntitlements(session.user.id);
 
   // Evaluation history
@@ -828,6 +882,23 @@ export default function AthletePage({ session }: { session: Session }) {
     return () => { live = false; };
   }, [session.user.id]);
   const evalHistoryRef = useRef<HTMLDivElement | null>(null);
+  const evalCardRef = useRef<HTMLDivElement | null>(null);
+  /** Open one evaluation in the history and bring the page to it, or to the
+   *  offer under it. The evaluation used to stay closed near the bottom of
+   *  the page when it finished, behind a "View Evaluation" button
+   *  (2026-12-27). */
+  const openEvaluation = (id: string, to: 'top' | 'offer' = 'top') => {
+    markEvalSeen(id);
+    setExpandedEvalId(id);
+    setEvalHistoryOpen(true);
+    const land = (triesLeft: number) => {
+      const offer = to === 'offer' ? evalHistoryRef.current?.querySelector('[data-eval-offer]') : null;
+      const target = offer ?? (to === 'offer' && triesLeft > 0 ? null : evalHistoryRef.current);
+      if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+      if (triesLeft > 0) requestAnimationFrame(() => land(triesLeft - 1));
+    };
+    requestAnimationFrame(() => land(10));
+  };
   const tier2Ref = useRef<HTMLDivElement | null>(null);
   const goalBoxRef = useRef<HTMLDivElement | null>(null);
 
@@ -1155,6 +1226,10 @@ export default function AthletePage({ session }: { session: Session }) {
   // who hasn't typed anything.
   const interactedRef = useRef(false);
   const startedRef = useRef(false);
+  // Every edit, counted: a save that was sent before a later edit must not
+  // mark the form as saved (see the quiet save in saveProfile).
+  const editCountRef = useRef(0);
+  const [editTick, setEditTick] = useState(0);
   /** restored: an unsaved draft put back at load. The form is changed, so the
    *  save prompt shows, but nothing was typed on this visit: not a start. */
   const markDirty = (restored = false) => {
@@ -1165,6 +1240,8 @@ export default function AthletePage({ session }: { session: Session }) {
       track('profile_started', { step_done: steps?.highestCompleteTier ?? 0 });
     }
     interactedRef.current = true;
+    editCountRef.current += 1;
+    setEditTick((n) => n + 1);
     setIsDirty(true);
   };
 
@@ -1333,6 +1410,8 @@ export default function AthletePage({ session }: { session: Session }) {
         });
         // The run used a credit on the server: read the count that is saved now.
         await Promise.all([fetchEvaluations(), refreshPage()]);
+        // Show it: the member is on this page waiting for it.
+        openEvaluation(evaluationId);
         return;
       }
       if (status?.status === 'failed') {
@@ -1389,6 +1468,26 @@ export default function AthletePage({ session }: { session: Session }) {
       .finally(() => setAnalysisLoading(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runningEvaluationId]);
+
+  // The evaluation opens by itself on arrival in two cases (2026-12-27):
+  //  - Home sent the member here to read it (?evaluation=1) or to the offer
+  //    under it (?offer=1);
+  //  - it finished while they were away and this device has not shown it yet.
+  //    Only for a member with no program: once training has started, the
+  //    evaluation is history and the page opens as it always has.
+  // Once per visit, and never over an evaluation that is still running.
+  const arrivalHandledRef = useRef(false);
+  const newestEvaluationId = currentEvaluations[0]?.id ?? null;
+  const wantsEvaluation = searchParams.get('evaluation') === '1';
+  const wantsOffer = searchParams.get('offer') === '1';
+  const noProgramYet = page ? (page.step3.locked || page.generate.offered) : false;
+  useEffect(() => {
+    if (arrivalHandledRef.current || loading || !page || analysisLoading || runningEvaluationId) return;
+    if (!newestEvaluationId) return;
+    arrivalHandledRef.current = true;
+    if (wantsOffer) openEvaluation(newestEvaluationId, 'offer');
+    else if (wantsEvaluation || (noProgramYet && !evalWasSeen(newestEvaluationId))) openEvaluation(newestEvaluationId);
+  }, [loading, page, analysisLoading, runningEvaluationId, newestEvaluationId, wantsEvaluation, wantsOffer, noProgramYet]);
 
   const handleGenerateProgram = async () => {
     setGenerateLoading(true);
@@ -1485,10 +1584,19 @@ export default function AthletePage({ session }: { session: Session }) {
   // row itself, with its own working (lift levels, "None" for an empty injury
   // box, "none" for unrated skills, the goal copied into the Engine goal) and
   // no check behind it. A field outside its limits is refused with the reason.
-  const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean; intake?: Record<string, string>; section?: 'schedule' }): Promise<ProfileSteps | false> => {
-    setSaving(true);
-    setError('');
-    setSaveEffect(NO_SAVE_EFFECT);
+  //
+  // `quiet` = the save an unfinished Step 2 makes by itself as numbers are
+  // typed (2026-12-27, in place of the floating pill for those members). It
+  // stores the form and nothing else: no "Saving…" on any button, no error
+  // box, no tidying of the boxes being typed in, and never `review`.
+  const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean; intake?: Record<string, string>; section?: 'schedule'; quiet?: boolean }): Promise<ProfileSteps | false> => {
+    const quiet = overrides?.quiet === true;
+    const editsAtStart = editCountRef.current;
+    if (!quiet) {
+      setSaving(true);
+      setError('');
+      setSaveEffect(NO_SAVE_EFFECT);
+    }
 
     const form = {
       units, age, height, bodyweight, gender,
@@ -1501,7 +1609,7 @@ export default function AthletePage({ session }: { session: Session }) {
       goal,
       tdee_override: tdeeOverride,
       // true = this save also says "that is all my numbers" (completes Step 2).
-      review: overrides?.review === true,
+      review: !quiet && overrides?.review === true,
       ...(overrides?.intake ? { intake_answers: overrides.intake } : {}),
       // The Save button of the schedule card: days per week must be filled in.
       ...(overrides?.section ? { section: overrides.section } : {}),
@@ -1543,7 +1651,40 @@ export default function AthletePage({ session }: { session: Session }) {
       said = r.said;
       network = r.network;
     } finally {
-      setSaving(false);
+      if (!quiet) setSaving(false);
+    }
+
+    if (quiet) {
+      const stepsQuiet = said?.ok && said.profile ? stepsFrom(said.steps) : null;
+      const pageQuiet = said?.ok && said.profile ? profilePageFrom(said.page) : null;
+      if (!stepsQuiet || !pageQuiet) {
+        // Refused (a half-typed time) or lost on the way: the form stays
+        // unsaved and the next edit tries again. Only a lost connection is
+        // said, in the line under the Step 2 button.
+        setAutosaveOffline(network);
+        return false;
+      }
+      setAutosaveOffline(false);
+      setSteps(stepsQuiet);
+      setPage(pageQuiet);
+      if (editCountRef.current === editsAtStart) {
+        // Nothing typed since it was sent: what is on screen is what is stored.
+        setIsDirty(false);
+        setSavedSched({ days: daysPerWeek, len: sessionLengthMinutes });
+        setSavedGoal(goal);
+        const kept = said!.profile as { days_per_week?: number | null; session_length_minutes?: number | null; injuries_constraints?: string | null; goal?: string | null; equipment?: Record<string, boolean> | null };
+        serverBaseRef.current = {
+          days: kept.days_per_week != null ? String(kept.days_per_week) : '',
+          len: sessionLengthText(kept.session_length_minutes),
+          goal: kept.goal ?? '',
+          injuries: kept.injuries_constraints && kept.injuries_constraints !== 'None' ? kept.injuries_constraints : '',
+          equipment: kept.equipment ?? {},
+        };
+      } else {
+        // Edited while it was on its way: save again.
+        setAutosaveKick((n) => n + 1);
+      }
+      return stepsQuiet;
     }
 
     if (!said?.ok || !said.profile) {
@@ -1621,6 +1762,42 @@ export default function AthletePage({ session }: { session: Session }) {
   // when none of the cards that read it are shown.
   const savedStatus: ProfileSteps = steps ?? NO_STEPS_YET;
 
+  // Step 2 saves as it is typed until it is finished (2026-12-27). There were
+  // two saves: the floating pill stored what was typed, and only the button
+  // at the bottom finished the step. A member who tapped the pill saw it
+  // succeed and was never offered the evaluation. For a member still filling
+  // Step 2 in, the pill is gone and nothing typed is lost; finishing the step
+  // stays the one button. A member whose Step 2 is already complete keeps the
+  // pill: their numbers load their training, so a change waits for their tap.
+  const autosaveOn = !loading && !loadError && steps != null && !steps.tier2.complete;
+  const autosaveBusyRef = useRef(false);
+  const quietSave = async () => {
+    if (!autosaveOn || !isDirty || !interactedRef.current || saving || autosaveBusyRef.current) return;
+    autosaveBusyRef.current = true;
+    try { await saveProfile({ quiet: true }); } finally { autosaveBusyRef.current = false; }
+  };
+  const quietSaveRef = useRef(quietSave);
+  useEffect(() => { quietSaveRef.current = quietSave; });
+  useEffect(() => {
+    if (!autosaveOn || !isDirty || !interactedRef.current) return;
+    const t = setTimeout(() => { void quietSaveRef.current(); }, AUTOSAVE_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [editTick, autosaveKick, autosaveOn, isDirty]);
+  // The phone is locked, the tab is hidden, the connection comes back or the
+  // member leaves the page inside the wait: save now.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') void quietSaveRef.current(); };
+    // Back on the network after a save was lost: send it now.
+    const onOnline = () => { void quietSaveRef.current(); };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('online', onOnline);
+      void quietSaveRef.current();
+    };
+  }, []);
+
   // Step 3 is the programming paywall for a member without it: opening the
   // locked card shows the pitch. Counted like the Engine and Nutrition ones.
   const step3Locked = page?.step3.locked === true;
@@ -1641,12 +1818,22 @@ export default function AthletePage({ session }: { session: Session }) {
    *  The floating pill is a PARTIAL save by design (founder, 2026-11-25): it
    *  stores what is typed and never completes a step. */
   const saveNumbers = async () => {
-    await saveProfile({ review: true });
+    const stepsNow = await saveProfile({ review: true });
+    // The evaluation is offered at the top of the page, and the member is at
+    // the bottom of a long form looking at "Saved" (2026-12-27): close the
+    // step and bring the card to them.
+    if (stepsNow && stepsNow.canRunEval && currentEvaluations.length === 0) {
+      setT2Expanded(false);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        evalCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }));
+    }
   };
   // Blank lifts and conditioning times are counted by the server from what is
   // SAVED (page.evaluation.blank): the last call names the first few and
   // jumps to the first. Skills are not counted: "none" is an answer.
   const proceedWithEval = async () => {
+    if (evalLastCallOpen) track('eval_blank_answer', { answer: 'run' });
     setEvalLastCallOpen(false);
     if (isDirty) {
       const ok = await saveProfile();
@@ -1675,6 +1862,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // number, and put the member on that field.
   const jumpToFirstGap = () => {
     const first = page?.evaluation.blank.first ?? null;
+    track('eval_blank_answer', { answer: 'add' });
     setEvalLastCallOpen(false);
     setT2Expanded(true);
     if (first?.kind === 'lift') setLiftSectionOpen(true); else setCondSectionOpen(true);
@@ -1699,8 +1887,10 @@ export default function AthletePage({ session }: { session: Session }) {
         </header>
         {/* Floating unsaved-changes reminder: visible from the moment the
             user edits anything until a save lands, wherever they've
-            scrolled. Tapping it saves — no hunting for the right button. */}
-        {isDirty && interactedRef.current && !saving && !loading && (
+            scrolled. Tapping it saves — no hunting for the right button.
+            Not while Step 2 is unfinished (2026-12-27): those edits save by
+            themselves, and the one button there finishes the step. */}
+        {isDirty && interactedRef.current && !saving && !loading && !autosaveOn && (
           <button
             type="button"
             className="unsaved-pill"
@@ -1758,6 +1948,7 @@ export default function AthletePage({ session }: { session: Session }) {
                 {/* Evaluation Status Card — first-class entry point for the free Tier 2 evaluation.
                     Four states based on tier completeness + evaluation existence + current analysis run. */}
                 {(() => {
+                  const evalCard = (() => {
                   const hasEvaluation = currentEvaluations.length > 0;
                   // Whether a credit is left and whether an evaluation can be
                   // run are the server's answer.
@@ -1827,13 +2018,7 @@ export default function AthletePage({ session }: { session: Session }) {
                             <button
                               className="auth-btn"
                               style={{ padding: '8px 16px', fontSize: 13 }}
-                              onClick={() => {
-                                setExpandedEvalId(latestEval.id);
-                                setEvalHistoryOpen(true);
-                                requestAnimationFrame(() => {
-                                  evalHistoryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                                });
-                              }}
+                              onClick={() => openEvaluation(latestEval.id)}
                             >
                               View Evaluation →
                             </button>
@@ -1882,50 +2067,49 @@ export default function AthletePage({ session }: { session: Session }) {
                   if (canRun) {
                     return (
                       <>
+                        {/* Said once (2026-12-27): the card used to say "ready, run
+                            your evaluation" in its label, its heading and its
+                            button. "Free" is on the button, and only for a
+                            member whose evaluation is the free one. */}
                         <div className="settings-card" style={{ borderColor: 'var(--accent)', background: 'var(--accent-glow)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                            <div>
-                              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.8px', color: 'var(--accent)', marginBottom: 4 }}>
-                                {canRun ? 'Free AI Evaluation · Ready to run' : 'Free AI Evaluation'}
-                              </div>
-                              <div style={{ fontSize: 15, fontWeight: 600 }}>
-                                {isReturner
-                                  ? 'Welcome back — run a new evaluation to start your new program'
-                                  : canRun ? 'Your profile is ready — run your free evaluation' : 'Run your free evaluation'}
-                              </div>
-                              {isReturner && (
-                                <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2 }}>
-                                  Update anything that changed while you were away first. Your earlier evaluations are still in your history below.
-                                </div>
-                              )}
-                              <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2 }}>Takes 20–30 seconds. You'll get a personalized breakdown of your strengths, weaknesses, and priorities.</div>
-                            </div>
-                            <button
-                              className="auth-btn"
-                              style={{ padding: '10px 20px', fontSize: 14, background: 'var(--accent)', color: 'white' }}
-                              onClick={async () => {
-                                // The first press is the last call when lifts or
-                                // conditioning times are blank; with none blank,
-                                // or once the card is open, it runs.
-                                // Blanks are counted by the server from what
-                                // is saved, so unsaved edits are saved first.
-                                if (!evalLastCallOpen) {
-                                  if (isDirty) {
-                                    const ok = await saveProfile();
-                                    if (!ok) return;
-                                  }
-                                  if ((pageRef.current?.evaluation.blank.count ?? 0) > 0) {
-                                    setEvalLastCallOpen(true);
-                                    return;
-                                  }
-                                }
-                                await proceedWithEval();
-                              }}
-                              disabled={saving || !!analysisLoading}
-                            >
-                              Run Evaluation →
-                            </button>
+                          <div style={{ fontSize: 16, fontWeight: 700 }}>
+                            {isReturner ? 'Welcome back — run a new evaluation to start your new program' : 'Your profile is ready'}
                           </div>
+                          {isReturner && (
+                            <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2 }}>
+                              Update anything that changed while you were away first. Your earlier evaluations are still in your history below.
+                            </div>
+                          )}
+                          <div style={{ fontSize: 13, color: 'var(--text-dim)', margin: '4px 0 14px', lineHeight: 1.5 }}>
+                            A personalized breakdown of your strengths, weaknesses, and priorities.
+                          </div>
+                          <button
+                            className="auth-btn"
+                            style={{ width: '100%', padding: '11px 0', fontSize: 14, background: 'var(--accent)', color: 'white' }}
+                            onClick={async () => {
+                              // The first press is the last call when lifts or
+                              // conditioning times are blank; with none blank,
+                              // or once the card is open, it runs.
+                              // Blanks are counted by the server from what
+                              // is saved, so unsaved edits are saved first.
+                              if (!evalLastCallOpen) {
+                                if (isDirty) {
+                                  const ok = await saveProfile();
+                                  if (!ok) return;
+                                }
+                                const blank = pageRef.current?.evaluation.blank.count ?? 0;
+                                track('eval_run_tapped', { blank });
+                                if (blank > 0) {
+                                  setEvalLastCallOpen(true);
+                                  return;
+                                }
+                              }
+                              await proceedWithEval();
+                            }}
+                            disabled={saving || !!analysisLoading}
+                          >
+                            {page?.step3.locked ? 'Run my free evaluation →' : 'Run my evaluation →'}
+                          </button>
                         </div>
                         {evalLastCallOpen && page?.evaluation.blank.sentence && (
                           <div className="settings-card" style={{ textAlign: 'left', borderColor: 'var(--accent)', background: 'var(--accent-glow)' }}>
@@ -1964,6 +2148,10 @@ export default function AthletePage({ session }: { session: Session }) {
                   // top ("Your profile powers everything", live checkmarks +
                   // next-up line) narrates the journey until the eval unlocks.
                   return null;
+                  })();
+                  // One box for whatever the card is, so the page can be
+                  // brought to it when Step 2 is finished.
+                  return evalCard ? <div ref={evalCardRef} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>{evalCard}</div> : null;
                 })()}
 
                 {/* Tier 1 — Basics. Arrives COLLAPSED like every section
@@ -2235,12 +2423,18 @@ export default function AthletePage({ session }: { session: Session }) {
                         disabled={saving}
                         onClick={() => { void saveNumbers(); }}
                       >
-                        {saving ? 'Saving...' : numbersSaved ? 'Saved ✓' : 'Section complete — save my numbers'}
+                        {saving ? 'Saving...' : numbersSaved ? 'Saved ✓' : autosaveOn ? 'Finish Step 2 — unlock my evaluation' : 'Section complete — save my numbers'}
                       </button>
-                      {/* Two saves, said plainly (founder, 2026-11-25): the
-                          floating pill stores work in progress; this button
-                          is the one that finishes the step. */}
-                      {page?.evaluation.save_buttons_help && (
+                      {/* One save (2026-12-27): the numbers save as they are
+                          typed, and this button is the one that finishes the
+                          step. The line under it says so, in the server's
+                          words; a save that could not reach the server is said
+                          in its place. */}
+                      {autosaveOn && autosaveOffline ? (
+                        <div role="status" style={{ fontSize: 12, color: 'var(--danger, #e5484d)', marginTop: 8, lineHeight: 1.5 }}>
+                          Not saved yet. Check your connection.
+                        </div>
+                      ) : page?.evaluation.save_buttons_help && (
                         <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>
                           {page.evaluation.save_buttons_help}
                         </div>
@@ -2254,7 +2448,7 @@ export default function AthletePage({ session }: { session: Session }) {
                     Context"; locked for non-subscribers) */}
                 <TierCard
                   tierNumber={3}
-                  title="Make it Personal"
+                  title="AI Programming"
                   unlocks="Goals, schedule, equipment & anything the AI should know"
                   status={savedStatus.tier3}
                   expanded={t3Expanded}
@@ -2270,6 +2464,7 @@ export default function AthletePage({ session }: { session: Session }) {
                       : undefined
                   }
                   lockMessage="Requires AI Programming or All Access subscription"
+                  lockSummary="Your training program, built from your evaluation."
                   lockPitch={
                     <div style={{ marginBottom: 12 }}>
                       <p style={{ fontWeight: 700, fontSize: 15, margin: 0, marginBottom: 6, color: 'var(--text)' }}>
@@ -2843,7 +3038,7 @@ export default function AthletePage({ session }: { session: Session }) {
                       })()}
                       {ready && !goal.trim() && (
                         <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: -6 }}>
-                          No goal set — add one in Make it Personal above and the program builds toward it.
+                          No goal set — add one in Step 3 above and the program builds toward it.
                         </span>
                       )}
                       {tierBlocked && (
@@ -2972,7 +3167,7 @@ export default function AthletePage({ session }: { session: Session }) {
                                     <div key={ev.id} style={{ border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
                                       <button
                                         type="button"
-                                        onClick={() => setExpandedEvalId(isExpanded ? null : ev.id)}
+                                        onClick={() => { if (!isExpanded && kind === 'profile') markEvalSeen(ev.id); setExpandedEvalId(isExpanded ? null : ev.id); }}
                                         style={{
                                           width: '100%',
                                           display: 'flex',

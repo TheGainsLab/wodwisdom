@@ -33,7 +33,7 @@ export default function HomePage({ session }: { session: Session }) {
   // step 1 red after Basics saved, and green from a single unsaved lift.
   const [basicsDone, setBasicsDone] = useState(false);
   const [profileReviewed, setProfileReviewed] = useState(false);
-  // Step 3 (Make it Personal) is filled in, by the profile page's own rule.
+  // Step 3 (AI Programming) is filled in, by the profile page's own rule.
   const [step3Done, setStep3Done] = useState(false);
   const [hasEvaluation, setHasEvaluation] = useState(false);
   // Holds the Engine and not Programming: the server's answer.
@@ -43,6 +43,8 @@ export default function HomePage({ session }: { session: Session }) {
   const [nextUp, setNextUp] = useState<PositionAnswer | null>(null);
   const [hasEngineProgram, setHasEngineProgram] = useState(false);
   const [hasCompetitionLink, setHasCompetitionLink] = useState(false);
+  // Their newest evaluation, as its own first lines say it (see the card).
+  const [evaluationCard, setEvaluationCard] = useState<{ when: string; headline: string; priority: string } | null>(null);
   const [loading, setLoading] = useState(true);
 
   const hasProgramming = isAdmin || hasFeature('programming');
@@ -83,6 +85,25 @@ export default function HomePage({ session }: { session: Session }) {
         setHasEvaluation(answer?.page.has_evaluation === true);
         setEngineOnly(answer?.page.engine_only === true);
         setHasProgram(!!(progRes.data && progRes.data.length > 0));
+        if (answer?.page.has_evaluation === true) {
+          // Read after the page is up; a failed read leaves the card out.
+          const { data } = await supabase
+            .from('profile_evaluations')
+            .select('structured_evaluation, created_at')
+            .eq('user_id', session.user.id).eq('visible', true).eq('status', 'complete')
+            .order('created_at', { ascending: false }).limit(1)
+            .then((r) => r, () => ({ data: null }));
+          const row = ((data as unknown[] | null) ?? [])[0] as { structured_evaluation?: { headline_takeaway?: unknown; weaknesses_and_priorities?: unknown } | null; created_at?: string | null } | undefined;
+          const headline = typeof row?.structured_evaluation?.headline_takeaway === 'string' ? row.structured_evaluation.headline_takeaway.trim() : '';
+          const first = Array.isArray(row?.structured_evaluation?.weaknesses_and_priorities) ? row.structured_evaluation.weaknesses_and_priorities[0] : null;
+          if (!cancelled) {
+            setEvaluationCard(row ? {
+              when: row.created_at ? new Date(row.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '',
+              headline,
+              priority: typeof first === 'string' ? first.trim() : '',
+            } : null);
+          }
+        }
         if (progRes.data && progRes.data.length > 0) {
           // Read after the page is up; a failed read leaves the plain card.
           const { data } = await supabase.functions.invoke('program-position', { body: {} }).catch(() => ({ data: null }));
@@ -108,6 +129,13 @@ export default function HomePage({ session }: { session: Session }) {
   // evaluation stay one tile away. Programming / All Access keep this card:
   // the evaluation is required for a program.
   const showWelcomeCard = !hasEvaluation && !engineOnly;
+
+  // ── After the evaluation, on a free account (2026-12-27). The welcome
+  // card retires the moment an evaluation exists and nothing took its place:
+  // Home did not mention the evaluation again. This card says what it found,
+  // in its own first lines, and gives the two next steps. The offer opens on
+  // the profile, under the evaluation — never straight to checkout.
+  const showEvaluationCard = hasEvaluation && !hasProgramming && !hasEngine && evaluationCard != null;
 
   // ── Context card: the single most relevant next action. ──
   const primary = ((): { kicker?: string; title: string; body: string; cta: string; to: string; also?: { label: string; to: string } } | null => {
@@ -152,6 +180,8 @@ export default function HomePage({ session }: { session: Session }) {
     // Coach personal" card below is the hero — don't stack a generic Coach card
     // on top of it. Once fully set up, show the plain Coach invite.
     if (!hasProfile || !hasCompetitionLink) return null;
+    // One next action per screen: the evaluation card is it.
+    if (showEvaluationCard) return null;
     return { title: 'Ask the AI Coach', body: 'Get coaching answers from the full knowledge base — 3 free questions to start.', cta: 'Try the Coach', to: '/chat' };
   })();
 
@@ -233,6 +263,28 @@ export default function HomePage({ session }: { session: Session }) {
                   <button type="button" onClick={() => navigate(primary.also!.to)} style={{ background: 'none', border: 'none', padding: '2px 4px', margin: '-6px 0 4px', fontSize: 13, color: 'var(--text-dim)', textDecoration: 'underline', cursor: 'pointer', textAlign: 'left' }}>
                     {primary.also.label}
                   </button>
+                )}
+
+                {showEvaluationCard && evaluationCard && (
+                  <div className="settings-card" style={{ textAlign: 'left', borderColor: 'var(--accent)' }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.8px', color: '#2ec486', marginBottom: 6 }}>
+                      Your evaluation{evaluationCard.when ? ` · ${evaluationCard.when}` : ''}
+                    </div>
+                    <h2 className="settings-card-title" style={{ marginBottom: 8, color: 'var(--text)', lineHeight: 1.4 }}>
+                      {evaluationCard.headline || 'Your evaluation is ready'}
+                    </h2>
+                    {evaluationCard.priority && (
+                      <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5, marginBottom: 14 }}>
+                        <strong style={{ color: 'var(--text)' }}>Top priority:</strong> {evaluationCard.priority}
+                      </div>
+                    )}
+                    <button type="button" className="auth-btn" style={{ width: '100%', padding: '11px 0', fontSize: 14 }} onClick={() => navigate('/profile?offer=1')}>
+                      Turn it into my program →
+                    </button>
+                    <button type="button" className="auth-btn" style={{ width: '100%', padding: '11px 0', fontSize: 14, marginTop: 8, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)' }} onClick={() => navigate('/profile?evaluation=1')}>
+                      Read my evaluation
+                    </button>
+                  </div>
                 )}
 
                 {/* Resident welcome card — the "explain it all" banner,

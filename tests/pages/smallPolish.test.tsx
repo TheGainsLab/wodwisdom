@@ -90,7 +90,7 @@ describe('Profile, Step 3: a required field left blank', () => {
   const READY = { units: 'lbs', age: 51, height: 75, bodyweight: 225, gender: 'male', athletic_reviewed_at: '2026-11-20T10:00:00.000Z', lifts: {}, skills: {}, conditioning: {}, days_per_week: null, goal: '', t3_intro_seen_at: '2026-11-20T10:00:00.000Z' };
   const openStep3 = async () => {
     const page = await openProfile(READY, true);
-    fireEvent.click(page.getByText('Make it Personal'));
+    fireEvent.click(page.getByText('AI Programming', { selector: 'h2' }));
     return page;
   };
 
