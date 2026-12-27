@@ -85,25 +85,13 @@ export default function HomePage({ session }: { session: Session }) {
         setHasEvaluation(answer?.page.has_evaluation === true);
         setEngineOnly(answer?.page.engine_only === true);
         setHasProgram(!!(progRes.data && progRes.data.length > 0));
-        if (answer?.page.has_evaluation === true) {
-          // Read after the page is up; a failed read leaves the card out.
-          const { data } = await supabase
-            .from('profile_evaluations')
-            .select('structured_evaluation, created_at')
-            .eq('user_id', session.user.id).eq('visible', true).eq('status', 'complete')
-            .order('created_at', { ascending: false }).limit(1)
-            .then((r) => r, () => ({ data: null }));
-          const row = ((data as unknown[] | null) ?? [])[0] as { structured_evaluation?: { headline_takeaway?: unknown; weaknesses_and_priorities?: unknown } | null; created_at?: string | null } | undefined;
-          const headline = typeof row?.structured_evaluation?.headline_takeaway === 'string' ? row.structured_evaluation.headline_takeaway.trim() : '';
-          const first = Array.isArray(row?.structured_evaluation?.weaknesses_and_priorities) ? row.structured_evaluation.weaknesses_and_priorities[0] : null;
-          if (!cancelled) {
-            setEvaluationCard(row ? {
-              when: row.created_at ? new Date(row.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '',
-              headline,
-              priority: typeof first === 'string' ? first.trim() : '',
-            } : null);
-          }
-        }
+        // What the evaluation said is the server's answer; the page shows it.
+        const newest = answer?.page.evaluation.newest ?? null;
+        setEvaluationCard(newest ? {
+          when: newest.created_at ? new Date(newest.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '',
+          headline: newest.headline ?? '',
+          priority: newest.top_priority ?? '',
+        } : null);
         if (progRes.data && progRes.data.length > 0) {
           // Read after the page is up; a failed read leaves the plain card.
           const { data } = await supabase.functions.invoke('program-position', { body: {} }).catch(() => ({ data: null }));

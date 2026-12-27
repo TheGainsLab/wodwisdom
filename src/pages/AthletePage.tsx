@@ -855,7 +855,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // The save Step 2 makes by itself (see quietSave): lost its connection last
   // time, and a nudge to run again after an edit made while one was on its way.
   const [autosaveOffline, setAutosaveOffline] = useState(false);
-  const [autosaveKick, setAutosaveKick] = useState(0);
+  const [autosaveKick, setAutosaveKick] = useState<object>({});
 
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -1228,8 +1228,8 @@ export default function AthletePage({ session }: { session: Session }) {
   const startedRef = useRef(false);
   // Every edit, counted: a save that was sent before a later edit must not
   // mark the form as saved (see the quiet save in saveProfile).
-  const editCountRef = useRef(0);
-  const [editTick, setEditTick] = useState(0);
+  const lastEditRef = useRef<object>({});
+  const [editTick, setEditTick] = useState<object>({});
   /** restored: an unsaved draft put back at load. The form is changed, so the
    *  save prompt shows, but nothing was typed on this visit: not a start. */
   const markDirty = (restored = false) => {
@@ -1240,8 +1240,10 @@ export default function AthletePage({ session }: { session: Session }) {
       track('profile_started', { step_done: steps?.highestCompleteTier ?? 0 });
     }
     interactedRef.current = true;
-    editCountRef.current += 1;
-    setEditTick((n) => n + 1);
+    // A new mark for each edit: a save knows whether anything was typed after it began.
+    const mark = {};
+    lastEditRef.current = mark;
+    setEditTick(mark);
     setIsDirty(true);
   };
 
@@ -1591,7 +1593,7 @@ export default function AthletePage({ session }: { session: Session }) {
   // box, no tidying of the boxes being typed in, and never `review`.
   const saveProfile = async (overrides?: { equipment?: Record<string, boolean>; review?: boolean; intake?: Record<string, string>; section?: 'schedule'; quiet?: boolean }): Promise<ProfileSteps | false> => {
     const quiet = overrides?.quiet === true;
-    const editsAtStart = editCountRef.current;
+    const editAtStart = lastEditRef.current;
     if (!quiet) {
       setSaving(true);
       setError('');
@@ -1667,7 +1669,7 @@ export default function AthletePage({ session }: { session: Session }) {
       setAutosaveOffline(false);
       setSteps(stepsQuiet);
       setPage(pageQuiet);
-      if (editCountRef.current === editsAtStart) {
+      if (lastEditRef.current === editAtStart) {
         // Nothing typed since it was sent: what is on screen is what is stored.
         setIsDirty(false);
         setSavedSched({ days: daysPerWeek, len: sessionLengthMinutes });
@@ -1682,7 +1684,7 @@ export default function AthletePage({ session }: { session: Session }) {
         };
       } else {
         // Edited while it was on its way: save again.
-        setAutosaveKick((n) => n + 1);
+        setAutosaveKick({});
       }
       return stepsQuiet;
     }
