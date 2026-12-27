@@ -1,3 +1,4 @@
+import { askWithOneRetry, failureProps, type ProviderFailure } from "../_shared/coach-provider-failure.ts";
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MODELS } from "../_shared/model-profiles.ts";
 import { buildProposeCoachNoteTool, COACH_NOTE_PROMPT, type CoachNote, noteExpiry, repeatedRequest, SAVED_REQUESTS_RULES_COACH } from "../_shared/coach-notes.ts";
@@ -1239,15 +1240,31 @@ Deno.serve(async (req) => {
         messages,
       }), { headers: { ...cors, "Content-Type": "application/json" } });
     }
-    const claudeResp = await fetch("https://api.anthropic.com/v1/messages", {
+    // A rejection is recorded (app_events "coach_error": status and the
+    // provider's reason, nothing the member typed), so it can be seen who was
+    // turned away and why. Best-effort: a failed write never blocks the reply.
+    const recordProviderFailure = async (f: ProviderFailure, at: Parameters<typeof failureProps>[1]) => {
+      console.error(`[chat] provider rejected the request (${at.where}, attempt ${at.attempt}): ${f.status} ${f.text.slice(0, 300)}`);
+      try {
+        const res = dryRun ? { error: null } : await supa.from("app_events").insert({ user_id: user.id, event: "coach_error", props: failureProps(f, at) });
+        if (res.error) console.warn("[chat] could not record a provider failure:", res.error.message);
+      } catch (e) {
+        console.warn("[chat] could not record a provider failure:", (e as Error).message);
+      }
+    };
+    // The provider's own trouble (busy, overloaded, a server error) is tried
+    // once more before the member is told anything (2026-12-27).
+    const firstCall = await askWithOneRetry(() => fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: ANTHROPIC_HEADERS,
       body: JSON.stringify(claudeBody),
-    });
+    }));
+    const claudeResp = firstCall.resp;
+    for (let i = 0; i < firstCall.failures.length; i++) {
+      await recordProviderFailure(firstCall.failures[i], { where: "first_call", attempt: i + 1, answered_after_retry: claudeResp.ok });
+    }
 
     if (!claudeResp.ok) {
-      const err = await claudeResp.json();
-      console.error("Claude API error:", err);
       return new Response(JSON.stringify({ error: "Failed to generate response" }), {
         status: 500,
         headers: { ...cors, "Content-Type": "application/json" },
@@ -2032,6 +2049,7 @@ Deno.serve(async (req) => {
             if (!resp.ok) {
               const errBody = await resp.text().catch(() => "");
               console.error(`[chat] continuation leg ${leg + 1} failed: ${resp.status} ${errBody.slice(0, 300)}`);
+              await recordProviderFailure({ status: resp.status, text: errBody }, { where: "follow_up", attempt: 1, answered_after_retry: false });
               break;
             }
           }
