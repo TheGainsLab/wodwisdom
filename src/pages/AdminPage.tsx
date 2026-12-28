@@ -273,6 +273,9 @@ export default function AdminPage({ session }: { session: Session }) {
   const [competitionFilter, setCompetitionFilter] = useState<CompetitionFilter>(() => (searchParams.get('comp') as CompetitionFilter) || 'all');
   const [stageFilter, setStageFilter] = useState<string>(() => searchParams.get('stage') ?? 'all');
   const [groupFilter, setGroupFilter] = useState<string>(() => searchParams.get('group') ?? 'all');
+  // Unsubscribed is a tab of its own beside the stages, not a stage: someone
+  // can unsubscribe at any stage, so they keep their stage and its count.
+  const [unsubOnly, setUnsubOnly] = useState(() => searchParams.get('unsub') === '1');
   // Admin accounts are not members: left out of the list and of every count
   // unless asked for (to find your own test account).
   const [showAdmins, setShowAdmins] = useState(false);
@@ -291,9 +294,10 @@ export default function AdminPage({ session }: { session: Session }) {
     if (competitionFilter !== 'all') p.set('comp', competitionFilter);
     if (stageFilter !== 'all') p.set('stage', stageFilter);
     if (stageFilter !== 'all' && groupFilter !== 'all') p.set('group', groupFilter);
+    if (unsubOnly) p.set('unsub', '1');
     if (dupNamesOnly) p.set('dup', '1');
     setSearchParams(p, { replace: true });
-  }, [activeTab, viewFilter, userSearch, userSort, productFilter, signalOnly, competitionFilter, stageFilter, groupFilter, dupNamesOnly, setSearchParams]);
+  }, [activeTab, viewFilter, userSearch, userSort, productFilter, signalOnly, competitionFilter, stageFilter, groupFilter, unsubOnly, dupNamesOnly, setSearchParams]);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
@@ -460,6 +464,7 @@ export default function AdminPage({ session }: { session: Session }) {
   const activeViewFilter = getViewFilter(viewFilter);
   const filteredUsers = members.filter(u => {
     if (activeViewFilter && !activeViewFilter.test(u)) return false;
+    if (unsubOnly && !u.email_opt_out) return false;
     if (stageFilter !== 'all' && stageOfUser(u).stage !== stageFilter) return false;
     if (stageFilter !== 'all' && groupFilter !== 'all' && stageOfUser(u).group !== groupFilter) return false;
     if (productFilter !== 'all' && !(u.entitlements ?? []).includes(productFilter)) return false;
@@ -509,6 +514,9 @@ export default function AdminPage({ session }: { session: Session }) {
   // (the 2026-12-22 migration) the stage is shown as one list.
   const knowsContact = users.some(u => u.personal_email_count !== undefined);
   const splitList = stageFilter !== 'all' && knowsContact;
+  // The list says who unsubscribed once the 2026-12-28 migration has run;
+  // before that the Unsubscribed tab and badge are not shown.
+  const knowsOptOut = users.some(u => u.email_opt_out !== undefined);
   const toGo = filteredUsers.filter(u => !u.last_personal_email_at);
   const contacted = filteredUsers.filter(u => !!u.last_personal_email_at);
 
@@ -568,6 +576,14 @@ export default function AdminPage({ session }: { session: Session }) {
                             }}
                           >
                             {u.past_user_unsubscribed ? 'past user · unsubscribed' : 'past user'}
+                          </span>
+                        )}
+                        {u.email_opt_out && (
+                          <span
+                            title="Unsubscribed from email: group emails skip them, and a personal note asks you to confirm first"
+                            style={{ fontSize: 10, fontWeight: 700, color: '#e74c3c', background: '#e74c3c20', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
+                          >
+                            unsubscribed
                           </span>
                         )}
                         {u.role === 'admin' && (
@@ -873,13 +889,25 @@ export default function AdminPage({ session }: { session: Session }) {
                     return (
                       <button
                         key={s.key}
-                        className={'source-btn ' + (stageFilter === s.key ? 'active' : '')}
-                        onClick={() => { setStageFilter(s.key); setGroupFilter('all'); }}
+                        className={'source-btn ' + (!unsubOnly && stageFilter === s.key ? 'active' : '')}
+                        onClick={() => { setStageFilter(s.key); setGroupFilter('all'); setUnsubOnly(false); }}
                       >
                         {s.label} <span style={{ opacity: 0.6 }}>{count}</span>
                       </button>
                     );
                   })}
+                  {/* Not a stage: its people are also counted in their stage
+                      above, so this count is not part of the All total. */}
+                  {knowsOptOut && (
+                    <button
+                      className={'source-btn ' + (unsubOnly ? 'active' : '')}
+                      onClick={() => { setUnsubOnly(true); setStageFilter('all'); setGroupFilter('all'); }}
+                      title="People with an account who have unsubscribed from email. Each is still counted in their stage."
+                      style={{ marginLeft: 12 }}
+                    >
+                      Unsubscribed <span style={{ opacity: 0.6 }}>{members.filter(u => u.email_opt_out).length}</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* The chosen stage's sub-groups: who in it needs what. */}
@@ -968,6 +996,15 @@ export default function AdminPage({ session }: { session: Session }) {
                       </button>
                     </div>
                   </>
+                )}
+
+                {unsubOnly && (
+                  <div style={{ marginBottom: 12, padding: '12px 16px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
+                    <div style={{ fontSize: 13, fontWeight: 700 }}>Unsubscribed</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                      Have an account and used the unsubscribe link. Automatic and group emails skip them; a personal note asks you to confirm first. Each is still counted in their stage.
+                    </div>
+                  </div>
                 )}
 
                 {/* The chosen stage as a list to get through: what these people

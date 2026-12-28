@@ -1,8 +1,9 @@
 /**
- * email-unsubscribe — the opt-out endpoint behind every automated email's
- * unsubscribe link (CAN-SPAM compliance; July '26 review).
+ * email-unsubscribe — the opt-out endpoint behind the unsubscribe link of
+ * every automated email and every hand-sent group email (CAN-SPAM
+ * compliance; July '26 review).
  *
- * GET ?u=<user_id>&t=<hmac> — the token is HMAC-SHA256(user_id) under
+ * GET (or a mail client's one-click POST) ?u=<user_id>&t=<hmac> — the token is HMAC-SHA256(user_id) under
  * LIFECYCLE_CRON_KEY, minted by _shared/checkout-emails.ts unsubscribeUrl().
  * On a valid token, sets profiles.email_opt_out = true (via the
  * service-role-only set_email_opt_out RPC) and returns a tiny confirmation
@@ -49,6 +50,6 @@ Deno.serve(async (req) => {
 
   return page(
     "You're unsubscribed",
-    "You won't receive automated emails from The Gains Lab anymore. Account and billing emails (receipts, password resets) still arrive as needed.",
+    "You won't receive automated or group emails from The Gains Lab anymore. Account and billing emails (receipts, password resets) still arrive as needed.",
   );
 });

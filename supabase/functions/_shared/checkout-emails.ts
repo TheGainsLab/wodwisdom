@@ -23,7 +23,7 @@ export const SITE = "https://www.thegainslab.com";
 // CAN-SPAM requires a physical postal address in commercial email. Set the
 // BUSINESS_POSTAL_ADDRESS function secret to the real address (PO box or
 // registered-agent address is fine).
-const POSTAL_ADDRESS = Deno.env.get("BUSINESS_POSTAL_ADDRESS") || "The Gains Lab, United States";
+export const POSTAL_ADDRESS = Deno.env.get("BUSINESS_POSTAL_ADDRESS") || "The Gains Lab, United States";
 
 // Unsubscribe tokens: HMAC-SHA256(user_id) under LIFECYCLE_CRON_KEY (the
 // lifecycle secret doubles as the signing key — one secret to manage). If
