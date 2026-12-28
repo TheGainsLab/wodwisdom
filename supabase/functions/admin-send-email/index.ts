@@ -1,5 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { POSTAL_ADDRESS, unsubscribeUrl } from "../_shared/checkout-emails.ts";
+import { groupFooterHtml, isGroupSend, listUnsubscribeHeaders, manualSendDecision } from "../_shared/manual-email.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -26,7 +28,7 @@ interface RenderedTemplate {
   html: string;
 }
 
-function renderWelcomeBack(name: string): RenderedTemplate {
+function renderWelcomeBack(name: string, footerHtml: string): RenderedTemplate {
   const ctaUrl = `${SITE_URL}/auth?next=/`;
   const safeName = escapeHtml(name);
   const html = `
@@ -47,7 +49,7 @@ function renderWelcomeBack(name: string): RenderedTemplate {
       </ul>
       <p>No rush on those. You already have an account — <a href="${ctaUrl}" style="color: #ff3a3a;">start with the free chat</a>.</p>
       <p>— Matt<br/>The Gains Lab</p>
-      <p style="font-size: 11px; color: #888; margin-top: 32px;">You're getting this because you signed up for The Gains Lab.</p>
+      ${footerHtml}
     </div>
   `.trim();
   return {
@@ -80,7 +82,7 @@ interface InboundAttachment {
   content_base64: string;
 }
 
-function renderCustom(subject: string, body: string, name: string, attachments: InboundAttachment[], evalHtml = "", evalHeadline: string | null = null): RenderedTemplate {
+function renderCustom(subject: string, body: string, name: string, attachments: InboundAttachment[], evalHtml = "", evalHeadline: string | null = null, footerHtml = ""): RenderedTemplate {
   // Body comes from the admin composer as plain-text-with-extras. Four
   // kinds of formatting are supported:
   //   1. Blank-line-separated paragraphs -> <p> blocks
@@ -154,10 +156,9 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
       return `<img src="cid:${escapeHtml(cid)}" alt="" style="${IMG_STYLE}" />`;
     }),
   );
-  // Custom messages are 1:1 personal check-ins — no "you're getting this
-  // because…" footer. They should read like a regular note from a person.
-  // Templated sends (e.g. welcome_back) still carry their own disclosure
-  // and, eventually, an unsubscribe link for bulk campaigns.
+  // A personal note (1:1) has no footer: it should read like a regular
+  // note from a person. A group email (the same message to several people)
+  // gets footerHtml, the small unsubscribe line, as its last element.
   // Left-aligned (margin: 0, not auto): a personal note hugs the left edge
   // of the mail client like human-typed email does — a centered column in a
   // wide Gmail window reads as newsletter chrome. Max-width kept for line
@@ -178,7 +179,7 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
   });
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0; color: #1a1a1a; line-height: 1.6;">
-      ${finalParas.join("\n      ")}${evalHtml}
+      ${finalParas.join("\n      ")}${evalHtml}${footerHtml ? "\n      " + footerHtml : ""}
     </div>
   `.trim();
   return {
@@ -323,7 +324,7 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { user_id, template_key, subject, body: customBody, campaign_key, attachments: rawAttachments, include_evaluation, include_cta } = body || {};
+    const { user_id, template_key, subject, body: customBody, campaign_key, attachments: rawAttachments, include_evaluation, include_cta, group, confirm_opted_out } = body || {};
     if (!user_id || !template_key) {
       return new Response(
         JSON.stringify({ error: "user_id and template_key are required" }),
@@ -334,7 +335,7 @@ Deno.serve(async (req) => {
     // Look up the recipient's email and name
     const { data: recipientProfile } = await supa
       .from("profiles")
-      .select("email, full_name")
+      .select("email, full_name, email_opt_out")
       .eq("id", user_id)
       .maybeSingle();
     if (!recipientProfile?.email) {
@@ -345,6 +346,44 @@ Deno.serve(async (req) => {
     }
 
     const recipientName = firstName(recipientProfile.full_name, recipientProfile.email);
+
+    // Unsubscribes (2026-12-28). A group email never goes to someone who
+    // opted out; a personal note does only once the admin has seen the
+    // warning and confirmed. Answered with 200 + ok:false so the composer
+    // (and any caller sending to a list) can read the reason and carry on.
+    const groupSend = isGroupSend(template_key, group);
+    const decision = manualSendDecision({
+      optedOut: recipientProfile.email_opt_out === true,
+      group: groupSend,
+      confirmedOptedOut: confirm_opted_out === true,
+    });
+    if (decision === "skip_opted_out") {
+      return new Response(
+        JSON.stringify({ ok: false, code: "opted_out", error: "Not sent: this person has unsubscribed, and group emails skip anyone who has." }),
+        { status: 200, headers: { ...cors, "Content-Type": "application/json" } },
+      );
+    }
+    if (decision === "confirm_opted_out") {
+      return new Response(
+        JSON.stringify({ ok: false, code: "opted_out_confirm", error: "This person has unsubscribed. A personal note can still be sent, but only if you confirm." }),
+        { status: 200, headers: { ...cors, "Content-Type": "application/json" } },
+      );
+    }
+
+    // A group email must carry a working unsubscribe link. No link (the
+    // signing secret is missing) means no send.
+    let footerHtml = "";
+    let unsubUrl: string | null = null;
+    if (groupSend) {
+      unsubUrl = await unsubscribeUrl(user_id);
+      if (!unsubUrl) {
+        return new Response(
+          JSON.stringify({ error: "Not sent: could not create the unsubscribe link (LIFECYCLE_CRON_KEY is not set)" }),
+          { status: 500, headers: { ...cors, "Content-Type": "application/json" } },
+        );
+      }
+      footerHtml = groupFooterHtml(unsubUrl, POSTAL_ADDRESS);
+    }
 
     // Validate attachments (custom template only). Reject anything
     // outside the image whitelist or above size/count limits.
@@ -389,7 +428,7 @@ Deno.serve(async (req) => {
     // Render the template
     let rendered: RenderedTemplate;
     if (template_key === "welcome_back") {
-      rendered = renderWelcomeBack(recipientName);
+      rendered = renderWelcomeBack(recipientName, footerHtml);
     } else if (template_key === "custom") {
       const customSubject = typeof subject === "string" ? subject : "";
       const customText = typeof customBody === "string" ? customBody : "";
@@ -443,7 +482,7 @@ Deno.serve(async (req) => {
       if (!evalHtml && include_cta === true) {
         evalHtml = "\n      " + renderCtaBlock();
       }
-      rendered = renderCustom(customSubject, customText, recipientName, attachments, evalHtml, evalHeadline);
+      rendered = renderCustom(customSubject, customText, recipientName, attachments, evalHtml, evalHeadline, footerHtml);
     } else {
       return new Response(
         JSON.stringify({ error: `Unknown template_key: ${template_key}` }),
@@ -460,6 +499,7 @@ Deno.serve(async (req) => {
       html: rendered.html,
       reply_to: FROM_EMAIL,
     };
+    if (unsubUrl) resendPayload.headers = listUnsubscribeHeaders(unsubUrl);
     if (attachments.length > 0) {
       resendPayload.attachments = attachments.map((a) => ({
         filename: a.filename,
