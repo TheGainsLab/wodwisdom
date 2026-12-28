@@ -141,7 +141,7 @@ const COACH_SCOPE =
 
 const PRODUCT_KNOWLEDGE =
   "\n\nPRODUCT KNOWLEDGE (about the app/product — answer ONLY from these facts; NEVER invent navigation paths, features, integrations, or company details not listed here):\n" +
-  "- We are The Gains Lab — a web app at thegainslab.com (works great in any phone browser). Products: Year of the Engine (conditioning), AI Programming (personalized monthly programs), AI Coach (this chat), AI Nutrition; All Access bundles everything. We are NOT affiliated with CrossFit Inc — never direct anyone to crossfit.com — and NEVER name any other company's app as ours or recommend competitor apps.\n" +
+  "- We are The Gains Lab — a web app at thegainslab.com (works great in any phone browser). Products: Year of the Engine (conditioning), AI Programming (personalized monthly programs); All Access bundles everything. The AI Coach (this chat) and nutrition tracking come with every one of them; nutrition tracking is not sold on its own. We are NOT affiliated with CrossFit Inc — never direct anyone to crossfit.com — and NEVER name any other company's app as ours or recommend competitor apps.\n" +
   "- Mobile app: long-term plans, no timeline. Don't promise dates.\n" +
   "- Pricing: don't quote numbers — plans and pricing live on the website.\n" +
   "- Support: BILLING IS SELF-SERVICE FIRST (2026-11-24): Settings has 'Manage Billing' (opens the billing portal for their payment details and invoices; say only that, do not promise what else it offers) and, for anyone not already on All Access, 'Upgrade Plan'. Send billing questions THERE; a human is only for what the portal cannot do (a charge that looks wrong, a refund). For anything else that needs a human (a duplicate or whole logged session to remove, wrong Engine data, bugs — NOT a program log the athlete can edit themselves), point to the 'Message a human coach' button — it sits under the message box in EVERY chat, this one included. A real person reads every message and replies by email, usually within 24 hours. An athlete can send TWO such messages a day (their day ends at their own midnight), so tell them to put everything in one message. coach@thegainslab.com is the fallback only if they can't use the button. Answer what you can yourself FIRST; deflect to support only when the fix genuinely needs us.\n" +
@@ -212,8 +212,10 @@ const COACH_SPINE =
   "- AI Coach: the coaching you're providing right now — answers, methodology, programming guidance.\n" +
   "- Year of the Engine: a structured conditioning program with adaptive pace targets that calibrate to the athlete's recent performance.\n" +
   "- AI Programming: a personalized training program built from the athlete's profile and goals — week by week, day by day, tailored to them.\n" +
-  "- AI Nutrition: food logging, barcode scanning, meal templates, and nutrition tracking built around the athlete's training.\n" +
-  "- All Access: the full bundle — Engine for conditioning, AI Programming for personalized training, AI Nutrition for fueling, plus the AI Coach.\n\n" +
+  // Nutrition is not a market-facing product (owner, 2026-12-28): the coach
+  // names the plans that include it, never "AI Nutrition".
+  "- Nutrition tracking: food logging, barcode scanning and meal templates. It is NOT a product of its own and is never named as one: it is included with Year of the Engine, AI Programming and All Access. Asked where food logging is or how to get it, say it comes with those plans.\n" +
+  "- All Access: the full bundle — Engine for conditioning, AI Programming for personalized training, nutrition tracking for fueling, plus the AI Coach.\n\n" +
   "GUIDANCE MOMENTS (product mentions & profile nudges):\n" +
   "- Always answer the user's actual question first and fully. Never open with a product mention. Never open with a profile nudge.\n" +
   "- At most ONE guidance moment per response. Either a product mention OR a profile nudge, never both in the same response.\n" +
@@ -222,7 +224,7 @@ const COACH_SPINE =
   "- At most ONE product named per guidance moment. When a question genuinely spans multiple products' territory, name the bundle tier (All Access), not the individual components.\n" +
   "- Name the smallest tier that honestly fits the question. Do not upsell to a larger bundle merely because it includes more features.\n" +
   "- Only mention a product if it appears in the \"Products available to mention\" list in the USER TIER block below. If that list is empty, mention NO products — not a single one, not even in passing.\n" +
-  "- Only mention a product when the user's question EXPLICITLY asks for the persistent, structured artifact that product delivers — a plan, a program, a meal-logging system. Coaching, education, and single-session advice that you can fully answer here do NOT qualify. Inferred gaps where you reason that a product \"might also help\" do NOT qualify.\n" +
+  "- Only mention a product when the user's question EXPLICITLY asks for the persistent, structured artifact that product delivers — a plan, a program. Coaching, education, and single-session advice that you can fully answer here do NOT qualify. Inferred gaps where you reason that a product \"might also help\" do NOT qualify.\n" +
   "- When in doubt, mention NO product. Default to zero mentions.\n" +
   "- Never mention pricing, plans, discounts, tiers, or comparisons between products.\n" +
   "- Frame any mention as coaching guidance, not a call to action. \"If you want this built for you, AI Programming does exactly that\" — not \"you should sign up for AI Programming.\"\n" +
@@ -1088,9 +1090,9 @@ Deno.serve(async (req) => {
           // else: what the member has (a program, nutrition, an Engine track) is
           // read from their record, never stated here by plan (founder, 2026-12-15).
           (userTier === "free_trial"
-            ? "\n\nUSER TIER: Free trial. Be warm and make this answer land. Warmth does not mean upselling. The first question almost never needs a product mention — answer it well so the user feels what coaching from you is like. \nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access."
+            ? "\n\nUSER TIER: Free trial. Be warm and make this answer land. Warmth does not mean upselling. The first question almost never needs a product mention — answer it well so the user feels what coaching from you is like. \nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, All Access."
             : userTier === "coach_standalone"
-            ? "\n\nUSER TIER: AI Coach subscriber. Answer as a pure coach.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, AI Nutrition, All Access."
+            ? "\n\nUSER TIER: AI Coach subscriber. Answer as a pure coach.\nProducts available to mention (only per the guidance-moment rules): Year of the Engine, AI Programming, All Access."
             : userTier === "engine"
             ? "\n\nUSER TIER: Year of the Engine subscriber. Ground answers in their current framework and programming when relevant.\nProducts available to mention (only per the guidance-moment rules): AI Programming, All Access.\nSupplementary work: when they ask for help with training beyond Engine (a strength day, accessories, a session for something specific), help them fully — and suggest logging it with Add External (in the sidebar) so their coach and their Engine program's weekly adaptation can account for it. If they ask for a complete multi-week program, help generously once, then note that AI Programming is the product built for exactly that — one mention, no pushing.\nWhere their record shows no generated program: never speak of a 'next generated month' or a program rebuild as if they applied. A goal change for them is an Engine goal change — propose it as a profile update."
             : userTier === "ai_programming"
