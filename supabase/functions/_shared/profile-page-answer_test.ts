@@ -115,3 +115,19 @@ Deno.test("units and basics: as saved; nothing is put in place of a missing one"
   assertEquals([answer({ features: ["engine"] }).engine_only, answer({ features: ["engine", "programming"] }).engine_only, answer({ features: ["engine"], role: "admin" }).engine_only, answer().engine_only], [true, false, false, false]);
   assertEquals([injuryBoxText("None"), injuryBoxText(" None "), injuryBoxText("Left knee"), injuryBoxText(null)], ["", "", "Left knee", ""]);
 });
+
+Deno.test("what the newest evaluation said: its headline and first priority, and only for the one that counts", () => {
+  const evaluations = [done("old", "2026-10-01T00:00:00Z"), done("new", "2026-12-10T00:00:00Z")];
+  const said = { headline_takeaway: " Strong, short of engine. ", weaknesses_and_priorities: ["Row a faster 2k.", "Learn muscle-ups."] };
+  assertEquals(answer({ evaluations, newestEvaluation: { id: "new", structured_evaluation: said } }).evaluation.newest,
+    { id: "new", created_at: "2026-12-10T00:00:00Z", headline: "Strong, short of engine.", top_priority: "Row a faster 2k." });
+  // No evaluation counts: nothing to say.
+  assertEquals(answer().evaluation.newest, null);
+  // One written before headlines, or not read: the evaluation is named, with no words put in its mouth.
+  assertEquals(answer({ evaluations, newestEvaluation: { id: "new", structured_evaluation: null } }).evaluation.newest,
+    { id: "new", created_at: "2026-12-10T00:00:00Z", headline: null, top_priority: null });
+  assertEquals(answer({ evaluations }).evaluation.newest?.headline, null);
+  // The words of an evaluation from before the archive are not given as the newest one's.
+  const returner = answer({ evaluations: [done("old", "2026-10-01T00:00:00Z")], newestEvaluation: { id: "old", structured_evaluation: said }, profile: { ...FULL, programs_archived_at: "2026-11-21T00:00:00Z" } });
+  assertEquals(returner.evaluation.newest, null);
+});

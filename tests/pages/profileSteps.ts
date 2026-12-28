@@ -20,6 +20,10 @@ export function profilePageOf(tables: Record<string, Row[]>, userId: string) {
     features: mine('user_entitlements').filter((e) => e.expires_at == null || Date.parse(String(e.expires_at)) > now).map((e) => String(e.feature)),
     evaluations: mine('profile_evaluations').map((e) => ({ id: String(e.id), created_at: (e.created_at as string | null) ?? null, status: (e.status as string | null) ?? null, visible: (e.visible as boolean | null) ?? null })),
     otherEvaluations: [...mine('training_evaluations'), ...mine('nutrition_evaluations')].map((e) => ({ id: String(e.id), created_at: (e.created_at as string | null) ?? null })),
+    newestEvaluation: mine('profile_evaluations')
+      .filter((e) => e.visible === true && e.status === 'complete')
+      .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
+      .map((e) => ({ id: String(e.id), structured_evaluation: e.structured_evaluation ?? null }))[0] ?? null,
     hasProgram: mine('programs').some((p) => p.source === 'generated' && p.archived_at == null),
   });
   return JSON.parse(JSON.stringify({ profile_steps: steps, profile_page: page }));

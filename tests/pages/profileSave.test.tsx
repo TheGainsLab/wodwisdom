@@ -2,11 +2,17 @@
  * The profile page intake, Steps 1 and 2: every save must do what its button
  * says, and the screen must show the result at once, with no reload.
  *
- * Two saves exist on purpose (founder, 2026-11-25):
- *  - the floating pill, "Save work in progress": stores what is typed and
- *    never completes a step, so a member can leave and come back;
- *  - the section button, "Section complete — save my numbers": stores it
- *    and completes Step 2, which unlocks the evaluation.
+ * Until Step 2 is finished there is ONE save to tap (2026-12-27):
+ *  - what is typed saves by itself, and never completes a step, so a member
+ *    can leave and come back;
+ *  - the section button, "Finish Step 2 — unlock my evaluation": stores it
+ *    and completes Step 2, which unlocks the evaluation and brings the page
+ *    to it.
+ * Before that there were two (founder, 2026-11-25): a floating pill, "Save
+ * work in progress", did the storing. A member who tapped the pill saw it
+ * succeed and was never offered the evaluation. The pill is still there for
+ * a member whose Step 2 is already complete: their numbers load their
+ * training, so a change waits for their tap.
  *
  * 2026-11-25: a member who tapped the pill and then the section button had
  * Step 2 completed in the database while the screen stayed on the red
@@ -14,7 +20,7 @@
  * retaken when the unsaved-changes flag flipped, and the pill had already
  * cleared it.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { fireEvent, waitFor } from '@testing-library/react';
 import AthletePage from '../../src/pages/AthletePage';
 import { openPage, expectNoCrash, USER } from './harness';
@@ -44,7 +50,8 @@ const open = async (profile: Record<string, unknown> | null) => {
   expectNoCrash(page);
   return page;
 };
-const BUTTON = /Section complete — save my numbers/;
+const BUTTON = /Finish Step 2 — unlock my evaluation/;
+const RUN = /Run my evaluation/;
 const pill = () => document.querySelector('.unsaved-pill') as HTMLButtonElement | null;
 const saves = (page: Page) => page.fake.writes.filter((w) => w.table === 'athlete_profiles' && w.op === 'upsert').map((w) => w.payload as Record<string, unknown>);
 const lastSave = (page: Page) => saves(page).pop();
@@ -60,9 +67,10 @@ async function editSquat(page: Page, to: string) {
   if (!page.queryByDisplayValue('405') && !page.queryByDisplayValue('410')) fireEvent.click(page.getByText(/1RM Lifts/));
   const box = await waitFor(() => page.getByDisplayValue(/^(405|410)$/));
   fireEvent.change(box, { target: { value: to } });
-  await waitFor(() => expect(pill(), 'the pill did not appear after an edit').toBeTruthy());
 }
-const tapPill = async (page: Page) => { const before = saves(page).length; fireEvent.click(pill()!); await waitFor(() => expect(saves(page).length).toBe(before + 1)); await waitFor(() => expect(pill()).toBeNull()); };
+/** The save an unfinished Step 2 makes by itself, a moment after the last edit. */
+const savedByItself = async (page: Page, count: number) => { await waitFor(() => expect(saves(page).length, 'the numbers were not saved without a tap').toBe(count), { timeout: 5000 }); expect(pill(), 'the pill is shown while Step 2 is unfinished').toBeNull(); };
+const tapPill = async (page: Page) => { await waitFor(() => expect(pill(), 'the pill did not appear after an edit').toBeTruthy()); const before = saves(page).length; fireEvent.click(pill()!); await waitFor(() => expect(saves(page).length).toBe(before + 1)); await waitFor(() => expect(pill()).toBeNull()); };
 
 describe('Profile intake: Step 1', () => {
   it('saving Basics shows Step 1 complete and does not complete Step 2', async () => {
@@ -82,44 +90,84 @@ describe('Profile intake: Step 1', () => {
   });
 });
 
-describe('Profile intake: Step 2, the pill is a partial save', () => {
-  it('stores the numbers, does not complete Step 2, and the section button is still there', async () => {
+describe('Profile intake: Step 2 saves as it is typed', () => {
+  it('stores the numbers with no tap, does not complete Step 2, and the section button is still there', async () => {
     const page = await openStep2(FULL);
     await editSquat(page, '410');
-    await tapPill(page);
+    expect(pill(), 'the pill is shown while Step 2 is unfinished').toBeNull();
+    await savedByItself(page, 1);
     expect((lastSave(page)?.lifts as Record<string, number>).back_squat).toBe(410);
     expect(lastSave(page)?.athletic_reviewed_at ?? null).toBeNull();
     expect(completeCount(page)).toBe(1); // Step 1 only
     expect(page.getByText(BUTTON)).toBeTruthy();
-    expect(page.queryByText(/Run Evaluation/)).toBeNull();
-  });
+    expect(page.queryByText(RUN)).toBeNull();
+    // The box still holds what was typed, and the line under the button says it is kept.
+    expect(page.getByDisplayValue('410')).toBeTruthy();
+    expect(page.getByText('Saved as you go. Leave and come back any time. Blanks are fine.')).toBeTruthy();
+    expectNoCrash(page);
+  }, 30000);
 
   it('with core numbers blank it still just saves: no dialog, nothing completed', async () => {
     const page = await openStep2(SPARSE);
     await editSquat(page, '410');
-    await tapPill(page);
+    await savedByItself(page, 1);
     expect(page.queryByText('Some numbers are still blank')).toBeNull();
     expect(lastSave(page)?.athletic_reviewed_at ?? null).toBeNull();
     expect(completeCount(page)).toBe(1);
-  });
+  }, 30000);
 
-  it('can be used again and again without completing anything', async () => {
+  it('saves again after each later edit without completing anything', async () => {
     const page = await openStep2(FULL);
-    await editSquat(page, '410'); await tapPill(page);
-    await editSquat(page, '405'); await tapPill(page);
-    expect(saves(page).length).toBe(2);
+    await editSquat(page, '410'); await savedByItself(page, 1);
+    await editSquat(page, '405'); await savedByItself(page, 2);
+    expect((lastSave(page)?.lifts as Record<string, number>).back_squat).toBe(405);
     expect(saves(page).every((s) => (s.athletic_reviewed_at ?? null) === null)).toBe(true);
     expect(completeCount(page)).toBe(1);
-  });
+  }, 30000);
+
+  it('nothing typed, nothing saved', async () => {
+    const page = await openStep2(FULL);
+    await new Promise((r) => setTimeout(r, 1800));
+    expect(saves(page)).toEqual([]);
+  }, 30000);
+
+  it('a save that is refused says nothing, and the next edit is saved', async () => {
+    const page = await openStep2(FULL);
+    page.fake.failUpserts.add('athlete_profiles');
+    await editSquat(page, '410');
+    await new Promise((r) => setTimeout(r, 1800));
+    expect(saves(page)).toEqual([]);
+    expect(page.queryByText(/write refused/)).toBeNull();
+    page.fake.failUpserts.clear();
+    await editSquat(page, '405');
+    await savedByItself(page, 1);
+    expectNoCrash(page);
+  }, 30000);
+
+  it('leaving the page inside the wait saves what was typed', async () => {
+    const page = await openStep2(FULL);
+    await editSquat(page, '410');
+    const fake = page.fake;
+    page.unmount();
+    await waitFor(() => expect(fake.writes.filter((w) => w.table === 'athlete_profiles' && w.op === 'upsert').length).toBe(1));
+  }, 30000);
 });
 
 describe('Profile intake: Step 2, the section button completes the step', () => {
+  // What the page scrolled to (jsdom does not scroll).
+  const scrolledTo: Element[] = [];
+  const realScroll = Element.prototype.scrollIntoView;
+  beforeEach(() => { scrolledTo.length = 0; Element.prototype.scrollIntoView = function (this: Element) { scrolledTo.push(this); }; });
+  afterEach(() => { Element.prototype.scrollIntoView = realScroll; });
   const expectComplete = async (page: Page) => {
     await waitFor(() => expect(lastSave(page)?.athletic_reviewed_at, 'the save did not complete Step 2').toBeTruthy());
     await waitFor(() => expect(completeCount(page), 'the screen does not show Step 2 complete').toBe(2));
     expect(page.queryByText(BUTTON), 'the button still asks to be tapped').toBeNull();
-    expect(page.getAllByText(/Saved ✓/).length).toBeGreaterThan(0);
-    await waitFor(() => expect(page.getByText(/Run Evaluation/), 'the evaluation is not offered').toBeTruthy());
+    await waitFor(() => expect(page.getByText(RUN), 'the evaluation is not offered').toBeTruthy());
+    // The step closes and the page is brought to the evaluation card.
+    await waitFor(() => expect(page.queryByText(/1RM Lifts/), 'Step 2 stayed open').toBeNull());
+    expect(page.getByText('Your profile is ready')).toBeTruthy();
+    await waitFor(() => expect(scrolledTo.some((el) => el.contains(page.getByText('Your profile is ready'))), 'the page was not brought to the evaluation card').toBe(true));
     expectNoCrash(page);
   };
 
@@ -130,10 +178,10 @@ describe('Profile intake: Step 2, the section button completes the step', () => 
     await expectComplete(page);
   });
 
-  it('after the pill saved first (the path that was stuck)', async () => {
+  it('after the numbers saved by themselves first (the path that was stuck)', async () => {
     const page = await openStep2(FULL);
     await editSquat(page, '410');
-    await tapPill(page);
+    await savedByItself(page, 1);
     fireEvent.click(page.getByText(BUTTON));
     await expectComplete(page);
     expect(saves(page).length).toBe(2);
@@ -146,7 +194,7 @@ describe('Profile intake: Step 2, the section button completes the step', () => 
   });
 
   // 2026-12-11: the "Some numbers are still blank" dialog is gone from this
-  // button. The question is asked once, at Run Evaluation (below).
+  // button. The question is asked once, at the Run button (below).
   it('blank core numbers: it completes the step with what is there, and asks nothing', async () => {
     const page = await openStep2(SPARSE);
     await editSquat(page, '410');
@@ -166,7 +214,7 @@ describe('Profile intake: the last call before the evaluation runs', () => {
     const started: string[] = [];
     const real = page.fake.client.functions.invoke;
     page.fake.client.functions.invoke = ((name: string, ...rest: unknown[]) => { started.push(name); return (real as (...a: unknown[]) => unknown)(name, ...rest); }) as never;
-    const run = await waitFor(() => page.getByText(/Run Evaluation/));
+    const run = await waitFor(() => page.getByText(RUN));
     const evaluations = () => started.filter((n) => n === 'profile-analysis').length;
     return { page, run, evaluations };
   };
@@ -198,7 +246,7 @@ describe('Profile intake: the last call before the evaluation runs', () => {
     expect(page.queryByText('Anything else you want to tell us?')).toBeNull();
     expect(evaluations()).toBe(0);
     // Asked again on the next press while numbers are still blank.
-    fireEvent.click(page.getByText(/Run Evaluation/));
+    fireEvent.click(page.getByText(RUN));
     await waitFor(() => expect(page.getByText('Anything else you want to tell us?')).toBeTruthy());
     expectNoCrash(page);
   });
@@ -228,10 +276,13 @@ describe('Profile intake: the last call before the evaluation runs', () => {
 });
 
 describe('Profile intake: after Step 2 is complete', () => {
-  it('a later edit saved with the pill keeps the step complete', async () => {
+  it('a later edit waits for the pill, and saving it keeps the step complete', async () => {
     const page = await openStep2({ ...FULL, athletic_reviewed_at: '2026-11-20T10:00:00.000Z' });
     expect(completeCount(page)).toBe(2);
     await editSquat(page, '410');
+    // Complete already: nothing saves by itself, the pill is the save.
+    await new Promise((r) => setTimeout(r, 1800));
+    expect(saves(page)).toEqual([]);
     await tapPill(page);
     expect(lastSave(page)?.athletic_reviewed_at).toBe('2026-11-20T10:00:00.000Z');
     await waitFor(() => expect(completeCount(page)).toBe(2));

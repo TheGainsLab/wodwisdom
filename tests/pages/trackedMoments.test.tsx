@@ -157,7 +157,7 @@ describe('Profile step 3: the programming paywall for a member without it', () =
     await new Promise((r) => setTimeout(r, 50));
     expect(events(page.fake, 'paywall_hit'), 'counted before the step was opened').toEqual([]);
 
-    fireEvent.click(page.getByText('Make it Personal'));
+    fireEvent.click(page.getByText('AI Programming', { selector: 'h2' }));
     await waitFor(() => expect(events(page.fake, 'paywall_hit')).toEqual([expect.objectContaining({ feature: 'programming', at: 'step3' })]));
     expect(events(page.fake, 'upgrade_tapped')).toEqual([]);
 
@@ -167,7 +167,7 @@ describe('Profile step 3: the programming paywall for a member without it', () =
 
   it('with programming: the step is open to them, so opening it is not a paywall hit', async () => {
     const page = await open(['programming', 'ai_chat', 'nutrition']);
-    const card = page.queryByText('Make it Personal');
+    const card = page.queryByText('AI Programming', { selector: 'h2' });
     if (card) fireEvent.click(card);
     await new Promise((r) => setTimeout(r, 100));
     expect(events(page.fake, 'paywall_hit')).toEqual([]);

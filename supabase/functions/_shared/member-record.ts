@@ -1750,16 +1750,21 @@ export async function pullProfilePageRows(supa: SupabaseClient, userId: string, 
   evaluations: Array<{ id: string; created_at: string | null; status: string | null; visible: boolean | null }>;
   otherEvaluations: Array<{ id: string; created_at: string | null }>;
   hasProgram: boolean;
+  newestEvaluation: { id: string; structured_evaluation: unknown } | null;
 }> {
-  const [profile, account, evals, training, nutrition, program] = await Promise.all([
+  const [profile, account, evals, training, nutrition, program, newest] = await Promise.all([
     pullProfileRow(supa, userId),
     pullAccount(supa, userId),
     supa.from("profile_evaluations").select("id, created_at, status, visible").eq("user_id", userId).order("created_at", { ascending: false }).limit(200),
     supa.from("training_evaluations").select("id, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(200),
     supa.from("nutrition_evaluations").select("id, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(200),
     supa.from("programs").select("id").eq("user_id", userId).eq("source", "generated").is("archived_at", null).limit(1),
+    // What the newest finished, shown evaluation said (Home's card after the evaluation).
+    supa.from("profile_evaluations").select("id, structured_evaluation").eq("user_id", userId).eq("visible", true).eq("status", "complete").order("created_at", { ascending: false }).limit(1),
   ]);
+  const newestRow = ((must(newest, "profile_evaluations (newest)") ?? []) as Array<{ id: string; structured_evaluation: unknown }>)[0] ?? null;
   return {
+    newestEvaluation: newestRow ? { id: String(newestRow.id), structured_evaluation: newestRow.structured_evaluation ?? null } : null,
     profile,
     role: ((account.person as { role?: string | null } | null)?.role) ?? null,
     features: [...featuresInForce(account, now)],

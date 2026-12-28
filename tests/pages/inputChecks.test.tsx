@@ -49,7 +49,7 @@ describe('Profile: a conditioning time that cannot be read', () => {
     fireEvent.blur(mile);
     await waitFor(() => expect(page.getByText('Use minutes:seconds, e.g. 7:10')).toBeTruthy());
     expect(mile.value).toBe('775');
-    fireEvent.click(page.getByText(/Section complete — save my numbers/));
+    fireEvent.click(page.getByText(/Finish Step 2 — unlock my evaluation/));
     await waitFor(() => expect(page.container.textContent).toMatch(/1 Mile Run: Use minutes:seconds, e\.g\. 7:10\. Fix it under Conditioning Benchmarks/));
     await tick();
     expect(saves(page)).toEqual([]);
@@ -61,7 +61,7 @@ describe('Profile: a conditioning time that cannot be read', () => {
     fireEvent.change(mile, { target: { value: '710' } });
     fireEvent.blur(mile);
     await waitFor(() => expect(mile.value).toBe('7:10'));
-    fireEvent.click(page.getByText(/Section complete — save my numbers/));
+    fireEvent.click(page.getByText(/Finish Step 2 — unlock my evaluation/));
     await waitFor(() => expect(saves(page).length).toBe(1));
     expect(saves(page)[0].conditioning?.['1_mile_run']).toBe('7:10');
     expectNoCrash(page);

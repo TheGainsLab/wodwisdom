@@ -24,8 +24,10 @@ export const GENERATE_REMINDER =
   "Before you generate: review your profile and update anything that has changed. Your program is built from your profile.";
 export const NO_CREDIT_NOTE = "Subscribers receive ongoing monthly analysis automatically.";
 export const EVALUATION_USED = { label: "Free AI Evaluation · Used", title: "You've used your free evaluation" } as const;
+// 2026-12-27: Step 2 saves as it is typed until it is finished, and the
+// floating "Save work in progress" pill is gone for those members.
 export const SAVE_BUTTONS_HELP =
-  'Not finished? "Save work in progress" keeps what you\'ve entered so you can come back. Tap this button when the section is done to unlock your evaluation.';
+  "Saved as you go. Leave and come back any time. Blanks are fine.";
 export const STEP3_PITCH = {
   title: "The fun part comes with AI Programming.",
   body: "Tell us what you're training for — a competition, a PR, just feeling fitter — and your schedule: how many days, how much time. We combine it with everything your evaluation found and build a program that actually fits who you are and what you're after.",
@@ -84,6 +86,8 @@ export interface ProfilePageRows {
   otherEvaluations: ReadonlyArray<{ id: string; created_at: string | null }>;
   /** A generated program that is not archived exists. */
   hasProgram: boolean;
+  /** Their newest finished, shown evaluation and what it said, when it was read. */
+  newestEvaluation?: { id: string; structured_evaluation: unknown } | null;
 }
 
 export interface ProfilePageAnswer {
@@ -110,6 +114,8 @@ export interface ProfilePageAnswer {
     earlier_ids: string[];
     /** The evaluation being written now, if one is. */
     running_id: string | null;
+    /** The newest evaluation that counts: when it was written and what it said, in its own words. */
+    newest: { id: string; created_at: string | null; headline: string | null; top_priority: string | null } | null;
     /** Saved lifts and benchmarks still blank, in page order. */
     blank: { count: number; first: { key: string; kind: "lift" | "cond" } | null; sentence: string | null };
     /** Before the evaluation unlocks: how many steps are left, and whether it is the free one. */
@@ -131,6 +137,21 @@ export interface ProfilePageAnswer {
 
 const filled = (v: unknown): boolean =>
   v != null && (typeof v === "number" ? v > 0 : String(v).trim() !== "");
+
+/** The newest counted evaluation's headline and first priority, as it wrote them. */
+function newestEvaluation(rows: ProfilePageRows, id: string | null): ProfilePageAnswer["evaluation"]["newest"] {
+  if (id == null) return null;
+  const said = rows.newestEvaluation && rows.newestEvaluation.id === id && rows.newestEvaluation.structured_evaluation && typeof rows.newestEvaluation.structured_evaluation === "object"
+    ? rows.newestEvaluation.structured_evaluation as { headline_takeaway?: unknown; weaknesses_and_priorities?: unknown }
+    : null;
+  const words = (v: unknown) => typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+  return {
+    id,
+    created_at: rows.evaluations.find((e) => e.id === id)?.created_at ?? null,
+    headline: words(said?.headline_takeaway),
+    top_priority: words(Array.isArray(said?.weaknesses_and_priorities) ? said.weaknesses_and_priorities[0] : null),
+  };
+}
 
 export function profilePageAnswer(rows: ProfilePageRows, now: Date = new Date()): ProfilePageAnswer & { steps: TierStatus } {
   const p = rows.profile ?? {};
@@ -178,6 +199,7 @@ export function profilePageAnswer(rows: ProfilePageRows, now: Date = new Date())
       credits, has_credit,
       can_run: steps.canRunEval && has_credit,
       counted_ids, earlier_ids, running_id,
+      newest: newestEvaluation(rows, counted_ids[0] ?? null),
       blank: { count: blanks.length, first: blanks[0] ? { key: blanks[0].key, kind: blanks[0].kind } : null, sentence },
       banner: steps.canRunEval ? null : { steps_left: steps.tier1.complete && !steps.tier2.complete ? 1 : 2, free: !(isAdmin || programming) },
       fresh_note: fresh ? FRESH_EVALUATION_NOTE : null,
