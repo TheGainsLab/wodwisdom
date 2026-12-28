@@ -151,9 +151,10 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.lifecycle-nudges]
-# The daily lifecycle-email sweep: welcome nudge (confirmed-but-inactive
-# signups) + free-limit nudge (3rd free Coach question, no entitlement).
-# One cron job, one secret, N sweeps. pg_cron can't mint a JWT; gated on
+# The lifecycle-email sweep: the welcome series (note at signup, 36 hours,
+# day 7), the free-limit nudge and the evaluation follow-up. One secret, N
+# sweeps; an hourly cron job runs them all and a second job every 5 minutes
+# runs only the welcome note. pg_cron can't mint a JWT; gated on
 # X-Cron-Key (LIFECYCLE_CRON_KEY), fail-closed.
 verify_jwt = false
 

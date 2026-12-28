@@ -1,7 +1,9 @@
 /**
- * lifecycle-nudges — the daily lifecycle-email sweep (July '26; reviewed).
+ * lifecycle-nudges — the lifecycle-email sweep (July '26; reviewed).
  *
- * ONE pg_cron job, ONE secret, N sweeps. Each sweep is: a candidates RPC
+ * ONE secret, N sweeps, two pg_cron jobs: the hourly run does everything; a
+ * second job every few minutes posts {"only":"welcome_1"} and runs just the
+ * welcome note, so it lands minutes after signup. Each sweep is: a candidates RPC
  * (SECURITY DEFINER, window-bounded, opt-out- and cadence-aware — see the
  * migration for the full safety model), a founder-voiced template rendered
  * with the SHARED chrome (escaped names, unsubscribe link, postal footer),
@@ -9,7 +11,13 @@
  * ignored by the RPCs, so transient failures retry next run).
  *
  * Sweeps:
- *   1. welcome_nudge — signed up, confirmed, did NOTHING for 36h (7d cap).
+ *   0. The welcome series (Dec '26) — welcome_1 minutes after the address is
+ *      confirmed, welcome_2 at 36 hours, welcome_3 at day 7. Rules in the
+ *      welcome_series migration, wording in _shared/welcome-series.ts.
+ *   1. welcome_nudge — the email the series replaces. Still sent to accounts
+ *      created BEFORE the series went live (its rule says so), so nobody near
+ *      the switch is missed or gets both. It runs dry 7 days after go-live;
+ *      this sweep and renderWelcome can be deleted then.
  *   2. free_limit_nudge — exhausted the 3 free Coach questions within 7d,
  *      never paid (churned subscribers are excluded — they never had a
  *      "free limit" to hit).
@@ -38,6 +46,7 @@ import {
 import { requireCronKey } from "../_shared/cron-auth.ts";
 import { COACH_DAILY_LIMIT } from "../_shared/account-status.ts";
 import { pullArchivedAt, pullShownEvaluation } from "../_shared/member-record.ts";
+import { daysSince, WELCOME_RENDER, WELCOME_SUBJECTS, type WelcomeKey } from "../_shared/welcome-series.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -45,7 +54,7 @@ const CRON_KEY = Deno.env.get("LIFECYCLE_CRON_KEY");
 
 const hi = (firstName: string | null) => (firstName ? `Hi ${firstName},` : "Hi,");
 
-// ── Sweep 1: welcome nudge ──────────────────────────────────────────────────
+// ── Sweep 1: welcome nudge (accounts from before the welcome series) ───────
 
 const WELCOME_SUBJECT = "The free stuff in your account";
 
@@ -241,11 +250,89 @@ async function runSweep(
   return { candidates: (data ?? []).length, sent, failed };
 }
 
+// ── Sweep 0: the welcome series ─────────────────────────────────────────────
+
+interface WelcomeCandidate extends Candidate {
+  signed_up_at?: string | null;
+  profile_started?: boolean | null;
+}
+
+/**
+ * One email of the welcome series. Unlike runSweep, the email_sends row is
+ * written BEFORE the send, as 'queued': welcome_1 is swept every few minutes
+ * and again by the hourly run, and a unique index on that row means only one
+ * of two overlapping runs can write it, so only one sends. The row then
+ * becomes 'sent', or 'failed' (which the rules ignore, so the next run tries
+ * again).
+ */
+async function runWelcomeSweep(supa: SupabaseClient, key: WelcomeKey): Promise<SweepResult> {
+  const rpc = `${key}_candidates`;
+  const { data, error } = await supa.rpc(rpc, { p_limit: 25 });
+  if (error) {
+    console.error(`[lifecycle-nudges] ${rpc} failed:`, error);
+    return { candidates: 0, sent: 0, failed: 0, error: `${rpc}: ${error.message}` };
+  }
+  const subject = WELCOME_SUBJECTS[key];
+  let sent = 0;
+  let failed = 0;
+  for (const c of (data ?? []) as WelcomeCandidate[]) {
+    const id = crypto.randomUUID();
+    const { error: claimError } = await supa.from("email_sends").insert({
+      id, user_id: c.user_id, template_key: key, subject, status: "queued",
+    });
+    if (claimError) {
+      // 23505: another run wrote the row first and is sending it. Not a failure.
+      if (claimError.code !== "23505") {
+        console.error(`[lifecycle-nudges] ${key} could not be claimed for ${c.user_id}:`, claimError);
+        failed++;
+      }
+      continue;
+    }
+    const unsubUrl = await unsubscribeUrl(c.user_id);
+    const html = WELCOME_RENDER[key](firstNameOf(c.full_name), unsubUrl, {
+      profileStarted: c.profile_started === true,
+      daysSinceSignup: daysSince(c.signed_up_at),
+    });
+    const messageId = await sendViaResend(c.email, subject, html);
+    const { error: logError } = await supa.from("email_sends")
+      .update({ status: messageId ? "sent" : "failed", resend_message_id: messageId })
+      .eq("id", id);
+    if (logError) console.error(`[lifecycle-nudges] ${key} send for ${c.user_id} was not recorded:`, logError);
+    if (messageId) sent++; else failed++;
+  }
+  return { candidates: (data ?? []).length, sent, failed };
+}
+
+/** A sweep that errored must be LOUD: alert the founder. */
+async function alertBrokenSweeps(errors: string[]): Promise<void> {
+  await sendViaResend(
+    ALERT_EMAIL,
+    "Lifecycle sweep FAILED",
+    emailWrap(`<p>One or more lifecycle sweeps errored:</p><ul>${errors.map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul><p>No emails go out from a broken sweep until this is fixed.</p>`),
+  );
+}
+
 Deno.serve(async (req) => {
   const denied = requireCronKey(req, CRON_KEY);
   if (denied) return denied;
 
   const supa = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+
+  // The every-few-minutes job: only the welcome note, and nothing else the
+  // hourly run does (no continuum refresh, no other sweep).
+  const only = await req.json().then((b) => (b as { only?: unknown } | null)?.only, () => undefined);
+  if (only === "welcome_1") {
+    const welcome1 = await runWelcomeSweep(supa, "welcome_1");
+    // Alert on a broken rule once an hour, not on every run.
+    if (welcome1.error && new Date().getUTCMinutes() < 5) await alertBrokenSweeps([welcome1.error]);
+    if (welcome1.candidates > 0 || welcome1.error) {
+      console.log(`[lifecycle-nudges] welcome_1: ${welcome1.sent}/${welcome1.candidates} sent${welcome1.error ? ` | ERROR: ${welcome1.error}` : ""}`);
+    }
+    return new Response(JSON.stringify({ welcome_1: welcome1 }), {
+      status: welcome1.error ? 500 : 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
 
   // Continuum refresh (Phase 0, 2026-11-16): ride the daily tick to recompute
   // athletes whose Engine sessions are newer than their curve. The backfill
@@ -262,6 +349,12 @@ Deno.serve(async (req) => {
     console.warn(`[lifecycle-nudges] continuum refresh kick failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
+  // The welcome series, in order. welcome_1 also runs here so the note still
+  // goes out (within the hour) if the every-few-minutes job is ever missing.
+  const welcome1 = await runWelcomeSweep(supa, "welcome_1");
+  const welcome2 = await runWelcomeSweep(supa, "welcome_2");
+  const welcome3 = await runWelcomeSweep(supa, "welcome_3");
+  // Accounts from before the series went live (see the header).
   const welcome = await runSweep(supa, "welcome_nudge_candidates", "welcome_nudge", WELCOME_SUBJECT, renderWelcome);
   const freeLimit = await runSweep(supa, "free_limit_candidates", "free_limit_nudge", FREE_LIMIT_SUBJECT, renderFreeLimit);
   const evalFollowup = await runEvalFollowupSweep(supa);
@@ -274,21 +367,18 @@ Deno.serve(async (req) => {
     ? await runSweep(supa, "logging_nudge_candidates", "logging_nudge", LOGGING_SUBJECT, renderLoggingNudge)
     : { candidates: 0, sent: 0, failed: 0 } as SweepResult;
 
-  const results = { welcome, free_limit: freeLimit, eval_followup: evalFollowup, logging };
+  const results = { welcome_1: welcome1, welcome_2: welcome2, welcome_3: welcome3, welcome, free_limit: freeLimit, eval_followup: evalFollowup, logging };
   const errors = Object.values(results).map((r) => r.error).filter(Boolean) as string[];
 
   // A broken sweep must be LOUD: alert the founder and return non-200 so the
   // failure is visible in cron run history, not just a console line.
-  if (errors.length > 0) {
-    await sendViaResend(
-      ALERT_EMAIL,
-      "Lifecycle sweep FAILED",
-      emailWrap(`<p>One or more lifecycle sweeps errored today:</p><ul>${errors.map((e) => `<li>${e}</li>`).join("")}</ul><p>No emails go out from a broken sweep until this is fixed.</p>`),
-    );
-  }
+  if (errors.length > 0) await alertBrokenSweeps(errors);
 
   console.log(
-    `[lifecycle-nudges] welcome: ${welcome.sent}/${welcome.candidates} sent` +
+    `[lifecycle-nudges] welcome_1: ${welcome1.sent}/${welcome1.candidates} sent` +
+    ` | welcome_2: ${welcome2.sent}/${welcome2.candidates} sent` +
+    ` | welcome_3: ${welcome3.sent}/${welcome3.candidates} sent` +
+    ` | welcome (old): ${welcome.sent}/${welcome.candidates} sent` +
     ` | free_limit: ${freeLimit.sent}/${freeLimit.candidates} sent` +
     ` | eval_followup: ${evalFollowup.sent}/${evalFollowup.candidates} sent` +
     ` | logging: ${logging.sent}/${logging.candidates} sent` +

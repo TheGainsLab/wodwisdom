@@ -1,0 +1,121 @@
+// deno test supabase/functions/_shared/welcome-series_test.ts --no-check --allow-read --allow-env
+//
+// The welcome series: the wording each person gets, and the rules that decide
+// who is sent what. Nothing here sends an email or touches a database.
+import { assert, assertEquals } from "jsr:@std/assert";
+import { daysSince, joinedAgo, renderWelcome1, renderWelcome2, renderWelcome3, WELCOME_SUBJECTS } from "./welcome-series.ts";
+import { repoFile } from "./lock-files.ts";
+
+const UNSUB = "https://example.test/unsubscribe?u=1&t=2";
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&mdash;/g, "—").replace(/&ndash;/g, "–").replace(/\s+/g, " ");
+
+Deno.test("the subjects are the ones agreed", () => {
+  assertEquals(WELCOME_SUBJECTS, {
+    welcome_1: "Welcome to The Gains Lab",
+    welcome_2: "The free stuff in your account",
+    welcome_3: "Quick question",
+  });
+});
+
+Deno.test("every email greets by first name, signs off as Matt and carries the unsubscribe link", () => {
+  for (const render of [renderWelcome1, renderWelcome2, renderWelcome3]) {
+    const html = render("Dana", UNSUB);
+    assert(html.includes("<p>Hi Dana,</p>"));
+    assert(text(html).includes("– Matt"));
+    assert(html.includes(`href="${UNSUB}"`));
+    assert(render(null, null).includes("<p>Hi,</p>"));
+  }
+});
+
+Deno.test("welcome_1 is the founder's text, with the evaluation button", () => {
+  const html = renderWelcome1("Dana", UNSUB);
+  const t = text(html);
+  assert(t.includes("Matt here. Thanks for joining The Gains Lab."));
+  assert(t.includes("so the guidance you get is specific to you."));
+  assert(t.includes("Year of the Engine offers eight conditioning programs, with training personalized to your performance."));
+  assert(!t.includes("performance and goals"));
+  assert(t.includes("But you can start for free right now."));
+  assert(t.includes("human coaches are just a click away."));
+  assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_1"));
+  assert(t.includes("GET MY FREE EVALUATION"));
+});
+
+Deno.test("welcome_2 does not ask someone who started a profile to start one", () => {
+  const fresh = text(renderWelcome2("Dana", UNSUB));
+  assert(fresh.includes("Complete your profile and our AI candidly analyzes your fitness"));
+  assert(fresh.includes("It takes about 5 minutes."));
+  const started = text(renderWelcome2("Dana", UNSUB, { profileStarted: true }));
+  assert(started.includes("You've already started your profile, and your numbers are saved. Finish it and run your free evaluation"));
+  assert(!started.includes("Complete your profile and our AI"));
+  for (const t of [fresh, started]) {
+    assert(t.includes("Matt again. There's real value sitting in your account, and it's free."));
+    assert(t.includes('"How do I pace a 20-minute workout?"'));
+    assert(t.includes("The AI Coach is built into both."));
+  }
+  const html = renderWelcome2("Dana", UNSUB);
+  assert(html.includes("/features/programs?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_2"));
+  assert(html.includes("/features/engine?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_2"));
+});
+
+Deno.test("welcome_3 is a short note with a plain link, no button", () => {
+  const html = renderWelcome3("Dana", UNSUB, { daysSinceSignup: 7 });
+  const t = text(html);
+  assert(t.includes("You joined The Gains Lab a week ago, and I noticed you haven't run your free evaluation yet. Is anything holding you back?"));
+  assert(t.includes("If you're ready, you can start here . It takes about 5 minutes."));
+  assert(!html.includes("display:inline-block"), "no button in the quick note");
+  const started = text(renderWelcome3("Dana", UNSUB, { daysSinceSignup: 7, profileStarted: true }));
+  assert(started.includes("You joined The Gains Lab a week ago and started your profile, but you haven't run your free evaluation yet."));
+  assert(started.includes("If you're ready, you can pick up where you left off . It only takes a few minutes."));
+});
+
+Deno.test("\"a week ago\" is only said while it is true", () => {
+  assertEquals(joinedAgo(7), "a week ago");
+  assertEquals(joinedAgo(9), "a week ago");
+  assertEquals(joinedAgo(10), "over a week ago");
+  assertEquals(joinedAgo(undefined), "a week ago");
+  assert(text(renderWelcome3(null, null, { daysSinceSignup: 12 })).includes("You joined The Gains Lab over a week ago, and I noticed"));
+  const now = new Date("2026-12-28T12:00:00Z");
+  assertEquals(daysSince("2026-12-21T11:00:00Z", now), 7);
+  assertEquals(daysSince("2026-12-18T13:00:00Z", now), 9);
+  assertEquals(daysSince(null, now), undefined);
+});
+
+// The rules live in SQL, which this suite cannot run. These hold the lines
+// that carry each promise, so a rewrite cannot drop one unseen.
+Deno.test("the rules: new signups only, buyers skipped, the 3-day hold, one of each", () => {
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  const fn = (name: string) => {
+    const from = sql.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
+    return sql.slice(from, sql.indexOf("REVOKE ALL", from));
+  };
+  for (const name of ["welcome_1_candidates", "welcome_2_candidates", "welcome_3_candidates"]) {
+    const body = fn(name);
+    assert(body.includes("au.created_at >= welcome_series_go_live()"), `${name}: new signups only`);
+    assert(body.includes("NOT p.email_opt_out"), `${name}: unsubscribes respected`);
+    assert(body.includes("p.stripe_customer_id IS NULL"), `${name}: buyers skipped`);
+    assert(body.includes("NOT EXISTS (SELECT 1 FROM user_entitlements ue WHERE ue.user_id = au.id)"), `${name}: buyers skipped`);
+  }
+  for (const name of ["welcome_2_candidates", "welcome_3_candidates"]) {
+    const body = fn(name);
+    assert(body.includes("es.template_key <> 'welcome_1'") && body.includes("es.sent_at >= now() - interval '3 days'"), `${name}: the 3-day hold, the note aside`);
+    assert(body.includes("FROM profile_evaluations pe"), `${name}: no evaluation`);
+    assert(!body.includes("chat_messages"), `${name}: a Coach question does not take them out`);
+  }
+  assert(fn("welcome_2_candidates").includes("now() - interval '7 days' AND now() - interval '36 hours'"));
+  assert(fn("welcome_3_candidates").includes("now() - interval '14 days' AND now() - interval '7 days'"));
+  // The old welcome email only reaches accounts from before go-live.
+  assert(fn("welcome_nudge_candidates").includes("au.created_at < welcome_series_go_live()"));
+  // The note does not delay the three-questions email.
+  assert(fn("free_limit_candidates").includes("es.template_key <> 'welcome_1'"));
+  // Go-live is written once and never moved by a re-run.
+  assert(sql.includes("VALUES ('welcome_series_go_live', now())\nON CONFLICT (key) DO NOTHING;"));
+});
+
+Deno.test("the sender claims the row before sending, so overlapping runs cannot both send", () => {
+  const fn = repoFile("supabase/functions/lifecycle-nudges/index.ts")!;
+  const sweep = fn.slice(fn.indexOf("async function runWelcomeSweep"), fn.indexOf("async function alertBrokenSweeps"));
+  assert(sweep.indexOf('status: "queued"') > 0 && sweep.indexOf('status: "queued"') < sweep.indexOf("sendViaResend("));
+  assert(sweep.includes('claimError.code !== "23505"'));
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  assert(sql.includes("CREATE UNIQUE INDEX IF NOT EXISTS idx_email_sends_welcome_series_once"));
+});
