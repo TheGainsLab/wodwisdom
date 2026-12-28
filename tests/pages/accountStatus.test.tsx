@@ -84,6 +84,33 @@ describe('The account status on the pages', () => {
     expectNoCrash(page);
   });
 
+  it('Chat: a free member who has just used the last question still has the human coach button, under the upgrade bar', async () => {
+    // Owner, 2026-12-28: the upgrade bar took the message box's place and the
+    // button went with it, at the moment a member most needs a person.
+    const sse = [{ type: 'delta', text: 'Here you go.' }, { type: 'done', message_id: 'm1', usage: { tier: 'free', total_questions: 3, free_limit: 3, left: 0 } }]
+      .map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
+    globalThis.fetch = vi.fn(async (url: unknown) =>
+      String(url) === CHAT_ENDPOINT
+        ? new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        : new Response('{}', { status: 200 })) as unknown as typeof fetch;
+    const page = await openPage({
+      data: { userId: USER, tables: rows(['ai_chat']), functions: { 'account-status': status('Free', 'free_trial', allowance('free', 2, 3)) } },
+      path: '/chat', route: '/chat', element: (s) => <ChatPage session={s} />,
+    });
+    const box = await waitFor(() => page.container.querySelector('textarea') as HTMLElement, { timeout: 4000 });
+    fireEvent.change(box, { target: { value: 'my last free question' } });
+    fireEvent.click(page.container.querySelector('.send-btn') as HTMLElement);
+    const bar = await waitFor(() => { const b = page.container.querySelector('.paywall-bar'); expect(b).toBeTruthy(); return b as HTMLElement; }, { timeout: 4000 });
+    // The upgrade bar is as it was, and the message box is gone.
+    expect(bar.textContent).toContain("You've used your 3 free questions.");
+    expect(bar.textContent).toContain('Upgrade to keep asking');
+    expect(page.container.querySelector('textarea')).toBeNull();
+    // The button is there and opens the message box for the coach.
+    fireEvent.click(page.getByText('Message a human coach'));
+    await waitFor(() => expect(page.container.ownerDocument.querySelector('h3')?.textContent).toBe('Message a human coach'));
+    expectNoCrash(page);
+  });
+
   it('Settings: the plan name is the server\'s, whatever the member\'s feature rows would suggest', async () => {
     // Engine and Programming with no nutrition: the page's old rule called this "AI Programming".
     const page = await openPage({
