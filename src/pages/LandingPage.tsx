@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { planOf, usePlanList } from '../hooks/useAccountStatus';
+import { planOf, usePlanList, usePlansAndLimits } from '../hooks/useAccountStatus';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import GainsLogo from '../components/GainsLogo';
 import PublicMenu from '../components/PublicMenu';
@@ -10,6 +10,12 @@ const SUPABASE_BASE = import.meta.env.VITE_SUPABASE_URL || 'https://hsiqzmbfulmf
 const CHECKOUT_ENDPOINT = SUPABASE_BASE + '/functions/v1/create-checkout';
 
 const bodyP: React.CSSProperties = { fontSize: 18, lineHeight: 1.7, color: 'var(--text-dim)', marginBottom: 16 };
+
+/** The Coach's daily question limit is the server's (account status limits). */
+function CoachIncludedAnswer() {
+  const { limits } = usePlansAndLimits();
+  return <>Yes. Every training plan includes AI Coach{limits ? `, up to ${limits.coach_daily} questions a day` : ''}, grounded in the methodology and your own training history.</>;
+}
 
 const FAQ_ITEMS: { q: string; a: React.ReactNode }[] = [
   {
@@ -26,7 +32,7 @@ const FAQ_ITEMS: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: 'Does every plan include AI Coach?',
-    a: 'Yes. Every training plan includes unlimited AI Coach questions, grounded in the methodology and your own training history.',
+    a: <CoachIncludedAnswer />,
   },
   {
     q: 'Does it work on my phone?',

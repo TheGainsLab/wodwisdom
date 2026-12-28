@@ -36,6 +36,7 @@ import {
   unsubscribeUrl,
 } from "../_shared/checkout-emails.ts";
 import { requireCronKey } from "../_shared/cron-auth.ts";
+import { COACH_DAILY_LIMIT } from "../_shared/account-status.ts";
 import { pullArchivedAt, pullShownEvaluation } from "../_shared/member-record.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -74,8 +75,7 @@ function renderFreeLimit(firstName: string | null, unsubUrl: string | null): str
     `<p>You've asked your three free AI Coach questions. That's what they were there for — I hope the answers were useful.</p>` +
     `<p>Here's the thing about this coach: its answers are only as good as what it knows about <em>you</em>. ${emailLink("/profile", "Complete your profile and free evaluation", "free_limit_nudge")}, and it stops giving general advice — it answers with your lifts, your conditioning, and your goals in the room.</p>` +
     `<p>And inside a training plan, it sees everything: your program, your baselines, today's session. Ask "how should I pace this?" and it's talking about <em>your</em> workout — pacing computed from <em>your</em> time trial — not a generic template. That's the version of the Coach no general-purpose AI can be.</p>` +
-    `<p><strong>${emailLink("/features/engine", "Year of the Engine", "free_limit_nudge")}</strong> or <strong>${emailLink("/features/programs", "AI Programming", "free_limit_nudge")}</strong> — $29.99/mo each, both with the unlimited Coach and full nutrition tracking included.</p>` +
-    `<p style="font-size:13px;color:#5a584f">(Just want unlimited questions with your profile, without a program? The ${emailLink("/features/coaching", "standalone Coach", "free_limit_nudge")} is $7.99/mo.)</p>` +
+    `<p><strong>${emailLink("/features/engine", "Year of the Engine", "free_limit_nudge")}</strong> or <strong>${emailLink("/features/programs", "AI Programming", "free_limit_nudge")}</strong> — $29.99/mo each, both with the AI Coach (up to ${COACH_DAILY_LIMIT} questions a day) and full nutrition tracking included.</p>` +
     `<p>Whatever you asked about this week — that's exactly the kind of thing it's built for, every day.</p>` +
     emailButton("/features", "See the plans", "free_limit_nudge") +
     `<p>-Matt</p>`,
@@ -103,7 +103,7 @@ function evalFollowupWaysForward(): string {
     `<p>The real value comes when we combine what we've learned about you with your goals and build training specifically for you.</p>` +
     `<p><strong>${emailLink("/checkout?plan=programming", "AI Programming", "eval_followup")}</strong> builds your training around your strengths, weaknesses, and goals. Every session is individualized — even the warmups and cooldowns. And as you improve, your training evolves with you.</p>` +
     `<p><strong>${emailLink("/checkout?plan=engine", "Year of the Engine", "eval_followup")}</strong> is for athletes who want to focus on conditioning. Every session is personalized, with targets calibrated to your abilities and adjusted as you improve.</p>` +
-    `<p>Both include unlimited <strong>AI Coach</strong>, which knows your evaluation, goals, and training history. It's like having a coach by your side every time you train.</p>` +
+    `<p>Both include <strong>AI Coach</strong> (up to ${COACH_DAILY_LIMIT} questions a day), which knows your evaluation, goals, and training history. It's like having a coach by your side every time you train.</p>` +
     `<p>Rather than just tell you what that looks like, we've put together real examples from actual athletes and programs.</p>` +
     cta("/examples", "SEE REAL TRAINING EXAMPLES") +
     `<p>We've also added a free <strong>Research Library</strong>. We break down scientific studies into useful, actionable information for athletes and coaches. You can even talk to the research with our AI Research Assistant — your first three questions are free.</p>` +

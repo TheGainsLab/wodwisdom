@@ -6,9 +6,9 @@ import FeatureFooter from '../../components/FeatureFooter';
 import '../../features.css';
 
 // July '26 repositioning: two hero PRODUCTS (Engine, Programs); the AI Coach
-// and Nutrition are INCLUDED features of every training plan (Coach also
-// sells standalone at $7.99, quietly). Nutrition standalone is retired from
-// new sales — it lives on as a plan feature and a gym product.
+// and Nutrition are INCLUDED features of every training plan (neither is
+// offered on its own: the standalone plans stay in the system for existing
+// subscribers and a future coach-facing service, owner 2026-12-28).
 const PRODUCTS = [
   {
     title: 'Engine',

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { planOf, usePlanList } from '../../hooks/useAccountStatus';
 import { track } from '../../lib/appEvents';
 import { Apple } from 'lucide-react';
 
@@ -7,32 +8,33 @@ interface Props {
   hasFeature?: (feature: string) => boolean;
 }
 
-/** Plans to show on the Nutrition paywall — focused options, not every plan */
-const NUTRITION_UPGRADE_OPTIONS = [
+/** Plans to show on the Nutrition paywall: the training plans, each with
+ *  Nutrition included. Standalone Nutrition and Coach + Nutrition are not
+ *  market-facing products (owner, 2026-12-28): they stay in the system for
+ *  existing subscribers and are not offered here.
+ *  PRICES ARE NOT HERE: each comes from the server's plan list. */
+const NUTRITION_UPGRADE_OPTIONS: { key: 'programming' | 'engine' | 'all_access'; name: string; includes: string[]; featured?: boolean }[] = [
   {
-    key: 'nutrition',
-    name: 'AI Nutrition',
-    price: '$7.99/mo',
-    includes: ['Nutrition'],
+    key: 'programming',
+    name: 'AI Programming',
+    includes: ['AI Coach', 'Nutrition', 'AI Programming'],
   },
   {
-    key: 'coach_nutrition',
-    name: 'AI Coach + AI Nutrition',
-    price: '$11.99/mo',
-    includes: ['AI Coach', 'Nutrition'],
+    key: 'engine',
+    name: 'Year of the Engine',
+    includes: ['AI Coach', 'Nutrition', 'Year of the Engine'],
   },
   {
     key: 'all_access',
     name: 'All Access',
-    price: '$49.99/mo',
     includes: ['AI Coach', 'Nutrition', 'Year of the Engine', 'AI Programming'],
     featured: true,
   },
 ];
 
 const PLAN_FEATURES: Record<string, string[]> = {
-  nutrition: ['nutrition'],
-  coach_nutrition: ['ai_chat', 'nutrition'],
+  programming: ['programming', 'ai_chat', 'nutrition'],
+  engine: ['engine', 'ai_chat', 'nutrition'],
   all_access: ['ai_chat', 'programming', 'engine', 'nutrition'],
 };
 
@@ -40,6 +42,8 @@ export default function NutritionPaywall({ hasFeature }: Props) {
   // Stage D: which locked doors get knocked on.
   useEffect(() => { track('paywall_hit', { feature: 'nutrition' }); }, []);
   const navigate = useNavigate();
+  // Prices are the server's plan list. Until it answers, no price is shown.
+  const plans = usePlanList();
 
   const has = (f: string) => hasFeature ? hasFeature(f) : false;
   const hasAnySub = has('ai_chat') || has('programming') || has('engine');
@@ -55,14 +59,8 @@ export default function NutritionPaywall({ hasFeature }: Props) {
     'Year of the Engine': 'engine', 'AI Programming': 'programming',
   };
 
-  const describeOption = (opt: typeof NUTRITION_UPGRADE_OPTIONS[0], idx: number, all: typeof NUTRITION_UPGRADE_OPTIONS) => {
-    if (!hasAnySub) {
-      if (idx === 0) return opt.includes.join(' + ');
-      const prev = new Set(all[idx - 1].includes);
-      const added = opt.includes.filter(l => !prev.has(l));
-      if (added.length === 0) return opt.includes.join(' + ');
-      return 'Everything above + ' + added.join(' + ');
-    }
+  const describeOption = (opt: typeof NUTRITION_UPGRADE_OPTIONS[0]) => {
+    if (!hasAnySub) return opt.includes.join(' + ');
     const kept: string[] = [];
     const gained: string[] = [];
     for (const label of opt.includes) {
@@ -97,7 +95,7 @@ export default function NutritionPaywall({ hasFeature }: Props) {
 
           {/* Upgrade options */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
-            {upgradeOptions.map((opt, idx) => (
+            {upgradeOptions.map((opt) => (
               <button
                 key={opt.key}
                 className="engine-btn engine-btn-primary"
@@ -109,17 +107,17 @@ export default function NutritionPaywall({ hasFeature }: Props) {
                 }}
               >
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Apple size={16} /> {opt.name} — {opt.price}
+                  <Apple size={16} /> {opt.name}{planOf(plans, opt.key) ? ` — ${planOf(plans, opt.key)!.monthly}/mo` : ''}
                 </span>
                 <span style={{ fontSize: 11, fontWeight: 400, opacity: 0.85 }}>
-                  {describeOption(opt, idx, upgradeOptions)}
+                  {describeOption(opt)}
                 </span>
               </button>
             ))}
           </div>
 
           <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-            Nutrition is also included with AI Programming, Year of the Engine, and All Access.
+            Nutrition tracking is included with every training plan.
           </p>
 
           <hr className="engine-divider" style={{ width: '100%' }} />
