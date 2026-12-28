@@ -317,7 +317,7 @@ export default function WorkoutReviewPage({ session }: { session: Session }) {
                       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
                     </div>
                     <h3>You've used your {meter?.limit ?? ''} free questions</h3>
-                    <p>Upgrade to get unlimited access to workout reviews and the full coaching knowledge base.</p>
+                    <p>{account?.limits ? `Upgrade for up to ${account.limits.coach_daily} Coach questions and workout reviews a day, and the full coaching knowledge base.` : 'Upgrade for more workout reviews and the full coaching knowledge base.'}</p>
                     <button className="paywall-btn" onClick={() => navigate('/checkout')}>Upgrade Now</button>
                   </div>
                 ) : (

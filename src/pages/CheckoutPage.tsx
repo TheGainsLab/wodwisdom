@@ -42,16 +42,19 @@ const FEATURE_NEXT_STEPS: { feature: string; label: string; path: string; descri
 ];
 
 // July '26 repositioning: the ladder is the three TRAINING plans (each with
-// Coach + Nutrition included) plus a quietly-available standalone Coach.
-// Standalone Nutrition and Coach+Nutrition are retired from NEW sales —
-// existing subscribers keep them (PLAN_FEATURES still knows every key), the
-// browse list just no longer offers them.
+// Coach + Nutrition included) and AI Research.
+// The standalone Coach, standalone Nutrition and Coach+Nutrition are not
+// market-facing products (owner, 2026-12-28): they stay in the system —
+// existing subscribers keep them, PLAN_FEATURES still knows every key and a
+// direct /checkout?plan= link still works — but the browse list does not
+// offer them. The Coach's row below is kept only so its own subscriber sees
+// their "Your plan" card (NOT_OFFERED hides it from everyone's list).
 //
 // Aug '26 reorder: Programming leads. The free evaluation is the funnel's
 // front door, so checkout arrivals are programming-shaped leads — Programming
 // anchors at $29.99, then All Access prices relationally against it (+$20
-// adds Engine; separately the pair is $59.98 — save $120/year). Engine and
-// the standalone Coach stay quietly available below.
+// adds Engine; separately the pair is $59.98 — save $120/year). Engine
+// stays available below.
 // PRICES ARE NOT HERE: each plan's price comes from the server's plan list.
 const PLAN_COPY: { key: PlanKey; name: string; features: string[]; badge?: string; featured?: boolean; compact?: boolean }[] = [
   {
@@ -83,9 +86,12 @@ const PLAN_COPY: { key: PlanKey; name: string; features: string[]; badge?: strin
     key: 'coach',
     name: 'AI Coach',
     compact: true,
-    features: ['Just want the coach? Unlimited questions, grounded in the methodology and your training history.'],
+    features: ['The coach on its own, grounded in the methodology and your training history.'],
   },
 ];
+
+/** Plans kept in the system that the browse list never offers. */
+const NOT_OFFERED: PlanKey[] = ['coach', 'nutrition', 'coach_nutrition'];
 
 interface PreviewData {
   current_plan: string;
@@ -239,9 +245,10 @@ export default function CheckoutPage({ session }: CheckoutPageProps) {
     }
   };
 
+  const offered = PLANS.filter(p => !NOT_OFFERED.includes(p.key));
   const visiblePlans = hasSubscription
-    ? PLANS.filter(p => isUpgrade(p.key))
-    : PLANS;
+    ? offered.filter(p => isUpgrade(p.key))
+    : offered;
 
   // The subscriber's CURRENT plan (exact feature-set match — an All Access
   // user "alreadyHas" every plan, so subset checks can't identify theirs).

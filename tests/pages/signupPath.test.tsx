@@ -82,7 +82,7 @@ describe('Welcome: the free evaluation first, then training', () => {
     await waitFor(() => expect(page.getByText('$32.00')).toBeTruthy());
     // The Coach is a benefit of each choice, not a door; the Library is not here.
     expect(page.getByText(/3 free AI Coach questions/)).toBeTruthy();
-    expect(page.getByText('Every plan includes unlimited AI Coach.')).toBeTruthy();
+    expect(page.getByText('Every plan includes AI Coach, up to 20 questions a day.')).toBeTruthy();
     expect(page.queryByText('Research Library')).toBeNull();
     expect(page.queryByText('AI Coach')).toBeNull();
     expect(page.queryByText(/pick your path/)).toBeNull();

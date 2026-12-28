@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { planOf, usePlanList } from '../../hooks/useAccountStatus';
 import { Link, useNavigate } from 'react-router-dom';
+import { usePlansAndLimits } from '../../hooks/useAccountStatus';
 import GainsLogo from '../../components/GainsLogo';
 import PublicMenu from '../../components/PublicMenu';
 import FeatureFooter from '../../components/FeatureFooter';
@@ -37,9 +37,9 @@ function ChatExample({ question, children, scienceMode }: { question: string; ch
 }
 
 export default function AICoachingFeaturePage() {
-  // Prices are the server's plan list. Until it answers, no price is shown.
-  const plans = usePlanList();
   const navigate = useNavigate();
+  // The daily question limit is the server's. Until it answers, no number is shown.
+  const { limits } = usePlansAndLimits();
 
   useEffect(() => {
     document.body.classList.add('feature-body');
@@ -154,9 +154,9 @@ export default function AICoachingFeaturePage() {
       </section>
 
       <section className="feature-footer-cta">
-        <h2>AI Coach{planOf(plans, 'coach') ? ` — ${planOf(plans, 'coach')!.monthly}/mo` : ''}</h2>
+        <h2>AI Coach — included with every training plan</h2>
         <p className="feature-footer-details">
-          Unlimited coaching questions. Full source library. Bookmarks & summaries.
+          {limits ? `Up to ${limits.coach_daily} coaching questions a day. ` : ''}Full source library. Bookmarks & summaries.
         </p>
         <div className="feature-footer-actions">
           <button className="feature-cta" onClick={() => navigate('/auth?signup=1')}>Try it Free</button>

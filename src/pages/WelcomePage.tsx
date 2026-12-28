@@ -131,7 +131,7 @@ export default function WelcomePage({ session }: { session: Session }) {
             );
           })}
           <div style={{ fontSize: 12.5, color: 'var(--text-dim)', margin: '4px 2px 0', lineHeight: 1.5 }}>
-            Every plan includes unlimited AI Coach.
+            {limits ? `Every plan includes AI Coach, up to ${limits.coach_daily} questions a day.` : 'Every plan includes AI Coach.'}
           </div>
         </div>
       </div>
