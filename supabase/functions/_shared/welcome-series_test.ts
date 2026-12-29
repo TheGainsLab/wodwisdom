@@ -5,6 +5,7 @@
 import { assert, assertEquals } from "jsr:@std/assert";
 import { daysSince, joinedAgo, renderWelcome1, renderWelcome2, renderWelcome3, WELCOME_SUBJECTS } from "./welcome-series.ts";
 import { repoFile } from "./lock-files.ts";
+import { EVAL_FOLLOWUP_SUBJECT, renderEvalFollowup } from "./eval-followup-email.ts";
 import { FREE_LIMIT_SUBJECT, renderFreeLimitNoEval, renderFreeLimitWithEval } from "./free-limit-email.ts";
 
 const UNSUB = "https://example.test/unsubscribe?u=1&t=2";
@@ -172,7 +173,7 @@ Deno.test("the three-questions email quotes the evaluation back to someone who h
   // No verdict to quote: a link to the evaluation instead, and no empty quote.
   for (const headline of [null, undefined, "  "]) {
     const bare = renderFreeLimitWithEval("Dana", UNSUB, { headline });
-    assert(text(bare).includes("You've used your three free AI Coach questions and completed your evaluation. You can revisit your evaluation here . On a training plan"));
+    assert(text(bare).includes("You've used your three free AI Coach questions and completed your evaluation. You can read it here . On a training plan"));
     assert(!bare.includes("Here's what it said") && !bare.includes("&ldquo;"));
     assert(bare.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
   }
@@ -189,4 +190,37 @@ Deno.test("the three-questions email: the rule says who has an evaluation, and t
   assert(pick.includes("if (c.has_evaluation === false)"));
   assert(pick.indexOf("if (c.has_evaluation !== true)") < pick.indexOf("renderFreeLimitWithEval("), "nobody is told they finished an evaluation unless the rule says so");
   assert(pick.includes("pullShownEvaluation(supa, c.user_id, await pullArchivedAt(supa, c.user_id))"), "the verdict comes from the one read");
+});
+
+Deno.test("the evaluation follow-up quotes the verdict, names the plans and the price, and shows the examples", () => {
+  assertEquals(EVAL_FOLLOWUP_SUBJECT, "Your evaluation, and what to do with it");
+  const html = renderEvalFollowup("Dana", UNSUB, { headline: "Strong engine, <limited> by gymnastics." });
+  const t = text(html);
+  assert(t.includes("Hi Dana, Matt here. Your evaluation is done, and this was the verdict:"));
+  assert(html.includes("&ldquo;Strong engine, &lt;limited&gt; by gymnastics.&rdquo;"), "the verdict is quoted and escaped");
+  assert(t.includes("An evaluation you don't act on is just interesting reading. The value comes from training built on it."));
+  assert(t.includes("AI Programming is built around your strengths, weaknesses and goals, and adjusts each week based on your results."));
+  assert(t.includes("Year of the Engine is for athletes who want to focus on conditioning, with every session personalized to your performance."));
+  assert(t.includes("Both are $29.99 a month and include AI Coach, which knows your evaluation and your training. SEE REAL TRAINING EXAMPLES Not sure which one fits? Just reply and I'll help you choose. – Matt"));
+  assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"));
+  assertEquals(html.split("/features?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup").length - 1, 2, "both plan names link to the features page");
+  assert(!html.includes("/checkout"), "a curious click must not start the checkout-recovery funnel");
+  assert(html.includes(`href="${UNSUB}"`));
+  // No verdict to quote: a link to the evaluation instead, and no empty quote.
+  for (const headline of [null, undefined, "  "]) {
+    const bare = renderEvalFollowup("Dana", UNSUB, { headline });
+    assert(text(bare).includes("Matt here. Your evaluation is done, and you can read it here . An evaluation you don't act on"));
+    assert(!bare.includes("this was the verdict") && !bare.includes("&ldquo;"));
+    assert(bare.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"));
+  }
+});
+
+Deno.test("the evaluation follow-up waits 3 days after the three-questions email, and is not lost by waiting", () => {
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  const from = sql.indexOf("CREATE OR REPLACE FUNCTION public.eval_followup_candidates(");
+  const body = sql.slice(from, sql.indexOf("REVOKE ALL", from));
+  assert(body.includes("es.template_key = 'free_limit_nudge'") && body.includes("es.sent_at >= now() - interval '3 days'"));
+  assert(body.includes("ev.last_eval >= now() - interval '7 days'"), "everyone else keeps the 7-day ceiling");
+  assert(body.includes("es.sent_at BETWEEN ev.last_eval + interval '4 days' AND ev.last_eval + interval '7 days'"));
+  assert(body.includes("now() - interval '11 days' AND now() - interval '24 hours'"));
 });

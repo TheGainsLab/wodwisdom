@@ -21,7 +21,8 @@
  *   2. free_limit_nudge — exhausted the 3 free Coach questions within 7d,
  *      never paid (churned subscribers are excluded — they never had a
  *      "free limit" to hit).
- *   3. eval_followup — completed the free evaluation 2–7d ago, stalled.
+ *   3. eval_followup — finished the free evaluation a day ago, has not bought.
+ *      Waits 3 days after the three-questions email if they got one.
  *
  * Failure surfacing: a sweep whose RPC errors is reported in the response
  * (HTTP 500) AND fires a founder alert email — a broken sweep must never be
@@ -44,8 +45,8 @@ import {
   unsubscribeUrl,
 } from "../_shared/checkout-emails.ts";
 import { requireCronKey } from "../_shared/cron-auth.ts";
-import { COACH_DAILY_LIMIT } from "../_shared/account-status.ts";
 import { pullArchivedAt, pullShownEvaluation } from "../_shared/member-record.ts";
+import { EVAL_FOLLOWUP_SUBJECT, renderEvalFollowup } from "../_shared/eval-followup-email.ts";
 import { FREE_LIMIT_SUBJECT, renderFreeLimitNoEval, renderFreeLimitWithEval } from "../_shared/free-limit-email.ts";
 import { daysSince, WELCOME_RENDER, WELCOME_SUBJECTS, type WelcomeKey } from "../_shared/welcome-series.ts";
 
@@ -81,66 +82,7 @@ function renderWelcome(firstName: string | null, unsubUrl: string | null): strin
 // choice is made per person in freeLimitMail below.
 
 // ── Sweep 3: evaluation follow-up ───────────────────────────────────────────
-
-const EVAL_FOLLOWUP_SUBJECT = "Your evaluation, and what to do with it";
-
-/**
- * Shared bottom half of both eval follow-up variants (founder rewrite,
- * Oct '26): proof-first funnel. Products pitched as one committed frame,
- * then the two prominent CTAs are EVIDENCE (/examples) and the FREE door
- * (/knowledge) — the undecided want to see outputs and use something
- * today more than they want a fourth paragraph of pitch. Product names
- * still deep-link to their pre-selected checkouts.
- */
-function evalFollowupWaysForward(): string {
-  const cta = (path: string, label: string) =>
-    `<p style="margin:18px 0"><strong>${emailLink(path, label, "eval_followup")}</strong></p>`;
-  return (
-    `<p>But an evaluation you don't act on is just interesting reading.</p>` +
-    `<p>The real value comes when we combine what we've learned about you with your goals and build training specifically for you.</p>` +
-    `<p><strong>${emailLink("/checkout?plan=programming", "AI Programming", "eval_followup")}</strong> builds your training around your strengths, weaknesses, and goals. Every session is individualized — even the warmups and cooldowns. And as you improve, your training evolves with you.</p>` +
-    `<p><strong>${emailLink("/checkout?plan=engine", "Year of the Engine", "eval_followup")}</strong> is for athletes who want to focus on conditioning. Every session is personalized, with targets calibrated to your abilities and adjusted as you improve.</p>` +
-    `<p>Both include <strong>AI Coach</strong> (up to ${COACH_DAILY_LIMIT} questions a day), which knows your evaluation, goals, and training history. It's like having a coach by your side every time you train.</p>` +
-    `<p>Rather than just tell you what that looks like, we've put together real examples from actual athletes and programs.</p>` +
-    cta("/examples", "SEE REAL TRAINING EXAMPLES") +
-    `<p>We've also added a free <strong>Research Library</strong>. We break down scientific studies into useful, actionable information for athletes and coaches. You can even talk to the research with our AI Research Assistant — your first three questions are free.</p>` +
-    cta("/knowledge", "EXPLORE THE RESEARCH LIBRARY") +
-    `<p><strong>${emailLink("/checkout?plan=all_access", "All Access", "eval_followup")}</strong> combines AI Programming and Year of the Engine, along with the Research Library, for less than most group training programs.</p>` +
-    `<p><strong>The evaluation tells us where you are. You tell us where you want to go. We build the training between the two.</strong></p>` +
-    `<p>&mdash; Matt</p>` +
-    `<p style="font-size:13px;color:#5a584f">P.S. Questions? Just reply. I read every response.</p>`
-  );
-}
-
-function renderEvalFollowup(firstName: string | null, unsubUrl: string | null): string {
-  return emailWrap(
-    `<p>${hi(firstName)}</p>` +
-    `<p>Coach Matt here &mdash; really me, not the AI.</p>` +
-    `<p>A few days ago, our AI took an honest look at your fitness &mdash; your lifting, your skills, and your engine. ${emailLink("/profile", "You can revisit your evaluation here", "eval_followup")}.</p>` +
-    evalFollowupWaysForward(),
-    { unsubUrl },
-  );
-}
-
-// Eval-aware variant: quotes the athlete's own one-line verdict back at
-// them — the single strongest personalization the email has (founder call,
-// Oct '26: verdict only; the old second quote block, the top priority,
-// delayed the pitch without adding hook). Falls back to the generic render
-// when the structured evaluation isn't available.
-function renderEvalFollowupAware(
-  firstName: string | null,
-  unsubUrl: string | null,
-  headline: string,
-): string {
-  return emailWrap(
-    `<p>${hi(firstName)}</p>` +
-    `<p>Coach Matt here &mdash; really me, not the AI.</p>` +
-    `<p>A few days ago, our AI took an honest look at your fitness &mdash; your lifting, your skills, and your engine. Here's the one-line verdict it reached:</p>` +
-    `<p style="border-left:3px solid #ccc;padding-left:12px;color:#5a584f"><strong>${escapeHtml(headline)}</strong></p>` +
-    evalFollowupWaysForward(),
-    { unsubUrl },
-  );
-}
+// Wording in _shared/eval-followup-email.ts (Dec '26).
 
 /** Eval follow-up sweep: same candidates RPC + guards as the other sweeps,
  *  but each send is personalized from the lead's own evaluation. */
@@ -169,9 +111,7 @@ async function runEvalFollowupSweep(supa: SupabaseClient): Promise<SweepResult> 
     }
 
     const unsubUrl = await unsubscribeUrl(c.user_id);
-    const html = headline
-      ? renderEvalFollowupAware(firstNameOf(c.full_name), unsubUrl, headline)
-      : renderEvalFollowup(firstNameOf(c.full_name), unsubUrl);
+    const html = renderEvalFollowup(firstNameOf(c.full_name), unsubUrl, { headline });
     const messageId = await sendViaResend(c.email, EVAL_FOLLOWUP_SUBJECT, html);
     await logEmailSend(supa, c.user_id, "eval_followup", EVAL_FOLLOWUP_SUBJECT, messageId);
     if (messageId) sent++; else failed++;

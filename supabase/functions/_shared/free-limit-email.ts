@@ -47,7 +47,7 @@ export function renderFreeLimitWithEval(
   const opening = headline
     ? `<p>You've used your three free AI Coach questions and completed your evaluation. Here's what it said:</p>` +
       `<p style="border-left:3px solid #ccc;padding-left:12px;color:#5a584f"><em>&ldquo;${escapeHtml(headline)}&rdquo;</em></p>`
-    : `<p>You've used your three free AI Coach questions and completed your evaluation. ${emailLink("/profile", "You can revisit your evaluation here", "free_limit_nudge")}.</p>`;
+    : `<p>You've used your three free AI Coach questions and completed your evaluation. ${emailLink("/profile", "You can read it here", "free_limit_nudge")}.</p>`;
   return emailWrap(
     `<p>${firstName ? `Hi ${firstName},` : "Hi,"}</p>` +
     opening +
