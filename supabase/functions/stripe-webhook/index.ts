@@ -454,7 +454,7 @@ serve(async (req) => {
             .update({ status: "expired", expired_at: new Date().toISOString() })
             .eq("stripe_session_id", session.id)
             .neq("status", "completed")
-            .select("user_id, email, plan, created_at")
+            .select("user_id, email, plan, billing_interval, created_at")
             .maybeSingle();
 
           const plan = attempt?.plan ?? session.metadata?.plan ?? null;
@@ -543,7 +543,7 @@ serve(async (req) => {
           // What is already saved for them, by the one read every reader uses
           // (member-record.ts). Best-effort: if it cannot be read, the email
           // goes out without that line, which is true either way.
-          const facts: RecoveryFacts = { firstName: firstNameOf(prof?.full_name ?? null) };
+          const facts: RecoveryFacts = { firstName: firstNameOf(prof?.full_name ?? null), interval: attempt?.billing_interval ?? null };
           if (userId) {
             try {
               const profile = await pullProfileRow(supa, userId);

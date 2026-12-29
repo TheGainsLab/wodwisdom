@@ -225,6 +225,8 @@ export interface RecoveryFacts {
   evaluationDone?: boolean;
   /** They have a saved profile. */
   profileStarted?: boolean;
+  /** The billing period of the checkout they left: "monthly" or "quarterly". */
+  interval?: string | null;
 }
 
 /** In this email the Engine goes by its plain name (founder, Dec '26). */
@@ -245,12 +247,17 @@ function recoverySavedLine(plan: string, facts: RecoveryFacts): string {
   return "";
 }
 
-/** Where the recovery button goes: a page the plan can be bought from,
- *  signed in or out. Programming and Engine have a buy button on their own
- *  pages; every other plan is bought from the pricing page. (The comeback
- *  emails keep planLink.) */
-export function recoveryLink(plan: string | null | undefined): string {
-  return SITE + (plan === "programming" ? "/features/programs" : plan === "engine" ? "/features/engine" : "/pricing");
+/** Where the recovery button goes: straight back to checkout for the plan
+ *  and billing period they had picked (founder, 2026-12-29). /checkout takes
+ *  a signed-in person through the account's checkout and a signed-out one
+ *  straight to Stripe, for these three plans only; any other plan is bought
+ *  from the pricing page. (The comeback emails keep planLink.) */
+export function recoveryLink(plan: string | null | undefined, interval?: string | null): string {
+  const tags = "utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery";
+  if (plan === "programming" || plan === "engine" || plan === "all_access") {
+    return `${SITE}/checkout?plan=${plan}&interval=${interval === "quarterly" ? "quarterly" : "monthly"}&${tags}`;
+  }
+  return `${SITE}/pricing?${tags}`;
 }
 
 /** The prospect-facing recovery email (checkout.session.expired). Founder's
@@ -266,7 +273,7 @@ export function buildRecoveryEmail(
     `<p>${facts.firstName ? `Hi ${facts.firstName},` : "Hi,"}</p>` +
     `<p>I saw you were checking out ${escapeHtml(name)}. No pressure here. I just wanted to make sure nothing got in your way.</p>` +
     recoverySavedLine(plan, facts) +
-    `<p><a href="${recoveryLink(plan)}?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">PICK UP WHERE YOU LEFT OFF</a></p>` +
+    `<p><a href="${recoveryLink(plan, facts.interval)}" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">PICK UP WHERE YOU LEFT OFF</a></p>` +
     `<p>If you're still deciding, ${emailLink("/examples", "take a look at some real training examples from our athletes", "checkout_recovery")}.</p>` +
     `<p>Questions about the program? Just reply. It comes straight to me.</p>` +
     `<p>&ndash; Matt</p>`,

@@ -224,7 +224,7 @@ Deno.test("checkout recovery: the founder's wording, the way back to checkout, a
   assert(t.includes("Hi Dana, I saw you were checking out AI Programming. No pressure here. I just wanted to make sure nothing got in your way. PICK UP WHERE YOU LEFT OFF If you're still deciding,"), "neither a profile nor an evaluation: no extra line");
   assert(!t.includes("Pay without Link") && !t.includes("asked you for a code"), "the payment-code tip is gone (founder, 2026-12-29)");
   assert(t.includes("If you're still deciding, take a look at some real training examples from our athletes . Questions about the program? Just reply. It comes straight to me. – Matt"));
-  assert(html.includes("/features/programs?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));
+  assert(html.includes("/checkout?plan=programming&interval=monthly&utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));
   assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));
   assert(html.includes(`href="${UNSUB}"`));
 
@@ -355,12 +355,18 @@ Deno.test("links: each one lands where its words say", () => {
   assertEquals(at(six, "AI Programming"), `/features/programs?${tag("eval_followup")}`);
   assertEquals(at(six, "Year of the Engine"), `/features/engine?${tag("eval_followup")}`);
   assertEquals(at(six, "SEE REAL TRAINING EXAMPLES"), `/examples?${tag("eval_followup")}`);
-  const button = (plan: string) => at(buildRecoveryEmail(plan, UNSUB).html, "PICK UP WHERE YOU LEFT OFF");
-  assertEquals(button("programming"), `/features/programs?${tag("checkout_recovery")}`);
-  assertEquals(button("engine"), `/features/engine?${tag("checkout_recovery")}`);
-  for (const plan of ["all_access", "coach", "nutrition", "coach_nutrition", "something_new"]) {
+  const button = (plan: string, interval?: string) => at(buildRecoveryEmail(plan, UNSUB, { interval }).html, "PICK UP WHERE YOU LEFT OFF");
+  // Back to checkout itself, for the plan and billing period they had picked.
+  for (const plan of ["programming", "engine", "all_access"]) {
+    assertEquals(button(plan), `/checkout?plan=${plan}&interval=monthly&${tag("checkout_recovery")}`);
+    assertEquals(button(plan, "quarterly"), `/checkout?plan=${plan}&interval=quarterly&${tag("checkout_recovery")}`);
+  }
+  // /checkout only opens those three; anything else is bought from pricing.
+  for (const plan of ["coach", "nutrition", "coach_nutrition", "something_new"]) {
     assertEquals(button(plan), `/pricing?${tag("checkout_recovery")}`);
   }
+  assert(Deno.readTextFileSync(new URL("../stripe-webhook/index.ts", import.meta.url)).includes("interval: attempt?.billing_interval ?? null"));
+  assert(Deno.readTextFileSync(new URL("../../../src/pages/CheckoutRedirectPage.tsx", import.meta.url)).includes("const VALID_PLANS = ['programming', 'engine', 'all_access'] as const;"));
   // Signed out, /profile keeps the link's ending through sign-in.
   const app = Deno.readTextFileSync(new URL("../../../src/App.tsx", import.meta.url));
   assert(app.includes("`/auth?next=${encodeURIComponent('/profile' + search)}`"));
