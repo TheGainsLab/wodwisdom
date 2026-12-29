@@ -105,17 +105,14 @@ export function joinedAgo(daysSinceSignup: number | undefined): string {
 
 export function renderWelcome3(firstName: string | null, unsubUrl: string | null, facts: WelcomeFacts = {}): string {
   const ago = joinedAgo(facts.daysSinceSignup);
+  const evaluation = emailLink("/profile", "run your free evaluation", "welcome_3");
   const opening = facts.profileStarted
-    ? `<p>You joined The Gains Lab ${ago} and started your profile, but you haven't run your free evaluation yet. Is anything holding you back?</p>`
-    : `<p>You joined The Gains Lab ${ago}, and I noticed you haven't run your free evaluation yet. Is anything holding you back?</p>`;
-  const ready = facts.profileStarted
-    ? `<p>If you're ready, ${emailLink("/profile", "you can pick up where you left off", "welcome_3")}. It only takes a few minutes.</p>`
-    : `<p>If you're ready, ${emailLink("/profile", "you can start here", "welcome_3")}. It takes about 5 minutes.</p>`;
+    ? `<p>You joined The Gains Lab ${ago} and started your profile, but you haven't ${evaluation} yet.</p>`
+    : `<p>You joined The Gains Lab ${ago}, and I noticed you haven't ${evaluation} yet. It's a comprehensive look at your fitness, and it takes about five minutes to complete.</p>`;
   return emailWrap(
     hi(firstName) +
     opening +
-    `<p>If you have a question or something isn't working, just reply and let me know. I'm happy to help.</p>` +
-    ready +
+    `<p>If you have a question or something isn't working, just reply and let me know. What can I do to help?</p>` +
     SIGN_OFF,
     { unsubUrl },
   );

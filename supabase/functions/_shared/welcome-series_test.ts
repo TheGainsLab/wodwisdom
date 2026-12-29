@@ -74,15 +74,18 @@ Deno.test("welcome_2 does not offer Coach questions to someone who has used all 
   assert(sql.includes("(SELECT COUNT(*) FROM chat_messages cm WHERE cm.user_id = au.id) >= 3"));
 });
 
-Deno.test("welcome_3 is a short note with a plain link, no button", () => {
+Deno.test("welcome_3 is a short note that ends on a question, with a plain link and no button", () => {
   const html = renderWelcome3("Dana", UNSUB, { daysSinceSignup: 7 });
   const t = text(html);
-  assert(t.includes("You joined The Gains Lab a week ago, and I noticed you haven't run your free evaluation yet. Is anything holding you back?"));
-  assert(t.includes("If you're ready, you can start here . It takes about 5 minutes."));
+  assert(t.includes("You joined The Gains Lab a week ago, and I noticed you haven't run your free evaluation yet. It's a comprehensive look at your fitness, and it takes about five minutes to complete."));
+  assert(t.includes("If you have a question or something isn't working, just reply and let me know. What can I do to help? – Matt"));
+  assert(html.includes('/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_3" style="color:#0074d4;text-decoration:none;font-weight:600">run your free evaluation</a>'));
   assert(!html.includes("display:inline-block"), "no button in the quick note");
-  const started = text(renderWelcome3("Dana", UNSUB, { daysSinceSignup: 7, profileStarted: true }));
-  assert(started.includes("You joined The Gains Lab a week ago and started your profile, but you haven't run your free evaluation yet."));
-  assert(started.includes("If you're ready, you can pick up where you left off . It only takes a few minutes."));
+  const startedHtml = renderWelcome3("Dana", UNSUB, { daysSinceSignup: 7, profileStarted: true });
+  const started = text(startedHtml);
+  assert(started.includes("You joined The Gains Lab a week ago and started your profile, but you haven't run your free evaluation yet. If you have a question"));
+  assert(!started.includes("comprehensive look"));
+  assert(startedHtml.includes(">run your free evaluation</a>"));
 });
 
 Deno.test("\"a week ago\" is only said while it is true", () => {
