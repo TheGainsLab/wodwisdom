@@ -221,7 +221,8 @@ Deno.test("checkout recovery: the founder's wording, the way back to checkout, a
   const { subject, html } = buildRecoveryEmail("programming", UNSUB, { firstName: "Dana" });
   assertEquals(subject, "Still thinking about AI Programming?");
   const t = text(html);
-  assert(t.includes("Hi Dana, I saw you were checking out AI Programming. No pressure here. I just wanted to make sure nothing got in your way. PICK UP WHERE YOU LEFT OFF If the payment page asked you for a code, that's Stripe's saved-info feature, not us. Just click \"Pay without Link\" and enter your card normally."), "neither a profile nor an evaluation: no extra line");
+  assert(t.includes("Hi Dana, I saw you were checking out AI Programming. No pressure here. I just wanted to make sure nothing got in your way. PICK UP WHERE YOU LEFT OFF If you're still deciding,"), "neither a profile nor an evaluation: no extra line");
+  assert(!t.includes("Pay without Link") && !t.includes("asked you for a code"), "the payment-code tip is gone (founder, 2026-12-29)");
   assert(t.includes("If you're still deciding, take a look at some real training examples from our athletes . Questions about the program? Just reply. It comes straight to me. – Matt"));
   assert(html.includes("/features/programs?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));
   assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));

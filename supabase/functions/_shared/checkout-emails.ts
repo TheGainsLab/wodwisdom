@@ -267,7 +267,6 @@ export function buildRecoveryEmail(
     `<p>I saw you were checking out ${escapeHtml(name)}. No pressure here. I just wanted to make sure nothing got in your way.</p>` +
     recoverySavedLine(plan, facts) +
     `<p><a href="${recoveryLink(plan)}?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">PICK UP WHERE YOU LEFT OFF</a></p>` +
-    `<p>If the payment page asked you for a code, that's Stripe's saved-info feature, not us. Just click "Pay without Link" and enter your card normally.</p>` +
     `<p>If you're still deciding, ${emailLink("/examples", "take a look at some real training examples from our athletes", "checkout_recovery")}.</p>` +
     `<p>Questions about the program? Just reply. It comes straight to me.</p>` +
     `<p>&ndash; Matt</p>`,
