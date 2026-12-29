@@ -136,15 +136,6 @@ Deno.test("the rules: new signups only, buyers skipped, the 3-day hold, one of e
   assert(sql.includes("VALUES ('welcome_series_go_live', now())\nON CONFLICT (key) DO NOTHING;"));
 });
 
-Deno.test("the sender claims the row before sending, so overlapping runs cannot both send", () => {
-  const fn = repoFile("supabase/functions/lifecycle-nudges/index.ts")!;
-  const sweep = fn.slice(fn.indexOf("async function runWelcomeSweep"), fn.indexOf("async function alertBrokenSweeps"));
-  assert(sweep.indexOf('status: "queued"') > 0 && sweep.indexOf('status: "queued"') < sweep.indexOf("sendViaResend("));
-  assert(sweep.includes('claimError.code !== "23505"'));
-  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
-  assert(sql.includes("CREATE UNIQUE INDEX IF NOT EXISTS idx_email_sends_welcome_series_once"));
-});
-
 Deno.test("the three-questions email points someone with no evaluation to the free evaluation", () => {
   assertEquals(FREE_LIMIT_SUBJECT, "You used all three. Here's what's next");
   const html = renderFreeLimitNoEval("Dana", UNSUB);
@@ -262,18 +253,23 @@ Deno.test("checkout recovery reads what is saved through the member record, and 
   assert(body.indexOf("if (prof?.email_opt_out) break;") < body.indexOf("buildRecoveryEmail(plan"), "unsubscribes are still honored first");
 });
 
-Deno.test("nothing from before go-live: a question, evaluation or checkout from before it triggers no email", () => {
+Deno.test("new accounts only: an account from before go-live gets none of the seven, whatever it does", () => {
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
-  const freeLimit = sql.slice(sql.indexOf("CREATE FUNCTION public.free_limit_candidates("));
-  assert(freeLimit.includes("AND MAX(cm.created_at) >= welcome_series_go_live()"));
-  const followUp = sql.slice(sql.indexOf("CREATE OR REPLACE FUNCTION public.eval_followup_candidates("));
-  assert(followUp.includes("AND MAX(pe.created_at) >= welcome_series_go_live()"));
+  const rule = (name: string) => {
+    const from = Math.max(sql.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`), sql.indexOf(`CREATE FUNCTION public.${name}(`));
+    return sql.slice(from, sql.indexOf("REVOKE ALL", from));
+  };
+  for (const name of ["welcome_1_candidates", "welcome_2_candidates", "welcome_3_candidates", "free_limit_candidates", "eval_followup_candidates"]) {
+    assert(rule(name).includes("au.created_at >= welcome_series_go_live()"), name);
+  }
   const fn = repoFile("supabase/functions/stripe-webhook/index.ts")!;
   const from = fn.indexOf('case "checkout.session.expired"');
   const body = fn.slice(from, fn.indexOf("buildRecoveryEmail(plan", from));
   assert(body.includes('await supa.rpc("welcome_series_go_live")'));
-  assert(body.includes("if (!(openedAt >= goLiveAt)) break;"));
-  assert(body.includes("checkout_recovery_go_live_unread"), "an unreadable go-live moment sends nothing, and says so");
+  assert(body.includes("if (!(openedAt >= goLiveAt)) break;"), "nor a checkout opened before it");
+  assert(body.includes("await supa.auth.admin.getUserById(userId)") && body.includes("if (createdAt < goLiveAt) break;"));
+  assert(body.indexOf("const userId: string | null = sessionUserId ?? prof?.id ?? null;") < body.indexOf("getUserById(userId)"), "a signed-out checkout is judged by the account its address belongs to");
+  for (const tag of ["checkout_recovery_go_live_unread", "checkout_recovery_account_unread"]) assert(body.includes(tag), "unreadable means nothing is sent, and says so");
 });
 
 Deno.test("a buyer gets none of the seven emails, by every way a buyer can be seen", () => {
@@ -302,17 +298,36 @@ Deno.test("a buyer gets none of the seven emails, by every way a buyer can be se
   assert(body.includes("if (prof?.email_opt_out) break;"));
 });
 
-Deno.test("checkout recovery goes once per person, by account or by address, counting from the new wording", () => {
+Deno.test("no duplicates: every automatic email is claimed before it is sent, and the send is idempotent", () => {
+  const fn = repoFile("supabase/functions/lifecycle-nudges/index.ts")!;
+  const once = fn.slice(fn.indexOf("async function sendOnce("), fn.indexOf("/** Eval follow-up sweep:"));
+  assert(once.indexOf('status: "queued"') > 0 && once.indexOf('status: "queued"') < once.indexOf("sendViaResend("), "the row is written before the send");
+  assert(once.includes('if (claimError.code === "23505") return "taken";'));
+  assert(once.includes("sendViaResend(c.email, subject, html, `${templateKey}/${c.user_id}`)"));
+  // Every sweep sends through it, and nothing in the file sends a member an email any other way.
+  assertEquals(fn.split("await sendOnce(supa, c, ").length - 1, 3);
+  assertEquals(fn.split("sendViaResend(").length - 1, 2, "sendOnce, and the founder's alert");
+  assert(!fn.includes("logEmailSend"));
+
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  assert(sql.includes("WHERE template_key IN ('welcome_1', 'welcome_2', 'welcome_3')\n    AND status <> 'failed';"));
+  assert(sql.includes("WHERE template_key IN ('free_limit_nudge', 'eval_followup')\n    AND status <> 'failed'\n    AND sent_at >= TIMESTAMPTZ '2026-12-29 00:00:00+00';"));
+
+  const shared = repoFile("supabase/functions/_shared/checkout-emails.ts")!;
+  assert(shared.includes('...(idempotencyKey ? { "Idempotency-Key": idempotencyKey.slice(0, 256) } : {}),'));
+});
+
+Deno.test("checkout recovery goes once per person, by account and by address, even if two events arrive together", () => {
   const fn = repoFile("supabase/functions/stripe-webhook/index.ts")!;
   const from = fn.indexOf('case "checkout.session.expired"');
   const body = fn.slice(from, fn.indexOf("[webhook] recovery email", from));
-  const check = body.indexOf('.not("recovery_sent_at", "is", null)');
-  assert(check > 0 && check < body.indexOf("buildRecoveryEmail(plan"), "checked before sending");
-  assert(body.slice(check, check + 120).includes(".or(mine)"), "under their account or their address");
-  assert(body.includes("if ((alreadySent ?? 0) > 0) break;"));
-  const mark = body.indexOf("recovery_sent_at: new Date().toISOString()");
-  assert(mark > body.indexOf("sendViaResend(to, subject, html)"), "stamped after the send");
-  assert(body.slice(body.indexOf("if (messageId) {"), mark).includes('.from("checkout_attempts").upsert('), "only a send that went out is stamped");
+  const claim = body.indexOf('.from("checkout_recovery_claims").insert(');
+  assert(claim > 0 && claim < body.indexOf("sendViaResend(to, subject, html"), "claimed before sending");
+  assert(body.includes("const claims = [`email:${to.trim().toLowerCase()}`, ...(userId ? [`user:${userId}`] : [])];"));
+  assert(body.slice(claim, body.indexOf("sendViaResend(to, subject, html")).includes("break;"), "a refused claim sends nothing");
+  assert(body.includes("sendViaResend(to, subject, html, `checkout_recovery/${to.trim().toLowerCase()}`)"));
+  assert(body.includes('.from("checkout_recovery_claims").delete().in("identity", claims)'), "a failed send gives the claim back");
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
-  assert(sql.includes("ALTER TABLE checkout_attempts ADD COLUMN IF NOT EXISTS recovery_sent_at timestamptz;"));
+  assert(sql.includes("CREATE TABLE IF NOT EXISTS checkout_recovery_claims (\n  identity   text PRIMARY KEY,"));
+  assert(!sql.includes("recovery_sent_at"));
 });

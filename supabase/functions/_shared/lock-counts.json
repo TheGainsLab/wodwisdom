@@ -230,7 +230,7 @@
   "supabase/functions/signature-workout/index.ts workout_signatures read": 8,
   "supabase/functions/stripe-webhook/index.ts athlete_profiles read": 2,
   "supabase/functions/stripe-webhook/index.ts billing_events read": 2,
-  "supabase/functions/stripe-webhook/index.ts checkout_attempts read": 3,
+  "supabase/functions/stripe-webhook/index.ts checkout_attempts read": 2,
   "supabase/functions/stripe-webhook/index.ts paid_periods read": 1,
   "supabase/functions/stripe-webhook/index.ts profiles read": 11,
   "supabase/functions/stripe-webhook/index.ts programs read": 1,

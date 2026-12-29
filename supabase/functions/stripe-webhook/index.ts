@@ -488,6 +488,20 @@ serve(async (req) => {
           const prof = profs?.[0] ?? null;
           const userId: string | null = sessionUserId ?? prof?.id ?? null;
 
+          // New accounts only (founder, Dec '26): an account from before
+          // go-live gets none of the new emails, whatever it does. A checkout
+          // with no account at all still gets this one. If the account's age
+          // cannot be read, nothing is sent.
+          if (userId) {
+            const { data: acct, error: acctError } = await supa.auth.admin.getUserById(userId);
+            const createdAt = acct?.user?.created_at ? Date.parse(acct.user.created_at) : NaN;
+            if (acctError || Number.isNaN(createdAt)) {
+              console.error(JSON.stringify({ tag: "checkout_recovery_account_unread", fn: "stripe-webhook", user: userId, effect: "no recovery email sent", error: acctError?.message ?? "no creation date" }));
+              break;
+            }
+            if (createdAt < goLiveAt) break;
+          }
+
           // A buyer gets no recovery email. Four checks, because no single
           // one sees every buyer:
           //   - the account has a Stripe customer (set at purchase, never cleared)
@@ -510,17 +524,6 @@ serve(async (req) => {
             .in("status", ["completed", "claimed"])
             .or(mine);
           if ((boughtCount ?? 0) > 0) break;
-
-          // Once per person, ever (founder, Dec '26): it reads as a personal
-          // note, and the same note twice gives it away. The mark is on the
-          // checkout row (recovery_sent_at), not in email_sends, so it also
-          // holds for a signed-out checkout that has only an address. The
-          // column is new with this wording, so the old email does not count.
-          const { count: alreadySent } = await supa.from("checkout_attempts")
-            .select("id", { count: "exact", head: true })
-            .not("recovery_sent_at", "is", null)
-            .or(mine);
-          if ((alreadySent ?? 0) > 0) break;
 
           // Dedup: another expired attempt in the last 7 days already carried
           // the recovery email (their sessions expire minutes apart; the first
@@ -552,21 +555,28 @@ serve(async (req) => {
           }
 
           const { subject, html } = buildRecoveryEmail(plan, await unsubscribeUrl(userId), facts);
-          const messageId = await sendViaResend(to, subject, html);
+
+          // Once per person, ever (founder, Dec '26): it reads as a personal
+          // note, and the same note twice gives it away. The claim is written
+          // BEFORE the send, for the address and for the account in one
+          // insert; if either is already there the insert is refused and
+          // nothing is sent. So two checkouts expiring together, or Stripe
+          // delivering this event twice, still send one email.
+          const claims = [`email:${to.trim().toLowerCase()}`, ...(userId ? [`user:${userId}`] : [])];
+          const { error: claimError } = await supa.from("checkout_recovery_claims").insert(claims.map((identity) => ({ identity })));
+          if (claimError) {
+            if (claimError.code !== "23505") {
+              console.error(JSON.stringify({ tag: "checkout_recovery_not_claimed", fn: "stripe-webhook", user: userId, effect: "no recovery email sent", error: claimError.message }));
+            }
+            break;
+          }
+
+          const messageId = await sendViaResend(to, subject, html, `checkout_recovery/${to.trim().toLowerCase()}`);
           await logEmailSend(supa, userId, "checkout_recovery", subject, messageId);
-          if (messageId) {
-            // Mark it sent on this checkout's row, making the row if this
-            // session never left one, so the once-ever rule can see it.
-            const { error: markError } = await supa.from("checkout_attempts").upsert({
-              stripe_session_id: session.id,
-              user_id: userId,
-              email: to,
-              plan,
-              status: "expired",
-              expired_at: new Date().toISOString(),
-              recovery_sent_at: new Date().toISOString(),
-            }, { onConflict: "stripe_session_id" });
-            if (markError) console.error(JSON.stringify({ tag: "checkout_recovery_not_marked", fn: "stripe-webhook", user: userId, effect: "a second recovery email is possible for this person", error: markError.message }));
+          if (!messageId) {
+            // The send failed: take the claim back so a later checkout can try again.
+            const { error: releaseError } = await supa.from("checkout_recovery_claims").delete().in("identity", claims);
+            if (releaseError) console.error(JSON.stringify({ tag: "checkout_recovery_claim_not_released", fn: "stripe-webhook", user: userId, effect: "this person will get no recovery email", error: releaseError.message }));
           }
           console.log(`[webhook] recovery email ${messageId ? "sent" : "FAILED"} to ${to} (plan=${plan})`);
         } catch (e) {

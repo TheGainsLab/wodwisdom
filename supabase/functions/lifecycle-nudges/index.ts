@@ -40,7 +40,6 @@ import {
   emailWrap,
   escapeHtml,
   firstNameOf,
-  logEmailSend,
   sendViaResend,
   unsubscribeUrl,
 } from "../_shared/checkout-emails.ts";
@@ -84,6 +83,53 @@ function renderWelcome(firstName: string | null, unsubUrl: string | null): strin
 // ── Sweep 3: evaluation follow-up ───────────────────────────────────────────
 // Wording in _shared/eval-followup-email.ts (Dec '26).
 
+// ── One email to one person, once ───────────────────────────────────────────
+
+interface Candidate { user_id: string; email: string; full_name: string | null }
+interface FreeLimitCandidate extends Candidate { has_evaluation?: boolean | null; profile_started?: boolean | null }
+interface SweepResult { candidates: number; sent: number; failed: number; error?: string }
+
+/**
+ * Send one automatic email so that nobody can get it twice. Every sweep
+ * sends through here.
+ *
+ *   1. The email_sends row is written BEFORE the send, as 'queued'. For the
+ *      welcome series, the three-questions email and the evaluation follow-up
+ *      a unique index lets only one such row exist per person, so of two runs
+ *      that overlap only one can write it, and only that one sends ("taken"
+ *      for the other, which is not a failure).
+ *   2. The send carries an idempotency key (this email, this person). If
+ *      Resend took the email but we never heard back, the retry is answered
+ *      with the first send's result instead of going out again.
+ *   3. The row becomes 'sent', or 'failed' (which every rule ignores, so the
+ *      next run tries again). If that last write is lost the row stays
+ *      'queued', which the rules count as sent: nothing is sent twice.
+ */
+async function sendOnce(
+  supa: SupabaseClient,
+  c: Candidate,
+  templateKey: string,
+  subject: string,
+  html: string,
+): Promise<"sent" | "failed" | "taken"> {
+  const id = crypto.randomUUID();
+  const { error: claimError } = await supa.from("email_sends").insert({
+    id, user_id: c.user_id, template_key: templateKey, subject, status: "queued",
+  });
+  if (claimError) {
+    // 23505: another run wrote the row first and is sending it.
+    if (claimError.code === "23505") return "taken";
+    console.error(`[lifecycle-nudges] ${templateKey} could not be claimed for ${c.user_id}:`, claimError);
+    return "failed";
+  }
+  const messageId = await sendViaResend(c.email, subject, html, `${templateKey}/${c.user_id}`);
+  const { error: logError } = await supa.from("email_sends")
+    .update({ status: messageId ? "sent" : "failed", resend_message_id: messageId })
+    .eq("id", id);
+  if (logError) console.error(`[lifecycle-nudges] ${templateKey} send for ${c.user_id} was not recorded:`, logError);
+  return messageId ? "sent" : "failed";
+}
+
 /** Eval follow-up sweep: same candidates RPC + guards as the other sweeps,
  *  but each send is personalized from the lead's own evaluation. */
 async function runEvalFollowupSweep(supa: SupabaseClient): Promise<SweepResult> {
@@ -112,9 +158,8 @@ async function runEvalFollowupSweep(supa: SupabaseClient): Promise<SweepResult> 
 
     const unsubUrl = await unsubscribeUrl(c.user_id);
     const html = renderEvalFollowup(firstNameOf(c.full_name), unsubUrl, { headline });
-    const messageId = await sendViaResend(c.email, EVAL_FOLLOWUP_SUBJECT, html);
-    await logEmailSend(supa, c.user_id, "eval_followup", EVAL_FOLLOWUP_SUBJECT, messageId);
-    if (messageId) sent++; else failed++;
+    const outcome = await sendOnce(supa, c, "eval_followup", EVAL_FOLLOWUP_SUBJECT, html);
+    if (outcome === "sent") sent++; else if (outcome === "failed") failed++;
   }
   return { candidates: (data ?? []).length, sent, failed };
 }
@@ -149,9 +194,6 @@ function renderLoggingNudge(firstName: string | null, unsubUrl: string | null): 
 
 // ── The sweep runner ────────────────────────────────────────────────────────
 
-interface Candidate { user_id: string; email: string; full_name: string | null }
-interface FreeLimitCandidate extends Candidate { has_evaluation?: boolean | null; profile_started?: boolean | null }
-interface SweepResult { candidates: number; sent: number; failed: number; error?: string }
 
 /** The three-questions email for one person: by whether they have finished
  *  an evaluation, as the rule says. Null means "not this run": the rule did
@@ -210,11 +252,8 @@ async function runSweep(
     const firstName = firstNameOf(c.full_name);
     const mail = mailFor ? await mailFor(supa, c, firstName, unsubUrl) : { subject, html: render(firstName, unsubUrl) };
     if (!mail) { failed++; continue; }
-    const messageId = await sendViaResend(c.email, mail.subject, mail.html);
-    // Failed sends log with status='failed' — the RPCs ignore those rows,
-    // so tomorrow's run retries instead of permanently suppressing.
-    await logEmailSend(supa, c.user_id, templateKey, mail.subject, messageId);
-    if (messageId) sent++; else failed++;
+    const outcome = await sendOnce(supa, c, templateKey, mail.subject, mail.html);
+    if (outcome === "sent") sent++; else if (outcome === "failed") failed++;
   }
   return { candidates: (data ?? []).length, sent, failed };
 }
@@ -227,14 +266,7 @@ interface WelcomeCandidate extends Candidate {
   questions_used_up?: boolean | null;
 }
 
-/**
- * One email of the welcome series. Unlike runSweep, the email_sends row is
- * written BEFORE the send, as 'queued': welcome_1 is swept every few minutes
- * and again by the hourly run, and a unique index on that row means only one
- * of two overlapping runs can write it, so only one sends. The row then
- * becomes 'sent', or 'failed' (which the rules ignore, so the next run tries
- * again).
- */
+/** One email of the welcome series, sent once (sendOnce). */
 async function runWelcomeSweep(supa: SupabaseClient, key: WelcomeKey): Promise<SweepResult> {
   const rpc = `${key}_candidates`;
   const { data, error } = await supa.rpc(rpc, { p_limit: 25 });
@@ -246,30 +278,14 @@ async function runWelcomeSweep(supa: SupabaseClient, key: WelcomeKey): Promise<S
   let sent = 0;
   let failed = 0;
   for (const c of (data ?? []) as WelcomeCandidate[]) {
-    const id = crypto.randomUUID();
-    const { error: claimError } = await supa.from("email_sends").insert({
-      id, user_id: c.user_id, template_key: key, subject, status: "queued",
-    });
-    if (claimError) {
-      // 23505: another run wrote the row first and is sending it. Not a failure.
-      if (claimError.code !== "23505") {
-        console.error(`[lifecycle-nudges] ${key} could not be claimed for ${c.user_id}:`, claimError);
-        failed++;
-      }
-      continue;
-    }
     const unsubUrl = await unsubscribeUrl(c.user_id);
     const html = WELCOME_RENDER[key](firstNameOf(c.full_name), unsubUrl, {
       profileStarted: c.profile_started === true,
       questionsUsedUp: c.questions_used_up === true,
       daysSinceSignup: daysSince(c.signed_up_at),
     });
-    const messageId = await sendViaResend(c.email, subject, html);
-    const { error: logError } = await supa.from("email_sends")
-      .update({ status: messageId ? "sent" : "failed", resend_message_id: messageId })
-      .eq("id", id);
-    if (logError) console.error(`[lifecycle-nudges] ${key} send for ${c.user_id} was not recorded:`, logError);
-    if (messageId) sent++; else failed++;
+    const outcome = await sendOnce(supa, c, key, subject, html);
+    if (outcome === "sent") sent++; else if (outcome === "failed") failed++;
   }
   return { candidates: (data ?? []).length, sent, failed };
 }

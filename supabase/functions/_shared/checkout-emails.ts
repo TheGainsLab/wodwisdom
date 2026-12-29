@@ -144,11 +144,18 @@ export function emailWrap(inner: string, opts: { unsubUrl?: string | null; maxWi
 // ── Send + log ──────────────────────────────────────────────────────────────
 
 /** POST one email through Resend. Returns the message id, or null on failure
- *  (logged, never thrown — automated emails are always best-effort). */
+ *  (logged, never thrown — automated emails are always best-effort).
+ *
+ *  `idempotencyKey` (one email to one person, e.g. "welcome_1/<user id>"):
+ *  Resend keeps it for 24 hours and answers a repeat of the same request with
+ *  the first send's result instead of sending again. That covers the one case
+ *  our own records cannot: Resend took the email but we never heard back, so
+ *  we recorded a failure and tried again. */
 export async function sendViaResend(
   to: string,
   subject: string,
   html: string,
+  idempotencyKey?: string,
 ): Promise<string | null> {
   if (!RESEND_API_KEY) {
     console.error("[checkout-emails] RESEND_API_KEY not configured; skipping send");
@@ -160,6 +167,7 @@ export async function sendViaResend(
       headers: {
         Authorization: `Bearer ${RESEND_API_KEY}`,
         "Content-Type": "application/json",
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey.slice(0, 256) } : {}),
       },
       body: JSON.stringify({
         from: `${SENDER_NAME} <${FROM_EMAIL}>`,

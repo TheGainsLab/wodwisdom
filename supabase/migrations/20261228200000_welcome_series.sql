@@ -288,8 +288,9 @@ REVOKE ALL ON FUNCTION public.welcome_nudge_candidates(int) FROM public, anon, a
 -- columns and keeps working.
 --
 -- Two more changes (founder, 2026-12-29):
---   - Nothing from before go-live: only a third question asked since then
---     counts, so applying this file emails nobody about what they did before.
+--   - New accounts only: like the welcome series, this email now goes only
+--     to accounts created at or after go-live. Accounts from before it are
+--     kept separate for now and get none of these emails, whatever they do.
 --   - A buyer gets none of these emails. A finished checkout now also counts
 --     when it is under their address and not their account (bought signed
 --     out), and when it reads 'claimed' (a website buyer who has signed in).
@@ -308,8 +309,6 @@ AS $$
     GROUP BY cm.user_id
     HAVING COUNT(*) >= 3
        AND MAX(cm.created_at) >= now() - interval '7 days'
-       -- only for a question asked since go-live (see the note below)
-       AND MAX(cm.created_at) >= welcome_series_go_live()
   )
   SELECT p.id, p.email, p.full_name,
          EXISTS (
@@ -319,7 +318,9 @@ AS $$
          EXISTS (SELECT 1 FROM athlete_profiles ap WHERE ap.user_id = p.id)
   FROM hitters h
   JOIN profiles p ON p.id = h.uid
-  WHERE p.email IS NOT NULL
+  JOIN auth.users au ON au.id = p.id
+  WHERE au.created_at >= welcome_series_go_live()
+    AND p.email IS NOT NULL
     AND NOT p.email_opt_out
     AND COALESCE(p.role, 'user') <> 'admin'
     AND p.stripe_customer_id IS NULL
@@ -365,8 +366,8 @@ REVOKE ALL ON FUNCTION public.free_limit_candidates(int) FROM public, anon, auth
 -- Everyone else keeps the 7-day ceiling.
 --
 -- Two more changes (founder, 2026-12-29):
---   - Nothing from before go-live: only an evaluation finished since then
---     counts, so applying this file emails nobody about one they ran before.
+--   - New accounts only: this email now goes only to accounts created at
+--     or after go-live, like the welcome series.
 --   - A buyer gets none of these emails. The rule already left out anyone
 --     with a live entitlement or any checkout under their account; it now
 --     also leaves out anyone who has ever paid (a Stripe customer on the
@@ -384,13 +385,13 @@ AS $$
     WHERE pe.initiated_by = 'user' AND pe.status = 'complete'
     GROUP BY pe.user_id
     HAVING MAX(pe.created_at) BETWEEN now() - interval '11 days' AND now() - interval '24 hours'
-       -- only for an evaluation finished since go-live
-       AND MAX(pe.created_at) >= welcome_series_go_live()
   )
   SELECT p.id, p.email, p.full_name
   FROM evaluated ev
   JOIN profiles p ON p.id = ev.uid
-  WHERE p.email IS NOT NULL
+  JOIN auth.users au ON au.id = p.id
+  WHERE au.created_at >= welcome_series_go_live()
+    AND p.email IS NOT NULL
     AND NOT p.email_opt_out
     AND COALESCE(p.role, 'user') <> 'admin'
     AND NOT EXISTS (
@@ -438,10 +439,40 @@ REVOKE ALL ON FUNCTION public.eval_followup_candidates(int) FROM public, anon, a
 -- ── Checkout recovery: once per person ──────────────────────────────────────
 -- The recovery email used to go again each time someone left a checkout, at
 -- most once in 7 days. It now goes once per person, ever (founder,
--- 2026-12-29). The sender (stripe-webhook) stamps the checkout it wrote about
--- and skips anyone with a stamped checkout under their account or their
--- address, so the rule also holds for a signed-out checkout, which has no
--- account for email_sends to log against. The column starts empty, so the
--- old wording does not count: someone who got that can get the new one once.
+-- 2026-12-29).
+--
+-- email_sends cannot hold that promise: it needs an account, and a signed-out
+-- checkout has only an address. So the sender (stripe-webhook) writes a row
+-- here BEFORE it sends: one for the address, and one for the account when
+-- there is one, in a single insert. If either already exists the insert is
+-- refused and nothing is sent. That holds when two of a person's checkouts
+-- expire in the same second and when Stripe delivers the same event twice.
+-- A send that fails takes its rows back out, so a later checkout can try
+-- again. The table starts empty, so the old wording does not count: someone
+-- who got that can get the new one once.
+--
+--   identity   'email:<address, lower case>'  or  'user:<account id>'
 
-ALTER TABLE checkout_attempts ADD COLUMN IF NOT EXISTS recovery_sent_at timestamptz;
+CREATE TABLE IF NOT EXISTS checkout_recovery_claims (
+  identity   text PRIMARY KEY,
+  claimed_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Service-role only: RLS on with no policies, like checkout_attempts.
+ALTER TABLE checkout_recovery_claims ENABLE ROW LEVEL SECURITY;
+
+-- ── The three-questions email and the evaluation follow-up: one of each ─────
+-- Their rules already send each one once per person. This makes it hold when
+-- two runs overlap: the sender writes its email_sends row before sending, and
+-- this index lets only one such row exist per person (a failed row is
+-- outside it, so a failed send can be tried again).
+--
+-- It covers rows from 2026-12-29 on. Older rows are left out on purpose: the
+-- rules already see them, and a pair of them from the past must not stop this
+-- file from applying.
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_email_sends_followups_once
+  ON email_sends (user_id, template_key)
+  WHERE template_key IN ('free_limit_nudge', 'eval_followup')
+    AND status <> 'failed'
+    AND sent_at >= TIMESTAMPTZ '2026-12-29 00:00:00+00';
