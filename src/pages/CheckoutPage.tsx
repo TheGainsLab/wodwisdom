@@ -157,20 +157,27 @@ export default function CheckoutPage({ session }: CheckoutPageProps) {
     const intervalParam = searchParams.get('interval') as Interval | null;
     if (planParam && PLAN_NAMES[planParam]) {
       autoTriggered.current = true;
-      if (intervalParam === 'quarterly') setInterval('quarterly');
-      selectPlan(planParam);
+      // The interval goes to selectPlan DIRECTLY: setInterval only takes
+      // effect on the next render, so the call below would still read
+      // 'monthly' and open monthly checkout for a quarterly link.
+      const linked: Interval = intervalParam === 'quarterly' ? 'quarterly' : 'monthly';
+      if (linked === 'quarterly') setInterval('quarterly');
+      selectPlan(planParam, linked);
     }
   }, [entLoading, searchParams]);
 
   // Stage 1: User clicks a plan → fetch preview for existing subscribers
-  const selectPlan = async (p: PlanKey) => {
+  // `chosen` is the interval to bill at. A click reads the toggle; the
+  // auto-trigger above passes the link's interval, which the toggle's state
+  // does not hold yet.
+  const selectPlan = async (p: PlanKey, chosen: Interval = interval) => {
     setError('');
     if (!hasSubscription) {
       // New subscriber: go straight to Stripe checkout
       setLoading(p);
       try {
         const { data, error } = await supabase.functions.invoke('create-checkout', {
-          body: { plan: p, interval },
+          body: { plan: p, interval: chosen },
         });
         if (error) throw new Error(error.message || 'Failed to create checkout');
         if (data?.error) throw new Error(data.error || 'Failed to create checkout');
@@ -199,7 +206,7 @@ export default function CheckoutPage({ session }: CheckoutPageProps) {
     // everything: All Access. The server refuses the swap as well.
     const wouldLose = userFeatures.some(f => !PLAN_FEATURES[p].includes(f));
     if (wouldLose) {
-      if (p !== 'all_access' && isUpgrade('all_access')) { await selectPlan('all_access'); return; }
+      if (p !== 'all_access' && isUpgrade('all_access')) { await selectPlan('all_access', chosen); return; }
       setError(`${PLAN_NAMES[p]} would replace your current plan and remove part of what you have. All Access keeps everything.`);
       setStage('browse');
       return;
@@ -211,7 +218,7 @@ export default function CheckoutPage({ session }: CheckoutPageProps) {
     setPreview(null);
     try {
       const { data, error } = await supabase.functions.invoke('preview-upgrade', {
-        body: { plan: p, interval },
+        body: { plan: p, interval: chosen },
       });
       if (error) throw new Error(error.message || 'Failed to preview upgrade');
       if (data?.error) throw new Error(data.error || 'Failed to preview upgrade');
