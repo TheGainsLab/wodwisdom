@@ -261,3 +261,43 @@ Deno.test("checkout recovery reads what is saved through the member record, and 
   assert(body.includes("checkout_recovery_record_unread"));
   assert(body.indexOf("if (prof?.email_opt_out) break;") < body.indexOf("buildRecoveryEmail(plan"), "unsubscribes are still honored first");
 });
+
+Deno.test("nothing from before go-live: a question, evaluation or checkout from before it triggers no email", () => {
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  const freeLimit = sql.slice(sql.indexOf("CREATE FUNCTION public.free_limit_candidates("));
+  assert(freeLimit.includes("AND MAX(cm.created_at) >= welcome_series_go_live()"));
+  const followUp = sql.slice(sql.indexOf("CREATE OR REPLACE FUNCTION public.eval_followup_candidates("));
+  assert(followUp.includes("AND MAX(pe.created_at) >= welcome_series_go_live()"));
+  const fn = repoFile("supabase/functions/stripe-webhook/index.ts")!;
+  const from = fn.indexOf('case "checkout.session.expired"');
+  const body = fn.slice(from, fn.indexOf("buildRecoveryEmail(plan", from));
+  assert(body.includes('await supa.rpc("welcome_series_go_live")'));
+  assert(body.includes("if (!(openedAt >= goLiveAt)) break;"));
+  assert(body.includes("checkout_recovery_go_live_unread"), "an unreadable go-live moment sends nothing, and says so");
+});
+
+Deno.test("a buyer gets none of the seven emails, by every way a buyer can be seen", () => {
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  const rule = (name: string) => {
+    const from = Math.max(sql.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`), sql.indexOf(`CREATE FUNCTION public.${name}(`));
+    return sql.slice(from, sql.indexOf("REVOKE ALL", from));
+  };
+  for (const name of ["welcome_1_candidates", "welcome_2_candidates", "welcome_3_candidates", "free_limit_candidates", "eval_followup_candidates"]) {
+    const body = rule(name);
+    assert(body.includes("p.stripe_customer_id IS NULL"), `${name}: ever paid`);
+    assert(body.includes("FROM user_entitlements ue"), `${name}: holds a plan`);
+    assert(body.includes("lower(ca.email) = lower(p.email)"), `${name}: a checkout under their address, not only their account`);
+  }
+  assert(rule("free_limit_candidates").includes("ca.status IN ('completed', 'claimed')"));
+  // Checkout recovery, in the webhook: the account is found by address when
+  // the checkout was signed out, and a buyer is left out four ways.
+  const fn = repoFile("supabase/functions/stripe-webhook/index.ts")!;
+  const from = fn.indexOf('case "checkout.session.expired"');
+  const body = fn.slice(from, fn.indexOf("buildRecoveryEmail(plan", from));
+  assert(body.includes("whose.ilike(\"email\","), "a signed-out checkout is matched to its account");
+  assert(body.includes("if (prof?.stripe_customer_id) break;"));
+  assert(body.includes('.from("user_entitlements")') && body.includes("if ((entitled ?? 0) > 0) break;"));
+  assert(body.includes('.in("status", ["completed", "claimed"])') && body.includes("if ((boughtCount ?? 0) > 0) break;"));
+  assert(body.includes("email.ilike.${emailQuoted}"));
+  assert(body.includes("if (prof?.email_opt_out) break;"));
+});

@@ -286,6 +286,13 @@ REVOKE ALL ON FUNCTION public.welcome_nudge_candidates(int) FROM public, anon, a
 -- A function's columns cannot be changed in place, so it is dropped and made
 -- again. The sender deployed before this file reads only the first three
 -- columns and keeps working.
+--
+-- Two more changes (founder, 2026-12-29):
+--   - Nothing from before go-live: only a third question asked since then
+--     counts, so applying this file emails nobody about what they did before.
+--   - A buyer gets none of these emails. A finished checkout now also counts
+--     when it is under their address and not their account (bought signed
+--     out), and when it reads 'claimed' (a website buyer who has signed in).
 
 DROP FUNCTION IF EXISTS public.free_limit_candidates(int);
 
@@ -301,6 +308,8 @@ AS $$
     GROUP BY cm.user_id
     HAVING COUNT(*) >= 3
        AND MAX(cm.created_at) >= now() - interval '7 days'
+       -- only for a question asked since go-live (see the note below)
+       AND MAX(cm.created_at) >= welcome_series_go_live()
   )
   SELECT p.id, p.email, p.full_name,
          EXISTS (
@@ -321,7 +330,8 @@ AS $$
     )
     AND NOT EXISTS (
       SELECT 1 FROM checkout_attempts ca
-      WHERE ca.user_id = p.id AND ca.status = 'completed'
+      WHERE (ca.user_id = p.id OR lower(ca.email) = lower(p.email))
+        AND ca.status IN ('completed', 'claimed')
     )
     AND NOT EXISTS (
       SELECT 1 FROM email_sends es
@@ -352,7 +362,15 @@ REVOKE ALL ON FUNCTION public.free_limit_candidates(int) FROM public, anon, auth
 -- three-questions email sent on days 4 to 7 would hold the follow-up past
 -- day 7 and it would never be sent, so for exactly those people the window
 -- stays open to day 11 (day 7, plus the 3-day hold, plus a day's slack).
--- Everyone else keeps the 7-day ceiling. Nothing else in the rule changes.
+-- Everyone else keeps the 7-day ceiling.
+--
+-- Two more changes (founder, 2026-12-29):
+--   - Nothing from before go-live: only an evaluation finished since then
+--     counts, so applying this file emails nobody about one they ran before.
+--   - A buyer gets none of these emails. The rule already left out anyone
+--     with a live entitlement or any checkout under their account; it now
+--     also leaves out anyone who has ever paid (a Stripe customer on the
+--     profile) and anyone with a checkout under their address.
 
 CREATE OR REPLACE FUNCTION public.eval_followup_candidates(p_limit int DEFAULT 25)
 RETURNS TABLE (user_id uuid, email text, full_name text)
@@ -366,6 +384,8 @@ AS $$
     WHERE pe.initiated_by = 'user' AND pe.status = 'complete'
     GROUP BY pe.user_id
     HAVING MAX(pe.created_at) BETWEEN now() - interval '11 days' AND now() - interval '24 hours'
+       -- only for an evaluation finished since go-live
+       AND MAX(pe.created_at) >= welcome_series_go_live()
   )
   SELECT p.id, p.email, p.full_name
   FROM evaluated ev
@@ -378,7 +398,12 @@ AS $$
       WHERE ue.user_id = p.id
         AND (ue.expires_at IS NULL OR ue.expires_at > now())
     )
-    AND NOT EXISTS (SELECT 1 FROM checkout_attempts ca WHERE ca.user_id = p.id)
+    -- a buyer, past or present, gets none of these emails
+    AND p.stripe_customer_id IS NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM checkout_attempts ca
+      WHERE ca.user_id = p.id OR lower(ca.email) = lower(p.email)
+    )
     AND NOT EXISTS (
       SELECT 1 FROM email_sends es
       WHERE es.user_id = p.id

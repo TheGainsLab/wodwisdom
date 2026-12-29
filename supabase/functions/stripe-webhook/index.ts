@@ -454,28 +454,49 @@ serve(async (req) => {
             .update({ status: "expired", expired_at: new Date().toISOString() })
             .eq("stripe_session_id", session.id)
             .neq("status", "completed")
-            .select("user_id, email, plan")
+            .select("user_id, email, plan, created_at")
             .maybeSingle();
 
           const plan = attempt?.plan ?? session.metadata?.plan ?? null;
-          const userId = attempt?.user_id ?? session.metadata?.user_id ?? null;
+          const sessionUserId = attempt?.user_id ?? session.metadata?.user_id ?? null;
           const to = attempt?.email ?? session.customer_email ?? session.customer_details?.email ?? null;
           if (!to || !plan) break;
 
-          // Identity = user_id when known, else the email create-checkout saw.
-          const identity = (q: any) => (userId ? q.eq("user_id", userId) : q.eq("email", to));
+          // Only a checkout opened since the new emails went live (Dec '26):
+          // deploying must not send anyone an email about something they did
+          // before it. If the go-live moment cannot be read, nothing is sent.
+          const openedAt = attempt?.created_at
+            ? Date.parse(attempt.created_at)
+            : typeof session.created === "number" ? session.created * 1000 : NaN;
+          const { data: goLive, error: goLiveError } = await supa.rpc("welcome_series_go_live");
+          const goLiveAt = typeof goLive === "string" ? Date.parse(goLive) : NaN;
+          if (goLiveError || Number.isNaN(goLiveAt)) {
+            console.error(JSON.stringify({ tag: "checkout_recovery_go_live_unread", fn: "stripe-webhook", effect: "no recovery email sent", error: goLiveError?.message ?? "no go-live moment" }));
+            break;
+          }
+          if (!(openedAt >= goLiveAt)) break;
 
-          // Already a customer? Two checks: a completed checkout for this
-          // identity (bought via a later session while this one aged out), OR
-          // any live entitlement (checkout_attempts only records sessions
-          // since July '26 — long-time subscribers have no completed row, and
-          // one browsing an upgrade must not get a win-a-prospect email).
-          const { count: completedCount } = await identity(
-            supa.from("checkout_attempts")
-              .select("id", { count: "exact", head: true })
-              .eq("status", "completed"),
-          );
-          if ((completedCount ?? 0) > 0) break;
+          // Whose checkout this is. A signed-out checkout carries only an
+          // address; if that address has an account, it is that account's
+          // purchases, unsubscribe and saved progress that count. (Signed out
+          // at checkout, a buyer or an unsubscribed member was not seen as one.)
+          const emailQuoted = `"${to.replace(/["\\]/g, "")}"`;
+          const whose = supa.from("profiles").select("id, email_opt_out, full_name, stripe_customer_id");
+          const { data: profs } = await (sessionUserId
+            ? whose.eq("id", sessionUserId)
+            : whose.ilike("email", to.replace(/[\\%_]/g, "\\$&"))).limit(1);
+          const prof = profs?.[0] ?? null;
+          const userId: string | null = sessionUserId ?? prof?.id ?? null;
+
+          // A buyer gets no recovery email. Four checks, because no single
+          // one sees every buyer:
+          //   - the account has a Stripe customer (set at purchase, never cleared)
+          //   - the account holds any entitlement (long-time subscribers have
+          //     no checkout row; one browsing an upgrade is not a prospect)
+          //   - a finished checkout under this account OR this address:
+          //     'completed', or 'claimed' once a website buyer has signed in
+          //     (bought through another session while this one aged out)
+          if (prof?.stripe_customer_id) break;
           if (userId) {
             const { count: entitled } = await supa
               .from("user_entitlements")
@@ -483,33 +504,32 @@ serve(async (req) => {
               .eq("user_id", userId);
             if ((entitled ?? 0) > 0) break;
           }
+          const mine = userId ? `user_id.eq.${userId},email.ilike.${emailQuoted}` : `email.ilike.${emailQuoted}`;
+          const { count: boughtCount } = await supa.from("checkout_attempts")
+            .select("id", { count: "exact", head: true })
+            .in("status", ["completed", "claimed"])
+            .or(mine);
+          if ((boughtCount ?? 0) > 0) break;
 
           // Dedup: another expired attempt in the last 7 days already carried
           // the recovery email (their sessions expire minutes apart; the first
           // one processed wins).
           const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
-          const { count: priorExpired } = await identity(
-            supa.from("checkout_attempts")
-              .select("id", { count: "exact", head: true })
-              .eq("status", "expired")
-              .gte("expired_at", since)
-              .neq("stripe_session_id", session.id),
-          );
+          const { count: priorExpired } = await supa.from("checkout_attempts")
+            .select("id", { count: "exact", head: true })
+            .eq("status", "expired")
+            .gte("expired_at", since)
+            .neq("stripe_session_id", session.id)
+            .or(mine);
           if ((priorExpired ?? 0) > 0) break;
 
           // Honor the unsubscribe flag (recovery is commercial email too).
-          let fullName: string | null = null;
-          if (userId) {
-            const { data: prof } = await supa
-              .from("profiles").select("email_opt_out, full_name").eq("id", userId).maybeSingle();
-            if (prof?.email_opt_out) break;
-            fullName = prof?.full_name ?? null;
-          }
+          if (prof?.email_opt_out) break;
 
           // What is already saved for them, by the one read every reader uses
           // (member-record.ts). Best-effort: if it cannot be read, the email
           // goes out without that line, which is true either way.
-          const facts: RecoveryFacts = { firstName: firstNameOf(fullName) };
+          const facts: RecoveryFacts = { firstName: firstNameOf(prof?.full_name ?? null) };
           if (userId) {
             try {
               const profile = await pullProfileRow(supa, userId);
