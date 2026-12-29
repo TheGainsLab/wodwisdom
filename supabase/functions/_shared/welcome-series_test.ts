@@ -5,6 +5,7 @@
 import { assert, assertEquals } from "jsr:@std/assert";
 import { daysSince, joinedAgo, renderWelcome1, renderWelcome2, renderWelcome3, WELCOME_SUBJECTS } from "./welcome-series.ts";
 import { repoFile } from "./lock-files.ts";
+import { buildRecoveryEmail } from "./checkout-emails.ts";
 import { EVAL_FOLLOWUP_SUBJECT, renderEvalFollowup } from "./eval-followup-email.ts";
 import { FREE_LIMIT_SUBJECT, renderFreeLimitNoEval, renderFreeLimitWithEval } from "./free-limit-email.ts";
 
@@ -223,4 +224,40 @@ Deno.test("the evaluation follow-up waits 3 days after the three-questions email
   assert(body.includes("ev.last_eval >= now() - interval '7 days'"), "everyone else keeps the 7-day ceiling");
   assert(body.includes("es.sent_at BETWEEN ev.last_eval + interval '4 days' AND ev.last_eval + interval '7 days'"));
   assert(body.includes("now() - interval '11 days' AND now() - interval '24 hours'"));
+});
+
+Deno.test("checkout recovery: the founder's wording, the way back to checkout, and what is already saved", () => {
+  const { subject, html } = buildRecoveryEmail("programming", UNSUB, { firstName: "Dana" });
+  assertEquals(subject, "Still thinking about AI Programming?");
+  const t = text(html);
+  assert(t.includes("Hi Dana, I saw you were checking out AI Programming. No pressure here. I just wanted to make sure nothing got in your way. PICK UP WHERE YOU LEFT OFF If the payment page asked you for a code, that's Stripe's saved-info feature, not us. Just click \"Pay without Link\" and enter your card normally."), "neither a profile nor an evaluation: no extra line");
+  assert(t.includes("If you're still deciding, take a look at some real training examples from our athletes . Questions about the program? Just reply. It comes straight to me. – Matt"));
+  assert(html.includes("/features/programs?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));
+  assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));
+  assert(html.includes(`href="${UNSUB}"`));
+
+  const line = (plan: string, facts: { evaluationDone?: boolean; profileStarted?: boolean }) => text(buildRecoveryEmail(plan, UNSUB, facts).html);
+  const TRAINING = "Your evaluation is saved, and your training will build on it.";
+  const COACH = "Your evaluation is saved, and your AI Coach will use it to personalize your coaching.";
+  const PROFILE = "Your profile is saved, so you can continue to your evaluation anytime.";
+  assert(line("programming", { evaluationDone: true, profileStarted: true }).includes(`got in your way. ${TRAINING} PICK UP`));
+  assert(line("all_access", { evaluationDone: true }).includes(TRAINING));
+  assert(line("engine", { evaluationDone: true, profileStarted: true }).includes(`got in your way. ${COACH} PICK UP`));
+  assert(line("engine", { profileStarted: true }).includes(`got in your way. ${PROFILE} PICK UP`));
+  for (const saved of [TRAINING, COACH, PROFILE]) assert(!line("engine", {}).includes(saved));
+
+  // The Engine goes by its plain name here, and someone we cannot name is still greeted.
+  const engine = buildRecoveryEmail("engine", null);
+  assertEquals(engine.subject, "Still thinking about Year of the Engine?");
+  assert(text(engine.html).includes("Hi, I saw you were checking out Year of the Engine."));
+  assert(!engine.html.includes("AI Year of the Engine"));
+});
+
+Deno.test("checkout recovery reads what is saved through the member record, and still sends if it cannot", () => {
+  const fn = repoFile("supabase/functions/stripe-webhook/index.ts")!;
+  const from = fn.indexOf('case "checkout.session.expired"');
+  const body = fn.slice(from, fn.indexOf("break;\n      }\n", fn.indexOf("buildRecoveryEmail(plan", from)));
+  assert(body.includes("await pullProfileRow(supa, userId)") && body.includes("await pullShownEvaluation(supa, userId, archivedAtOf(profile))"));
+  assert(body.includes("checkout_recovery_record_unread"));
+  assert(body.indexOf("if (prof?.email_opt_out) break;") < body.indexOf("buildRecoveryEmail(plan"), "unsubscribes are still honored first");
 });

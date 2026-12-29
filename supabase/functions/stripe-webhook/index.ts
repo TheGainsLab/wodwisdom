@@ -10,7 +10,8 @@ import {
 import { featuresFromMetadata, PLAN_ENTITLEMENTS } from "../_shared/plan-entitlements.ts";
 import { archiveProgramsIfAccessEnded } from "../_shared/program-archive.ts";
 import { resetEngineIfAccessEnded } from "../_shared/engine-reset.ts";
-import { ALERT_EMAIL, buildCancelScheduledEmail, buildCancelUnscheduledEmail, buildGoodbyeEmail, buildRecoveryEmail, emailWrap, escapeHtml, logEmailSend, sendViaResend, unsubscribeUrl } from "../_shared/checkout-emails.ts";
+import { ALERT_EMAIL, buildCancelScheduledEmail, buildCancelUnscheduledEmail, buildGoodbyeEmail, buildRecoveryEmail, emailWrap, escapeHtml, firstNameOf, logEmailSend, type RecoveryFacts, sendViaResend, unsubscribeUrl } from "../_shared/checkout-emails.ts";
+import { archivedAtOf, pullProfileRow, pullShownEvaluation } from "../_shared/member-record.ts";
 
 // ── Billing-events ledger (capture item A) ──────────────────────────────────
 // Append-only record of billing lifecycle moments; best-effort — a ledger
@@ -497,13 +498,29 @@ serve(async (req) => {
           if ((priorExpired ?? 0) > 0) break;
 
           // Honor the unsubscribe flag (recovery is commercial email too).
+          let fullName: string | null = null;
           if (userId) {
             const { data: prof } = await supa
-              .from("profiles").select("email_opt_out").eq("id", userId).maybeSingle();
+              .from("profiles").select("email_opt_out, full_name").eq("id", userId).maybeSingle();
             if (prof?.email_opt_out) break;
+            fullName = prof?.full_name ?? null;
           }
 
-          const { subject, html } = buildRecoveryEmail(plan, await unsubscribeUrl(userId));
+          // What is already saved for them, by the one read every reader uses
+          // (member-record.ts). Best-effort: if it cannot be read, the email
+          // goes out without that line, which is true either way.
+          const facts: RecoveryFacts = { firstName: firstNameOf(fullName) };
+          if (userId) {
+            try {
+              const profile = await pullProfileRow(supa, userId);
+              facts.profileStarted = profile !== null;
+              facts.evaluationDone = (await pullShownEvaluation(supa, userId, archivedAtOf(profile))) !== null;
+            } catch (e) {
+              console.error(JSON.stringify({ tag: "checkout_recovery_record_unread", fn: "stripe-webhook", user: userId, effect: "email sent without the saved-progress line", error: e instanceof Error ? e.message : String(e) }));
+            }
+          }
+
+          const { subject, html } = buildRecoveryEmail(plan, await unsubscribeUrl(userId), facts);
           const messageId = await sendViaResend(to, subject, html);
           await logEmailSend(supa, userId, "checkout_recovery", subject, messageId);
           console.log(`[webhook] recovery email ${messageId ? "sent" : "FAILED"} to ${to} (plan=${plan})`);

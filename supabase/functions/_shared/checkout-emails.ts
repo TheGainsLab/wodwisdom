@@ -209,15 +209,52 @@ export async function logEmailSend(
 
 // ── The checkout emails themselves ──────────────────────────────────────────
 
-/** The prospect-facing recovery email (checkout.session.expired). */
-export function buildRecoveryEmail(plan: string, unsubUrl: string | null = null): { subject: string; html: string } {
-  const name = planName(plan);
+/** What the recovery email may say about the person, when it is known. */
+export interface RecoveryFacts {
+  /** Already HTML-escaped (firstNameOf). */
+  firstName?: string | null;
+  /** They have a finished evaluation they can see. */
+  evaluationDone?: boolean;
+  /** They have a saved profile. */
+  profileStarted?: boolean;
+}
+
+/** In this email the Engine goes by its plain name (founder, Dec '26). */
+function recoveryPlanName(plan: string | null | undefined): string {
+  return plan === "engine" ? "Year of the Engine" : planName(plan);
+}
+
+/** One line on what is already saved for them, or nothing. Only AI
+ *  Programming (and All Access, which includes it) is built from the
+ *  evaluation; on any other plan it is the Coach that uses it. */
+function recoverySavedLine(plan: string, facts: RecoveryFacts): string {
+  if (facts.evaluationDone) {
+    return plan === "programming" || plan === "all_access"
+      ? `<p>Your evaluation is saved, and your training will build on it.</p>`
+      : `<p>Your evaluation is saved, and your AI Coach will use it to personalize your coaching.</p>`;
+  }
+  if (facts.profileStarted) return `<p>Your profile is saved, so you can continue to your evaluation anytime.</p>`;
+  return "";
+}
+
+/** The prospect-facing recovery email (checkout.session.expired). Founder's
+ *  wording, Dec '26. Who gets it and when is the webhook's rule, unchanged. */
+export function buildRecoveryEmail(
+  plan: string,
+  unsubUrl: string | null = null,
+  facts: RecoveryFacts = {},
+): { subject: string; html: string } {
+  const name = recoveryPlanName(plan);
   const subject = `Still thinking about ${name}?`;
   const html = emailWrap(
-    `<p>Hey — saw you were checking out <strong>${name}</strong> and didn't finish signing up. No pressure; just wanted to make sure nothing got in your way.</p>` +
-    `<p>One thing that trips people up: if the payment page asks you to <em>"confirm it's you"</em> with a code sent to a phone number, that's Stripe's saved-info feature (Link) — not us. You can skip it entirely by clicking <strong>"Pay without Link"</strong> at the bottom of that box and entering your card normally.</p>` +
-    `<p><a href="${planLink(plan)}?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Pick up where you left off</a></p>` +
-    `<p>Questions about the program? Just reply to this email — it comes straight to me.</p>`,
+    `<p>${facts.firstName ? `Hi ${facts.firstName},` : "Hi,"}</p>` +
+    `<p>I saw you were checking out ${escapeHtml(name)}. No pressure here. I just wanted to make sure nothing got in your way.</p>` +
+    recoverySavedLine(plan, facts) +
+    `<p><a href="${planLink(plan)}?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">PICK UP WHERE YOU LEFT OFF</a></p>` +
+    `<p>If the payment page asked you for a code, that's Stripe's saved-info feature, not us. Just click "Pay without Link" and enter your card normally.</p>` +
+    `<p>If you're still deciding, ${emailLink("/examples", "take a look at some real training examples from our athletes", "checkout_recovery")}.</p>` +
+    `<p>Questions about the program? Just reply. It comes straight to me.</p>` +
+    `<p>&ndash; Matt</p>`,
     { unsubUrl },
   );
   return { subject, html };
