@@ -44,19 +44,34 @@ Deno.test("welcome_1 is the founder's text, with the evaluation button", () => {
 
 Deno.test("welcome_2 does not ask someone who started a profile to start one", () => {
   const fresh = text(renderWelcome2("Dana", UNSUB));
-  assert(fresh.includes("Complete your profile and our AI candidly analyzes your fitness"));
-  assert(fresh.includes("It takes about 5 minutes."));
+  assert(fresh.includes("Complete your profile and run your free evaluation. Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. You don't need perfect numbers, and estimates are fine. It takes about five minutes."));
   const started = text(renderWelcome2("Dana", UNSUB, { profileStarted: true }));
-  assert(started.includes("You've already started your profile, and your numbers are saved. Finish it and run your free evaluation"));
-  assert(!started.includes("Complete your profile and our AI"));
+  assert(started.includes("You've already started your profile. Finish it and run your free evaluation, and our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. You don't need perfect numbers, and estimates are fine. It only takes a few minutes."));
+  assert(!started.includes("Complete your profile and run"));
   for (const t of [fresh, started]) {
-    assert(t.includes("Matt again. There's real value sitting in your account, and it's free."));
-    assert(t.includes('"How do I pace a 20-minute workout?"'));
-    assert(t.includes("The AI Coach is built into both."));
+    assert(t.includes("Matt here with a quick note. You have two free tools in your account right now."));
+    assert(t.includes("The evaluation is yours to keep. Train with us, or use it to build your own program."));
+    assert(t.includes("Your account comes with three. Not sure what to ask? Try one of these:"));
+    assert(t.includes('"I\'m on the road this week. Give me three hotel-friendly bodyweight metcons."'));
+    assert(t.includes("Questions for me? Just reply here."));
+    // The button follows the evaluation; the Coach questions come after it.
+    assert(t.indexOf("GET MY FREE EVALUATION") > t.indexOf("yours to keep") && t.indexOf("GET MY FREE EVALUATION") < t.indexOf("Your Free AI Coach Questions"));
   }
   const html = renderWelcome2("Dana", UNSUB);
-  assert(html.includes("/features/programs?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_2"));
-  assert(html.includes("/features/engine?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_2"));
+  assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_2"));
+  assert(!html.includes("/features/"), "the plans are email 1's job");
+});
+
+Deno.test("welcome_2 does not offer Coach questions to someone who has used all three", () => {
+  for (const profileStarted of [false, true]) {
+    const t = text(renderWelcome2("Dana", UNSUB, { profileStarted, questionsUsedUp: true }));
+    assert(t.includes("Matt here with a quick note. You still have a free evaluation waiting in your account."));
+    assert(!t.includes("two free tools"));
+    assert(!t.includes("AI Coach Questions") && !t.includes("Not sure what to ask"));
+    assert(t.includes("GET MY FREE EVALUATION") && t.includes("Questions for me? Just reply here."));
+  }
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  assert(sql.includes("(SELECT COUNT(*) FROM chat_messages cm WHERE cm.user_id = au.id) >= 3"));
 });
 
 Deno.test("welcome_3 is a short note with a plain link, no button", () => {
@@ -101,7 +116,8 @@ Deno.test("the rules: new signups only, buyers skipped, the 3-day hold, one of e
     const body = fn(name);
     assert(body.includes("es.template_key <> 'welcome_1'") && body.includes("es.sent_at >= now() - interval '3 days'"), `${name}: the 3-day hold, the note aside`);
     assert(body.includes("FROM profile_evaluations pe"), `${name}: no evaluation`);
-    assert(!body.includes("chat_messages"), `${name}: a Coach question does not take them out`);
+    assert(!body.includes("FROM chat_messages cm WHERE cm.user_id = au.id)\n"), `${name}: a Coach question does not take them out`);
+    assert(!body.includes("NOT EXISTS (SELECT 1 FROM chat_messages"), `${name}: a Coach question does not take them out`);
   }
   assert(fn("welcome_2_candidates").includes("now() - interval '7 days' AND now() - interval '36 hours'"));
   assert(fn("welcome_3_candidates").includes("now() - interval '14 days' AND now() - interval '7 days'"));

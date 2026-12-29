@@ -255,6 +255,7 @@ async function runSweep(
 interface WelcomeCandidate extends Candidate {
   signed_up_at?: string | null;
   profile_started?: boolean | null;
+  questions_used_up?: boolean | null;
 }
 
 /**
@@ -291,6 +292,7 @@ async function runWelcomeSweep(supa: SupabaseClient, key: WelcomeKey): Promise<S
     const unsubUrl = await unsubscribeUrl(c.user_id);
     const html = WELCOME_RENDER[key](firstNameOf(c.full_name), unsubUrl, {
       profileStarted: c.profile_started === true,
+      questionsUsedUp: c.questions_used_up === true,
       daysSinceSignup: daysSince(c.signed_up_at),
     });
     const messageId = await sendViaResend(c.email, subject, html);

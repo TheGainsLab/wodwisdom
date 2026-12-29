@@ -116,15 +116,20 @@ REVOKE ALL ON FUNCTION public.welcome_1_candidates(int) FROM public, anon, authe
 -- ── welcome_2: the free stuff, at 36 hours ──────────────────────────────────
 -- welcome_1 must be at least a day old: someone who confirms their address
 -- late gets the note first and this a day later, never both at once.
+-- questions_used_up: the email leaves out its Coach section for someone who
+-- has already asked all three free questions.
 
 CREATE OR REPLACE FUNCTION public.welcome_2_candidates(p_limit int DEFAULT 25)
-RETURNS TABLE (user_id uuid, email text, full_name text, signed_up_at timestamptz, profile_started boolean)
+RETURNS TABLE (user_id uuid, email text, full_name text, signed_up_at timestamptz, profile_started boolean, questions_used_up boolean)
 LANGUAGE sql
 SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT au.id, p.email, p.full_name, au.created_at,
-         EXISTS (SELECT 1 FROM athlete_profiles ap WHERE ap.user_id = au.id)
+         EXISTS (SELECT 1 FROM athlete_profiles ap WHERE ap.user_id = au.id),
+         -- all three free Coach questions asked: the same count the
+         -- three-questions email goes by
+         (SELECT COUNT(*) FROM chat_messages cm WHERE cm.user_id = au.id) >= 3
   FROM auth.users au
   JOIN profiles p ON p.id = au.id
   WHERE au.created_at >= welcome_series_go_live()

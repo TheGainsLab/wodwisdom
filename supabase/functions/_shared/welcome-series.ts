@@ -13,6 +13,8 @@
  * welcome_1 is the founder's own text. welcome_2 and welcome_3 each have a
  * second wording for someone who has started a profile but has not run an
  * evaluation, so the email never asks them to begin what they have begun.
+ * welcome_2 also leaves out its Coach section for someone who has already
+ * asked all three free questions.
  */
 
 import { emailButton, emailLink, emailWrap } from "./checkout-emails.ts";
@@ -23,6 +25,8 @@ export type WelcomeKey = "welcome_1" | "welcome_2" | "welcome_3";
 export interface WelcomeFacts {
   /** They have a saved profile (but no evaluation, or they would not be sent this). */
   profileStarted?: boolean;
+  /** They have asked all three free Coach questions (welcome_2 leaves its Coach section out). */
+  questionsUsedUp?: boolean;
   /** Whole days since they signed up, for welcome_3's "a week ago". */
   daysSinceSignup?: number;
 }
@@ -61,24 +65,30 @@ export function renderWelcome1(firstName: string | null, unsubUrl: string | null
 // ── welcome_2 ───────────────────────────────────────────────────────────────
 
 export function renderWelcome2(firstName: string | null, unsubUrl: string | null, facts: WelcomeFacts = {}): string {
+  const opening = facts.questionsUsedUp
+    ? `<p>Matt here with a quick note. You still have a free evaluation waiting in your account.</p>`
+    : `<p>Matt here with a quick note. You have two free tools in your account right now.</p>`;
   const evaluation = facts.profileStarted
-    ? `<p>You've already started your profile, and your numbers are saved. Finish it and run your free evaluation, and our AI candidly analyzes your fitness: strengths, weaknesses and training priorities. Estimates count, and an honest guess beats a blank. Share it with your coach, or build your next training block on it.</p>`
-    : `<p>Complete your profile and our AI candidly analyzes your fitness: strengths, weaknesses and training priorities. It takes about 5 minutes. Estimates count, and an honest guess beats a blank. Share it with your coach, or build your next training block on it.</p>`;
+    ? `<p>You've already started your profile. Finish it and run your free evaluation, and our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. You don't need perfect numbers, and estimates are fine. It only takes a few minutes.</p>`
+    : `<p>Complete your profile and run your free evaluation. Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. You don't need perfect numbers, and estimates are fine. It takes about five minutes.</p>`;
+  const coachQuestions = facts.questionsUsedUp
+    ? ""
+    : `<p><strong>Your Free AI Coach Questions</strong></p>` +
+      `<p>Your account comes with three. Not sure what to ask? Try one of these:</p>` +
+      `<ul>` +
+      `<li>"Which of my skills should be my top priority?"</li>` +
+      `<li>"I want to lose weight and maintain strength. How should I balance macronutrients?"</li>` +
+      `<li>"I'm on the road this week. Give me three hotel-friendly bodyweight metcons."</li>` +
+      `</ul>`;
   return emailWrap(
     hi(firstName) +
-    `<p>Matt again. There's real value sitting in your account, and it's free.</p>` +
-    `<p><strong>Your Fitness Evaluation</strong></p>` +
+    opening +
+    `<p><strong>Your Evaluation</strong></p>` +
     evaluation +
-    `<p><strong>Your 3 AI Coach questions</strong></p>` +
-    `<p>Not sure what to ask? Try one of these:</p>` +
-    `<ul>` +
-    `<li>"What should I work on first?"</li>` +
-    `<li>"How do I pace a 20-minute workout?"</li>` +
-    `<li>"How should I train around a busy week?"</li>` +
-    `</ul>` +
+    `<p>The evaluation is yours to keep. Train with us, or use it to build your own program.</p>` +
     emailButton("/profile", "GET MY FREE EVALUATION", "welcome_2") +
-    `<p><strong>When you want more:</strong> ${emailLink("/features/programs", "AI Programming", "welcome_2")} builds your training around you and adjusts each week based on your results. ${emailLink("/features/engine", "Year of the Engine", "welcome_2")} gives you eight conditioning programs with personal targets every training day. The AI Coach is built into both.</p>` +
-    `<p>Questions? Just reply.</p>` +
+    coachQuestions +
+    `<p>Questions for me? Just reply here.</p>` +
     SIGN_OFF,
     { unsubUrl },
   );
