@@ -301,3 +301,18 @@ Deno.test("a buyer gets none of the seven emails, by every way a buyer can be se
   assert(body.includes("email.ilike.${emailQuoted}"));
   assert(body.includes("if (prof?.email_opt_out) break;"));
 });
+
+Deno.test("checkout recovery goes once per person, by account or by address, counting from the new wording", () => {
+  const fn = repoFile("supabase/functions/stripe-webhook/index.ts")!;
+  const from = fn.indexOf('case "checkout.session.expired"');
+  const body = fn.slice(from, fn.indexOf("[webhook] recovery email", from));
+  const check = body.indexOf('.not("recovery_sent_at", "is", null)');
+  assert(check > 0 && check < body.indexOf("buildRecoveryEmail(plan"), "checked before sending");
+  assert(body.slice(check, check + 120).includes(".or(mine)"), "under their account or their address");
+  assert(body.includes("if ((alreadySent ?? 0) > 0) break;"));
+  const mark = body.indexOf("recovery_sent_at: new Date().toISOString()");
+  assert(mark > body.indexOf("sendViaResend(to, subject, html)"), "stamped after the send");
+  assert(body.slice(body.indexOf("if (messageId) {"), mark).includes('.from("checkout_attempts").upsert('), "only a send that went out is stamped");
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  assert(sql.includes("ALTER TABLE checkout_attempts ADD COLUMN IF NOT EXISTS recovery_sent_at timestamptz;"));
+});

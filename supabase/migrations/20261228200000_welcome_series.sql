@@ -434,3 +434,14 @@ AS $$
 $$;
 
 REVOKE ALL ON FUNCTION public.eval_followup_candidates(int) FROM public, anon, authenticated;
+
+-- ── Checkout recovery: once per person ──────────────────────────────────────
+-- The recovery email used to go again each time someone left a checkout, at
+-- most once in 7 days. It now goes once per person, ever (founder,
+-- 2026-12-29). The sender (stripe-webhook) stamps the checkout it wrote about
+-- and skips anyone with a stamped checkout under their account or their
+-- address, so the rule also holds for a signed-out checkout, which has no
+-- account for email_sends to log against. The column starts empty, so the
+-- old wording does not count: someone who got that can get the new one once.
+
+ALTER TABLE checkout_attempts ADD COLUMN IF NOT EXISTS recovery_sent_at timestamptz;

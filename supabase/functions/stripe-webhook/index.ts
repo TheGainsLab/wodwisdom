@@ -443,8 +443,8 @@ serve(async (req) => {
 
       case "checkout.session.expired": {
         // Abandonment made explicit: the session opened 24h ago and was never
-        // paid. Mark the breadcrumb, then send ONE recovery email per identity
-        // per 7 days (an abandoner usually leaves several sessions behind —
+        // paid. Mark the breadcrumb, then send ONE recovery email per person,
+        // ever (an abandoner usually leaves several sessions behind —
         // mrs.hart1122 left six). All best-effort; a failure here must never
         // 4xx back to Stripe.
         const session = event.data.object;
@@ -511,6 +511,17 @@ serve(async (req) => {
             .or(mine);
           if ((boughtCount ?? 0) > 0) break;
 
+          // Once per person, ever (founder, Dec '26): it reads as a personal
+          // note, and the same note twice gives it away. The mark is on the
+          // checkout row (recovery_sent_at), not in email_sends, so it also
+          // holds for a signed-out checkout that has only an address. The
+          // column is new with this wording, so the old email does not count.
+          const { count: alreadySent } = await supa.from("checkout_attempts")
+            .select("id", { count: "exact", head: true })
+            .not("recovery_sent_at", "is", null)
+            .or(mine);
+          if ((alreadySent ?? 0) > 0) break;
+
           // Dedup: another expired attempt in the last 7 days already carried
           // the recovery email (their sessions expire minutes apart; the first
           // one processed wins).
@@ -543,6 +554,20 @@ serve(async (req) => {
           const { subject, html } = buildRecoveryEmail(plan, await unsubscribeUrl(userId), facts);
           const messageId = await sendViaResend(to, subject, html);
           await logEmailSend(supa, userId, "checkout_recovery", subject, messageId);
+          if (messageId) {
+            // Mark it sent on this checkout's row, making the row if this
+            // session never left one, so the once-ever rule can see it.
+            const { error: markError } = await supa.from("checkout_attempts").upsert({
+              stripe_session_id: session.id,
+              user_id: userId,
+              email: to,
+              plan,
+              status: "expired",
+              expired_at: new Date().toISOString(),
+              recovery_sent_at: new Date().toISOString(),
+            }, { onConflict: "stripe_session_id" });
+            if (markError) console.error(JSON.stringify({ tag: "checkout_recovery_not_marked", fn: "stripe-webhook", user: userId, effect: "a second recovery email is possible for this person", error: markError.message }));
+          }
           console.log(`[webhook] recovery email ${messageId ? "sent" : "FAILED"} to ${to} (plan=${plan})`);
         } catch (e) {
           console.error("[webhook] checkout.session.expired handling failed:", e);
