@@ -46,7 +46,7 @@ import {
 import { requireCronKey } from "../_shared/cron-auth.ts";
 import { COACH_DAILY_LIMIT } from "../_shared/account-status.ts";
 import { pullArchivedAt, pullShownEvaluation } from "../_shared/member-record.ts";
-import { FREE_LIMIT_NO_EVAL_SUBJECT, renderFreeLimitNoEval } from "../_shared/free-limit-email.ts";
+import { FREE_LIMIT_SUBJECT, renderFreeLimitNoEval, renderFreeLimitWithEval } from "../_shared/free-limit-email.ts";
 import { daysSince, WELCOME_RENDER, WELCOME_SUBJECTS, type WelcomeKey } from "../_shared/welcome-series.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -76,25 +76,9 @@ function renderWelcome(firstName: string | null, unsubUrl: string | null): strin
 }
 
 // ── Sweep 2: free-limit nudge ───────────────────────────────────────────────
-// Two wordings (Dec '26). Someone with no evaluation yet is pointed to the
-// free evaluation (_shared/free-limit-email.ts). Someone who has run theirs
-// gets the wording below.
-
-const FREE_LIMIT_SUBJECT = "You used all three — that's the idea";
-
-function renderFreeLimit(firstName: string | null, unsubUrl: string | null): string {
-  return emailWrap(
-    `<p>${hi(firstName)}</p>` +
-    `<p>You've asked your three free AI Coach questions. That's what they were there for — I hope the answers were useful.</p>` +
-    `<p>Here's the thing about this coach: its answers are only as good as what it knows about <em>you</em>. ${emailLink("/profile", "Complete your profile and free evaluation", "free_limit_nudge")}, and it stops giving general advice — it answers with your lifts, your conditioning, and your goals in the room.</p>` +
-    `<p>And inside a training plan, it sees everything: your program, your baselines, today's session. Ask "how should I pace this?" and it's talking about <em>your</em> workout — pacing computed from <em>your</em> time trial — not a generic template. That's the version of the Coach no general-purpose AI can be.</p>` +
-    `<p><strong>${emailLink("/features/engine", "Year of the Engine", "free_limit_nudge")}</strong> or <strong>${emailLink("/features/programs", "AI Programming", "free_limit_nudge")}</strong> — $29.99/mo each, both with the AI Coach (up to ${COACH_DAILY_LIMIT} questions a day) and full nutrition tracking included.</p>` +
-    `<p>Whatever you asked about this week — that's exactly the kind of thing it's built for, every day.</p>` +
-    emailButton("/features", "See the plans", "free_limit_nudge") +
-    `<p>-Matt</p>`,
-    { unsubUrl },
-  );
-}
+// Wording in _shared/free-limit-email.ts (Dec '26): one email for someone
+// with no evaluation yet, another for someone who has finished theirs. The
+// choice is made per person in freeLimitMail below.
 
 // ── Sweep 3: evaluation follow-up ───────────────────────────────────────────
 
@@ -227,20 +211,41 @@ function renderLoggingNudge(firstName: string | null, unsubUrl: string | null): 
 
 interface Candidate { user_id: string; email: string; full_name: string | null }
 interface FreeLimitCandidate extends Candidate { has_evaluation?: boolean | null; profile_started?: boolean | null }
+interface SweepResult { candidates: number; sent: number; failed: number; error?: string }
 
-/** The three-questions email for one person: by whether they have run an
- *  evaluation. A row that does not say (the rule from before Dec '26) gets
- *  the wording everyone got then. */
-function freeLimitMail(c: FreeLimitCandidate, firstName: string | null, unsubUrl: string | null): { subject: string; html: string } {
+/** The three-questions email for one person: by whether they have finished
+ *  an evaluation, as the rule says. Null means "not this run": the rule did
+ *  not say (it is older than this sender), and each wording would tell half
+ *  of them something untrue. They are still a candidate next run. */
+async function freeLimitMail(
+  supa: SupabaseClient,
+  c: FreeLimitCandidate,
+  firstName: string | null,
+  unsubUrl: string | null,
+): Promise<{ subject: string; html: string } | null> {
   if (c.has_evaluation === false) {
     return {
-      subject: FREE_LIMIT_NO_EVAL_SUBJECT,
+      subject: FREE_LIMIT_SUBJECT,
       html: renderFreeLimitNoEval(firstName, unsubUrl, { profileStarted: c.profile_started === true }),
     };
   }
-  return { subject: FREE_LIMIT_SUBJECT, html: renderFreeLimit(firstName, unsubUrl) };
+  if (c.has_evaluation !== true) {
+    console.error(JSON.stringify({ tag: "free_limit_rule_out_of_date", fn: "lifecycle-nudges", user: c.user_id, effect: "no email sent this sweep" }));
+    return null;
+  }
+  // Their evaluation's one-line verdict, by the one read every reader uses.
+  // Unreadable or absent: the email links to the evaluation instead of
+  // quoting it, which is true either way.
+  let headline: string | null = null;
+  try {
+    const shown = await pullShownEvaluation(supa, c.user_id, await pullArchivedAt(supa, c.user_id));
+    const said = (shown?.structured as { headline_takeaway?: unknown } | null)?.headline_takeaway;
+    headline = typeof said === "string" && said.trim() ? said.trim() : null;
+  } catch (e) {
+    console.error(JSON.stringify({ tag: "free_limit_evaluation_unread", fn: "lifecycle-nudges", user: c.user_id, effect: "email sent without the quoted verdict", error: e instanceof Error ? e.message : String(e) }));
+  }
+  return { subject: FREE_LIMIT_SUBJECT, html: renderFreeLimitWithEval(firstName, unsubUrl, { headline }) };
 }
-interface SweepResult { candidates: number; sent: number; failed: number; error?: string }
 
 async function runSweep(
   supa: SupabaseClient,
@@ -250,7 +255,8 @@ async function runSweep(
   render: (firstName: string | null, unsubUrl: string | null) => string,
   rpcArgs: Record<string, unknown> = {},
   // When given, chooses the subject and wording per person instead.
-  mailFor?: (c: Candidate, firstName: string | null, unsubUrl: string | null) => { subject: string; html: string },
+  // Null skips that person this run.
+  mailFor?: (supa: SupabaseClient, c: Candidate, firstName: string | null, unsubUrl: string | null) => Promise<{ subject: string; html: string } | null>,
 ): Promise<SweepResult> {
   const { data, error } = await supa.rpc(rpc, { p_limit: 25, ...rpcArgs });
   if (error) {
@@ -262,7 +268,8 @@ async function runSweep(
   for (const c of (data ?? []) as Candidate[]) {
     const unsubUrl = await unsubscribeUrl(c.user_id);
     const firstName = firstNameOf(c.full_name);
-    const mail = mailFor ? mailFor(c, firstName, unsubUrl) : { subject, html: render(firstName, unsubUrl) };
+    const mail = mailFor ? await mailFor(supa, c, firstName, unsubUrl) : { subject, html: render(firstName, unsubUrl) };
+    if (!mail) { failed++; continue; }
     const messageId = await sendViaResend(c.email, mail.subject, mail.html);
     // Failed sends log with status='failed' — the RPCs ignore those rows,
     // so tomorrow's run retries instead of permanently suppressing.
@@ -380,7 +387,7 @@ Deno.serve(async (req) => {
   const welcome3 = await runWelcomeSweep(supa, "welcome_3");
   // Accounts from before the series went live (see the header).
   const welcome = await runSweep(supa, "welcome_nudge_candidates", "welcome_nudge", WELCOME_SUBJECT, renderWelcome);
-  const freeLimit = await runSweep(supa, "free_limit_candidates", "free_limit_nudge", FREE_LIMIT_SUBJECT, renderFreeLimit, {}, freeLimitMail);
+  const freeLimit = await runSweep(supa, "free_limit_candidates", "free_limit_nudge", FREE_LIMIT_SUBJECT, () => "", {}, freeLimitMail);
   const evalFollowup = await runEvalFollowupSweep(supa);
   // Sweep #4 emails SUBSCRIBERS — a different relationship than prospect
   // nudges (founder distinction, 2026-07-18: OK emailing users, undecided on

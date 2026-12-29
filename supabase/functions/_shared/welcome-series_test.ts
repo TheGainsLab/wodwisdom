@@ -5,7 +5,7 @@
 import { assert, assertEquals } from "jsr:@std/assert";
 import { daysSince, joinedAgo, renderWelcome1, renderWelcome2, renderWelcome3, WELCOME_SUBJECTS } from "./welcome-series.ts";
 import { repoFile } from "./lock-files.ts";
-import { FREE_LIMIT_NO_EVAL_SUBJECT, renderFreeLimitNoEval } from "./free-limit-email.ts";
+import { FREE_LIMIT_SUBJECT, renderFreeLimitNoEval, renderFreeLimitWithEval } from "./free-limit-email.ts";
 
 const UNSUB = "https://example.test/unsubscribe?u=1&t=2";
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&mdash;/g, "—").replace(/&ndash;/g, "–").replace(/\s+/g, " ");
@@ -144,7 +144,7 @@ Deno.test("the sender claims the row before sending, so overlapping runs cannot 
 });
 
 Deno.test("the three-questions email points someone with no evaluation to the free evaluation", () => {
-  assertEquals(FREE_LIMIT_NO_EVAL_SUBJECT, "You used all three. Here's what's next");
+  assertEquals(FREE_LIMIT_SUBJECT, "You used all three. Here's what's next");
   const html = renderFreeLimitNoEval("Dana", UNSUB);
   const fresh = text(html);
   assert(fresh.includes("Hi Dana, You've used your three free AI Coach questions. I hope the answers were useful."));
@@ -160,14 +160,33 @@ Deno.test("the three-questions email points someone with no evaluation to the fr
   assert(html.includes(`href="${UNSUB}"`));
 });
 
-Deno.test("the three-questions email: who has an evaluation is said by the rule, and they keep today's wording", () => {
+Deno.test("the three-questions email quotes the evaluation back to someone who has finished one", () => {
+  const html = renderFreeLimitWithEval("Dana", UNSUB, { headline: "Strong engine, <limited> by gymnastics." });
+  const t = text(html);
+  assert(t.includes("Hi Dana, You've used your three free AI Coach questions and completed your evaluation. Here's what it said:"));
+  assert(html.includes("&ldquo;Strong engine, &lt;limited&gt; by gymnastics.&rdquo;"), "the verdict is quoted and escaped");
+  assert(t.includes("On a training plan, your AI Coach uses your evaluation to personalize your coaching. It's like having a high-level coach by your side every time you train."));
+  assert(t.includes("AI Programming and Year of the Engine both include AI Coach, and each is $29.99 a month. SEE THE PLANS – Matt"));
+  assert(html.includes("/features?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
+  assert(html.includes(`href="${UNSUB}"`));
+  // No verdict to quote: a link to the evaluation instead, and no empty quote.
+  for (const headline of [null, undefined, "  "]) {
+    const bare = renderFreeLimitWithEval("Dana", UNSUB, { headline });
+    assert(text(bare).includes("You've used your three free AI Coach questions and completed your evaluation. You can revisit your evaluation here . On a training plan"));
+    assert(!bare.includes("Here's what it said") && !bare.includes("&ldquo;"));
+    assert(bare.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
+  }
+});
+
+Deno.test("the three-questions email: the rule says who has an evaluation, and the sender goes by it", () => {
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
   const from = sql.indexOf("CREATE FUNCTION public.free_limit_candidates(");
   const body = sql.slice(from, sql.indexOf("REVOKE ALL", from));
   assert(body.includes("has_evaluation boolean, profile_started boolean"));
   assert(body.includes("pe.initiated_by = 'user' AND pe.status = 'complete'"));
   const fn = repoFile("supabase/functions/lifecycle-nudges/index.ts")!;
-  const pick = fn.slice(fn.indexOf("function freeLimitMail"), fn.indexOf("async function runSweep"));
-  assert(pick.includes("if (c.has_evaluation === false)"), "only a row that says there is no evaluation gets the new wording");
-  assert(pick.includes("return { subject: FREE_LIMIT_SUBJECT, html: renderFreeLimit(firstName, unsubUrl) };"));
+  const pick = fn.slice(fn.indexOf("async function freeLimitMail"), fn.indexOf("async function runSweep"));
+  assert(pick.includes("if (c.has_evaluation === false)"));
+  assert(pick.indexOf("if (c.has_evaluation !== true)") < pick.indexOf("renderFreeLimitWithEval("), "nobody is told they finished an evaluation unless the rule says so");
+  assert(pick.includes("pullShownEvaluation(supa, c.user_id, await pullArchivedAt(supa, c.user_id))"), "the verdict comes from the one read");
 });
