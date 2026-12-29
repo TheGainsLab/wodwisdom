@@ -120,6 +120,14 @@ function VisitorPageViews() {
   return null;
 }
 
+/** Signed-out /profile: sign in first, then land on the profile with the
+ *  link's own ending kept (?evaluation=1 opens the evaluation; the email's
+ *  tags ride along), so "read your evaluation" still opens it after sign-in. */
+function ProfileSignIn() {
+  const { search } = useLocation();
+  return <Navigate to={`/auth?next=${encodeURIComponent('/profile' + search)}`} replace />;
+}
+
 function PageLoader() {
   return <div className="loading-screen"><div className="loading-pulse" /></div>;
 }
@@ -228,7 +236,7 @@ export default function App() {
             {/* Signed-out /profile (email "re-read your evaluation" links):
                 sign in first, then land on the profile — never fall to the
                 landing page. */}
-            <Route path="/profile" element={<Navigate to="/auth?next=/profile" replace />} />
+            <Route path="/profile" element={<ProfileSignIn />} />
             {/* Dead-link stubs for the retired gym flows (Decisions 11 / 12a). */}
             <Route path="/join/engine/:token" element={<RetiredInviteNotice />} />
             <Route path="/claim/:token" element={<RetiredInviteNotice />} />

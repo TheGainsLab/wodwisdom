@@ -30,7 +30,7 @@ export function renderFreeLimitNoEval(
     `<p>You've used your three free AI Coach questions. I hope the answers were useful.</p>` +
     evaluation +
     emailButton("/profile", "GET MY FREE EVALUATION", "free_limit_nudge") +
-    `<p>As a reminder, AI Coach is built into ${emailLink("/features", "both of our training plans", "free_limit_nudge")}, so you can ask questions and get personalized coaching as you train.</p>` +
+    `<p>As a reminder, AI Coach is built into ${emailLink("/examples", "both of our training plans", "free_limit_nudge")}, so you can ask questions and get personalized coaching as you train.</p>` +
     `<p>&ndash; Matt</p>`,
     { unsubUrl },
   );
@@ -47,13 +47,13 @@ export function renderFreeLimitWithEval(
   const opening = headline
     ? `<p>You've used your three free AI Coach questions and completed your evaluation. Here's what it said:</p>` +
       `<p style="border-left:3px solid #ccc;padding-left:12px;color:#5a584f"><em>&ldquo;${escapeHtml(headline)}&rdquo;</em></p>`
-    : `<p>You've used your three free AI Coach questions and completed your evaluation. ${emailLink("/profile", "You can read it here", "free_limit_nudge")}.</p>`;
+    : `<p>You've used your three free AI Coach questions and completed your evaluation. ${emailLink("/profile?evaluation=1", "You can read it here", "free_limit_nudge")}.</p>`;
   return emailWrap(
     `<p>${firstName ? `Hi ${firstName},` : "Hi,"}</p>` +
     opening +
     `<p>On a training plan, your AI Coach uses your evaluation to personalize your coaching. It's like having a high-level coach by your side every time you train.</p>` +
     `<p>AI Programming and Year of the Engine both include AI Coach, and each is $29.99 a month.</p>` +
-    emailButton("/features", "SEE THE PLANS", "free_limit_nudge") +
+    emailButton("/pricing", "SEE THE PLANS", "free_limit_nudge") +
     `<p>&ndash; Matt</p>`,
     { unsubUrl },
   );

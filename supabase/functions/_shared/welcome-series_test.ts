@@ -149,7 +149,7 @@ Deno.test("the three-questions email points someone with no evaluation to the fr
     assert(t.indexOf("GET MY FREE EVALUATION") < t.indexOf("As a reminder"));
   }
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
-  assert(html.includes("/features?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
+  assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
   assert(html.includes(`href="${UNSUB}"`));
 });
 
@@ -160,14 +160,14 @@ Deno.test("the three-questions email quotes the evaluation back to someone who h
   assert(html.includes("&ldquo;Strong engine, &lt;limited&gt; by gymnastics.&rdquo;"), "the verdict is quoted and escaped");
   assert(t.includes("On a training plan, your AI Coach uses your evaluation to personalize your coaching. It's like having a high-level coach by your side every time you train."));
   assert(t.includes("AI Programming and Year of the Engine both include AI Coach, and each is $29.99 a month. SEE THE PLANS – Matt"));
-  assert(html.includes("/features?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
+  assert(html.includes("/pricing?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
   assert(html.includes(`href="${UNSUB}"`));
   // No verdict to quote: a link to the evaluation instead, and no empty quote.
   for (const headline of [null, undefined, "  "]) {
     const bare = renderFreeLimitWithEval("Dana", UNSUB, { headline });
     assert(text(bare).includes("You've used your three free AI Coach questions and completed your evaluation. You can read it here . On a training plan"));
     assert(!bare.includes("Here's what it said") && !bare.includes("&ldquo;"));
-    assert(bare.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
+    assert(bare.includes("/profile?evaluation=1&utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
   }
 });
 
@@ -195,7 +195,7 @@ Deno.test("the evaluation follow-up quotes the verdict, names the plans and the 
   assert(t.includes("Year of the Engine is for athletes who want to focus on conditioning, with every session personalized to your performance."));
   assert(t.includes("Both are $29.99 a month and include AI Coach, which knows your evaluation and your training. SEE REAL TRAINING EXAMPLES Not sure which one fits? Just reply and I'll help you choose. – Matt"));
   assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"));
-  assertEquals(html.split("/features?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup").length - 1, 2, "both plan names link to the features page");
+  for (const page of ["/features/programs", "/features/engine"]) assert(html.includes(page + "?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"), "each plan name links to its own page");
   assert(!html.includes("/checkout"), "a curious click must not start the checkout-recovery funnel");
   assert(html.includes(`href="${UNSUB}"`));
   // No verdict to quote: a link to the evaluation instead, and no empty quote.
@@ -203,7 +203,7 @@ Deno.test("the evaluation follow-up quotes the verdict, names the plans and the 
     const bare = renderEvalFollowup("Dana", UNSUB, { headline });
     assert(text(bare).includes("Matt here. Your evaluation is done, and you can read it here . An evaluation you don't act on"));
     assert(!bare.includes("this was the verdict") && !bare.includes("&ldquo;"));
-    assert(bare.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"));
+    assert(bare.includes("/profile?evaluation=1&utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"));
   }
 });
 
@@ -330,4 +330,37 @@ Deno.test("checkout recovery goes once per person, by account and by address, ev
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
   assert(sql.includes("CREATE TABLE IF NOT EXISTS checkout_recovery_claims (\n  identity   text PRIMARY KEY,"));
   assert(!sql.includes("recovery_sent_at"));
+});
+
+// Where each link lands (founder, 2026-12-29): a page that does the thing the
+// link says. "Read it" opens the evaluation; a plan's name goes to that
+// plan's page; anything that says "plans" or picks up a checkout for a plan
+// with no buy button of its own goes to pricing.
+Deno.test("links: each one lands where its words say", () => {
+  const tag = (c: string) => `utm_source=gainslab_email&utm_medium=email&utm_campaign=${c}`;
+  const at = (html: string, label: string) => {
+    const m = html.match(new RegExp(`href="https://www\\.thegainslab\\.com([^"]*)"[^>]*>${label}<`));
+    assert(m, `no link "${label}"`);
+    return m![1];
+  };
+  const four = renderFreeLimitNoEval("Dana", UNSUB, {});
+  assertEquals(at(four, "GET MY FREE EVALUATION"), `/profile?${tag("free_limit_nudge")}`);
+  assertEquals(at(four, "both of our training plans"), `/examples?${tag("free_limit_nudge")}`);
+  const five = renderFreeLimitWithEval("Dana", UNSUB, {});
+  assertEquals(at(five, "You can read it here"), `/profile?evaluation=1&${tag("free_limit_nudge")}`);
+  assertEquals(at(five, "SEE THE PLANS"), `/pricing?${tag("free_limit_nudge")}`);
+  const six = renderEvalFollowup("Dana", UNSUB, {});
+  assertEquals(at(six, "you can read it here"), `/profile?evaluation=1&${tag("eval_followup")}`);
+  assertEquals(at(six, "AI Programming"), `/features/programs?${tag("eval_followup")}`);
+  assertEquals(at(six, "Year of the Engine"), `/features/engine?${tag("eval_followup")}`);
+  assertEquals(at(six, "SEE REAL TRAINING EXAMPLES"), `/examples?${tag("eval_followup")}`);
+  const button = (plan: string) => at(buildRecoveryEmail(plan, UNSUB).html, "PICK UP WHERE YOU LEFT OFF");
+  assertEquals(button("programming"), `/features/programs?${tag("checkout_recovery")}`);
+  assertEquals(button("engine"), `/features/engine?${tag("checkout_recovery")}`);
+  for (const plan of ["all_access", "coach", "nutrition", "coach_nutrition", "something_new"]) {
+    assertEquals(button(plan), `/pricing?${tag("checkout_recovery")}`);
+  }
+  // Signed out, /profile keeps the link's ending through sign-in.
+  const app = Deno.readTextFileSync(new URL("../../../src/App.tsx", import.meta.url));
+  assert(app.includes("`/auth?next=${encodeURIComponent('/profile' + search)}`"));
 });

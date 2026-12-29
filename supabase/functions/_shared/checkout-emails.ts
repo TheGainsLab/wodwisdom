@@ -245,6 +245,14 @@ function recoverySavedLine(plan: string, facts: RecoveryFacts): string {
   return "";
 }
 
+/** Where the recovery button goes: a page the plan can be bought from,
+ *  signed in or out. Programming and Engine have a buy button on their own
+ *  pages; every other plan is bought from the pricing page. (The comeback
+ *  emails keep planLink.) */
+export function recoveryLink(plan: string | null | undefined): string {
+  return SITE + (plan === "programming" ? "/features/programs" : plan === "engine" ? "/features/engine" : "/pricing");
+}
+
 /** The prospect-facing recovery email (checkout.session.expired). Founder's
  *  wording, Dec '26. Who gets it and when is the webhook's rule, unchanged. */
 export function buildRecoveryEmail(
@@ -258,7 +266,7 @@ export function buildRecoveryEmail(
     `<p>${facts.firstName ? `Hi ${facts.firstName},` : "Hi,"}</p>` +
     `<p>I saw you were checking out ${escapeHtml(name)}. No pressure here. I just wanted to make sure nothing got in your way.</p>` +
     recoverySavedLine(plan, facts) +
-    `<p><a href="${planLink(plan)}?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">PICK UP WHERE YOU LEFT OFF</a></p>` +
+    `<p><a href="${recoveryLink(plan)}?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">PICK UP WHERE YOU LEFT OFF</a></p>` +
     `<p>If the payment page asked you for a code, that's Stripe's saved-info feature, not us. Just click "Pay without Link" and enter your card normally.</p>` +
     `<p>If you're still deciding, ${emailLink("/examples", "take a look at some real training examples from our athletes", "checkout_recovery")}.</p>` +
     `<p>Questions about the program? Just reply. It comes straight to me.</p>` +
