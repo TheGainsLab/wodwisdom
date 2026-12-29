@@ -5,6 +5,7 @@
 import { assert, assertEquals } from "jsr:@std/assert";
 import { daysSince, joinedAgo, renderWelcome1, renderWelcome2, renderWelcome3, WELCOME_SUBJECTS } from "./welcome-series.ts";
 import { repoFile } from "./lock-files.ts";
+import { FREE_LIMIT_NO_EVAL_SUBJECT, renderFreeLimitNoEval } from "./free-limit-email.ts";
 
 const UNSUB = "https://example.test/unsubscribe?u=1&t=2";
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&mdash;/g, "—").replace(/&ndash;/g, "–").replace(/\s+/g, " ");
@@ -127,7 +128,8 @@ Deno.test("the rules: new signups only, buyers skipped, the 3-day hold, one of e
   // The old welcome email only reaches accounts from before go-live.
   assert(fn("welcome_nudge_candidates").includes("au.created_at < welcome_series_go_live()"));
   // The note does not delay the three-questions email.
-  assert(fn("free_limit_candidates").includes("es.template_key <> 'welcome_1'"));
+  const freeLimit = sql.slice(sql.indexOf("CREATE FUNCTION public.free_limit_candidates("));
+  assert(freeLimit.includes("es.template_key <> 'welcome_1'"));
   // Go-live is written once and never moved by a re-run.
   assert(sql.includes("VALUES ('welcome_series_go_live', now())\nON CONFLICT (key) DO NOTHING;"));
 });
@@ -139,4 +141,33 @@ Deno.test("the sender claims the row before sending, so overlapping runs cannot 
   assert(sweep.includes('claimError.code !== "23505"'));
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
   assert(sql.includes("CREATE UNIQUE INDEX IF NOT EXISTS idx_email_sends_welcome_series_once"));
+});
+
+Deno.test("the three-questions email points someone with no evaluation to the free evaluation", () => {
+  assertEquals(FREE_LIMIT_NO_EVAL_SUBJECT, "You used all three. Here's what's next");
+  const html = renderFreeLimitNoEval("Dana", UNSUB);
+  const fresh = text(html);
+  assert(fresh.includes("Hi Dana, You've used your three free AI Coach questions. I hope the answers were useful."));
+  assert(fresh.includes("You have another free tool waiting: your fitness evaluation. Complete your profile, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It takes about five minutes, and it's yours to keep."));
+  const started = text(renderFreeLimitNoEval("Dana", UNSUB, { profileStarted: true }));
+  assert(started.includes("You have another free tool waiting: your fitness evaluation. You've already started your profile, so you're only a few minutes away. Finish it, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It's yours to keep."));
+  for (const t of [fresh, started]) {
+    assert(t.includes("As a reminder, AI Coach is built into both of our training plans , so you can ask questions and get personalized coaching as you train. – Matt"));
+    assert(t.indexOf("GET MY FREE EVALUATION") < t.indexOf("As a reminder"));
+  }
+  assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
+  assert(html.includes("/features?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
+  assert(html.includes(`href="${UNSUB}"`));
+});
+
+Deno.test("the three-questions email: who has an evaluation is said by the rule, and they keep today's wording", () => {
+  const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
+  const from = sql.indexOf("CREATE FUNCTION public.free_limit_candidates(");
+  const body = sql.slice(from, sql.indexOf("REVOKE ALL", from));
+  assert(body.includes("has_evaluation boolean, profile_started boolean"));
+  assert(body.includes("pe.initiated_by = 'user' AND pe.status = 'complete'"));
+  const fn = repoFile("supabase/functions/lifecycle-nudges/index.ts")!;
+  const pick = fn.slice(fn.indexOf("function freeLimitMail"), fn.indexOf("async function runSweep"));
+  assert(pick.includes("if (c.has_evaluation === false)"), "only a row that says there is no evaluation gets the new wording");
+  assert(pick.includes("return { subject: FREE_LIMIT_SUBJECT, html: renderFreeLimit(firstName, unsubUrl) };"));
 });

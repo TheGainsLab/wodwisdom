@@ -46,6 +46,7 @@ import {
 import { requireCronKey } from "../_shared/cron-auth.ts";
 import { COACH_DAILY_LIMIT } from "../_shared/account-status.ts";
 import { pullArchivedAt, pullShownEvaluation } from "../_shared/member-record.ts";
+import { FREE_LIMIT_NO_EVAL_SUBJECT, renderFreeLimitNoEval } from "../_shared/free-limit-email.ts";
 import { daysSince, WELCOME_RENDER, WELCOME_SUBJECTS, type WelcomeKey } from "../_shared/welcome-series.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -75,6 +76,9 @@ function renderWelcome(firstName: string | null, unsubUrl: string | null): strin
 }
 
 // ── Sweep 2: free-limit nudge ───────────────────────────────────────────────
+// Two wordings (Dec '26). Someone with no evaluation yet is pointed to the
+// free evaluation (_shared/free-limit-email.ts). Someone who has run theirs
+// gets the wording below.
 
 const FREE_LIMIT_SUBJECT = "You used all three — that's the idea";
 
@@ -222,6 +226,20 @@ function renderLoggingNudge(firstName: string | null, unsubUrl: string | null): 
 // ── The sweep runner ────────────────────────────────────────────────────────
 
 interface Candidate { user_id: string; email: string; full_name: string | null }
+interface FreeLimitCandidate extends Candidate { has_evaluation?: boolean | null; profile_started?: boolean | null }
+
+/** The three-questions email for one person: by whether they have run an
+ *  evaluation. A row that does not say (the rule from before Dec '26) gets
+ *  the wording everyone got then. */
+function freeLimitMail(c: FreeLimitCandidate, firstName: string | null, unsubUrl: string | null): { subject: string; html: string } {
+  if (c.has_evaluation === false) {
+    return {
+      subject: FREE_LIMIT_NO_EVAL_SUBJECT,
+      html: renderFreeLimitNoEval(firstName, unsubUrl, { profileStarted: c.profile_started === true }),
+    };
+  }
+  return { subject: FREE_LIMIT_SUBJECT, html: renderFreeLimit(firstName, unsubUrl) };
+}
 interface SweepResult { candidates: number; sent: number; failed: number; error?: string }
 
 async function runSweep(
@@ -231,6 +249,8 @@ async function runSweep(
   subject: string,
   render: (firstName: string | null, unsubUrl: string | null) => string,
   rpcArgs: Record<string, unknown> = {},
+  // When given, chooses the subject and wording per person instead.
+  mailFor?: (c: Candidate, firstName: string | null, unsubUrl: string | null) => { subject: string; html: string },
 ): Promise<SweepResult> {
   const { data, error } = await supa.rpc(rpc, { p_limit: 25, ...rpcArgs });
   if (error) {
@@ -241,10 +261,12 @@ async function runSweep(
   let failed = 0;
   for (const c of (data ?? []) as Candidate[]) {
     const unsubUrl = await unsubscribeUrl(c.user_id);
-    const messageId = await sendViaResend(c.email, subject, render(firstNameOf(c.full_name), unsubUrl));
+    const firstName = firstNameOf(c.full_name);
+    const mail = mailFor ? mailFor(c, firstName, unsubUrl) : { subject, html: render(firstName, unsubUrl) };
+    const messageId = await sendViaResend(c.email, mail.subject, mail.html);
     // Failed sends log with status='failed' — the RPCs ignore those rows,
     // so tomorrow's run retries instead of permanently suppressing.
-    await logEmailSend(supa, c.user_id, templateKey, subject, messageId);
+    await logEmailSend(supa, c.user_id, templateKey, mail.subject, messageId);
     if (messageId) sent++; else failed++;
   }
   return { candidates: (data ?? []).length, sent, failed };
@@ -358,7 +380,7 @@ Deno.serve(async (req) => {
   const welcome3 = await runWelcomeSweep(supa, "welcome_3");
   // Accounts from before the series went live (see the header).
   const welcome = await runSweep(supa, "welcome_nudge_candidates", "welcome_nudge", WELCOME_SUBJECT, renderWelcome);
-  const freeLimit = await runSweep(supa, "free_limit_candidates", "free_limit_nudge", FREE_LIMIT_SUBJECT, renderFreeLimit);
+  const freeLimit = await runSweep(supa, "free_limit_candidates", "free_limit_nudge", FREE_LIMIT_SUBJECT, renderFreeLimit, {}, freeLimitMail);
   const evalFollowup = await runEvalFollowupSweep(supa);
   // Sweep #4 emails SUBSCRIBERS — a different relationship than prospect
   // nudges (founder distinction, 2026-07-18: OK emailing users, undecided on

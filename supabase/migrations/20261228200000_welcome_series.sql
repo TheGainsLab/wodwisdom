@@ -276,10 +276,21 @@ REVOKE ALL ON FUNCTION public.welcome_nudge_candidates(int) FROM public, anon, a
 -- Its rule is "no other email in the last 5 days". Every new signup now gets
 -- welcome_1 within minutes, which would have pushed this email back 5 days for
 -- everyone. welcome_1 is left out of that count, here as in the 3-day hold, so
--- this email goes out when it always did. Nothing else in it changes.
+-- this email goes out when it always did. Who gets it, and when, is unchanged.
+--
+-- It also now says two things about each person, which choose the wording:
+--   has_evaluation   they have finished an evaluation they ran themselves
+--                    (the same test the evaluation follow-up uses). Without
+--                    one, the email points them to the free evaluation.
+--   profile_started  they have a saved profile.
+-- A function's columns cannot be changed in place, so it is dropped and made
+-- again. The sender deployed before this file reads only the first three
+-- columns and keeps working.
 
-CREATE OR REPLACE FUNCTION public.free_limit_candidates(p_limit int DEFAULT 25)
-RETURNS TABLE (user_id uuid, email text, full_name text)
+DROP FUNCTION IF EXISTS public.free_limit_candidates(int);
+
+CREATE FUNCTION public.free_limit_candidates(p_limit int DEFAULT 25)
+RETURNS TABLE (user_id uuid, email text, full_name text, has_evaluation boolean, profile_started boolean)
 LANGUAGE sql
 SECURITY DEFINER
 SET search_path = public
@@ -291,7 +302,12 @@ AS $$
     HAVING COUNT(*) >= 3
        AND MAX(cm.created_at) >= now() - interval '7 days'
   )
-  SELECT p.id, p.email, p.full_name
+  SELECT p.id, p.email, p.full_name,
+         EXISTS (
+           SELECT 1 FROM profile_evaluations pe
+           WHERE pe.user_id = p.id AND pe.initiated_by = 'user' AND pe.status = 'complete'
+         ),
+         EXISTS (SELECT 1 FROM athlete_profiles ap WHERE ap.user_id = p.id)
   FROM hitters h
   JOIN profiles p ON p.id = h.uid
   WHERE p.email IS NOT NULL
