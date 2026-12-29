@@ -30,11 +30,13 @@ Deno.test("every email greets by first name, signs off as Matt and carries the u
 Deno.test("welcome_1 is the founder's text, with the evaluation button", () => {
   const html = renderWelcome1("Dana", UNSUB);
   const t = text(html);
-  assert(t.includes("Matt here. Thanks for joining The Gains Lab."));
-  assert(t.includes("so the guidance you get is specific to you."));
-  assert(t.includes("Year of the Engine offers eight conditioning programs, with training personalized to your performance."));
-  assert(!t.includes("performance and goals"));
-  assert(t.includes("But you can start for free right now."));
+  assert(t.includes("This is Coach Matt. Thanks for joining The Gains Lab."));
+  assert(t.includes("During the workout, it's right there on the page to answer questions."));
+  assert(t.includes("AI Programming is built around you and updates each week based on your results. Need more customization? Just tell the Coach."));
+  assert(t.includes("Year of the Engine offers eight conditioning tracks as well as a fully personalized option, with every training day calibrated to your performance."));
+  assert(t.includes("You can start for free right now. Complete your profile (about five minutes) and run your free evaluation."));
+  // The button follows the evaluation; the three free questions come after it.
+  assert(t.indexOf("GET MY FREE EVALUATION") > t.indexOf("yours to keep") && t.indexOf("GET MY FREE EVALUATION") < t.indexOf("three free questions"));
   assert(t.includes("human coaches are just a click away."));
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_1"));
   assert(t.includes("GET MY FREE EVALUATION"));

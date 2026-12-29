@@ -41,22 +41,17 @@ const SIGN_OFF = `<p>&ndash; Matt</p>`;
 export function renderWelcome1(firstName: string | null, unsubUrl: string | null): string {
   return emailWrap(
     hi(firstName) +
-    `<p>Matt here. Thanks for joining The Gains Lab.</p>` +
-    `<p>This isn't just a training program. It's a training platform with an AI Coach trained on our methodology. The Coach knows your profile, your goals, your training and your results &mdash; so the guidance you get is specific to you.</p>` +
-    `<ul>` +
-    `<li><strong>Before you train:</strong> It tells you how to pace the session and what to focus on.</li>` +
-    `<li><strong>During a workout:</strong> It's right there on the page, knows what you're doing that day and answers your questions as you go.</li>` +
-    `<li><strong>Afterward:</strong> It reviews your session, analyzes your performance and tells you what your numbers mean.</li>` +
-    `</ul>` +
+    `<p>This is Coach Matt. Thanks for joining The Gains Lab.</p>` +
+    `<p>This is not just another program. It's a training platform with an AI Coach that knows our methodology and delivers personalized coaching in every workout.</p>` +
+    `<p>Before you train, the Coach explains the day's intent and gives you guidance for each training block. During the workout, it's right there on the page to answer questions. Afterward, it reviews your session and analyzes your performance.</p>` +
     `<p>AI Coach is built into both of our training products:</p>` +
     `<ul>` +
-    `<li><strong>AI Programming</strong> is built around you and adjusts each week based on your results. Ask the Coach to change your training, and it does.</li>` +
-    `<li><strong>Year of the Engine</strong> offers eight conditioning programs, with training personalized to your performance.</li>` +
+    `<li><strong>AI Programming</strong> is built around you and updates each week based on your results. Need more customization? Just tell the Coach.</li>` +
+    `<li><strong>Year of the Engine</strong> offers eight conditioning tracks as well as a fully personalized option, with every training day calibrated to your performance.</li>` +
     `</ul>` +
-    `<p>But you can start for free right now.</p>` +
-    `<p>Complete your profile (about five minutes) and run your free evaluation. We'll identify your strengths, weaknesses and training priorities. The evaluation is yours to keep whether you train with us or not.</p>` +
-    `<p>Your account also includes three free questions with AI Coach. Ask anything about fitness, training, nutrition or recovery. With your profile completed, the Coach can give you personalized, actionable answers.</p>` +
+    `<p>You can start for free right now. Complete your profile (about five minutes) and run your free evaluation. You'll see your strengths, weaknesses and training priorities, and it's yours to keep whether you train with us or not.</p>` +
     emailButton("/profile", "GET MY FREE EVALUATION", "welcome_1") +
+    `<p>Your account also includes three free questions with AI Coach. Ask anything about fitness, training, nutrition or recovery. With your profile completed, you'll get personalized, actionable answers.</p>` +
     `<p>If you have a question for me, just reply here or message me right in the chat. This is an AI platform, but human coaches are just a click away.</p>` +
     SIGN_OFF,
     { unsubUrl },
