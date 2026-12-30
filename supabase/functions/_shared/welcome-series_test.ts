@@ -44,31 +44,29 @@ Deno.test("welcome_1 is the founder's text (his rewrite of 2026-12-30), with the
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_1"));
 });
 
-Deno.test("welcome_2 is the founder's rewrite, and does not ask someone who started a profile to start one", () => {
-  const EVAL = "Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities.";
-  const KEEP = "The evaluation is yours to keep. Train with us, or use it to build your own program. Get my free evaluation";
-  const fresh = text(renderWelcome2("Dana", UNSUB));
-  assert(fresh.includes(`Hi Dana, You have two free tools in your account right now. 1. Your Evaluation ${EVAL} It takes about five minutes to complete your profile (estimates are fine!). ${KEEP} 2. Your Free AI Coach Questions Your account comes with three. Not sure what to ask? Try one of these:`));
-  assert(fresh.includes(`"I'm on the road this week. Give me three hotel-friendly bodyweight metcons." For maximum benefit, complete your profile first. Questions for me? Just reply here. – Matt`));
-  const started = text(renderWelcome2("Dana", UNSUB, { profileStarted: true }));
-  assert(started.includes(`1. Your Evaluation ${EVAL} It only takes a few minutes to finish your profile (estimates are fine!). ${KEEP} 2. Your Free AI Coach Questions`));
-  assert(started.includes("For maximum benefit, finish your profile first. Questions for me?"));
-  assert(!started.includes("complete your profile"));
-  for (const t of [fresh, started]) assert(!t.includes("Matt here"), "the rewrite opens on the offer");
+// Four versions, each the founder's own wording (2026-12-30). His test
+// numbers: 2 fresh, 3 profile started, 4 questions used, 5 both.
+Deno.test("welcome_2: the four versions, word for word", () => {
+  const ANALYZE = "Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities.";
+  const KEEP = "The evaluation is yours to keep. Train with us, or use it to build your own program.";
+  const QUESTIONS = `2. Your Free AI Coach Questions Your account comes with three. Not sure what to ask? Try one of these: "Which of my skills should be my top priority?" "I want to lose weight and maintain strength. How should I balance macronutrients?" "I'm on the road this week. Give me three hotel-friendly bodyweight metcons."`;
+  const END = "Questions for me? Just reply here. – Matt";
+  const STARTED = `You've already started your profile. Finish it and run your free evaluation. ${ANALYZE} It only takes a few minutes (estimates are fine!). ${KEEP}`;
+  const body = (facts: { profileStarted?: boolean; questionsUsedUp?: boolean }) => text(renderWelcome2("Dana", UNSUB, facts)).replace(/\s+/g, " ");
+  const want = (got: string, parts: string[]) => assert(got.includes(parts.join(" ")), got);
+  want(body({}), ["Hi Dana, You have two free tools in your account right now. 1. Your Evaluation", ANALYZE, "It takes about five minutes to complete your profile (estimates are fine!).", KEEP, "Get my free evaluation", QUESTIONS, "For maximum benefit, complete your profile first.", END]);
+  want(body({ profileStarted: true }), ["Hi Dana, You have two free tools in your account right now. 1. Your Evaluation", STARTED, "Get my free evaluation", QUESTIONS, "For maximum benefit, finish your profile first.", END]);
+  want(body({ questionsUsedUp: true }), ["Hi Dana, You still have a free evaluation waiting in your account. Complete your profile and run your free evaluation.", ANALYZE, "You don't need perfect numbers, and estimates are fine. It takes about five minutes.", KEEP, "Get my free evaluation", END]);
+  want(body({ profileStarted: true, questionsUsedUp: true }), ["Hi Dana, You still have a free evaluation waiting in your account.", STARTED, "Get my free evaluation", END]);
+  // Used all three: not offered them, and no headings for a single item.
+  for (const profileStarted of [false, true]) {
+    const t = body({ profileStarted, questionsUsedUp: true });
+    for (const gone of ["two free tools", "Your Evaluation", "AI Coach Questions", "Not sure what to ask", "For maximum benefit"]) assert(!t.includes(gone), gone);
+  }
+  assert(!body({ profileStarted: true }).includes("omplete your profile"), "someone who started is not asked to start");
   const html = renderWelcome2("Dana", UNSUB);
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_2"));
   assertEquals(html.split('style="color:#0074d4').length - 1, 1, "the evaluation is the only link");
-});
-
-Deno.test("welcome_2 does not offer Coach questions to someone who has used all three", () => {
-  for (const profileStarted of [false, true]) {
-    const t = text(renderWelcome2("Dana", UNSUB, { profileStarted, questionsUsedUp: true }));
-    assert(t.includes("Hi Dana, You still have a free evaluation waiting in your account. Your Evaluation Our AI Coach will analyze"), "one tool, so no numbers");
-    assert(!t.includes("two free tools") && !t.includes("1. Your") && !t.includes("For maximum benefit"));
-    assert(!t.includes("AI Coach Questions") && !t.includes("Not sure what to ask"));
-    assert(t.includes(profileStarted ? "a few minutes to finish your profile" : "about five minutes to complete your profile"));
-    assert(t.includes("Get my free evaluation Questions for me? Just reply here. – Matt"));
-  }
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
   assert(sql.includes("(SELECT COUNT(*) FROM chat_messages cm WHERE cm.user_id = au.id) >= 3"));
 });

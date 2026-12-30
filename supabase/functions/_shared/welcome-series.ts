@@ -63,15 +63,17 @@ export function renderWelcome1(firstName: string | null, unsubUrl: string | null
 // ── welcome_2 ───────────────────────────────────────────────────────────────
 
 export function renderWelcome2(firstName: string | null, unsubUrl: string | null, facts: WelcomeFacts = {}): string {
-  // Founder's rewrite, 2026-12-30. Someone who has used their three questions
-  // is not offered them: one tool, so no numbered headings either.
+  // Founder's wording, 2026-12-30, one version at a time. Someone who has
+  // used their three questions is not offered them: one tool, so no headings.
   const both = !facts.questionsUsedUp;
-  const opening = both
-    ? `<p>You have two free tools in your account right now.</p>`
-    : `<p>You still have a free evaluation waiting in your account.</p>`;
-  const profileTime = facts.profileStarted
-    ? `It only takes a few minutes to finish your profile (estimates are fine!).`
-    : `It takes about five minutes to complete your profile (estimates are fine!).`;
+  const KEEP = `The evaluation is yours to keep. Train with us, or use it to build your own program.`;
+  const ANALYZE = `Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities.`;
+  const evaluation = facts.profileStarted
+    ? `<p>You've already started your profile. Finish it and run your free evaluation. ${ANALYZE} It only takes a few minutes (estimates are fine!). ${KEEP}</p>`
+    : both
+    ? `<p>${ANALYZE} It takes about five minutes to complete your profile (estimates are fine!). ${KEEP}</p>`
+    : `<p>Complete your profile and run your free evaluation. ${ANALYZE} You don't need perfect numbers, and estimates are fine. It takes about five minutes.</p>` +
+      `<p>${KEEP}</p>`;
   const coachQuestions = both
     ? `<p><strong>2. Your Free AI Coach Questions</strong></p>` +
       `<p>Your account comes with three. Not sure what to ask? Try one of these:</p>` +
@@ -84,9 +86,10 @@ export function renderWelcome2(firstName: string | null, unsubUrl: string | null
     : "";
   return noteWrap(
     hi(firstName) +
-    opening +
-    `<p><strong>${both ? "1. " : ""}Your Evaluation</strong></p>` +
-    `<p>Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. ${profileTime} The evaluation is yours to keep. Train with us, or use it to build your own program.</p>` +
+    (both
+      ? `<p>You have two free tools in your account right now.</p>` + `<p><strong>1. Your Evaluation</strong></p>`
+      : `<p>You still have a free evaluation waiting in your account.</p>`) +
+    evaluation +
     noteMainLink("/profile", "Get my free evaluation", "welcome_2") +
     coachQuestions +
     `<p>Questions for me? Just reply here.</p>` +

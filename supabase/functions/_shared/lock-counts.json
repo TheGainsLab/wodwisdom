@@ -267,7 +267,7 @@
   "supabase/functions/_shared/time-domain.ts": 3,
   "supabase/functions/_shared/training-summary.ts": 2,
   "supabase/functions/_shared/v2-system-prompt.ts": 1,
-  "supabase/functions/_shared/welcome-series.ts": 2,
+  "supabase/functions/_shared/welcome-series.ts": 3,
   "supabase/functions/chat/index.ts": 7,
   "supabase/functions/ingest/index.ts": 2,
   "supabase/functions/lifecycle-nudges/index.ts": 1,
