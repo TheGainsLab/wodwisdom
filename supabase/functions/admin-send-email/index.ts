@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { POSTAL_ADDRESS, unsubscribeUrl } from "../_shared/checkout-emails.ts";
-import { groupFooterHtml, isGroupSend, listUnsubscribeHeaders, manualSendDecision } from "../_shared/manual-email.ts";
+import { groupFooterHtml, isGroupSend, LINK_STYLE, listUnsubscribeHeaders, manualSendDecision } from "../_shared/manual-email.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -47,7 +47,7 @@ function renderWelcomeBack(name: string, footerHtml: string): RenderedTemplate {
         <li><strong>Year of the Engine</strong> — access to 8 conditioning programs, switch anytime. Every session calibrated to your recent performance. Comprehensive analytics on energy systems, pace holds, recovery, and work-to-rest ratios. Includes unlimited AI Coach access.</li>
         <li><strong>AI Programming</strong> — personalized training built from your goals and current fitness. Each session comes with cues, common faults, and an embedded AI Coach. Ask the coach to adjust your program and the analytics pick it up immediately.</li>
       </ul>
-      <p>No rush on those. You already have an account — <a href="${ctaUrl}" style="color: #ff3a3a;">start with the free chat</a>.</p>
+      <p>No rush on those. You already have an account — <a href="${ctaUrl}" style="${LINK_STYLE}">start with the free chat</a>.</p>
       <p>— Matt<br/>The Gains Lab</p>
       ${footerHtml}
     </div>
@@ -125,7 +125,7 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
     // without being re-escaped.
     const safeText = applyEmphasis(escapeHtml(text));
     linkPlaceholders.push(
-      `<a href="${escapeHtml(url)}" style="color: #ff3a3a;">${safeText}</a>`,
+      `<a href="${escapeHtml(url)}" style="${LINK_STYLE}">${safeText}</a>`,
     );
     return `§§MDL${i}§§`;
   });
@@ -141,7 +141,7 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
   // middle wrapped in <em>, breaking the anchor.
   const withEmphasis = withName.map((p) => applyEmphasis(p));
   const autoLinked = withEmphasis.map((p) =>
-    p.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color: #ff3a3a;">$1</a>'),
+    p.replace(/(https?:\/\/[^\s<]+)/g, `<a href="$1" style="${LINK_STYLE}">$1</a>`),
   );
   const withLinks = autoLinked.map((p) =>
     p.replace(/§§MDL(\d+)§§/g, (_, i) => linkPlaceholders[Number(i)] || ""),
@@ -277,7 +277,7 @@ function renderEvaluationHtml(
  *  carries buttons: an email should end on exactly one exit, after every
  *  purchase option, in lower visual weight. */
 function renderCtaBlock(): string {
-  return `<p style="font-size: 12.5px; color: #888; margin: 28px 0 0;">Not ready? <a href="${SITE_URL}/examples" style="color: #ff3a3a;">Look at a real athlete\u2019s program first \u2014 their evaluation, their program, their results \u2192</a></p>`;
+  return `<p style="font-size: 12.5px; color: #888; margin: 28px 0 0;">Not ready? <a href="${SITE_URL}/examples" style="${LINK_STYLE}">Look at a real athlete\u2019s program first \u2014 their evaluation, their program, their results \u2192</a></p>`;
 }
 
 Deno.serve(async (req) => {

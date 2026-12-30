@@ -14,6 +14,12 @@
  * Pure: no Deno.env, no network, so it is tested directly.
  */
 
+/** Every link in the body of a hand-sent email (2026-12-30): blue and
+ *  underlined, stated outright so it does not depend on the mail client's
+ *  defaults. Weight is left alone: a link is bold only when the admin types
+ *  the ** marks. The footer's unsubscribe link keeps its own grey. */
+export const LINK_STYLE = "color: #0074d4; text-decoration: underline;";
+
 export type ManualSendDecision = "send" | "skip_opted_out" | "confirm_opted_out";
 
 /** A template is always a group email; a custom message is one when the

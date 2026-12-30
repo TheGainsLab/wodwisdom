@@ -1,5 +1,5 @@
 import { assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { groupFooterHtml, isGroupSend, listUnsubscribeHeaders, manualSendDecision } from "./manual-email.ts";
+import { groupFooterHtml, isGroupSend, LINK_STYLE, listUnsubscribeHeaders, manualSendDecision } from "./manual-email.ts";
 
 Deno.test("a template is always a group email; a custom message only when the composer says so", () => {
   assertEquals(isGroupSend("welcome_back", undefined), true);
@@ -36,4 +36,10 @@ Deno.test("the mail client's own unsubscribe button gets the same link", () => {
   const h = listUnsubscribeHeaders("https://x/u?u=1&t=2");
   assertEquals(h["List-Unsubscribe"], "<https://x/u?u=1&t=2>");
   assertEquals(h["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+});
+
+Deno.test("a link in a hand-sent email is blue and underlined, and sets no weight", () => {
+  assertStringIncludes(LINK_STYLE, "color: #0074d4");
+  assertStringIncludes(LINK_STYLE, "text-decoration: underline");
+  assertEquals(LINK_STYLE.includes("font-weight"), false);
 });
