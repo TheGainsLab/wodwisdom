@@ -23,14 +23,14 @@ export function renderFreeLimitNoEval(
   facts: { profileStarted?: boolean } = {},
 ): string {
   const evaluation = facts.profileStarted
-    ? `<p>You have another free tool waiting: your fitness evaluation. You've already started your profile, so you're only a few minutes away. Finish it, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It's yours to keep.</p>`
+    ? `<p>You have another free tool waiting: your fitness evaluation. You've already started your profile. Finish it, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It only takes a few minutes, and it's yours to keep.</p>`
     : `<p>You have another free tool waiting: your fitness evaluation. Complete your profile, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It takes about five minutes, and it's yours to keep.</p>`;
   return noteWrap(
     `<p>${firstName ? `Hi ${firstName},` : "Hi,"}</p>` +
     `<p>You've used your three free AI Coach questions. I hope the answers were useful.</p>` +
     evaluation +
     noteMainLink("/profile", "Get my free evaluation", "free_limit_nudge") +
-    `<p>As a reminder, AI Coach is built into ${noteLink("/examples", "both of our training plans", "free_limit_nudge")}, so you can ask questions and get personalized coaching as you train.</p>` +
+    `<p>As a reminder, AI Coach is built into both of our training plans, so you can ask questions and get personalized coaching as you train. ${noteLink("/examples", "See real training examples", "free_limit_nudge")}.</p>` +
     `<p>&ndash; Matt</p>`,
     { unsubUrl },
   );

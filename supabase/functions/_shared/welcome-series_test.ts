@@ -137,9 +137,9 @@ Deno.test("the three-questions email points someone with no evaluation to the fr
   assert(fresh.includes("Hi Dana, You've used your three free AI Coach questions. I hope the answers were useful."));
   assert(fresh.includes("You have another free tool waiting: your fitness evaluation. Complete your profile, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It takes about five minutes, and it's yours to keep."));
   const started = text(renderFreeLimitNoEval("Dana", UNSUB, { profileStarted: true }));
-  assert(started.includes("You have another free tool waiting: your fitness evaluation. You've already started your profile, so you're only a few minutes away. Finish it, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It's yours to keep."));
+  assert(started.includes("You have another free tool waiting: your fitness evaluation. You've already started your profile. Finish it, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It only takes a few minutes, and it's yours to keep."));
   for (const t of [fresh, started]) {
-    assert(t.includes("As a reminder, AI Coach is built into both of our training plans , so you can ask questions and get personalized coaching as you train. – Matt"));
+    assert(t.includes("As a reminder, AI Coach is built into both of our training plans, so you can ask questions and get personalized coaching as you train. See real training examples . – Matt"));
     assert(t.indexOf("Get my free evaluation") < t.indexOf("As a reminder"));
   }
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
@@ -340,7 +340,7 @@ Deno.test("links: each one lands where its words say", () => {
   };
   const four = renderFreeLimitNoEval("Dana", UNSUB, {});
   assertEquals(at(four, "Get my free evaluation"), `/profile?${tag("free_limit_nudge")}`);
-  assertEquals(at(four, "both of our training plans"), `/examples?${tag("free_limit_nudge")}`);
+  assertEquals(at(four, "See real training examples"), `/examples?${tag("free_limit_nudge")}`);
   const five = renderFreeLimitWithEval("Dana", UNSUB, {});
   assertEquals(at(five, "You can read it here"), `/profile?evaluation=1&${tag("free_limit_nudge")}`);
   assertEquals(at(five, "See the plans"), `/pricing?${tag("free_limit_nudge")}`);
