@@ -59,10 +59,11 @@ Deno.test("welcome_2: the four versions, word for word", () => {
   const STARTED = `You've already started your profile. Finish it and run your free evaluation. ${ANALYZE} It only takes a few minutes (estimates are fine!). ${KEEP}`;
   const body = (facts: { profileStarted?: boolean; questionsUsedUp?: boolean }) => text(renderWelcome2("Dana", UNSUB, facts)).replace(/\s+/g, " ");
   const want = (got: string, parts: string[]) => assert(got.includes(parts.join(" ")), got);
-  want(body({}), ["Hi Dana, You have two free tools in your account right now. 1. Your Evaluation", ANALYZE, "It takes about five minutes to complete your profile (estimates are fine!).", KEEP, "Get my free evaluation", QUESTIONS, "For maximum benefit, complete your profile first.", END]);
+  want(body({}), ["Hi Dana, You have two free tools in your account right now. 1. Your Evaluation", "It takes about five minutes to complete your profile (estimates are fine!).", KEEP, "Get my free evaluation", QUESTIONS, "For maximum benefit, complete your profile first.", END]);
   want(body({ profileStarted: true }), ["Hi Dana, You have two free tools in your account right now. 1. Your Evaluation", STARTED, "Get my free evaluation", QUESTIONS, "For maximum benefit, finish your profile first.", END]);
   want(body({ questionsUsedUp: true }), ["Hi Dana, You still have a free evaluation waiting in your account. Complete your profile and run your free evaluation.", ANALYZE, "You don't need perfect numbers, and estimates are fine. It takes about five minutes.", KEEP, "Get my free evaluation", END]);
   want(body({ profileStarted: true, questionsUsedUp: true }), ["Hi Dana, You still have a free evaluation waiting in your account.", STARTED, "Get my free evaluation", END]);
+  assert(!body({}).includes(ANALYZE), "test 2 carries less explanation of the evaluation (founder, 2026-12-30)");
   // Used all three: not offered them, and no headings for a single item.
   for (const profileStarted of [false, true]) {
     const t = body({ profileStarted, questionsUsedUp: true });

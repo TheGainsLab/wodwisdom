@@ -71,7 +71,7 @@ export function renderWelcome2(firstName: string | null, unsubUrl: string | null
   const evaluation = facts.profileStarted
     ? `<p>You've already started your profile. Finish it and run your free evaluation. ${ANALYZE} It only takes a few minutes (estimates are fine!). ${KEEP}</p>`
     : both
-    ? `<p>${ANALYZE} It takes about five minutes to complete your profile (estimates are fine!). ${KEEP}</p>`
+    ? `<p>It takes about five minutes to complete your profile (estimates are fine!). ${KEEP}</p>`
     : `<p>Complete your profile and run your free evaluation. ${ANALYZE} You don't need perfect numbers, and estimates are fine. It takes about five minutes.</p>` +
       `<p>${KEEP}</p>`;
   const coachQuestions = both
