@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { docPlainText, type DocNode, isEmailDoc, renderEmailDoc } from "../_shared/email-doc.ts";
 import { LINK_STYLE, manualSendDecision } from "../_shared/manual-email.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -78,6 +79,27 @@ interface InboundAttachment {
   filename: string;
   content_type: string;
   content_base64: string;
+}
+
+/** The frame every custom message goes out in, whichever way it was
+ *  written. The composer's editor draws the same frame (same font, width,
+ *  colour and line height) so what is typed there is what arrives. */
+function wrapCustomBody(blocks: string[], evalHtml: string): string {
+  return `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0; color: #1a1a1a; line-height: 1.6;">
+      ${blocks.join("\n      ")}${evalHtml}
+    </div>
+  `.trim();
+}
+
+/** A message written in the formatted editor (2026-12-30): it arrives as a
+ *  document, not as text with typed codes. See _shared/email-doc.ts. */
+function renderCustomDoc(subject: string, doc: DocNode, name: string, attachments: InboundAttachment[], evalHtml = "", evalHeadline: string | null = null): RenderedTemplate {
+  const blocks = renderEmailDoc(doc, { firstName: name, evalHeadline, cids: attachments.map((a) => a.cid) });
+  return {
+    subject: subject.trim() || "A note from The Gains Lab",
+    html: wrapCustomBody(blocks, evalHtml),
+  };
 }
 
 function renderCustom(subject: string, body: string, name: string, attachments: InboundAttachment[], evalHtml = "", evalHeadline: string | null = null): RenderedTemplate {
@@ -174,11 +196,7 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
     const inline = p.replace(/\u00a7\u00a7EVHL\u00a7\u00a7/g, () => `&ldquo;${safeHeadline}&rdquo;`);
     return `<p>${inline}</p>`;
   });
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0; color: #1a1a1a; line-height: 1.6;">
-      ${finalParas.join("\n      ")}${evalHtml}
-    </div>
-  `.trim();
+  const html = wrapCustomBody(finalParas, evalHtml);
   return {
     subject: subject.trim() || "A note from The Gains Lab",
     html,
@@ -321,7 +339,7 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { user_id, template_key, subject, body: customBody, campaign_key, attachments: rawAttachments, include_evaluation, include_cta, confirm_opted_out } = body || {};
+    const { user_id, template_key, subject, body: customBody, body_doc, campaign_key, attachments: rawAttachments, include_evaluation, include_cta, confirm_opted_out } = body || {};
     if (!user_id || !template_key) {
       return new Response(
         JSON.stringify({ error: "user_id and template_key are required" }),
@@ -404,8 +422,14 @@ Deno.serve(async (req) => {
       rendered = renderWelcomeBack(recipientName);
     } else if (template_key === "custom") {
       const customSubject = typeof subject === "string" ? subject : "";
-      const customText = typeof customBody === "string" ? customBody : "";
-      if (!customText.trim()) {
+      // The formatted editor sends the message as a document (body_doc) and
+      // the same words as old-style text (body). The document wins; the
+      // text is what an older caller sends.
+      const customDoc: DocNode | null = isEmailDoc(body_doc) ? body_doc : null;
+      const docHasPicture = customDoc !== null &&
+        renderEmailDoc(customDoc, { firstName: "", cids: attachments.map((a) => a.cid) }).some((b) => b.startsWith("<img"));
+      const customText = customDoc ? docPlainText(customDoc) : (typeof customBody === "string" ? customBody : "");
+      if (!customText.trim() && !docHasPicture) {
         return new Response(
           JSON.stringify({ error: "Custom message body is required" }),
           { status: 400, headers: { ...cors, "Content-Type": "application/json" } },
@@ -455,7 +479,9 @@ Deno.serve(async (req) => {
       if (!evalHtml && include_cta === true) {
         evalHtml = "\n      " + renderCtaBlock();
       }
-      rendered = renderCustom(customSubject, customText, recipientName, attachments, evalHtml, evalHeadline);
+      rendered = customDoc
+        ? renderCustomDoc(customSubject, customDoc, recipientName, attachments, evalHtml, evalHeadline)
+        : renderCustom(customSubject, customText, recipientName, attachments, evalHtml, evalHeadline);
     } else {
       return new Response(
         JSON.stringify({ error: `Unknown template_key: ${template_key}` }),

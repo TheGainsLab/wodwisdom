@@ -102,7 +102,8 @@ const openMember = (optedOut: boolean | null, sent: Sent[], answer: (body: Sent)
 });
 const write = (page: Awaited<ReturnType<typeof openMember>>) => {
   fireEvent.change(page.getByPlaceholderText('Just checking in'), { target: { value: 'Hello' } });
-  fireEvent.change(page.container.querySelector('textarea')!, { target: { value: 'Hey {first_name}' } });
+  // The message box is the formatted editor; its First name button types the placeholder.
+  fireEvent.click(page.getByLabelText("Insert the person's first name"));
 };
 describe('Admin: the composer and unsubscribes', () => {
   it('offers no group email option and adds nothing to what is written', async () => {
