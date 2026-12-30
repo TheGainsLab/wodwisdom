@@ -376,6 +376,24 @@ export default function ChatPage({ session }: { session: Session }) {
 
 
   // No pill until the server has said: no number is shown that it did not give.
+  // The human relief valve (2026-10-06): a real button, stated as a
+  // capability — never as the AI having failed. Secondary styling so the send
+  // button stays the main event. It sits under the message box, and under
+  // the upgrade bar that takes the box's place.
+  const humanCoachButton = (
+    <button
+      onClick={() => setShowCoachModal(true)}
+      style={{
+        display: 'flex', alignItems: 'center', gap: 7, margin: '10px auto 0',
+        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 999,
+        padding: '7px 16px', color: 'var(--text)', fontSize: 13, fontWeight: 600,
+        cursor: 'pointer', fontFamily: 'inherit',
+      }}
+    >
+      <UserRound size={15} /> Message a human coach
+    </button>
+  );
+
   const usagePill = !meter || meter.limit == null ? null
     : meter.tier === 'free'
     ? <div className="usage-pill">{meter.used}/{meter.limit} free</div>
@@ -570,6 +588,10 @@ export default function ChatPage({ session }: { session: Session }) {
               <span>You've used your {meter?.limit ?? ''} free questions.</span>
               <button className="paywall-btn-sm" onClick={() => navigate('/checkout')}>Upgrade to keep asking</button>
             </div>
+            {/* Out of free questions is when a member most needs a person
+                (owner, 2026-12-28): the upgrade bar replaces the message box,
+                not this button. */}
+            {humanCoachButton}
           </div>
         ) : (
           <div className="input-area">
@@ -579,20 +601,7 @@ export default function ChatPage({ session }: { session: Session }) {
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
               </button>
             </div>
-            {/* The human relief valve (2026-10-06): a real button, stated as
-                a capability — never as the AI having failed. Secondary
-                styling so the send button stays the main event. */}
-            <button
-              onClick={() => setShowCoachModal(true)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 7, margin: '10px auto 0',
-                background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 999,
-                padding: '7px 16px', color: 'var(--text)', fontSize: 13, fontWeight: 600,
-                cursor: 'pointer', fontFamily: 'inherit',
-              }}
-            >
-              <UserRound size={15} /> Message a human coach
-            </button>
+            {humanCoachButton}
           </div>
         )}
       </div>
