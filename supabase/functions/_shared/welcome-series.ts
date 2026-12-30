@@ -63,27 +63,30 @@ export function renderWelcome1(firstName: string | null, unsubUrl: string | null
 // ── welcome_2 ───────────────────────────────────────────────────────────────
 
 export function renderWelcome2(firstName: string | null, unsubUrl: string | null, facts: WelcomeFacts = {}): string {
-  const opening = facts.questionsUsedUp
-    ? `<p>Matt here with a quick note. You still have a free evaluation waiting in your account.</p>`
-    : `<p>Matt here with a quick note. You have two free tools in your account right now.</p>`;
-  const evaluation = facts.profileStarted
-    ? `<p>You've already started your profile. Finish it and run your free evaluation, and our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. You don't need perfect numbers, and estimates are fine. It only takes a few minutes.</p>`
-    : `<p>Complete your profile and run your free evaluation. Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. You don't need perfect numbers, and estimates are fine. It takes about five minutes.</p>`;
-  const coachQuestions = facts.questionsUsedUp
-    ? ""
-    : `<p><strong>Your Free AI Coach Questions</strong></p>` +
+  // Founder's rewrite, 2026-12-30. Someone who has used their three questions
+  // is not offered them: one tool, so no numbered headings either.
+  const both = !facts.questionsUsedUp;
+  const opening = both
+    ? `<p>You have two free tools in your account right now.</p>`
+    : `<p>You still have a free evaluation waiting in your account.</p>`;
+  const profileTime = facts.profileStarted
+    ? `It only takes a few minutes to finish your profile (estimates are fine!).`
+    : `It takes about five minutes to complete your profile (estimates are fine!).`;
+  const coachQuestions = both
+    ? `<p><strong>2. Your Free AI Coach Questions</strong></p>` +
       `<p>Your account comes with three. Not sure what to ask? Try one of these:</p>` +
       `<ul>` +
       `<li>"Which of my skills should be my top priority?"</li>` +
       `<li>"I want to lose weight and maintain strength. How should I balance macronutrients?"</li>` +
       `<li>"I'm on the road this week. Give me three hotel-friendly bodyweight metcons."</li>` +
-      `</ul>`;
+      `</ul>` +
+      `<p>For maximum benefit, ${facts.profileStarted ? "finish" : "complete"} your profile first.</p>`
+    : "";
   return noteWrap(
     hi(firstName) +
     opening +
-    `<p><strong>Your Evaluation</strong></p>` +
-    evaluation +
-    `<p>The evaluation is yours to keep. Train with us, or use it to build your own program.</p>` +
+    `<p><strong>${both ? "1. " : ""}Your Evaluation</strong></p>` +
+    `<p>Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. ${profileTime} The evaluation is yours to keep. Train with us, or use it to build your own program.</p>` +
     noteMainLink("/profile", "Get my free evaluation", "welcome_2") +
     coachQuestions +
     `<p>Questions for me? Just reply here.</p>` +

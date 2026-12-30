@@ -44,33 +44,30 @@ Deno.test("welcome_1 is the founder's text (his rewrite of 2026-12-30), with the
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_1"));
 });
 
-Deno.test("welcome_2 does not ask someone who started a profile to start one", () => {
+Deno.test("welcome_2 is the founder's rewrite, and does not ask someone who started a profile to start one", () => {
+  const EVAL = "Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities.";
+  const KEEP = "The evaluation is yours to keep. Train with us, or use it to build your own program. Get my free evaluation";
   const fresh = text(renderWelcome2("Dana", UNSUB));
-  assert(fresh.includes("Complete your profile and run your free evaluation. Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. You don't need perfect numbers, and estimates are fine. It takes about five minutes."));
+  assert(fresh.includes(`Hi Dana, You have two free tools in your account right now. 1. Your Evaluation ${EVAL} It takes about five minutes to complete your profile (estimates are fine!). ${KEEP} 2. Your Free AI Coach Questions Your account comes with three. Not sure what to ask? Try one of these:`));
+  assert(fresh.includes(`"I'm on the road this week. Give me three hotel-friendly bodyweight metcons." For maximum benefit, complete your profile first. Questions for me? Just reply here. – Matt`));
   const started = text(renderWelcome2("Dana", UNSUB, { profileStarted: true }));
-  assert(started.includes("You've already started your profile. Finish it and run your free evaluation, and our AI Coach will analyze your fitness: strengths, weaknesses and training priorities. You don't need perfect numbers, and estimates are fine. It only takes a few minutes."));
-  assert(!started.includes("Complete your profile and run"));
-  for (const t of [fresh, started]) {
-    assert(t.includes("Matt here with a quick note. You have two free tools in your account right now."));
-    assert(t.includes("The evaluation is yours to keep. Train with us, or use it to build your own program."));
-    assert(t.includes("Your account comes with three. Not sure what to ask? Try one of these:"));
-    assert(t.includes('"I\'m on the road this week. Give me three hotel-friendly bodyweight metcons."'));
-    assert(t.includes("Questions for me? Just reply here."));
-    // The button follows the evaluation; the Coach questions come after it.
-    assert(t.indexOf("Get my free evaluation") > t.indexOf("yours to keep") && t.indexOf("Get my free evaluation") < t.indexOf("Your Free AI Coach Questions"));
-  }
+  assert(started.includes(`1. Your Evaluation ${EVAL} It only takes a few minutes to finish your profile (estimates are fine!). ${KEEP} 2. Your Free AI Coach Questions`));
+  assert(started.includes("For maximum benefit, finish your profile first. Questions for me?"));
+  assert(!started.includes("complete your profile"));
+  for (const t of [fresh, started]) assert(!t.includes("Matt here"), "the rewrite opens on the offer");
   const html = renderWelcome2("Dana", UNSUB);
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_2"));
-  assert(!html.includes("/features/"), "the plans are email 1's job");
+  assertEquals(html.split('style="color:#0074d4').length - 1, 1, "the evaluation is the only link");
 });
 
 Deno.test("welcome_2 does not offer Coach questions to someone who has used all three", () => {
   for (const profileStarted of [false, true]) {
     const t = text(renderWelcome2("Dana", UNSUB, { profileStarted, questionsUsedUp: true }));
-    assert(t.includes("Matt here with a quick note. You still have a free evaluation waiting in your account."));
-    assert(!t.includes("two free tools"));
+    assert(t.includes("Hi Dana, You still have a free evaluation waiting in your account. Your Evaluation Our AI Coach will analyze"), "one tool, so no numbers");
+    assert(!t.includes("two free tools") && !t.includes("1. Your") && !t.includes("For maximum benefit"));
     assert(!t.includes("AI Coach Questions") && !t.includes("Not sure what to ask"));
-    assert(t.includes("Get my free evaluation") && t.includes("Questions for me? Just reply here."));
+    assert(t.includes(profileStarted ? "a few minutes to finish your profile" : "about five minutes to complete your profile"));
+    assert(t.includes("Get my free evaluation Questions for me? Just reply here. – Matt"));
   }
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
   assert(sql.includes("(SELECT COUNT(*) FROM chat_messages cm WHERE cm.user_id = au.id) >= 3"));
