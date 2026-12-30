@@ -31,12 +31,19 @@ Deno.test("every email greets by first name, signs off as Matt and carries the u
   }
 });
 
-Deno.test("welcome_1 is the founder's text (his rewrite of 2026-12-30), with the evaluation link", () => {
+Deno.test("welcome_1 is the founder's text (his rewrite of 2026-12-30), with the evaluation link above the products", () => {
   const html = renderWelcome1("Dana", UNSUB);
   const t = text(html);
-  assert(t.includes("Hi Dana, This is Coach Matt. Thanks for joining The Gains Lab. This is not just another program. It's a training platform with an AI Coach that knows our methodology and delivers personalized coaching in every workout. It's like training with a high-level coach every time. AI Coach is built into both of our training products:"));
-  assert(t.includes("AI Programming is built around you and updates each week based on your results. Year of the Engine is our conditioning program, and every training day is calibrated to your performance."));
-  assert(t.includes("You can start for free right now. Complete your profile (about five minutes) and run your free evaluation. You'll see your strengths, weaknesses and training priorities, and it's yours to keep whether you train with us or not. Once you've done that, use your three free questions to ask the AI Coach anything about fitness, training, nutrition or recovery. Get my free evaluation If you have a question for me, just reply here or message me right in the chat. This is an AI platform, but human coaches are just a click away. – Matt"));
+  assert(t.includes([
+    "Hi Dana, This is Coach Matt. Thanks for joining The Gains Lab.",
+    "This is not just another program. It's a training platform with an AI Coach that knows our methodology and delivers personalized coaching in every workout. It's like training with a high-level coach every time.",
+    "You can start for free right now. Complete your profile (about five minutes) and run your free evaluation. You'll see your strengths, weaknesses and training priorities, and it's yours to keep whether you train with us or not. Once you've done that, use your three free questions to ask the AI Coach anything about fitness, training, nutrition or recovery.",
+    "Get my free evaluation",
+    "AI Coach is built into both of our training products:",
+    "AI Programming is built around you and updates each week based on your results.",
+    "Year of the Engine is our conditioning program, and every training day is calibrated to your performance.",
+    "If you have a question for me, just reply here or message me right in the chat. This is an AI platform, but human coaches are just a click away. – Matt",
+  ].join(" ")), t);
   // Shorter than the first version: these went.
   for (const gone of ["Before you train", "eight conditioning tracks", "Need more customization", "Your account also includes"]) assert(!t.includes(gone), gone);
   // The evaluation is the only link in the body.
@@ -44,8 +51,6 @@ Deno.test("welcome_1 is the founder's text (his rewrite of 2026-12-30), with the
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_1"));
 });
 
-// Four versions, each the founder's own wording (2026-12-30). His test
-// numbers: 2 fresh, 3 profile started, 4 questions used, 5 both.
 Deno.test("welcome_2: the four versions, word for word", () => {
   const ANALYZE = "Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities.";
   const KEEP = "The evaluation is yours to keep. Train with us, or use it to build your own program.";
