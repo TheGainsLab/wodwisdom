@@ -10,7 +10,8 @@ import {
 import { featuresFromMetadata, PLAN_ENTITLEMENTS } from "../_shared/plan-entitlements.ts";
 import { archiveProgramsIfAccessEnded } from "../_shared/program-archive.ts";
 import { resetEngineIfAccessEnded } from "../_shared/engine-reset.ts";
-import { ALERT_EMAIL, buildCancelScheduledEmail, buildCancelUnscheduledEmail, buildGoodbyeEmail, buildRecoveryEmail, emailWrap, escapeHtml, logEmailSend, sendViaResend, unsubscribeUrl } from "../_shared/checkout-emails.ts";
+import { ALERT_EMAIL, buildCancelScheduledEmail, buildCancelUnscheduledEmail, buildGoodbyeEmail, buildRecoveryEmail, emailWrap, escapeHtml, firstNameOf, logEmailSend, type RecoveryFacts, sendViaResend, unsubscribeUrl } from "../_shared/checkout-emails.ts";
+import { archivedAtOf, pullProfileRow, pullShownEvaluation } from "../_shared/member-record.ts";
 
 // ── Billing-events ledger (capture item A) ──────────────────────────────────
 // Append-only record of billing lifecycle moments; best-effort — a ledger
@@ -442,8 +443,8 @@ serve(async (req) => {
 
       case "checkout.session.expired": {
         // Abandonment made explicit: the session opened 24h ago and was never
-        // paid. Mark the breadcrumb, then send ONE recovery email per identity
-        // per 7 days (an abandoner usually leaves several sessions behind —
+        // paid. Mark the breadcrumb, then send ONE recovery email per person,
+        // ever (an abandoner usually leaves several sessions behind —
         // mrs.hart1122 left six). All best-effort; a failure here must never
         // 4xx back to Stripe.
         const session = event.data.object;
@@ -453,28 +454,63 @@ serve(async (req) => {
             .update({ status: "expired", expired_at: new Date().toISOString() })
             .eq("stripe_session_id", session.id)
             .neq("status", "completed")
-            .select("user_id, email, plan")
+            .select("user_id, email, plan, billing_interval, created_at")
             .maybeSingle();
 
           const plan = attempt?.plan ?? session.metadata?.plan ?? null;
-          const userId = attempt?.user_id ?? session.metadata?.user_id ?? null;
+          const sessionUserId = attempt?.user_id ?? session.metadata?.user_id ?? null;
           const to = attempt?.email ?? session.customer_email ?? session.customer_details?.email ?? null;
           if (!to || !plan) break;
 
-          // Identity = user_id when known, else the email create-checkout saw.
-          const identity = (q: any) => (userId ? q.eq("user_id", userId) : q.eq("email", to));
+          // Only a checkout opened since the new emails went live (Dec '26):
+          // deploying must not send anyone an email about something they did
+          // before it. If the go-live moment cannot be read, nothing is sent.
+          const openedAt = attempt?.created_at
+            ? Date.parse(attempt.created_at)
+            : typeof session.created === "number" ? session.created * 1000 : NaN;
+          const { data: goLive, error: goLiveError } = await supa.rpc("welcome_series_go_live");
+          const goLiveAt = typeof goLive === "string" ? Date.parse(goLive) : NaN;
+          if (goLiveError || Number.isNaN(goLiveAt)) {
+            console.error(JSON.stringify({ tag: "checkout_recovery_go_live_unread", fn: "stripe-webhook", effect: "no recovery email sent", error: goLiveError?.message ?? "no go-live moment" }));
+            break;
+          }
+          if (!(openedAt >= goLiveAt)) break;
 
-          // Already a customer? Two checks: a completed checkout for this
-          // identity (bought via a later session while this one aged out), OR
-          // any live entitlement (checkout_attempts only records sessions
-          // since July '26 — long-time subscribers have no completed row, and
-          // one browsing an upgrade must not get a win-a-prospect email).
-          const { count: completedCount } = await identity(
-            supa.from("checkout_attempts")
-              .select("id", { count: "exact", head: true })
-              .eq("status", "completed"),
-          );
-          if ((completedCount ?? 0) > 0) break;
+          // Whose checkout this is. A signed-out checkout carries only an
+          // address; if that address has an account, it is that account's
+          // purchases, unsubscribe and saved progress that count. (Signed out
+          // at checkout, a buyer or an unsubscribed member was not seen as one.)
+          const emailQuoted = `"${to.replace(/["\\]/g, "")}"`;
+          const whose = supa.from("profiles").select("id, email_opt_out, full_name, stripe_customer_id");
+          const { data: profs } = await (sessionUserId
+            ? whose.eq("id", sessionUserId)
+            : whose.ilike("email", to.replace(/[\\%_]/g, "\\$&"))).limit(1);
+          const prof = profs?.[0] ?? null;
+          const userId: string | null = sessionUserId ?? prof?.id ?? null;
+
+          // New accounts only (founder, Dec '26): an account from before
+          // go-live gets none of the new emails, whatever it does. A checkout
+          // with no account at all still gets this one. If the account's age
+          // cannot be read, nothing is sent.
+          if (userId) {
+            const { data: acct, error: acctError } = await supa.auth.admin.getUserById(userId);
+            const createdAt = acct?.user?.created_at ? Date.parse(acct.user.created_at) : NaN;
+            if (acctError || Number.isNaN(createdAt)) {
+              console.error(JSON.stringify({ tag: "checkout_recovery_account_unread", fn: "stripe-webhook", user: userId, effect: "no recovery email sent", error: acctError?.message ?? "no creation date" }));
+              break;
+            }
+            if (createdAt < goLiveAt) break;
+          }
+
+          // A buyer gets no recovery email. Four checks, because no single
+          // one sees every buyer:
+          //   - the account has a Stripe customer (set at purchase, never cleared)
+          //   - the account holds any entitlement (long-time subscribers have
+          //     no checkout row; one browsing an upgrade is not a prospect)
+          //   - a finished checkout under this account OR this address:
+          //     'completed', or 'claimed' once a website buyer has signed in
+          //     (bought through another session while this one aged out)
+          if (prof?.stripe_customer_id) break;
           if (userId) {
             const { count: entitled } = await supa
               .from("user_entitlements")
@@ -482,30 +518,66 @@ serve(async (req) => {
               .eq("user_id", userId);
             if ((entitled ?? 0) > 0) break;
           }
+          const mine = userId ? `user_id.eq.${userId},email.ilike.${emailQuoted}` : `email.ilike.${emailQuoted}`;
+          const { count: boughtCount } = await supa.from("checkout_attempts")
+            .select("id", { count: "exact", head: true })
+            .in("status", ["completed", "claimed"])
+            .or(mine);
+          if ((boughtCount ?? 0) > 0) break;
 
           // Dedup: another expired attempt in the last 7 days already carried
           // the recovery email (their sessions expire minutes apart; the first
           // one processed wins).
           const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
-          const { count: priorExpired } = await identity(
-            supa.from("checkout_attempts")
-              .select("id", { count: "exact", head: true })
-              .eq("status", "expired")
-              .gte("expired_at", since)
-              .neq("stripe_session_id", session.id),
-          );
+          const { count: priorExpired } = await supa.from("checkout_attempts")
+            .select("id", { count: "exact", head: true })
+            .eq("status", "expired")
+            .gte("expired_at", since)
+            .neq("stripe_session_id", session.id)
+            .or(mine);
           if ((priorExpired ?? 0) > 0) break;
 
           // Honor the unsubscribe flag (recovery is commercial email too).
+          if (prof?.email_opt_out) break;
+
+          // What is already saved for them, by the one read every reader uses
+          // (member-record.ts). Best-effort: if it cannot be read, the email
+          // goes out without that line, which is true either way.
+          const facts: RecoveryFacts = { firstName: firstNameOf(prof?.full_name ?? null), interval: attempt?.billing_interval ?? null };
           if (userId) {
-            const { data: prof } = await supa
-              .from("profiles").select("email_opt_out").eq("id", userId).maybeSingle();
-            if (prof?.email_opt_out) break;
+            try {
+              const profile = await pullProfileRow(supa, userId);
+              facts.profileStarted = profile !== null;
+              facts.evaluationDone = (await pullShownEvaluation(supa, userId, archivedAtOf(profile))) !== null;
+            } catch (e) {
+              console.error(JSON.stringify({ tag: "checkout_recovery_record_unread", fn: "stripe-webhook", user: userId, effect: "email sent without the saved-progress line", error: e instanceof Error ? e.message : String(e) }));
+            }
           }
 
-          const { subject, html } = buildRecoveryEmail(plan, await unsubscribeUrl(userId));
-          const messageId = await sendViaResend(to, subject, html);
+          const { subject, html } = buildRecoveryEmail(plan, await unsubscribeUrl(userId), facts);
+
+          // Once per person, ever (founder, Dec '26): it reads as a personal
+          // note, and the same note twice gives it away. The claim is written
+          // BEFORE the send, for the address and for the account in one
+          // insert; if either is already there the insert is refused and
+          // nothing is sent. So two checkouts expiring together, or Stripe
+          // delivering this event twice, still send one email.
+          const claims = [`email:${to.trim().toLowerCase()}`, ...(userId ? [`user:${userId}`] : [])];
+          const { error: claimError } = await supa.from("checkout_recovery_claims").insert(claims.map((identity) => ({ identity })));
+          if (claimError) {
+            if (claimError.code !== "23505") {
+              console.error(JSON.stringify({ tag: "checkout_recovery_not_claimed", fn: "stripe-webhook", user: userId, effect: "no recovery email sent", error: claimError.message }));
+            }
+            break;
+          }
+
+          const messageId = await sendViaResend(to, subject, html, `checkout_recovery/${to.trim().toLowerCase()}`);
           await logEmailSend(supa, userId, "checkout_recovery", subject, messageId);
+          if (!messageId) {
+            // The send failed: take the claim back so a later checkout can try again.
+            const { error: releaseError } = await supa.from("checkout_recovery_claims").delete().in("identity", claims);
+            if (releaseError) console.error(JSON.stringify({ tag: "checkout_recovery_claim_not_released", fn: "stripe-webhook", user: userId, effect: "this person will get no recovery email", error: releaseError.message }));
+          }
           console.log(`[webhook] recovery email ${messageId ? "sent" : "FAILED"} to ${to} (plan=${plan})`);
         } catch (e) {
           console.error("[webhook] checkout.session.expired handling failed:", e);

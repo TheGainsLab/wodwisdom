@@ -1,0 +1,139 @@
+/**
+ * welcome-series — the three emails a new signup gets (Dec '26).
+ *
+ * They replace the single welcome email (welcome_nudge) for everyone who
+ * signs up from go-live on. Who gets which, and when, is decided by the
+ * candidate rules in the welcome_series migration; this file is only the
+ * wording, so it can be read and tested without sending anything.
+ *
+ *   welcome_1  a note from Matt, minutes after the address is confirmed
+ *   welcome_2  the free things in the account, 36 hours after signup
+ *   welcome_3  a quick question, 7 days after signup
+ *
+ * welcome_1 is the founder's own text. welcome_2 and welcome_3 each have a
+ * second wording for someone who has started a profile but has not run an
+ * evaluation, so the email never asks them to begin what they have begun.
+ * welcome_2 also leaves out its Coach section for someone who has already
+ * asked all three free questions.
+ */
+
+import { noteLink, noteMainLink, noteQuote, noteWrap } from "./checkout-emails.ts";
+
+export type WelcomeKey = "welcome_1" | "welcome_2" | "welcome_3";
+
+/** What the wording depends on, beyond the name. */
+export interface WelcomeFacts {
+  /** They have a saved profile (but no evaluation, or they would not be sent this). */
+  profileStarted?: boolean;
+  /** They have asked all three free Coach questions (welcome_2 leaves its Coach section out). */
+  questionsUsedUp?: boolean;
+  /** Whole days since they signed up, for welcome_3's "a week ago". */
+  daysSinceSignup?: number;
+}
+
+export const WELCOME_SUBJECTS: Record<WelcomeKey, string> = {
+  welcome_1: "Welcome to The Gains Lab",
+  welcome_2: "The free stuff in your account",
+  welcome_3: "Quick question",
+};
+
+const hi = (firstName: string | null) => `<p>${firstName ? `Hi ${firstName},` : "Hi,"}</p>`;
+const SIGN_OFF = `<p>&ndash; Matt</p>`;
+
+// ── welcome_1 ───────────────────────────────────────────────────────────────
+
+export function renderWelcome1(firstName: string | null, unsubUrl: string | null): string {
+  return noteWrap(
+    hi(firstName) +
+    `<p>This is Coach Matt. Thanks for joining The Gains Lab.</p>` +
+    `<p>This is not just another program. It's a training platform with an AI Coach that knows our methodology and delivers personalized coaching in every workout. It's like training with a high-level coach every time.</p>` +
+    `<p>You can start for free right now. Complete your profile (about five minutes) and run your free evaluation. You'll see your strengths, weaknesses and training priorities, and it's yours to keep whether you train with us or not. Once you've done that, use your three free questions to ask the AI Coach anything about fitness, training, nutrition or recovery.</p>` +
+    noteMainLink("/profile", "Get my free evaluation", "welcome_1") +
+    `<p>AI Coach is built into both of our training products:</p>` +
+    `<ul>` +
+    `<li><strong>AI Programming</strong> is built around you and updates each week based on your results.</li>` +
+    `<li><strong>Year of the Engine</strong> is our conditioning program, and every training day is calibrated to your performance.</li>` +
+    `</ul>` +
+    `<p>If you have a question for me, just reply here or message me right in the chat. This is an AI platform, but human coaches are just a click away.</p>` +
+    SIGN_OFF,
+    { unsubUrl },
+  );
+}
+
+// ── welcome_2 ───────────────────────────────────────────────────────────────
+
+export function renderWelcome2(firstName: string | null, unsubUrl: string | null, facts: WelcomeFacts = {}): string {
+  // Founder's wording, 2026-12-30, one version at a time. Someone who has
+  // used their three questions is not offered them: one tool, so no headings.
+  const both = !facts.questionsUsedUp;
+  const KEEP = `The evaluation is yours to keep. Train with us, or use it to build your own program.`;
+  const evaluation = facts.profileStarted
+    ? `<p>You've already started your profile. Finish it and run your free evaluation. It only takes a few minutes (estimates are fine!). ${KEEP}</p>`
+    : both
+    ? `<p>It takes about five minutes to complete your profile (estimates are fine!). ${KEEP}</p>`
+    : `<p>Complete your profile and run your free evaluation. You don't need perfect numbers, and estimates are fine. It takes about five minutes.</p>` +
+      `<p>${KEEP}</p>`;
+  const coachQuestions = both
+    ? `<p><strong>2. Your Free AI Coach Questions</strong></p>` +
+      `<p>Your account comes with three. Not sure what to ask? Try one of these:</p>` +
+      `<ul>` +
+      `<li>"Which of my skills should be my top priority?"</li>` +
+      `<li>"I want to lose weight and maintain strength. How should I balance macronutrients?"</li>` +
+      `<li>"I'm on the road this week. Give me three hotel-friendly bodyweight metcons."</li>` +
+      `</ul>` +
+      `<p>For maximum benefit, ${facts.profileStarted ? "finish" : "complete"} your profile first.</p>`
+    : "";
+  return noteWrap(
+    hi(firstName) +
+    (both
+      ? `<p>You have two free tools in your account right now.</p>` + `<p><strong>1. Your Evaluation</strong></p>`
+      : `<p>You still have a free evaluation waiting in your account.</p>`) +
+    evaluation +
+    noteMainLink("/profile", "Get my free evaluation", "welcome_2") +
+    coachQuestions +
+    `<p>Questions for me? Just reply here.</p>` +
+    SIGN_OFF,
+    { unsubUrl },
+  );
+}
+
+// ── welcome_3 ───────────────────────────────────────────────────────────────
+
+/** "a week ago" is only said while it is true. The 3-day hold can push this
+ *  email past day 7; from day 10 it says "over a week ago" (the rules stop
+ *  sending it after day 14). */
+export function joinedAgo(daysSinceSignup: number | undefined): string {
+  return daysSinceSignup !== undefined && daysSinceSignup >= 10 ? "over a week ago" : "a week ago";
+}
+
+export function renderWelcome3(firstName: string | null, unsubUrl: string | null, facts: WelcomeFacts = {}): string {
+  const ago = joinedAgo(facts.daysSinceSignup);
+  const evaluation = noteLink("/profile", "run your free evaluation", "welcome_3");
+  const opening = facts.profileStarted
+    ? `<p>You joined The Gains Lab ${ago} and started your profile, but you haven't ${evaluation} yet.</p>`
+    : `<p>You joined The Gains Lab ${ago}, and I noticed you haven't ${evaluation} yet. It's a comprehensive look at your fitness, and it takes about five minutes to complete.</p>`;
+  return noteWrap(
+    hi(firstName) +
+    opening +
+    `<p>If you have a question or something isn't working, just reply and let me know. What can I do to help?</p>` +
+    SIGN_OFF,
+    { unsubUrl },
+  );
+}
+
+export const WELCOME_RENDER: Record<
+  WelcomeKey,
+  (firstName: string | null, unsubUrl: string | null, facts?: WelcomeFacts) => string
+> = {
+  welcome_1: renderWelcome1,
+  welcome_2: renderWelcome2,
+  welcome_3: renderWelcome3,
+};
+
+/** Whole days between signup and now; undefined when the date is unreadable. */
+export function daysSince(signedUpAt: string | null | undefined, now: Date = new Date()): number | undefined {
+  if (!signedUpAt) return undefined;
+  const t = Date.parse(signedUpAt);
+  if (Number.isNaN(t)) return undefined;
+  return Math.floor((now.getTime() - t) / 86_400_000);
+}

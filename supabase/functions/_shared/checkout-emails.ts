@@ -124,6 +124,47 @@ export const emailLink = (path: string, label: string, campaign = "email") =>
 export const emailButton = (path: string, label: string, campaign = "email") =>
   `<p><a href="${tagged(path, campaign)}" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">${label}</a></p>`;
 
+// ── The personal-note format (founder, 2026-12-30) ─────────────────────────
+// The seven automatic marketing emails look like the notes the founder
+// writes by hand in the admin composer (admin-send-email): the same column,
+// left-aligned with no padding, the mail client's own text size, no buttons.
+// Every link is blue and underlined; the one main link stands alone on its
+// own line in bold. The small gray footer stays as it was.
+
+const NOTE_LINK = "color:#0074d4;text-decoration:underline";
+
+/** A link inside a sentence: blue, underlined, normal weight. */
+export const noteLink = (path: string, label: string, campaign = "email") =>
+  `<a href="${tagged(path, campaign)}" style="${NOTE_LINK}">${label}</a>`;
+
+/** The email's main link, on its own line: blue, underlined, bold. Takes a
+ *  full address, so a caller that builds its own can use it too. */
+export const noteMainLinkTo = (href: string, label: string) =>
+  `<p><a href="${href}" style="${NOTE_LINK};font-weight:700">${label}</a></p>`;
+
+export const noteMainLink = (path: string, label: string, campaign = "email") =>
+  noteMainLinkTo(tagged(path, campaign), label);
+
+/** An evaluation's verdict quoted back, as the composer quotes it. */
+export const noteQuote = (escapedText: string) =>
+  `<p style="border-left:3px solid #ccc;padding-left:14px;font-style:italic;font-weight:600;color:#333">&ldquo;${escapedText}&rdquo;</p>`;
+
+/** The shell of a personal note: the composer's column, then the small gray
+ *  footer every automatic email carries (sender, unsubscribe when there is an
+ *  account, postal address). A note the founder sends to one person has no
+ *  footer; these are sent automatically to many, so they keep theirs. */
+export function noteWrap(inner: string, opts: { unsubUrl?: string | null } = {}): string {
+  const unsub = opts.unsubUrl
+    ? ` · <a href="${opts.unsubUrl}" style="color:#9a9890">unsubscribe</a>`
+    : "";
+  return (
+    `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0; color: #1a1a1a; line-height: 1.6;">` +
+    inner +
+    `<p style="color:#9a9890;font-size:12px;margin-top:28px">${SENDER_NAME} · <a href="${SITE}" style="color:#9a9890">${SITE.replace("https://", "")}</a>${unsub}<br>${escapeHtml(POSTAL_ADDRESS)}</p>` +
+    `</div>`
+  );
+}
+
 /**
  * The shared email shell: brand footer with the CAN-SPAM postal address and,
  * when provided, the recipient's unsubscribe link.
@@ -144,11 +185,18 @@ export function emailWrap(inner: string, opts: { unsubUrl?: string | null; maxWi
 // ── Send + log ──────────────────────────────────────────────────────────────
 
 /** POST one email through Resend. Returns the message id, or null on failure
- *  (logged, never thrown — automated emails are always best-effort). */
+ *  (logged, never thrown — automated emails are always best-effort).
+ *
+ *  `idempotencyKey` (one email to one person, e.g. "welcome_1/<user id>"):
+ *  Resend keeps it for 24 hours and answers a repeat of the same request with
+ *  the first send's result instead of sending again. That covers the one case
+ *  our own records cannot: Resend took the email but we never heard back, so
+ *  we recorded a failure and tried again. */
 export async function sendViaResend(
   to: string,
   subject: string,
   html: string,
+  idempotencyKey?: string,
 ): Promise<string | null> {
   if (!RESEND_API_KEY) {
     console.error("[checkout-emails] RESEND_API_KEY not configured; skipping send");
@@ -160,6 +208,7 @@ export async function sendViaResend(
       headers: {
         Authorization: `Bearer ${RESEND_API_KEY}`,
         "Content-Type": "application/json",
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey.slice(0, 256) } : {}),
       },
       body: JSON.stringify({
         from: `${SENDER_NAME} <${FROM_EMAIL}>`,
@@ -209,15 +258,66 @@ export async function logEmailSend(
 
 // ── The checkout emails themselves ──────────────────────────────────────────
 
-/** The prospect-facing recovery email (checkout.session.expired). */
-export function buildRecoveryEmail(plan: string, unsubUrl: string | null = null): { subject: string; html: string } {
-  const name = planName(plan);
+/** What the recovery email may say about the person, when it is known. */
+export interface RecoveryFacts {
+  /** Already HTML-escaped (firstNameOf). */
+  firstName?: string | null;
+  /** They have a finished evaluation they can see. */
+  evaluationDone?: boolean;
+  /** They have a saved profile. */
+  profileStarted?: boolean;
+  /** The billing period of the checkout they left: "monthly" or "quarterly". */
+  interval?: string | null;
+}
+
+/** In this email the Engine goes by its plain name (founder, Dec '26). */
+function recoveryPlanName(plan: string | null | undefined): string {
+  return plan === "engine" ? "Year of the Engine" : planName(plan);
+}
+
+/** One line on what is already saved for them, or nothing. Only AI
+ *  Programming (and All Access, which includes it) is built from the
+ *  evaluation; on any other plan it is the Coach that uses it. */
+function recoverySavedLine(plan: string, facts: RecoveryFacts): string {
+  if (facts.evaluationDone) {
+    return plan === "programming" || plan === "all_access"
+      ? `<p>Your evaluation is saved, and your training will build on it.</p>`
+      : `<p>Your evaluation is saved, and your AI Coach will use it to personalize your coaching.</p>`;
+  }
+  if (facts.profileStarted) return `<p>Your profile is saved, so you can continue to your evaluation anytime.</p>`;
+  return "";
+}
+
+/** Where the recovery button goes: straight back to checkout for the plan
+ *  and billing period they had picked (founder, 2026-12-29). /checkout takes
+ *  a signed-in person through the account's checkout and a signed-out one
+ *  straight to Stripe, for these three plans only; any other plan is bought
+ *  from the pricing page. (The comeback emails keep planLink.) */
+export function recoveryLink(plan: string | null | undefined, interval?: string | null): string {
+  const tags = "utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery";
+  if (plan === "programming" || plan === "engine" || plan === "all_access") {
+    return `${SITE}/checkout?plan=${plan}&interval=${interval === "quarterly" ? "quarterly" : "monthly"}&${tags}`;
+  }
+  return `${SITE}/pricing?${tags}`;
+}
+
+/** The prospect-facing recovery email (checkout.session.expired). Founder's
+ *  wording, Dec '26. Who gets it and when is the webhook's rule, unchanged. */
+export function buildRecoveryEmail(
+  plan: string,
+  unsubUrl: string | null = null,
+  facts: RecoveryFacts = {},
+): { subject: string; html: string } {
+  const name = recoveryPlanName(plan);
   const subject = `Still thinking about ${name}?`;
-  const html = emailWrap(
-    `<p>Hey — saw you were checking out <strong>${name}</strong> and didn't finish signing up. No pressure; just wanted to make sure nothing got in your way.</p>` +
-    `<p>One thing that trips people up: if the payment page asks you to <em>"confirm it's you"</em> with a code sent to a phone number, that's Stripe's saved-info feature (Link) — not us. You can skip it entirely by clicking <strong>"Pay without Link"</strong> at the bottom of that box and entering your card normally.</p>` +
-    `<p><a href="${planLink(plan)}?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Pick up where you left off</a></p>` +
-    `<p>Questions about the program? Just reply to this email — it comes straight to me.</p>`,
+  const html = noteWrap(
+    `<p>${facts.firstName ? `Hi ${facts.firstName},` : "Hi,"}</p>` +
+    `<p>I saw you were checking out ${escapeHtml(name)}. No pressure here. I just wanted to make sure nothing got in your way.</p>` +
+    recoverySavedLine(plan, facts) +
+    noteMainLinkTo(recoveryLink(plan, facts.interval), "Pick up where you left off") +
+    `<p>If you're still deciding, ${noteLink("/examples", "take a look at some real training examples from our athletes", "checkout_recovery")}.</p>` +
+    `<p>Questions about the program? Just reply. It comes straight to me.</p>` +
+    `<p>&ndash; Matt</p>`,
     { unsubUrl },
   );
   return { subject, html };
