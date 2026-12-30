@@ -46,16 +46,14 @@ export function renderWelcome1(firstName: string | null, unsubUrl: string | null
   return noteWrap(
     hi(firstName) +
     `<p>This is Coach Matt. Thanks for joining The Gains Lab.</p>` +
-    `<p>This is not just another program. It's a training platform with an AI Coach that knows our methodology and delivers personalized coaching in every workout.</p>` +
-    `<p>Before you train, the Coach explains the day's intent and gives you guidance for each training block. During the workout, it's right there on the page to answer questions. Afterward, it reviews your session and analyzes your performance.</p>` +
+    `<p>This is not just another program. It's a training platform with an AI Coach that knows our methodology and delivers personalized coaching in every workout. It's like training with a high-level coach every time.</p>` +
     `<p>AI Coach is built into both of our training products:</p>` +
     `<ul>` +
-    `<li><strong>AI Programming</strong> is built around you and updates each week based on your results. Need more customization? Just tell the Coach.</li>` +
-    `<li><strong>Year of the Engine</strong> offers eight conditioning tracks as well as a fully personalized option, with every training day calibrated to your performance.</li>` +
+    `<li><strong>AI Programming</strong> is built around you and updates each week based on your results.</li>` +
+    `<li><strong>Year of the Engine</strong> is our conditioning program, and every training day is calibrated to your performance.</li>` +
     `</ul>` +
-    `<p>You can start for free right now. Complete your profile (about five minutes) and run your free evaluation. You'll see your strengths, weaknesses and training priorities, and it's yours to keep whether you train with us or not.</p>` +
+    `<p>You can start for free right now. Complete your profile (about five minutes) and run your free evaluation. You'll see your strengths, weaknesses and training priorities, and it's yours to keep whether you train with us or not. Once you've done that, use your three free questions to ask the AI Coach anything about fitness, training, nutrition or recovery.</p>` +
     noteMainLink("/profile", "Get my free evaluation", "welcome_1") +
-    `<p>Your account also includes three free questions with AI Coach. Ask anything about fitness, training, nutrition or recovery. With your profile completed, you'll get personalized, actionable answers.</p>` +
     `<p>If you have a question for me, just reply here or message me right in the chat. This is an AI platform, but human coaches are just a click away.</p>` +
     SIGN_OFF,
     { unsubUrl },
