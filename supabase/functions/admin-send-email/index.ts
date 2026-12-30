@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { POSTAL_ADDRESS, unsubscribeUrl } from "../_shared/checkout-emails.ts";
-import { groupFooterHtml, isGroupSend, listUnsubscribeHeaders, manualSendDecision } from "../_shared/manual-email.ts";
+import { docPlainText, type DocNode, isEmailDoc, renderEmailDoc } from "../_shared/email-doc.ts";
+import { LINK_STYLE, manualSendDecision } from "../_shared/manual-email.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -28,7 +28,7 @@ interface RenderedTemplate {
   html: string;
 }
 
-function renderWelcomeBack(name: string, footerHtml: string): RenderedTemplate {
+function renderWelcomeBack(name: string): RenderedTemplate {
   const ctaUrl = `${SITE_URL}/auth?next=/`;
   const safeName = escapeHtml(name);
   const html = `
@@ -47,9 +47,8 @@ function renderWelcomeBack(name: string, footerHtml: string): RenderedTemplate {
         <li><strong>Year of the Engine</strong> — access to 8 conditioning programs, switch anytime. Every session calibrated to your recent performance. Comprehensive analytics on energy systems, pace holds, recovery, and work-to-rest ratios. Includes unlimited AI Coach access.</li>
         <li><strong>AI Programming</strong> — personalized training built from your goals and current fitness. Each session comes with cues, common faults, and an embedded AI Coach. Ask the coach to adjust your program and the analytics pick it up immediately.</li>
       </ul>
-      <p>No rush on those. You already have an account — <a href="${ctaUrl}" style="color: #ff3a3a;">start with the free chat</a>.</p>
+      <p>No rush on those. You already have an account — <a href="${ctaUrl}" style="${LINK_STYLE}">start with the free chat</a>.</p>
       <p>— Matt<br/>The Gains Lab</p>
-      ${footerHtml}
     </div>
   `.trim();
   return {
@@ -82,7 +81,28 @@ interface InboundAttachment {
   content_base64: string;
 }
 
-function renderCustom(subject: string, body: string, name: string, attachments: InboundAttachment[], evalHtml = "", evalHeadline: string | null = null, footerHtml = ""): RenderedTemplate {
+/** The frame every custom message goes out in, whichever way it was
+ *  written. The composer's editor draws the same frame (same font, width,
+ *  colour and line height) so what is typed there is what arrives. */
+function wrapCustomBody(blocks: string[], evalHtml: string): string {
+  return `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0; color: #1a1a1a; line-height: 1.6;">
+      ${blocks.join("\n      ")}${evalHtml}
+    </div>
+  `.trim();
+}
+
+/** A message written in the formatted editor (2026-12-30): it arrives as a
+ *  document, not as text with typed codes. See _shared/email-doc.ts. */
+function renderCustomDoc(subject: string, doc: DocNode, name: string, attachments: InboundAttachment[], evalHtml = "", evalHeadline: string | null = null): RenderedTemplate {
+  const blocks = renderEmailDoc(doc, { firstName: name, evalHeadline, cids: attachments.map((a) => a.cid) });
+  return {
+    subject: subject.trim() || "A note from The Gains Lab",
+    html: wrapCustomBody(blocks, evalHtml),
+  };
+}
+
+function renderCustom(subject: string, body: string, name: string, attachments: InboundAttachment[], evalHtml = "", evalHeadline: string | null = null): RenderedTemplate {
   // Body comes from the admin composer as plain-text-with-extras. Four
   // kinds of formatting are supported:
   //   1. Blank-line-separated paragraphs -> <p> blocks
@@ -125,7 +145,7 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
     // without being re-escaped.
     const safeText = applyEmphasis(escapeHtml(text));
     linkPlaceholders.push(
-      `<a href="${escapeHtml(url)}" style="color: #ff3a3a;">${safeText}</a>`,
+      `<a href="${escapeHtml(url)}" style="${LINK_STYLE}">${safeText}</a>`,
     );
     return `§§MDL${i}§§`;
   });
@@ -141,7 +161,7 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
   // middle wrapped in <em>, breaking the anchor.
   const withEmphasis = withName.map((p) => applyEmphasis(p));
   const autoLinked = withEmphasis.map((p) =>
-    p.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color: #ff3a3a;">$1</a>'),
+    p.replace(/(https?:\/\/[^\s<]+)/g, `<a href="$1" style="${LINK_STYLE}">$1</a>`),
   );
   const withLinks = autoLinked.map((p) =>
     p.replace(/§§MDL(\d+)§§/g, (_, i) => linkPlaceholders[Number(i)] || ""),
@@ -156,9 +176,8 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
       return `<img src="cid:${escapeHtml(cid)}" alt="" style="${IMG_STYLE}" />`;
     }),
   );
-  // A personal note (1:1) has no footer: it should read like a regular
-  // note from a person. A group email (the same message to several people)
-  // gets footerHtml, the small unsubscribe line, as its last element.
+  // No footer, ever: nothing is added under what the admin wrote (founder
+  // call, 2026-12-30). It should read like a regular note from a person.
   // Left-aligned (margin: 0, not auto): a personal note hugs the left edge
   // of the mail client like human-typed email does — a centered column in a
   // wide Gmail window reads as newsletter chrome. Max-width kept for line
@@ -177,11 +196,7 @@ function renderCustom(subject: string, body: string, name: string, attachments: 
     const inline = p.replace(/\u00a7\u00a7EVHL\u00a7\u00a7/g, () => `&ldquo;${safeHeadline}&rdquo;`);
     return `<p>${inline}</p>`;
   });
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0; color: #1a1a1a; line-height: 1.6;">
-      ${finalParas.join("\n      ")}${evalHtml}${footerHtml ? "\n      " + footerHtml : ""}
-    </div>
-  `.trim();
+  const html = wrapCustomBody(finalParas, evalHtml);
   return {
     subject: subject.trim() || "A note from The Gains Lab",
     html,
@@ -277,7 +292,7 @@ function renderEvaluationHtml(
  *  carries buttons: an email should end on exactly one exit, after every
  *  purchase option, in lower visual weight. */
 function renderCtaBlock(): string {
-  return `<p style="font-size: 12.5px; color: #888; margin: 28px 0 0;">Not ready? <a href="${SITE_URL}/examples" style="color: #ff3a3a;">Look at a real athlete\u2019s program first \u2014 their evaluation, their program, their results \u2192</a></p>`;
+  return `<p style="font-size: 12.5px; color: #888; margin: 28px 0 0;">Not ready? <a href="${SITE_URL}/examples" style="${LINK_STYLE}">Look at a real athlete\u2019s program first \u2014 their evaluation, their program, their results \u2192</a></p>`;
 }
 
 Deno.serve(async (req) => {
@@ -324,7 +339,7 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { user_id, template_key, subject, body: customBody, campaign_key, attachments: rawAttachments, include_evaluation, include_cta, group, confirm_opted_out } = body || {};
+    const { user_id, template_key, subject, body: customBody, body_doc, campaign_key, attachments: rawAttachments, include_evaluation, include_cta, confirm_opted_out } = body || {};
     if (!user_id || !template_key) {
       return new Response(
         JSON.stringify({ error: "user_id and template_key are required" }),
@@ -347,42 +362,18 @@ Deno.serve(async (req) => {
 
     const recipientName = firstName(recipientProfile.full_name, recipientProfile.email);
 
-    // Unsubscribes (2026-12-28). A group email never goes to someone who
-    // opted out; a personal note does only once the admin has seen the
-    // warning and confirmed. Answered with 200 + ok:false so the composer
-    // (and any caller sending to a list) can read the reason and carry on.
-    const groupSend = isGroupSend(template_key, group);
+    // Unsubscribes. An email from the composer goes to someone who opted
+    // out only once the admin has seen the warning and confirmed. Answered
+    // with 200 + ok:false so the composer can read the reason.
     const decision = manualSendDecision({
       optedOut: recipientProfile.email_opt_out === true,
-      group: groupSend,
       confirmedOptedOut: confirm_opted_out === true,
     });
-    if (decision === "skip_opted_out") {
-      return new Response(
-        JSON.stringify({ ok: false, code: "opted_out", error: "Not sent: this person has unsubscribed, and group emails skip anyone who has." }),
-        { status: 200, headers: { ...cors, "Content-Type": "application/json" } },
-      );
-    }
     if (decision === "confirm_opted_out") {
       return new Response(
-        JSON.stringify({ ok: false, code: "opted_out_confirm", error: "This person has unsubscribed. A personal note can still be sent, but only if you confirm." }),
+        JSON.stringify({ ok: false, code: "opted_out_confirm", error: "This person has unsubscribed. The email can still be sent, but only if you confirm." }),
         { status: 200, headers: { ...cors, "Content-Type": "application/json" } },
       );
-    }
-
-    // A group email must carry a working unsubscribe link. No link (the
-    // signing secret is missing) means no send.
-    let footerHtml = "";
-    let unsubUrl: string | null = null;
-    if (groupSend) {
-      unsubUrl = await unsubscribeUrl(user_id);
-      if (!unsubUrl) {
-        return new Response(
-          JSON.stringify({ error: "Not sent: could not create the unsubscribe link (LIFECYCLE_CRON_KEY is not set)" }),
-          { status: 500, headers: { ...cors, "Content-Type": "application/json" } },
-        );
-      }
-      footerHtml = groupFooterHtml(unsubUrl, POSTAL_ADDRESS);
     }
 
     // Validate attachments (custom template only). Reject anything
@@ -428,11 +419,17 @@ Deno.serve(async (req) => {
     // Render the template
     let rendered: RenderedTemplate;
     if (template_key === "welcome_back") {
-      rendered = renderWelcomeBack(recipientName, footerHtml);
+      rendered = renderWelcomeBack(recipientName);
     } else if (template_key === "custom") {
       const customSubject = typeof subject === "string" ? subject : "";
-      const customText = typeof customBody === "string" ? customBody : "";
-      if (!customText.trim()) {
+      // The formatted editor sends the message as a document (body_doc) and
+      // the same words as old-style text (body). The document wins; the
+      // text is what an older caller sends.
+      const customDoc: DocNode | null = isEmailDoc(body_doc) ? body_doc : null;
+      const docHasPicture = customDoc !== null &&
+        renderEmailDoc(customDoc, { firstName: "", cids: attachments.map((a) => a.cid) }).some((b) => b.startsWith("<img"));
+      const customText = customDoc ? docPlainText(customDoc) : (typeof customBody === "string" ? customBody : "");
+      if (!customText.trim() && !docHasPicture) {
         return new Response(
           JSON.stringify({ error: "Custom message body is required" }),
           { status: 400, headers: { ...cors, "Content-Type": "application/json" } },
@@ -482,7 +479,9 @@ Deno.serve(async (req) => {
       if (!evalHtml && include_cta === true) {
         evalHtml = "\n      " + renderCtaBlock();
       }
-      rendered = renderCustom(customSubject, customText, recipientName, attachments, evalHtml, evalHeadline, footerHtml);
+      rendered = customDoc
+        ? renderCustomDoc(customSubject, customDoc, recipientName, attachments, evalHtml, evalHeadline)
+        : renderCustom(customSubject, customText, recipientName, attachments, evalHtml, evalHeadline);
     } else {
       return new Response(
         JSON.stringify({ error: `Unknown template_key: ${template_key}` }),
@@ -499,7 +498,6 @@ Deno.serve(async (req) => {
       html: rendered.html,
       reply_to: FROM_EMAIL,
     };
-    if (unsubUrl) resendPayload.headers = listUnsubscribeHeaders(unsubUrl);
     if (attachments.length > 0) {
       resendPayload.attachments = attachments.map((a) => ({
         filename: a.filename,

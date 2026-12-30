@@ -6,6 +6,8 @@ import Nav from '../components/Nav';
 import { TimelineRow, type TimelineEvent } from '../components/admin/timelineEvents';
 import { PerformanceGrid, SkillCostTable } from '../components/PerformanceGrid';
 import type { SummaryAnswer } from '../../supabase/functions/_shared/competition-summary-answer.ts';
+import EmailEditor, { type EmailEditorHandle } from '../components/admin/EmailEditor';
+import { docImageCids, docPlainText, docToLegacyText, type DocNode } from '../../supabase/functions/_shared/email-doc.ts';
 
 /** One performance grid as the server worked it out. */
 type GridShown = Pick<SummaryAnswer, 'grid_workouts' | 'columns' | 'grid' | 'weakest_column' | 'skills'>;
@@ -236,6 +238,8 @@ function statusColor(status: string): string {
 // composer as a starting point: the <insert> slot takes the personal notes
 // about THIS athlete's evaluation; everything else is ready to send. The
 // purchase buttons come from the Add-purchase-buttons toggle, not the body.
+// The drafts are kept in the old typed codes (**bold**, [words](address));
+// the editor opens them as formatted text (legacyTextToHtml).
 const EVAL_PITCH_DRAFT = {
   subject: 'What an AI Coach Does With Your Evaluation',
   body: `Hey {first_name},
@@ -315,18 +319,19 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
   // the outreach tag so working the list marks each user handled on send.
   const [searchParams] = useSearchParams();
   const [outreach, setOutreach] = useState(searchParams.get('outreach') === '1');
-  // A group email is the same message going to several people: it gets the
-  // small unsubscribe line and is never sent to someone who unsubscribed.
-  // A personal note gets neither. The template is always a group email.
-  const [groupEmail, setGroupEmail] = useState(false);
   // null until known (and when the 2026-12-28 migration has not run: the
   // server still refuses or asks, it just can't warn ahead of time).
   const [optedOut, setOptedOut] = useState<boolean | null>(null);
+  // Nothing is ever added under what is written here: no unsubscribe line,
+  // no address (2026-12-30). Bulk email goes from Resend, not this composer.
   // The server found the recipient unsubscribed and wants a confirmation.
   const [needsOptOutConfirm, setNeedsOptOutConfirm] = useState(false);
   const [templateKey, setTemplateKey] = useState<'welcome_back' | 'custom'>('custom');
   const [subject, setSubject] = useState('');
-  const [body, setBody] = useState('');
+  // The message as the formatted editor holds it; null until something is
+  // written. See components/admin/EmailEditor and _shared/email-doc.ts.
+  const [doc, setDoc] = useState<DocNode | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [images, setImages] = useState<ComposerImage[]>([]);
   const [includeEval, setIncludeEval] = useState(false);
   const [includeCta, setIncludeCta] = useState(false);
@@ -335,14 +340,17 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
   const [error, setError] = useState('');
   const [sends, setSends] = useState<EmailSendRow[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<EmailEditorHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imgCounterRef = useRef(0);
   const [insertingSaveLink, setInsertingSaveLink] = useState(false);
+  const picturesInMessage = doc ? docImageCids(doc) : [];
+  const messageEmpty = !doc || (docPlainText(doc).trim() === '' && picturesInMessage.length === 0);
+  const onMessageChange = (next: DocNode) => { setDoc(next); setConfirmArmed(false); };
 
   // Cancellation-save flow: mint this user's HMAC-signed save-offer URL
   // server-side (the signing secret never reaches the client) and insert it
-  // as a markdown link — the recipient sees clean link text, not the raw URL.
+  // as a link — the recipient sees clean link text, not the raw URL.
   // Clicking it opens the offer page (current vs 20%-off price, one button
   // that removes the scheduled cancellation and applies GAINS20).
   const insertSaveOfferLink = async () => {
@@ -356,32 +364,18 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
         setError('Could not generate the save-offer link.');
         return;
       }
-      const md = `[Keep your subscription at 20% off — forever](${url})`;
-      const ta = textareaRef.current;
-      const start = ta?.selectionStart ?? body.length;
-      const end = ta?.selectionEnd ?? body.length;
-      const before = body.slice(0, start);
-      const after = body.slice(end);
-      const insertion = (before.length > 0 && !before.endsWith('\n') ? '\n\n' : '') + md;
-      setBody(before + insertion + after);
+      editorRef.current?.insertLink('Keep your subscription at 20% off — forever', url);
       setConfirmArmed(false);
-      requestAnimationFrame(() => {
-        if (!ta) return;
-        const pos = before.length + insertion.length;
-        ta.focus();
-        ta.setSelectionRange(pos, pos);
-      });
     } finally {
       setInsertingSaveLink(false);
     }
   };
 
   const loadEvalPitchDraft = () => {
-    if ((subject.trim() || body.trim()) && !window.confirm('Replace the current subject and message with the eval pitch draft?')) return;
+    if ((subject.trim() || !messageEmpty) && !window.confirm('Replace the current subject and message with the eval pitch draft?')) return;
     setTemplateKey('custom');
-    setGroupEmail(true);
     setSubject(EVAL_PITCH_DRAFT.subject);
-    setBody(EVAL_PITCH_DRAFT.body);
+    editorRef.current?.setFromLegacyText(EVAL_PITCH_DRAFT.body);
     setIncludeEval(false);
     setIncludeCta(true);
     setConfirmArmed(false);
@@ -389,11 +383,10 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
   };
 
   const loadAbandonerDraft = () => {
-    if ((subject.trim() || body.trim()) && !window.confirm('Replace the current subject and message with the checkout-abandoner draft?')) return;
+    if ((subject.trim() || !messageEmpty) && !window.confirm('Replace the current subject and message with the checkout-abandoner draft?')) return;
     setTemplateKey('custom');
-    setGroupEmail(true);
     setSubject(CHECKOUT_ABANDONER_DRAFT.subject);
-    setBody(CHECKOUT_ABANDONER_DRAFT.body);
+    editorRef.current?.setFromLegacyText(CHECKOUT_ABANDONER_DRAFT.body);
     setIncludeEval(false);
     // The examples paragraph already plays the escape-hatch role — the
     // grey closer would duplicate it.
@@ -409,7 +402,7 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
     if (file.size > MAX_IMAGE_BYTES) {
       return `Image too large (${Math.round(file.size / 1024 / 1024)}MB). Max 4MB.`;
     }
-    if (images.length >= MAX_IMAGES_PER_EMAIL) {
+    if (picturesInMessage.length >= MAX_IMAGES_PER_EMAIL) {
       return `Max ${MAX_IMAGES_PER_EMAIL} images per email.`;
     }
     let content_base64: string;
@@ -426,27 +419,7 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
     const next: ComposerImage = { cid, filename, content_type: file.type, content_base64, preview_url };
     setImages((prev) => [...prev, next]);
 
-    // Insert [image:N] token at the textarea cursor (or at end if no focus)
-    const ta = textareaRef.current;
-    const token = `[image:${n}]`;
-    if (ta && document.activeElement === ta) {
-      const start = ta.selectionStart ?? body.length;
-      const end = ta.selectionEnd ?? body.length;
-      const before = body.slice(0, start);
-      const after = body.slice(end);
-      const needsLeadingNewline = before.length > 0 && !before.endsWith('\n');
-      const insertion = (needsLeadingNewline ? '\n' : '') + token + (after.startsWith('\n') ? '' : '\n');
-      const newBody = before + insertion + after;
-      setBody(newBody);
-      // Restore caret just after the token
-      requestAnimationFrame(() => {
-        const pos = before.length + insertion.length;
-        ta.focus();
-        ta.setSelectionRange(pos, pos);
-      });
-    } else {
-      setBody((prev) => (prev.length > 0 && !prev.endsWith('\n') ? `${prev}\n${token}\n` : `${prev}${token}\n`));
-    }
+    editorRef.current?.insertImage(cid, preview_url);
     setConfirmArmed(false);
     return null;
   };
@@ -458,47 +431,6 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
       if (err) { setError(err); return; }
     }
     setError('');
-  };
-
-  const removeImage = (cid: string) => {
-    const target = images.find((x) => x.cid === cid);
-    if (target) URL.revokeObjectURL(target.preview_url);
-    setImages((prev) => prev.filter((x) => x.cid !== cid));
-    // Strip the [image:N] token from the body. We don't renumber remaining
-    // images on screen, so the body's token order may have gaps — that's
-    // fine, the renderer matches by number, not position.
-    const idxMatch = target ? Number(target.cid.split('-')[1]) : NaN;
-    if (Number.isFinite(idxMatch)) {
-      const re = new RegExp(`\\n?\\[image:${idxMatch}\\]\\n?`, 'g');
-      setBody((prev) => prev.replace(re, ''));
-    }
-    setConfirmArmed(false);
-  };
-
-  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    const files: File[] = [];
-    for (const it of Array.from(items)) {
-      if (it.kind === 'file') {
-        const f = it.getAsFile();
-        if (f) files.push(f);
-      }
-    }
-    if (files.length > 0) {
-      e.preventDefault();
-      void handleFiles(files);
-    }
-  };
-
-  const onDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
-    if (!e.dataTransfer?.files?.length) return;
-    e.preventDefault();
-    void handleFiles(e.dataTransfer.files);
-  };
-
-  const onDragOver = (e: React.DragEvent<HTMLTextAreaElement>) => {
-    if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
   };
 
   const loadHistory = async () => {
@@ -522,14 +454,13 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  const isGroup = templateKey !== 'custom' || groupEmail;
-
   const armSend = () => {
     setError('');
     setNeedsOptOutConfirm(false);
     if (templateKey === 'custom') {
       if (!subject.trim()) { setError('Subject is required'); return; }
-      if (!body.trim()) { setError('Message body is required'); return; }
+      if (messageEmpty) { setError('Message body is required'); return; }
+      if (picturesInMessage.length > MAX_IMAGES_PER_EMAIL) { setError(`Max ${MAX_IMAGES_PER_EMAIL} images per email.`); return; }
     }
     setConfirmArmed(true);
   };
@@ -544,39 +475,43 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
     setSending(true);
     setError('');
     try {
+      // Only the pictures still in the message go: one deleted from the
+      // message must not arrive as a stray attachment.
       const attachments = templateKey === 'custom'
-        ? images.map((img) => ({
+        ? images.filter((img) => picturesInMessage.includes(img.cid)).map((img) => ({
             cid: img.cid,
             filename: img.filename,
             content_type: img.content_type,
             content_base64: img.content_base64,
           }))
         : [];
+      // The message goes as the document the editor holds (body_doc). The
+      // same words go as old-style text (body) too, which is what a send
+      // function that has not been redeployed yet reads.
       // The eval_outreach campaign tag marks this user "handled" for the
       // automated eval-reminder sweep (its candidates RPC excludes the tag).
       const campaign_key = outreach ? 'eval_outreach' : undefined;
       const payload = templateKey === 'custom'
-        ? { user_id: userId, template_key: 'custom', subject, body, attachments, campaign_key, include_evaluation: includeEval, include_cta: includeCta, group: groupEmail, confirm_opted_out: confirmOptedOut }
-        : { user_id: userId, template_key: 'welcome_back', campaign_key };
+        ? { user_id: userId, template_key: 'custom', subject, body: doc ? docToLegacyText(doc) : '', body_doc: doc, attachments, campaign_key, include_evaluation: includeEval, include_cta: includeCta, confirm_opted_out: confirmOptedOut }
+        : { user_id: userId, template_key: 'welcome_back', campaign_key, confirm_opted_out: confirmOptedOut };
       const { data, error: invokeErr } = await supabase.functions.invoke('admin-send-email', { body: payload });
       if (invokeErr) throw new Error(invokeErr.message || 'Send failed');
-      // Unsubscribed: a personal note waits for one more confirmation; a
-      // group email is not sent at all (data.error says so, thrown below).
-      if (data?.code === 'opted_out' || data?.code === 'opted_out_confirm') setOptedOut(true);
+      // Unsubscribed: the email waits for one more confirmation.
       if (data?.code === 'opted_out_confirm') {
+        setOptedOut(true);
         setNeedsOptOutConfirm(true);
         setSending(false);
         return;
       }
       if (data?.error) throw new Error(data.error);
       setSubject('');
-      setBody('');
+      editorRef.current?.clear();
+      setDoc(null);
       images.forEach((img) => URL.revokeObjectURL(img.preview_url));
       setImages([]);
       imgCounterRef.current = 0;
       setIncludeEval(false);
       setIncludeCta(false);
-      setGroupEmail(false);
       setNeedsOptOutConfirm(false);
       setConfirmArmed(false);
       await loadHistory();
@@ -585,6 +520,15 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
     }
     setSending(false);
   };
+
+  // What is switched on under "More options", said on its closed line so
+  // nothing that changes the email is ever out of sight.
+  const optionsOn = [
+    templateKey !== 'custom' ? 'Welcome Back template' : null,
+    outreach ? 'Counts as outreach' : null,
+    templateKey === 'custom' && includeEval ? 'Evaluation included' : null,
+    templateKey === 'custom' && !includeEval && includeCta ? '“Not ready?” closer added' : null,
+  ].filter((x): x is string => x !== null);
 
   const previewSubject = templateKey === 'welcome_back' ? 'Just checking in' : (subject || '(no subject)');
 
@@ -597,105 +541,16 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
       </div>
 
       <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div>
-          <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>Template</label>
-          <select
-            value={templateKey}
-            onChange={(e) => { setTemplateKey(e.target.value as 'welcome_back' | 'custom'); setConfirmArmed(false); setError(''); }}
-            style={{ width: '100%', padding: '10px 12px', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', fontFamily: "'Outfit', sans-serif", fontSize: 14 }}
-          >
-            <option value="custom">Custom message</option>
-            <option value="welcome_back">Welcome Back (reactivation)</option>
-          </select>
-          <button
-            type="button"
-            onClick={loadEvalPitchDraft}
-            style={{ marginTop: 8, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text-dim)', borderRadius: 8, padding: '7px 14px', fontFamily: "'Outfit', sans-serif", fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
-          >
-            Load draft: Eval → Program pitch
-          </button>
-          <button
-            type="button"
-            onClick={loadAbandonerDraft}
-            style={{ marginTop: 8, marginLeft: 8, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text-dim)', borderRadius: 8, padding: '7px 14px', fontFamily: "'Outfit', sans-serif", fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
-          >
-            Load draft: Checkout abandoner
-          </button>
-        </div>
-
         {optedOut && (
           <div role="alert" style={{ background: '#e74c3c18', border: '1px solid #e74c3c60', borderRadius: 8, padding: '10px 12px', fontSize: 13, color: 'var(--text)', lineHeight: 1.5 }}>
             <strong>{userName} has unsubscribed from email.</strong>{' '}
-            {isGroup
-              ? 'A group email will not be sent to them.'
-              : 'A personal note can still go, and you will be asked to confirm before it does.'}
+            An email from here can still go, and you will be asked to confirm before it does.
           </div>
         )}
 
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: templateKey === 'custom' ? 'pointer' : 'default', lineHeight: 1.5 }}>
-          <input
-            type="checkbox"
-            checked={isGroup}
-            disabled={templateKey !== 'custom'}
-            onChange={(e) => { setGroupEmail(e.target.checked); setConfirmArmed(false); setNeedsOptOutConfirm(false); }}
-            style={{ marginTop: 3, accentColor: 'var(--accent)' }}
-          />
-          <span>
-            <strong style={{ color: 'var(--text)' }}>Group email</strong> — the same message is going to several people.
-            Adds a small unsubscribe line at the bottom and is not sent to anyone who has unsubscribed. Leave unchecked
-            for a personal note to one person.{templateKey !== 'custom' && ' The template is always a group email.'}
-          </span>
-        </label>
-
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: 'pointer', lineHeight: 1.5 }}>
-          <input
-            type="checkbox"
-            checked={outreach}
-            onChange={(e) => { setOutreach(e.target.checked); setConfirmArmed(false); }}
-            style={{ marginTop: 3, accentColor: 'var(--accent)' }}
-          />
-          <span>
-            <strong style={{ color: 'var(--text)' }}>Count as outreach</strong> — marks this user handled: the automated
-            eval reminder will permanently skip them. Leave unchecked for support replies and one-off notes.
-          </span>
-        </label>
-
-        {templateKey === 'custom' && (
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: hasEvaluation ? 'pointer' : 'default', lineHeight: 1.5, opacity: hasEvaluation ? 1 : 0.55 }}>
-            <input
-              type="checkbox"
-              checked={includeEval}
-              disabled={!hasEvaluation}
-              onChange={(e) => { setIncludeEval(e.target.checked); setConfirmArmed(false); }}
-              style={{ marginTop: 3, accentColor: 'var(--accent)' }}
-            />
-            <span>
-              <strong style={{ color: 'var(--text)' }}>Include their evaluation</strong> — appends the latest completed
-              evaluation below your note, rendered as email text (verdict, strengths, priorities, recommendations),
-              followed by the “Not ready?” closing line.
-              {!hasEvaluation && ' This user has no completed evaluation.'}
-            </span>
-          </label>
-        )}
-
-        {templateKey === 'custom' && !includeEval && (
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: 'pointer', lineHeight: 1.5 }}>
-            <input
-              type="checkbox"
-              checked={includeCta}
-              onChange={(e) => { setIncludeCta(e.target.checked); setConfirmArmed(false); }}
-              style={{ marginTop: 3, accentColor: 'var(--accent)' }}
-            />
-            <span>
-              <strong style={{ color: 'var(--text)' }}>Add “Not ready?” closer</strong> — ends the email with the small
-              grey “See real evaluations, programs, and Engine analytics” line. Purchase links belong in the body text
-              (the draft already carries them).
-            </span>
-          </label>
-        )}
-
-        {templateKey === 'custom' ? (
-          <>
+        {/* Kept on the page (hidden) while the template is chosen, so what was
+            written is not lost and a draft can still load into it. */}
+        <div style={{ display: templateKey === 'custom' ? 'flex' : 'none', flexDirection: 'column', gap: 12 }}>
             <div>
               <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>Subject</label>
               <input
@@ -707,40 +562,30 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
               />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>
-                Message <span style={{ textTransform: 'none', letterSpacing: 0, color: 'var(--text-muted)' }}>— use {'{first_name}'} for personalization. Blank lines = paragraphs. Supports **bold**, *italic*, and [text](url) links. Paste, drop, or attach images to insert them inline.</span>
-              </label>
-              <textarea
-                ref={textareaRef}
-                value={body}
-                onChange={(e) => { setBody(e.target.value); setConfirmArmed(false); }}
-                onPaste={onPaste}
-                onDrop={onDrop}
-                onDragOver={onDragOver}
-                rows={8}
-                placeholder={`Hey {first_name},\n\nJust checking in — wanted to see how training is going. Anything I can help with?\n\n— Matt`}
-                style={{ width: '100%', padding: '10px 12px', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', fontFamily: "'Outfit', sans-serif", fontSize: 14, resize: 'vertical', lineHeight: 1.5 }}
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>Message</label>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={ALLOWED_IMAGE_TYPES.join(',')}
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files) void handleFiles(e.target.files);
+                  if (fileInputRef.current) fileInputRef.current.value = '';
+                }}
               />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={ALLOWED_IMAGE_TYPES.join(',')}
-                  multiple
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    if (e.target.files) void handleFiles(e.target.files);
-                    if (fileInputRef.current) fileInputRef.current.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={images.length >= MAX_IMAGES_PER_EMAIL}
-                  style={{ background: 'transparent', color: 'var(--text-dim)', border: '1px solid var(--border)', borderRadius: 6, padding: '6px 12px', fontSize: 12, fontWeight: 600, fontFamily: "'Outfit', sans-serif", cursor: images.length >= MAX_IMAGES_PER_EMAIL ? 'not-allowed' : 'pointer', opacity: images.length >= MAX_IMAGES_PER_EMAIL ? 0.5 : 1 }}
-                >
-                  Attach image
-                </button>
+              <EmailEditor
+                ref={editorRef}
+                onChange={onMessageChange}
+                onFiles={(files) => void handleFiles(files)}
+                onPictureClick={() => fileInputRef.current?.click()}
+                canAddPicture={picturesInMessage.length < MAX_IMAGES_PER_EMAIL}
+                placeholder={`Hey {first_name},\n\nJust checking in. How is training going?`}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)', flex: '1 1 260px', lineHeight: 1.5 }}>
+                  The email arrives looking like this. Paste or drop pictures straight in (up to {MAX_IMAGES_PER_EMAIL}, 4MB each).
+                </span>
                 <button
                   type="button"
                   onClick={() => void insertSaveOfferLink()}
@@ -750,40 +595,101 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
                 >
                   {insertingSaveLink ? 'Generating…' : '% Insert save-offer link'}
                 </button>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  {images.length}/{MAX_IMAGES_PER_EMAIL} · max 4MB each
-                </span>
               </div>
-              {images.length > 0 && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                  {images.map((img, i) => {
-                    const n = Number(img.cid.split('-')[1]);
-                    return (
-                      <div key={img.cid} style={{ position: 'relative', width: 84, height: 84, borderRadius: 6, overflow: 'hidden', border: '1px solid var(--border)', background: 'var(--surface2)' }}>
-                        <img src={img.preview_url} alt={img.filename} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        <span style={{ position: 'absolute', top: 4, left: 4, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10, fontWeight: 700, padding: '1px 5px', borderRadius: 3 }}>
-                          {Number.isFinite(n) ? n : i + 1}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeImage(img.cid)}
-                          aria-label="Remove image"
-                          style={{ position: 'absolute', top: 4, right: 4, width: 18, height: 18, borderRadius: 9, border: 'none', background: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: 12, lineHeight: 1, cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
             </div>
-          </>
-        ) : (
+        </div>
+        {templateKey !== 'custom' && (
           <div style={{ background: 'var(--surface2)', border: '1px solid var(--border-light)', borderRadius: 8, padding: 12, fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5 }}>
             Reactivation template. Subject: <strong style={{ color: 'var(--text)' }}>Just checking in</strong>. The body explains the chat is now usable without a profile, includes the AI Coach CTA, and a soft mention of paid plans. The user's first name is interpolated automatically.
           </div>
         )}
+
+        <details
+          open={moreOpen}
+          onToggle={(e) => setMoreOpen((e.currentTarget as HTMLDetailsElement).open)}
+          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px' }}
+        >
+          <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600, color: 'var(--text-dim)', fontFamily: "'Outfit', sans-serif" }}>
+            More options
+            {optionsOn.length > 0 && (
+              <span style={{ fontWeight: 400, color: 'var(--accent)' }}> · {optionsOn.join(' · ')}</span>
+            )}
+          </summary>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>Template</label>
+              <select
+                value={templateKey}
+                onChange={(e) => { setTemplateKey(e.target.value as 'welcome_back' | 'custom'); setConfirmArmed(false); setError(''); }}
+                style={{ width: '100%', padding: '10px 12px', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', fontFamily: "'Outfit', sans-serif", fontSize: 14 }}
+              >
+                <option value="custom">Custom message</option>
+                <option value="welcome_back">Welcome Back (reactivation)</option>
+              </select>
+              <button
+                type="button"
+                onClick={loadEvalPitchDraft}
+                style={{ marginTop: 8, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text-dim)', borderRadius: 8, padding: '7px 14px', fontFamily: "'Outfit', sans-serif", fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+              >
+                Load draft: Eval → Program pitch
+              </button>
+              <button
+                type="button"
+                onClick={loadAbandonerDraft}
+                style={{ marginTop: 8, marginLeft: 8, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text-dim)', borderRadius: 8, padding: '7px 14px', fontFamily: "'Outfit', sans-serif", fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+              >
+                Load draft: Checkout abandoner
+              </button>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: 'pointer', lineHeight: 1.5 }}>
+              <input
+                type="checkbox"
+                checked={outreach}
+                onChange={(e) => { setOutreach(e.target.checked); setConfirmArmed(false); }}
+                style={{ marginTop: 3, accentColor: 'var(--accent)' }}
+              />
+              <span>
+                <strong style={{ color: 'var(--text)' }}>Count as outreach</strong> — marks this user handled: the automated
+                eval reminder will permanently skip them. Leave unchecked for support replies and one-off notes.
+              </span>
+            </label>
+
+            {templateKey === 'custom' && (
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: hasEvaluation ? 'pointer' : 'default', lineHeight: 1.5, opacity: hasEvaluation ? 1 : 0.55 }}>
+                <input
+                  type="checkbox"
+                  checked={includeEval}
+                  disabled={!hasEvaluation}
+                  onChange={(e) => { setIncludeEval(e.target.checked); setConfirmArmed(false); }}
+                  style={{ marginTop: 3, accentColor: 'var(--accent)' }}
+                />
+                <span>
+                  <strong style={{ color: 'var(--text)' }}>Include their evaluation</strong> — appends the latest completed
+                  evaluation below your note, rendered as email text (verdict, strengths, priorities, recommendations),
+                  followed by the “Not ready?” closing line.
+                  {!hasEvaluation && ' This user has no completed evaluation.'}
+                </span>
+              </label>
+            )}
+
+            {templateKey === 'custom' && !includeEval && (
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: 'pointer', lineHeight: 1.5 }}>
+                <input
+                  type="checkbox"
+                  checked={includeCta}
+                  onChange={(e) => { setIncludeCta(e.target.checked); setConfirmArmed(false); }}
+                  style={{ marginTop: 3, accentColor: 'var(--accent)' }}
+                />
+                <span>
+                  <strong style={{ color: 'var(--text)' }}>Add “Not ready?” closer</strong> — ends the email with the small
+                  grey “See real evaluations, programs, and Engine analytics” line. Purchase links belong in the body text
+                  (the draft already carries them).
+                </span>
+              </label>
+            )}
+          </div>
+        </details>
 
         {error && (
           <div style={{ fontSize: 13, color: 'var(--accent)', padding: '8px 0' }}>{error}</div>
@@ -805,12 +711,9 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
             <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>
               Subject: <strong style={{ color: 'var(--text)' }}>{previewSubject}</strong>
             </div>
-            <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>
-              {isGroup ? 'Group email: goes with an unsubscribe line.' : 'Personal note: no unsubscribe line.'}
-            </div>
             {needsOptOutConfirm && (
               <div role="alert" style={{ fontSize: 13, color: 'var(--text)', background: '#e74c3c18', border: '1px solid #e74c3c60', borderRadius: 8, padding: '10px 12px', lineHeight: 1.5 }}>
-                <strong>{userName} has unsubscribed from email.</strong> Nothing was sent. Send this personal note anyway?
+                <strong>{userName} has unsubscribed from email.</strong> Nothing was sent. Send it anyway?
               </div>
             )}
             <div style={{ display: 'flex', gap: 8 }}>

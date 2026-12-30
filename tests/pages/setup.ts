@@ -7,6 +7,11 @@ import 'fake-indexeddb/auto';
 Object.defineProperty(window, 'matchMedia', { writable: true, value: (q: string) => ({ matches: false, media: q, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false; } }) });
 window.scrollTo = () => {};
 Element.prototype.scrollIntoView = () => {};
+// The formatted email editor asks where the cursor is on screen; jsdom lays nothing out.
+const noRect = { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON() { return {}; } };
+Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }) as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect = () => noRect as DOMRect;
+document.elementFromPoint = () => null;
 class RO { observe() {} unobserve() {} disconnect() {} }
 (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = RO;
 (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = RO;
