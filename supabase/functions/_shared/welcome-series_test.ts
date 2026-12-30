@@ -182,7 +182,7 @@ Deno.test("the evaluation follow-up quotes the verdict, names the plans and the 
   assertEquals(EVAL_FOLLOWUP_SUBJECT, "Your evaluation, and what to do with it");
   const html = renderEvalFollowup("Dana", UNSUB, { headline: "Strong engine, <limited> by gymnastics." });
   const t = text(html);
-  assert(t.includes("Hi Dana, Matt here. Your evaluation is done, and this was the verdict:"));
+  assert(t.includes("Hi Dana, Your evaluation is done, and this was the verdict:"));
   assert(html.includes("&ldquo;Strong engine, &lt;limited&gt; by gymnastics.&rdquo;"), "the verdict is quoted and escaped");
   assert(t.includes("An evaluation you don't act on is just interesting reading. The value comes from training built on it."));
   assert(t.includes("AI Programming is built around your strengths, weaknesses and goals, and adjusts each week based on your results."));
@@ -195,7 +195,7 @@ Deno.test("the evaluation follow-up quotes the verdict, names the plans and the 
   // No verdict to quote: a link to the evaluation instead, and no empty quote.
   for (const headline of [null, undefined, "  "]) {
     const bare = renderEvalFollowup("Dana", UNSUB, { headline });
-    assert(text(bare).includes("Matt here. Your evaluation is done, and you can read it here . An evaluation you don't act on"));
+    assert(text(bare).includes("Hi Dana, Your evaluation is done, and you can read it here . An evaluation you don't act on"));
     assert(!bare.includes("this was the verdict") && !bare.includes("&ldquo;"));
     assert(bare.includes("/profile?evaluation=1&utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"));
   }

@@ -23,9 +23,9 @@ export function renderEvalFollowup(
 ): string {
   const headline = facts.headline?.trim();
   const opening = headline
-    ? `<p>Matt here. Your evaluation is done, and this was the verdict:</p>` +
+    ? `<p>Your evaluation is done, and this was the verdict:</p>` +
       noteQuote(escapeHtml(headline))
-    : `<p>Matt here. Your evaluation is done, and ${noteLink("/profile?evaluation=1", "you can read it here", "eval_followup")}.</p>`;
+    : `<p>Your evaluation is done, and ${noteLink("/profile?evaluation=1", "you can read it here", "eval_followup")}.</p>`;
   return noteWrap(
     `<p>${firstName ? `Hi ${firstName},` : "Hi,"}</p>` +
     opening +
