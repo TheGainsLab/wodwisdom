@@ -17,7 +17,7 @@
  * asked all three free questions.
  */
 
-import { emailButton, emailLink, emailWrap } from "./checkout-emails.ts";
+import { noteLink, noteMainLink, noteQuote, noteWrap } from "./checkout-emails.ts";
 
 export type WelcomeKey = "welcome_1" | "welcome_2" | "welcome_3";
 
@@ -43,7 +43,7 @@ const SIGN_OFF = `<p>&ndash; Matt</p>`;
 // ── welcome_1 ───────────────────────────────────────────────────────────────
 
 export function renderWelcome1(firstName: string | null, unsubUrl: string | null): string {
-  return emailWrap(
+  return noteWrap(
     hi(firstName) +
     `<p>This is Coach Matt. Thanks for joining The Gains Lab.</p>` +
     `<p>This is not just another program. It's a training platform with an AI Coach that knows our methodology and delivers personalized coaching in every workout.</p>` +
@@ -54,7 +54,7 @@ export function renderWelcome1(firstName: string | null, unsubUrl: string | null
     `<li><strong>Year of the Engine</strong> offers eight conditioning tracks as well as a fully personalized option, with every training day calibrated to your performance.</li>` +
     `</ul>` +
     `<p>You can start for free right now. Complete your profile (about five minutes) and run your free evaluation. You'll see your strengths, weaknesses and training priorities, and it's yours to keep whether you train with us or not.</p>` +
-    emailButton("/profile", "GET MY FREE EVALUATION", "welcome_1") +
+    noteMainLink("/profile", "Get my free evaluation", "welcome_1") +
     `<p>Your account also includes three free questions with AI Coach. Ask anything about fitness, training, nutrition or recovery. With your profile completed, you'll get personalized, actionable answers.</p>` +
     `<p>If you have a question for me, just reply here or message me right in the chat. This is an AI platform, but human coaches are just a click away.</p>` +
     SIGN_OFF,
@@ -80,13 +80,13 @@ export function renderWelcome2(firstName: string | null, unsubUrl: string | null
       `<li>"I want to lose weight and maintain strength. How should I balance macronutrients?"</li>` +
       `<li>"I'm on the road this week. Give me three hotel-friendly bodyweight metcons."</li>` +
       `</ul>`;
-  return emailWrap(
+  return noteWrap(
     hi(firstName) +
     opening +
     `<p><strong>Your Evaluation</strong></p>` +
     evaluation +
     `<p>The evaluation is yours to keep. Train with us, or use it to build your own program.</p>` +
-    emailButton("/profile", "GET MY FREE EVALUATION", "welcome_2") +
+    noteMainLink("/profile", "Get my free evaluation", "welcome_2") +
     coachQuestions +
     `<p>Questions for me? Just reply here.</p>` +
     SIGN_OFF,
@@ -105,11 +105,11 @@ export function joinedAgo(daysSinceSignup: number | undefined): string {
 
 export function renderWelcome3(firstName: string | null, unsubUrl: string | null, facts: WelcomeFacts = {}): string {
   const ago = joinedAgo(facts.daysSinceSignup);
-  const evaluation = emailLink("/profile", "run your free evaluation", "welcome_3");
+  const evaluation = noteLink("/profile", "run your free evaluation", "welcome_3");
   const opening = facts.profileStarted
     ? `<p>You joined The Gains Lab ${ago} and started your profile, but you haven't ${evaluation} yet.</p>`
     : `<p>You joined The Gains Lab ${ago}, and I noticed you haven't ${evaluation} yet. It's a comprehensive look at your fitness, and it takes about five minutes to complete.</p>`;
-  return emailWrap(
+  return noteWrap(
     hi(firstName) +
     opening +
     `<p>If you have a question or something isn't working, just reply and let me know. What can I do to help?</p>` +

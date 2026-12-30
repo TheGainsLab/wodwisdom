@@ -13,7 +13,7 @@
  *                       quote, it links to their evaluation instead.
  */
 
-import { emailButton, emailLink, emailWrap, escapeHtml } from "./checkout-emails.ts";
+import { noteLink, noteMainLink, noteQuote, noteWrap, escapeHtml } from "./checkout-emails.ts";
 
 export const FREE_LIMIT_SUBJECT = "You used all three. Here's what's next";
 
@@ -25,12 +25,12 @@ export function renderFreeLimitNoEval(
   const evaluation = facts.profileStarted
     ? `<p>You have another free tool waiting: your fitness evaluation. You've already started your profile, so you're only a few minutes away. Finish it, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It's yours to keep.</p>`
     : `<p>You have another free tool waiting: your fitness evaluation. Complete your profile, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It takes about five minutes, and it's yours to keep.</p>`;
-  return emailWrap(
+  return noteWrap(
     `<p>${firstName ? `Hi ${firstName},` : "Hi,"}</p>` +
     `<p>You've used your three free AI Coach questions. I hope the answers were useful.</p>` +
     evaluation +
-    emailButton("/profile", "GET MY FREE EVALUATION", "free_limit_nudge") +
-    `<p>As a reminder, AI Coach is built into ${emailLink("/examples", "both of our training plans", "free_limit_nudge")}, so you can ask questions and get personalized coaching as you train.</p>` +
+    noteMainLink("/profile", "Get my free evaluation", "free_limit_nudge") +
+    `<p>As a reminder, AI Coach is built into ${noteLink("/examples", "both of our training plans", "free_limit_nudge")}, so you can ask questions and get personalized coaching as you train.</p>` +
     `<p>&ndash; Matt</p>`,
     { unsubUrl },
   );
@@ -46,14 +46,14 @@ export function renderFreeLimitWithEval(
   const headline = facts.headline?.trim();
   const opening = headline
     ? `<p>You've used your three free AI Coach questions and completed your evaluation. Here's what it said:</p>` +
-      `<p style="border-left:3px solid #ccc;padding-left:12px;color:#5a584f"><em>&ldquo;${escapeHtml(headline)}&rdquo;</em></p>`
-    : `<p>You've used your three free AI Coach questions and completed your evaluation. ${emailLink("/profile?evaluation=1", "You can read it here", "free_limit_nudge")}.</p>`;
-  return emailWrap(
+      noteQuote(escapeHtml(headline))
+    : `<p>You've used your three free AI Coach questions and completed your evaluation. ${noteLink("/profile?evaluation=1", "You can read it here", "free_limit_nudge")}.</p>`;
+  return noteWrap(
     `<p>${firstName ? `Hi ${firstName},` : "Hi,"}</p>` +
     opening +
     `<p>On a training plan, your AI Coach uses your evaluation to personalize your coaching. It's like having a high-level coach by your side every time you train.</p>` +
     `<p>AI Programming and Year of the Engine both include AI Coach, and each is $29.99 a month.</p>` +
-    emailButton("/pricing", "SEE THE PLANS", "free_limit_nudge") +
+    noteMainLink("/pricing", "See the plans", "free_limit_nudge") +
     `<p>&ndash; Matt</p>`,
     { unsubUrl },
   );

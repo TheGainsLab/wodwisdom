@@ -10,6 +10,7 @@ import { EVAL_FOLLOWUP_SUBJECT, renderEvalFollowup } from "./eval-followup-email
 import { FREE_LIMIT_SUBJECT, renderFreeLimitNoEval, renderFreeLimitWithEval } from "./free-limit-email.ts";
 
 const UNSUB = "https://example.test/unsubscribe?u=1&t=2";
+const UNSUB_IN_HTML = UNSUB;
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&mdash;/g, "—").replace(/&ndash;/g, "–").replace(/\s+/g, " ");
 
 Deno.test("the subjects are the ones agreed", () => {
@@ -25,7 +26,7 @@ Deno.test("every email greets by first name, signs off as Matt and carries the u
     const html = render("Dana", UNSUB);
     assert(html.includes("<p>Hi Dana,</p>"));
     assert(text(html).includes("– Matt"));
-    assert(html.includes(`href="${UNSUB}"`));
+    assert(html.includes(`href="${UNSUB_IN_HTML}"`));
     assert(render(null, null).includes("<p>Hi,</p>"));
   }
 });
@@ -39,10 +40,10 @@ Deno.test("welcome_1 is the founder's text, with the evaluation button", () => {
   assert(t.includes("Year of the Engine offers eight conditioning tracks as well as a fully personalized option, with every training day calibrated to your performance."));
   assert(t.includes("You can start for free right now. Complete your profile (about five minutes) and run your free evaluation."));
   // The button follows the evaluation; the three free questions come after it.
-  assert(t.indexOf("GET MY FREE EVALUATION") > t.indexOf("yours to keep") && t.indexOf("GET MY FREE EVALUATION") < t.indexOf("three free questions"));
+  assert(t.indexOf("Get my free evaluation") > t.indexOf("yours to keep") && t.indexOf("Get my free evaluation") < t.indexOf("three free questions"));
   assert(t.includes("human coaches are just a click away."));
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_1"));
-  assert(t.includes("GET MY FREE EVALUATION"));
+  assert(t.includes("Get my free evaluation"));
 });
 
 Deno.test("welcome_2 does not ask someone who started a profile to start one", () => {
@@ -58,7 +59,7 @@ Deno.test("welcome_2 does not ask someone who started a profile to start one", (
     assert(t.includes('"I\'m on the road this week. Give me three hotel-friendly bodyweight metcons."'));
     assert(t.includes("Questions for me? Just reply here."));
     // The button follows the evaluation; the Coach questions come after it.
-    assert(t.indexOf("GET MY FREE EVALUATION") > t.indexOf("yours to keep") && t.indexOf("GET MY FREE EVALUATION") < t.indexOf("Your Free AI Coach Questions"));
+    assert(t.indexOf("Get my free evaluation") > t.indexOf("yours to keep") && t.indexOf("Get my free evaluation") < t.indexOf("Your Free AI Coach Questions"));
   }
   const html = renderWelcome2("Dana", UNSUB);
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_2"));
@@ -71,7 +72,7 @@ Deno.test("welcome_2 does not offer Coach questions to someone who has used all 
     assert(t.includes("Matt here with a quick note. You still have a free evaluation waiting in your account."));
     assert(!t.includes("two free tools"));
     assert(!t.includes("AI Coach Questions") && !t.includes("Not sure what to ask"));
-    assert(t.includes("GET MY FREE EVALUATION") && t.includes("Questions for me? Just reply here."));
+    assert(t.includes("Get my free evaluation") && t.includes("Questions for me? Just reply here."));
   }
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
   assert(sql.includes("(SELECT COUNT(*) FROM chat_messages cm WHERE cm.user_id = au.id) >= 3"));
@@ -82,7 +83,7 @@ Deno.test("welcome_3 is a short note that ends on a question, with a plain link 
   const t = text(html);
   assert(t.includes("You joined The Gains Lab a week ago, and I noticed you haven't run your free evaluation yet. It's a comprehensive look at your fitness, and it takes about five minutes to complete."));
   assert(t.includes("If you have a question or something isn't working, just reply and let me know. What can I do to help? – Matt"));
-  assert(html.includes('/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_3" style="color:#0074d4;text-decoration:none;font-weight:600">run your free evaluation</a>'));
+  assert(html.includes('/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=welcome_3" style="color:#0074d4;text-decoration:underline">run your free evaluation</a>'));
   assert(!html.includes("display:inline-block"), "no button in the quick note");
   const startedHtml = renderWelcome3("Dana", UNSUB, { daysSinceSignup: 7, profileStarted: true });
   const started = text(startedHtml);
@@ -146,11 +147,11 @@ Deno.test("the three-questions email points someone with no evaluation to the fr
   assert(started.includes("You have another free tool waiting: your fitness evaluation. You've already started your profile, so you're only a few minutes away. Finish it, run your free evaluation, and we'll identify your strengths, weaknesses and training priorities. It's yours to keep."));
   for (const t of [fresh, started]) {
     assert(t.includes("As a reminder, AI Coach is built into both of our training plans , so you can ask questions and get personalized coaching as you train. – Matt"));
-    assert(t.indexOf("GET MY FREE EVALUATION") < t.indexOf("As a reminder"));
+    assert(t.indexOf("Get my free evaluation") < t.indexOf("As a reminder"));
   }
   assert(html.includes("/profile?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
   assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
-  assert(html.includes(`href="${UNSUB}"`));
+  assert(html.includes(`href="${UNSUB_IN_HTML}"`));
 });
 
 Deno.test("the three-questions email quotes the evaluation back to someone who has finished one", () => {
@@ -159,9 +160,9 @@ Deno.test("the three-questions email quotes the evaluation back to someone who h
   assert(t.includes("Hi Dana, You've used your three free AI Coach questions and completed your evaluation. Here's what it said:"));
   assert(html.includes("&ldquo;Strong engine, &lt;limited&gt; by gymnastics.&rdquo;"), "the verdict is quoted and escaped");
   assert(t.includes("On a training plan, your AI Coach uses your evaluation to personalize your coaching. It's like having a high-level coach by your side every time you train."));
-  assert(t.includes("AI Programming and Year of the Engine both include AI Coach, and each is $29.99 a month. SEE THE PLANS – Matt"));
+  assert(t.includes("AI Programming and Year of the Engine both include AI Coach, and each is $29.99 a month. See the plans – Matt"));
   assert(html.includes("/pricing?utm_source=gainslab_email&utm_medium=email&utm_campaign=free_limit_nudge"));
-  assert(html.includes(`href="${UNSUB}"`));
+  assert(html.includes(`href="${UNSUB_IN_HTML}"`));
   // No verdict to quote: a link to the evaluation instead, and no empty quote.
   for (const headline of [null, undefined, "  "]) {
     const bare = renderFreeLimitWithEval("Dana", UNSUB, { headline });
@@ -193,11 +194,11 @@ Deno.test("the evaluation follow-up quotes the verdict, names the plans and the 
   assert(t.includes("An evaluation you don't act on is just interesting reading. The value comes from training built on it."));
   assert(t.includes("AI Programming is built around your strengths, weaknesses and goals, and adjusts each week based on your results."));
   assert(t.includes("Year of the Engine is for athletes who want to focus on conditioning, with every session personalized to your performance."));
-  assert(t.includes("Both are $29.99 a month and include AI Coach, which knows your evaluation and your training. SEE REAL TRAINING EXAMPLES Not sure which one fits? Just reply and I'll help you choose. – Matt"));
+  assert(t.includes("Both are $29.99 a month and include AI Coach, which knows your evaluation and your training. See real training examples Not sure which one fits? Just reply and I'll help you choose. – Matt"));
   assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"));
   for (const page of ["/features/programs", "/features/engine"]) assert(html.includes(page + "?utm_source=gainslab_email&utm_medium=email&utm_campaign=eval_followup"), "each plan name links to its own page");
   assert(!html.includes("/checkout"), "a curious click must not start the checkout-recovery funnel");
-  assert(html.includes(`href="${UNSUB}"`));
+  assert(html.includes(`href="${UNSUB_IN_HTML}"`));
   // No verdict to quote: a link to the evaluation instead, and no empty quote.
   for (const headline of [null, undefined, "  "]) {
     const bare = renderEvalFollowup("Dana", UNSUB, { headline });
@@ -221,21 +222,21 @@ Deno.test("checkout recovery: the founder's wording, the way back to checkout, a
   const { subject, html } = buildRecoveryEmail("programming", UNSUB, { firstName: "Dana" });
   assertEquals(subject, "Still thinking about AI Programming?");
   const t = text(html);
-  assert(t.includes("Hi Dana, I saw you were checking out AI Programming. No pressure here. I just wanted to make sure nothing got in your way. PICK UP WHERE YOU LEFT OFF If you're still deciding,"), "neither a profile nor an evaluation: no extra line");
+  assert(t.includes("Hi Dana, I saw you were checking out AI Programming. No pressure here. I just wanted to make sure nothing got in your way. Pick up where you left off If you're still deciding,"), "neither a profile nor an evaluation: no extra line");
   assert(!t.includes("Pay without Link") && !t.includes("asked you for a code"), "the payment-code tip is gone (founder, 2026-12-29)");
   assert(t.includes("If you're still deciding, take a look at some real training examples from our athletes . Questions about the program? Just reply. It comes straight to me. – Matt"));
   assert(html.includes("/checkout?plan=programming&interval=monthly&utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));
   assert(html.includes("/examples?utm_source=gainslab_email&utm_medium=email&utm_campaign=checkout_recovery"));
-  assert(html.includes(`href="${UNSUB}"`));
+  assert(html.includes(`href="${UNSUB_IN_HTML}"`));
 
   const line = (plan: string, facts: { evaluationDone?: boolean; profileStarted?: boolean }) => text(buildRecoveryEmail(plan, UNSUB, facts).html);
   const TRAINING = "Your evaluation is saved, and your training will build on it.";
   const COACH = "Your evaluation is saved, and your AI Coach will use it to personalize your coaching.";
   const PROFILE = "Your profile is saved, so you can continue to your evaluation anytime.";
-  assert(line("programming", { evaluationDone: true, profileStarted: true }).includes(`got in your way. ${TRAINING} PICK UP`));
+  assert(line("programming", { evaluationDone: true, profileStarted: true }).includes(`got in your way. ${TRAINING} Pick up`));
   assert(line("all_access", { evaluationDone: true }).includes(TRAINING));
-  assert(line("engine", { evaluationDone: true, profileStarted: true }).includes(`got in your way. ${COACH} PICK UP`));
-  assert(line("engine", { profileStarted: true }).includes(`got in your way. ${PROFILE} PICK UP`));
+  assert(line("engine", { evaluationDone: true, profileStarted: true }).includes(`got in your way. ${COACH} Pick up`));
+  assert(line("engine", { profileStarted: true }).includes(`got in your way. ${PROFILE} Pick up`));
   for (const saved of [TRAINING, COACH, PROFILE]) assert(!line("engine", {}).includes(saved));
 
   // The Engine goes by its plain name here, and someone we cannot name is still greeted.
@@ -345,17 +346,17 @@ Deno.test("links: each one lands where its words say", () => {
     return m![1];
   };
   const four = renderFreeLimitNoEval("Dana", UNSUB, {});
-  assertEquals(at(four, "GET MY FREE EVALUATION"), `/profile?${tag("free_limit_nudge")}`);
+  assertEquals(at(four, "Get my free evaluation"), `/profile?${tag("free_limit_nudge")}`);
   assertEquals(at(four, "both of our training plans"), `/examples?${tag("free_limit_nudge")}`);
   const five = renderFreeLimitWithEval("Dana", UNSUB, {});
   assertEquals(at(five, "You can read it here"), `/profile?evaluation=1&${tag("free_limit_nudge")}`);
-  assertEquals(at(five, "SEE THE PLANS"), `/pricing?${tag("free_limit_nudge")}`);
+  assertEquals(at(five, "See the plans"), `/pricing?${tag("free_limit_nudge")}`);
   const six = renderEvalFollowup("Dana", UNSUB, {});
   assertEquals(at(six, "you can read it here"), `/profile?evaluation=1&${tag("eval_followup")}`);
   assertEquals(at(six, "AI Programming"), `/features/programs?${tag("eval_followup")}`);
   assertEquals(at(six, "Year of the Engine"), `/features/engine?${tag("eval_followup")}`);
-  assertEquals(at(six, "SEE REAL TRAINING EXAMPLES"), `/examples?${tag("eval_followup")}`);
-  const button = (plan: string, interval?: string) => at(buildRecoveryEmail(plan, UNSUB, { interval }).html, "PICK UP WHERE YOU LEFT OFF");
+  assertEquals(at(six, "See real training examples"), `/examples?${tag("eval_followup")}`);
+  const button = (plan: string, interval?: string) => at(buildRecoveryEmail(plan, UNSUB, { interval }).html, "Pick up where you left off");
   // Back to checkout itself, for the plan and billing period they had picked.
   for (const plan of ["programming", "engine", "all_access"]) {
     assertEquals(button(plan), `/checkout?plan=${plan}&interval=monthly&${tag("checkout_recovery")}`);
@@ -370,4 +371,38 @@ Deno.test("links: each one lands where its words say", () => {
   // Signed out, /profile keeps the link's ending through sign-in.
   const app = Deno.readTextFileSync(new URL("../../../src/App.tsx", import.meta.url));
   assert(app.includes("`/auth?next=${encodeURIComponent('/profile' + search)}`"));
+});
+
+// The look (founder, 2026-12-30): these read like the notes the founder
+// writes by hand in the admin composer. No buttons; every link blue and
+// underlined, the main one bold on its own line; the composer's column, and
+// the small gray footer kept.
+Deno.test("format: a personal note like the composer's, with underlined links and no buttons", () => {
+  const all = [
+    renderWelcome1("Dana", UNSUB), renderWelcome2("Dana", UNSUB, {}), renderWelcome3("Dana", UNSUB, {}),
+    renderFreeLimitNoEval("Dana", UNSUB, {}), renderFreeLimitWithEval("Dana", UNSUB, { headline: "Strong engine." }), renderFreeLimitWithEval("Dana", UNSUB, {}),
+    renderEvalFollowup("Dana", UNSUB, { headline: "Strong engine." }), renderEvalFollowup("Dana", UNSUB, {}),
+    buildRecoveryEmail("engine", UNSUB, { firstName: "Dana" }).html, buildRecoveryEmail("engine", null, {}).html,
+  ];
+  const composer = Deno.readTextFileSync(new URL("../admin-send-email/index.ts", import.meta.url));
+  const shell = `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0; color: #1a1a1a; line-height: 1.6;">`;
+  assert(composer.includes(shell), "the composer's own shell, character for character");
+  for (const html of all) {
+    assert(html.startsWith(shell));
+    assert(!html.includes("background:#0074d4") && !html.includes("border-radius"), "no button");
+    const links = [...html.matchAll(/<a href="[^"]*" style="([^"]*)">/g)].map((m) => m[1]);
+    const body = links.filter((st) => st !== "color:#9a9890");
+    assert(body.length >= 1);
+    for (const st of body) assert(st === "color:#0074d4;text-decoration:underline" || st === "color:#0074d4;text-decoration:underline;font-weight:700", st);
+    assert(body.filter((st) => st.endsWith("font-weight:700")).length <= 1, "one main link at most");
+  }
+  const main = (html: string) => html.match(/<p><a href="[^"]*" style="color:#0074d4;text-decoration:underline;font-weight:700">([^<]*)<\/a><\/p>/)?.[1];
+  assertEquals(main(all[0]), "Get my free evaluation");
+  assertEquals(main(all[4]), "See the plans");
+  assertEquals(main(all[6]), "See real training examples");
+  assertEquals(main(all[8]), "Pick up where you left off");
+  assertEquals(main(all[2]), undefined, "email 3 keeps its one link inside the sentence");
+  // Footer: the small gray one every automatic email has always carried.
+  assert(all[0].includes(` · <a href="${UNSUB}" style="color:#9a9890">unsubscribe</a><br>`));
+  assert(!all[9].includes("unsubscribe") && all[9].includes("The Gains Lab · "));
 });

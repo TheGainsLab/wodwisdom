@@ -11,7 +11,7 @@
  * only curious should not land in the checkout-recovery funnel by clicking.
  */
 
-import { emailButton, emailLink, emailWrap, escapeHtml } from "./checkout-emails.ts";
+import { noteLink, noteMainLink, noteQuote, noteWrap, escapeHtml } from "./checkout-emails.ts";
 
 export const EVAL_FOLLOWUP_SUBJECT = "Your evaluation, and what to do with it";
 
@@ -24,18 +24,18 @@ export function renderEvalFollowup(
   const headline = facts.headline?.trim();
   const opening = headline
     ? `<p>Matt here. Your evaluation is done, and this was the verdict:</p>` +
-      `<p style="border-left:3px solid #ccc;padding-left:12px;color:#5a584f"><em>&ldquo;${escapeHtml(headline)}&rdquo;</em></p>`
-    : `<p>Matt here. Your evaluation is done, and ${emailLink("/profile?evaluation=1", "you can read it here", "eval_followup")}.</p>`;
-  return emailWrap(
+      noteQuote(escapeHtml(headline))
+    : `<p>Matt here. Your evaluation is done, and ${noteLink("/profile?evaluation=1", "you can read it here", "eval_followup")}.</p>`;
+  return noteWrap(
     `<p>${firstName ? `Hi ${firstName},` : "Hi,"}</p>` +
     opening +
     `<p>An evaluation you don't act on is just interesting reading. The value comes from training built on it.</p>` +
     `<ul>` +
-    `<li>${emailLink("/features/programs", "AI Programming", "eval_followup")} is built around your strengths, weaknesses and goals, and adjusts each week based on your results.</li>` +
-    `<li>${emailLink("/features/engine", "Year of the Engine", "eval_followup")} is for athletes who want to focus on conditioning, with every session personalized to your performance.</li>` +
+    `<li>${noteLink("/features/programs", "AI Programming", "eval_followup")} is built around your strengths, weaknesses and goals, and adjusts each week based on your results.</li>` +
+    `<li>${noteLink("/features/engine", "Year of the Engine", "eval_followup")} is for athletes who want to focus on conditioning, with every session personalized to your performance.</li>` +
     `</ul>` +
     `<p>Both are $29.99 a month and include AI Coach, which knows your evaluation and your training.</p>` +
-    emailButton("/examples", "SEE REAL TRAINING EXAMPLES", "eval_followup") +
+    noteMainLink("/examples", "See real training examples", "eval_followup") +
     `<p>Not sure which one fits? Just reply and I'll help you choose.</p>` +
     `<p>&ndash; Matt</p>`,
     { unsubUrl },

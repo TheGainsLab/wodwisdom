@@ -124,6 +124,47 @@ export const emailLink = (path: string, label: string, campaign = "email") =>
 export const emailButton = (path: string, label: string, campaign = "email") =>
   `<p><a href="${tagged(path, campaign)}" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">${label}</a></p>`;
 
+// ── The personal-note format (founder, 2026-12-30) ─────────────────────────
+// The seven automatic marketing emails look like the notes the founder
+// writes by hand in the admin composer (admin-send-email): the same column,
+// left-aligned with no padding, the mail client's own text size, no buttons.
+// Every link is blue and underlined; the one main link stands alone on its
+// own line in bold. The small gray footer stays as it was.
+
+const NOTE_LINK = "color:#0074d4;text-decoration:underline";
+
+/** A link inside a sentence: blue, underlined, normal weight. */
+export const noteLink = (path: string, label: string, campaign = "email") =>
+  `<a href="${tagged(path, campaign)}" style="${NOTE_LINK}">${label}</a>`;
+
+/** The email's main link, on its own line: blue, underlined, bold. Takes a
+ *  full address, so a caller that builds its own can use it too. */
+export const noteMainLinkTo = (href: string, label: string) =>
+  `<p><a href="${href}" style="${NOTE_LINK};font-weight:700">${label}</a></p>`;
+
+export const noteMainLink = (path: string, label: string, campaign = "email") =>
+  noteMainLinkTo(tagged(path, campaign), label);
+
+/** An evaluation's verdict quoted back, as the composer quotes it. */
+export const noteQuote = (escapedText: string) =>
+  `<p style="border-left:3px solid #ccc;padding-left:14px;font-style:italic;font-weight:600;color:#333">&ldquo;${escapedText}&rdquo;</p>`;
+
+/** The shell of a personal note: the composer's column, then the small gray
+ *  footer every automatic email carries (sender, unsubscribe when there is an
+ *  account, postal address). A note the founder sends to one person has no
+ *  footer; these are sent automatically to many, so they keep theirs. */
+export function noteWrap(inner: string, opts: { unsubUrl?: string | null } = {}): string {
+  const unsub = opts.unsubUrl
+    ? ` · <a href="${opts.unsubUrl}" style="color:#9a9890">unsubscribe</a>`
+    : "";
+  return (
+    `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0; color: #1a1a1a; line-height: 1.6;">` +
+    inner +
+    `<p style="color:#9a9890;font-size:12px;margin-top:28px">${SENDER_NAME} · <a href="${SITE}" style="color:#9a9890">${SITE.replace("https://", "")}</a>${unsub}<br>${escapeHtml(POSTAL_ADDRESS)}</p>` +
+    `</div>`
+  );
+}
+
 /**
  * The shared email shell: brand footer with the CAN-SPAM postal address and,
  * when provided, the recipient's unsubscribe link.
@@ -269,12 +310,12 @@ export function buildRecoveryEmail(
 ): { subject: string; html: string } {
   const name = recoveryPlanName(plan);
   const subject = `Still thinking about ${name}?`;
-  const html = emailWrap(
+  const html = noteWrap(
     `<p>${facts.firstName ? `Hi ${facts.firstName},` : "Hi,"}</p>` +
     `<p>I saw you were checking out ${escapeHtml(name)}. No pressure here. I just wanted to make sure nothing got in your way.</p>` +
     recoverySavedLine(plan, facts) +
-    `<p><a href="${recoveryLink(plan, facts.interval)}" style="display:inline-block;background:#0074d4;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">PICK UP WHERE YOU LEFT OFF</a></p>` +
-    `<p>If you're still deciding, ${emailLink("/examples", "take a look at some real training examples from our athletes", "checkout_recovery")}.</p>` +
+    noteMainLinkTo(recoveryLink(plan, facts.interval), "Pick up where you left off") +
+    `<p>If you're still deciding, ${noteLink("/examples", "take a look at some real training examples from our athletes", "checkout_recovery")}.</p>` +
     `<p>Questions about the program? Just reply. It comes straight to me.</p>` +
     `<p>&ndash; Matt</p>`,
     { unsubUrl },
