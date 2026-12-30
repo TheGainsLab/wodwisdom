@@ -56,14 +56,15 @@ Deno.test("welcome_2: the four versions, word for word", () => {
   const KEEP = "The evaluation is yours to keep. Train with us, or use it to build your own program.";
   const QUESTIONS = `2. Your Free AI Coach Questions Your account comes with three. Not sure what to ask? Try one of these: "Which of my skills should be my top priority?" "I want to lose weight and maintain strength. How should I balance macronutrients?" "I'm on the road this week. Give me three hotel-friendly bodyweight metcons."`;
   const END = "Questions for me? Just reply here. – Matt";
-  const STARTED = `You've already started your profile. Finish it and run your free evaluation. ${ANALYZE} It only takes a few minutes (estimates are fine!). ${KEEP}`;
+  const STARTED = `You've already started your profile. Finish it and run your free evaluation. It only takes a few minutes (estimates are fine!). ${KEEP}`;
   const body = (facts: { profileStarted?: boolean; questionsUsedUp?: boolean }) => text(renderWelcome2("Dana", UNSUB, facts)).replace(/\s+/g, " ");
   const want = (got: string, parts: string[]) => assert(got.includes(parts.join(" ")), got);
   want(body({}), ["Hi Dana, You have two free tools in your account right now. 1. Your Evaluation", "It takes about five minutes to complete your profile (estimates are fine!).", KEEP, "Get my free evaluation", QUESTIONS, "For maximum benefit, complete your profile first.", END]);
   want(body({ profileStarted: true }), ["Hi Dana, You have two free tools in your account right now. 1. Your Evaluation", STARTED, "Get my free evaluation", QUESTIONS, "For maximum benefit, finish your profile first.", END]);
-  want(body({ questionsUsedUp: true }), ["Hi Dana, You still have a free evaluation waiting in your account. Complete your profile and run your free evaluation.", ANALYZE, "You don't need perfect numbers, and estimates are fine. It takes about five minutes.", KEEP, "Get my free evaluation", END]);
+  want(body({ questionsUsedUp: true }), ["Hi Dana, You still have a free evaluation waiting in your account. Complete your profile and run your free evaluation.", "You don't need perfect numbers, and estimates are fine. It takes about five minutes.", KEEP, "Get my free evaluation", END]);
   want(body({ profileStarted: true, questionsUsedUp: true }), ["Hi Dana, You still have a free evaluation waiting in your account.", STARTED, "Get my free evaluation", END]);
-  assert(!body({}).includes(ANALYZE), "test 2 carries less explanation of the evaluation (founder, 2026-12-30)");
+  // Less explanation of the evaluation (founder, 2026-12-30): email 1 says what it shows.
+  for (const facts of [{}, { profileStarted: true }, { questionsUsedUp: true }, { profileStarted: true, questionsUsedUp: true }]) assert(!body(facts).includes(ANALYZE));
   // Used all three: not offered them, and no headings for a single item.
   for (const profileStarted of [false, true]) {
     const t = body({ profileStarted, questionsUsedUp: true });

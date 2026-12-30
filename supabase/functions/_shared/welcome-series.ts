@@ -67,12 +67,11 @@ export function renderWelcome2(firstName: string | null, unsubUrl: string | null
   // used their three questions is not offered them: one tool, so no headings.
   const both = !facts.questionsUsedUp;
   const KEEP = `The evaluation is yours to keep. Train with us, or use it to build your own program.`;
-  const ANALYZE = `Our AI Coach will analyze your fitness: strengths, weaknesses and training priorities.`;
   const evaluation = facts.profileStarted
-    ? `<p>You've already started your profile. Finish it and run your free evaluation. ${ANALYZE} It only takes a few minutes (estimates are fine!). ${KEEP}</p>`
+    ? `<p>You've already started your profile. Finish it and run your free evaluation. It only takes a few minutes (estimates are fine!). ${KEEP}</p>`
     : both
     ? `<p>It takes about five minutes to complete your profile (estimates are fine!). ${KEEP}</p>`
-    : `<p>Complete your profile and run your free evaluation. ${ANALYZE} You don't need perfect numbers, and estimates are fine. It takes about five minutes.</p>` +
+    : `<p>Complete your profile and run your free evaluation. You don't need perfect numbers, and estimates are fine. It takes about five minutes.</p>` +
       `<p>${KEEP}</p>`;
   const coachQuestions = both
     ? `<p><strong>2. Your Free AI Coach Questions</strong></p>` +
