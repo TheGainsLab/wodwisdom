@@ -2,9 +2,9 @@
  * Unsubscribes and the email an admin sends by hand (2026-12-28):
  *  - the Members tab has an Unsubscribed tab beside the stages. It is not a
  *    stage: its people keep their stage, and the stage counts do not change;
- *  - the composer tells a group email (unsubscribe line, never sent to
- *    someone who unsubscribed) from a personal note (no line; a warning and
- *    one more confirmation when the person has unsubscribed).
+ *  - the composer adds nothing to what is written (no unsubscribe line, no
+ *    address) and has no group option; when the person has unsubscribed it
+ *    warns and asks for one more confirmation.
  * No email is sent here: the send function is a stand-in.
  * Run: npm run test:pages
  */
@@ -104,82 +104,62 @@ const write = (page: Awaited<ReturnType<typeof openMember>>) => {
   fireEvent.change(page.getByPlaceholderText('Just checking in'), { target: { value: 'Hello' } });
   fireEvent.change(page.container.querySelector('textarea')!, { target: { value: 'Hey {first_name}' } });
 };
-const groupBox = (page: Awaited<ReturnType<typeof openMember>>) =>
-  page.getByText('Group email').closest('label')!.querySelector('input') as HTMLInputElement;
-
 describe('Admin: the composer and unsubscribes', () => {
-  it('sends a plain custom message as a personal note, and a ticked one as a group email', async () => {
+  it('offers no group email option and adds nothing to what is written', async () => {
     const sent: Sent[] = [];
     const page = await openMember(false, sent, () => ({ ok: true }));
-    await waitFor(() => expect(page.getByText('Group email')).toBeTruthy());
+    await waitFor(() => expect(page.getByText('Send →')).toBeTruthy());
     expectNoCrash(page);
+    expect(page.queryByText('Group email')).toBeNull();
+    expect(page.queryByText(/unsubscribe line/)).toBeNull();
     expect(page.queryByText(/has unsubscribed from email/)).toBeNull();
-    expect(groupBox(page).checked).toBe(false);
 
-    write(page);
+    fireEvent.click(page.getByText('Load draft: Checkout abandoner'));
     fireEvent.click(page.getByText('Send →'));
-    expect(page.getByText('Personal note: no unsubscribe line.')).toBeTruthy();
     fireEvent.click(page.getByText('Confirm Send'));
     await waitFor(() => expect(sent.length).toBe(1));
-    expect(sent[0].group).toBe(false);
+    expect('group' in sent[0]).toBe(false);
     expect(sent[0].confirm_opted_out).toBe(false);
-
-    await waitFor(() => expect(page.getByText('Send →')).toBeTruthy());
-    write(page);
-    fireEvent.click(groupBox(page));
-    fireEvent.click(page.getByText('Send →'));
-    expect(page.getByText('Group email: goes with an unsubscribe line.')).toBeTruthy();
-    fireEvent.click(page.getByText('Confirm Send'));
-    await waitFor(() => expect(sent.length).toBe(2));
-    expect(sent[1].group).toBe(true);
   });
 
-  it('a loaded draft and the template are group emails', async () => {
-    const page = await openMember(false, [], () => ({ ok: true }));
-    await waitFor(() => expect(page.getByText('Group email')).toBeTruthy());
-    fireEvent.click(page.getByText('Load draft: Checkout abandoner'));
-    expect(groupBox(page).checked).toBe(true);
-    fireEvent.change(page.container.querySelector('select')!, { target: { value: 'welcome_back' } });
-    expect(groupBox(page).checked).toBe(true);
-    expect(groupBox(page).disabled).toBe(true);
-  });
-
-  it('warns that the person unsubscribed, and a personal note goes only after one more confirmation', async () => {
+  it('warns that the person unsubscribed, and the email goes only after one more confirmation', async () => {
     const sent: Sent[] = [];
     const page = await openMember(true, sent, (b) => b.confirm_opted_out
       ? { ok: true }
       : { ok: false, code: 'opted_out_confirm', error: 'This person has unsubscribed.' });
     await waitFor(() => expect(page.getByText('Una Optout has unsubscribed from email.')).toBeTruthy());
-    expect(page.getByText(/A personal note can still go/)).toBeTruthy();
+    expect(page.getByText(/An email from here can still go/)).toBeTruthy();
 
     write(page);
     fireEvent.click(page.getByText('Send →'));
     fireEvent.click(page.getByText('Confirm Send'));
     await waitFor(() => expect(page.getByText('Send anyway')).toBeTruthy());
-    expect(page.getByText(/Nothing was sent\. Send this personal note anyway\?/)).toBeTruthy();
+    expect(page.getByText(/Nothing was sent\. Send it anyway\?/)).toBeTruthy();
     expect(sent.length).toBe(1);
 
     fireEvent.click(page.getByText('Send anyway'));
     await waitFor(() => expect(sent.length).toBe(2));
     expect(sent[1].confirm_opted_out).toBe(true);
-    expect(sent[1].group).toBe(false);
     await waitFor(() => expect(page.getByText('Send →')).toBeTruthy());
   });
 
-  it('says a group email was not sent to someone who unsubscribed, and offers no way round it', async () => {
+  it('asks the same of the template, and without the migration learns it from the server', async () => {
     const sent: Sent[] = [];
-    const page = await openMember(null, sent, () => ({ ok: false, code: 'opted_out', error: 'Not sent: this person has unsubscribed, and group emails skip anyone who has.' }));
-    await waitFor(() => expect(page.getByText('Group email')).toBeTruthy());
+    const page = await openMember(null, sent, (b) => b.confirm_opted_out
+      ? { ok: true }
+      : { ok: false, code: 'opted_out_confirm', error: 'This person has unsubscribed.' });
+    await waitFor(() => expect(page.getByText('Send →')).toBeTruthy());
     // Before the migration runs the page cannot warn ahead of time.
     expect(page.queryByText(/has unsubscribed from email/)).toBeNull();
 
-    write(page);
-    fireEvent.click(groupBox(page));
+    fireEvent.change(page.container.querySelector('select')!, { target: { value: 'welcome_back' } });
     fireEvent.click(page.getByText('Send →'));
     fireEvent.click(page.getByText('Confirm Send'));
-    await waitFor(() => expect(page.getByText(/Not sent: this person has unsubscribed/)).toBeTruthy());
-    expect(page.queryByText('Send anyway')).toBeNull();
-    expect(page.getByText('A group email will not be sent to them.')).toBeTruthy();
-    expect(sent.length).toBe(1);
+    await waitFor(() => expect(page.getByText('Send anyway')).toBeTruthy());
+    expect(sent[0].template_key).toBe('welcome_back');
+    fireEvent.click(page.getByText('Send anyway'));
+    await waitFor(() => expect(sent.length).toBe(2));
+    expect(sent[1].template_key).toBe('welcome_back');
+    expect(sent[1].confirm_opted_out).toBe(true);
   });
 });

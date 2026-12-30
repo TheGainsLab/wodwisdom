@@ -315,13 +315,11 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
   // the outreach tag so working the list marks each user handled on send.
   const [searchParams] = useSearchParams();
   const [outreach, setOutreach] = useState(searchParams.get('outreach') === '1');
-  // A group email is the same message going to several people: it gets the
-  // small unsubscribe line and is never sent to someone who unsubscribed.
-  // A personal note gets neither. The template is always a group email.
-  const [groupEmail, setGroupEmail] = useState(false);
   // null until known (and when the 2026-12-28 migration has not run: the
   // server still refuses or asks, it just can't warn ahead of time).
   const [optedOut, setOptedOut] = useState<boolean | null>(null);
+  // Nothing is ever added under what is written here: no unsubscribe line,
+  // no address (2026-12-30). Bulk email goes from Resend, not this composer.
   // The server found the recipient unsubscribed and wants a confirmation.
   const [needsOptOutConfirm, setNeedsOptOutConfirm] = useState(false);
   const [templateKey, setTemplateKey] = useState<'welcome_back' | 'custom'>('custom');
@@ -379,7 +377,6 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
   const loadEvalPitchDraft = () => {
     if ((subject.trim() || body.trim()) && !window.confirm('Replace the current subject and message with the eval pitch draft?')) return;
     setTemplateKey('custom');
-    setGroupEmail(true);
     setSubject(EVAL_PITCH_DRAFT.subject);
     setBody(EVAL_PITCH_DRAFT.body);
     setIncludeEval(false);
@@ -391,7 +388,6 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
   const loadAbandonerDraft = () => {
     if ((subject.trim() || body.trim()) && !window.confirm('Replace the current subject and message with the checkout-abandoner draft?')) return;
     setTemplateKey('custom');
-    setGroupEmail(true);
     setSubject(CHECKOUT_ABANDONER_DRAFT.subject);
     setBody(CHECKOUT_ABANDONER_DRAFT.body);
     setIncludeEval(false);
@@ -522,8 +518,6 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  const isGroup = templateKey !== 'custom' || groupEmail;
-
   const armSend = () => {
     setError('');
     setNeedsOptOutConfirm(false);
@@ -556,14 +550,13 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
       // automated eval-reminder sweep (its candidates RPC excludes the tag).
       const campaign_key = outreach ? 'eval_outreach' : undefined;
       const payload = templateKey === 'custom'
-        ? { user_id: userId, template_key: 'custom', subject, body, attachments, campaign_key, include_evaluation: includeEval, include_cta: includeCta, group: groupEmail, confirm_opted_out: confirmOptedOut }
-        : { user_id: userId, template_key: 'welcome_back', campaign_key };
+        ? { user_id: userId, template_key: 'custom', subject, body, attachments, campaign_key, include_evaluation: includeEval, include_cta: includeCta, confirm_opted_out: confirmOptedOut }
+        : { user_id: userId, template_key: 'welcome_back', campaign_key, confirm_opted_out: confirmOptedOut };
       const { data, error: invokeErr } = await supabase.functions.invoke('admin-send-email', { body: payload });
       if (invokeErr) throw new Error(invokeErr.message || 'Send failed');
-      // Unsubscribed: a personal note waits for one more confirmation; a
-      // group email is not sent at all (data.error says so, thrown below).
-      if (data?.code === 'opted_out' || data?.code === 'opted_out_confirm') setOptedOut(true);
+      // Unsubscribed: the email waits for one more confirmation.
       if (data?.code === 'opted_out_confirm') {
+        setOptedOut(true);
         setNeedsOptOutConfirm(true);
         setSending(false);
         return;
@@ -576,7 +569,6 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
       imgCounterRef.current = 0;
       setIncludeEval(false);
       setIncludeCta(false);
-      setGroupEmail(false);
       setNeedsOptOutConfirm(false);
       setConfirmArmed(false);
       await loadHistory();
@@ -626,26 +618,9 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
         {optedOut && (
           <div role="alert" style={{ background: '#e74c3c18', border: '1px solid #e74c3c60', borderRadius: 8, padding: '10px 12px', fontSize: 13, color: 'var(--text)', lineHeight: 1.5 }}>
             <strong>{userName} has unsubscribed from email.</strong>{' '}
-            {isGroup
-              ? 'A group email will not be sent to them.'
-              : 'A personal note can still go, and you will be asked to confirm before it does.'}
+            An email from here can still go, and you will be asked to confirm before it does.
           </div>
         )}
-
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: templateKey === 'custom' ? 'pointer' : 'default', lineHeight: 1.5 }}>
-          <input
-            type="checkbox"
-            checked={isGroup}
-            disabled={templateKey !== 'custom'}
-            onChange={(e) => { setGroupEmail(e.target.checked); setConfirmArmed(false); setNeedsOptOutConfirm(false); }}
-            style={{ marginTop: 3, accentColor: 'var(--accent)' }}
-          />
-          <span>
-            <strong style={{ color: 'var(--text)' }}>Group email</strong> — the same message is going to several people.
-            Adds a small unsubscribe line at the bottom and is not sent to anyone who has unsubscribed. Leave unchecked
-            for a personal note to one person.{templateKey !== 'custom' && ' The template is always a group email.'}
-          </span>
-        </label>
 
         <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--text-dim)', cursor: 'pointer', lineHeight: 1.5 }}>
           <input
@@ -805,12 +780,9 @@ function EmailSection({ userId, userEmail, userName, hasEvaluation }: { userId: 
             <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>
               Subject: <strong style={{ color: 'var(--text)' }}>{previewSubject}</strong>
             </div>
-            <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>
-              {isGroup ? 'Group email: goes with an unsubscribe line.' : 'Personal note: no unsubscribe line.'}
-            </div>
             {needsOptOutConfirm && (
               <div role="alert" style={{ fontSize: 13, color: 'var(--text)', background: '#e74c3c18', border: '1px solid #e74c3c60', borderRadius: 8, padding: '10px 12px', lineHeight: 1.5 }}>
-                <strong>{userName} has unsubscribed from email.</strong> Nothing was sent. Send this personal note anyway?
+                <strong>{userName} has unsubscribed from email.</strong> Nothing was sent. Send it anyway?
               </div>
             )}
             <div style={{ display: 'flex', gap: 8 }}>

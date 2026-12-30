@@ -580,7 +580,7 @@ export default function AdminPage({ session }: { session: Session }) {
                         )}
                         {u.email_opt_out && (
                           <span
-                            title="Unsubscribed from email: group emails skip them, and a personal note asks you to confirm first"
+                            title="Unsubscribed from email: automatic emails skip them, and an email you write asks you to confirm first"
                             style={{ fontSize: 10, fontWeight: 700, color: '#e74c3c', background: '#e74c3c20', padding: '2px 8px', borderRadius: 4, whiteSpace: 'nowrap' }}
                           >
                             unsubscribed
@@ -1002,7 +1002,7 @@ export default function AdminPage({ session }: { session: Session }) {
                   <div style={{ marginBottom: 12, padding: '12px 16px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
                     <div style={{ fontSize: 13, fontWeight: 700 }}>Unsubscribed</div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                      Have an account and used the unsubscribe link. Automatic and group emails skip them; a personal note asks you to confirm first. Each is still counted in their stage.
+                      Have an account and used the unsubscribe link. Automatic emails skip them; an email you write asks you to confirm first. Each is still counted in their stage.
                     </div>
                   </div>
                 )}
