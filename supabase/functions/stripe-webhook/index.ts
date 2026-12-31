@@ -488,10 +488,14 @@ serve(async (req) => {
           const prof = profs?.[0] ?? null;
           const userId: string | null = sessionUserId ?? prof?.id ?? null;
 
-          // New accounts only (founder, Dec '26): an account from before
-          // go-live gets none of the new emails, whatever it does. A checkout
-          // with no account at all still gets this one. If the account's age
-          // cannot be read, nothing is sent.
+          // Existing accounts too (founder, 2026-12-31). The other new emails
+          // stay with accounts made since go-live; this one also goes to an
+          // older account, but only for a checkout opened after that was
+          // switched on (the moment its migration was applied). A checkout an
+          // older account left before then gets nothing: those people are
+          // written to by hand instead. A checkout with no account at all is
+          // judged by go-live alone, as before. If the account's age or the
+          // switch-on moment cannot be read, nothing is sent.
           if (userId) {
             const { data: acct, error: acctError } = await supa.auth.admin.getUserById(userId);
             const createdAt = acct?.user?.created_at ? Date.parse(acct.user.created_at) : NaN;
@@ -499,7 +503,15 @@ serve(async (req) => {
               console.error(JSON.stringify({ tag: "checkout_recovery_account_unread", fn: "stripe-webhook", user: userId, effect: "no recovery email sent", error: acctError?.message ?? "no creation date" }));
               break;
             }
-            if (createdAt < goLiveAt) break;
+            if (createdAt < goLiveAt) {
+              const { data: allAccounts, error: allAccountsError } = await supa.rpc("checkout_reminder_all_accounts_go_live");
+              const allAccountsAt = typeof allAccounts === "string" ? Date.parse(allAccounts) : NaN;
+              if (allAccountsError || Number.isNaN(allAccountsAt)) {
+                console.error(JSON.stringify({ tag: "checkout_recovery_all_accounts_unread", fn: "stripe-webhook", user: userId, effect: "no recovery email sent", error: allAccountsError?.message ?? "no switch-on moment" }));
+                break;
+              }
+              if (!(openedAt >= allAccountsAt)) break;
+            }
           }
 
           // A buyer gets no recovery email. Four checks, because no single

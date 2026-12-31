@@ -255,7 +255,7 @@ Deno.test("checkout recovery reads what is saved through the member record, and 
   assert(body.indexOf("if (prof?.email_opt_out) break;") < body.indexOf("buildRecoveryEmail(plan"), "unsubscribes are still honored first");
 });
 
-Deno.test("new accounts only: an account from before go-live gets none of the seven, whatever it does", () => {
+Deno.test("new accounts only: an account from before go-live gets none of the six swept emails; the checkout reminder reaches it for a later checkout", () => {
   const sql = repoFile("supabase/migrations/20261228200000_welcome_series.sql")!;
   const rule = (name: string) => {
     const from = Math.max(sql.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`), sql.indexOf(`CREATE FUNCTION public.${name}(`));
@@ -268,10 +268,24 @@ Deno.test("new accounts only: an account from before go-live gets none of the se
   const from = fn.indexOf('case "checkout.session.expired"');
   const body = fn.slice(from, fn.indexOf("buildRecoveryEmail(plan", from));
   assert(body.includes('await supa.rpc("welcome_series_go_live")'));
-  assert(body.includes("if (!(openedAt >= goLiveAt)) break;"), "nor a checkout opened before it");
-  assert(body.includes("await supa.auth.admin.getUserById(userId)") && body.includes("if (createdAt < goLiveAt) break;"));
+  assert(body.includes("if (!(openedAt >= goLiveAt)) break;"), "no checkout opened before go-live, whoever opened it");
   assert(body.indexOf("const userId: string | null = sessionUserId ?? prof?.id ?? null;") < body.indexOf("getUserById(userId)"), "a signed-out checkout is judged by the account its address belongs to");
-  for (const tag of ["checkout_recovery_go_live_unread", "checkout_recovery_account_unread"]) assert(body.includes(tag), "unreadable means nothing is sent, and says so");
+
+  // Older accounts (2026-12-31): the reminder goes to them too, but only for
+  // a checkout opened after that was switched on. An old account is no
+  // longer turned away outright.
+  assert(!body.includes("if (createdAt < goLiveAt) break;"));
+  const older = body.slice(body.indexOf("if (createdAt < goLiveAt) {"));
+  assert(older.startsWith("if (createdAt < goLiveAt) {"), "an older account takes the second check");
+  assert(older.includes('await supa.rpc("checkout_reminder_all_accounts_go_live")'));
+  assert(older.includes("if (!(openedAt >= allAccountsAt)) break;"), "a checkout an older account left before the switch-on gets nothing");
+  for (const tag of ["checkout_recovery_go_live_unread", "checkout_recovery_account_unread", "checkout_recovery_all_accounts_unread"]) assert(body.includes(tag), "unreadable means nothing is sent, and says so");
+  assert(/allAccountsError \|\| Number\.isNaN\(allAccountsAt\)\) \{\n[^\n]*\n\s*break;/.test(older), "an unreadable switch-on moment sends nothing");
+
+  // The switch-on moment is the moment the migration is applied, written once.
+  const later = repoFile("supabase/migrations/20261231100000_resend_unsubscribes_checkout_reminder.sql")!;
+  assert(later.includes("VALUES ('checkout_reminder_all_accounts_go_live', now())\nON CONFLICT (key) DO NOTHING;"));
+  assert(later.includes("REVOKE ALL ON FUNCTION public.checkout_reminder_all_accounts_go_live() FROM public, anon, authenticated;"));
 });
 
 Deno.test("a buyer gets none of the seven emails, by every way a buyer can be seen", () => {
