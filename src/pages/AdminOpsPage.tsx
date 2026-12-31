@@ -34,31 +34,6 @@ function formatDateTime(iso: string): string {
   });
 }
 
-/** One Resend list, as admin_resend_audiences returns it. */
-interface ResendList {
-  audience_id: string;
-  audience_name: string | null;
-  past_platform: boolean;
-}
-
-/** What the Ops page says after a sync. */
-function resendSyncMessage(data: {
-  total_contacts?: number;
-  audiences?: { past_platform?: boolean }[];
-  unsubscribed_in_resend?: number;
-  unsubscribes_applied?: number;
-  note?: string | null;
-}): string {
-  const lists = data.audiences ?? [];
-  const pastLists = lists.filter((a) => a.past_platform !== false).length;
-  let msg = `Synced ${data.total_contacts ?? 0} past-user contacts from ${pastLists} of ${lists.length} lists.`;
-  if (typeof data.unsubscribes_applied === 'number') {
-    msg += ` ${data.unsubscribed_in_resend ?? 0} unsubscribed in Resend; ${data.unsubscribes_applied} app ${data.unsubscribes_applied === 1 ? 'account' : 'accounts'} newly unsubscribed.`;
-  }
-  if (data.note) msg += ` ${data.note}`;
-  return msg;
-}
-
 export default function AdminOpsPage({ session }: { session: Session }) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -76,28 +51,9 @@ export default function AdminOpsPage({ session }: { session: Session }) {
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState('');
 
-  // The Resend lists the sync has seen, and which of them are past-user
-  // lists. Empty until the migration that adds them has run.
-  const [resendLists, setResendLists] = useState<ResendList[]>([]);
-
   async function loadLegacyStats() {
     const { data } = await supabase.rpc('admin_legacy_contacts_stats');
     if (data) setLegacyStats(data as any);
-    const { data: lists } = await supabase.rpc('admin_resend_audiences');
-    if (Array.isArray(lists)) setResendLists(lists as ResendList[]);
-  }
-
-  async function setPastUserList(list: ResendList, pastPlatform: boolean) {
-    setSyncMsg('');
-    const { error: err } = await supabase.rpc('admin_set_resend_audience_past_platform', {
-      p_audience_id: list.audience_id,
-      p_past_platform: pastPlatform,
-    });
-    if (err) setSyncMsg(`Could not change the list: ${err.message}`);
-    else setSyncMsg(pastPlatform
-      ? `"${list.audience_name ?? list.audience_id}" now counts as a past-user list. Press Sync now to tag its people.`
-      : `"${list.audience_name ?? list.audience_id}" no longer counts as a past-user list.`);
-    await loadLegacyStats();
   }
 
   async function runResendSync() {
@@ -119,7 +75,7 @@ export default function AdminOpsPage({ session }: { session: Session }) {
         setSyncMsg(`Sync failed: ${detail}`);
       }
       else if (data?.error) setSyncMsg(`Sync failed: ${data.error}`);
-      else setSyncMsg(resendSyncMessage(data));
+      else setSyncMsg(`Synced ${data.total_contacts} contacts from ${data.audiences?.length ?? 0} audiences.`);
       await loadLegacyStats();
     } catch (e) {
       setSyncMsg(`Sync failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -220,12 +176,12 @@ export default function AdminOpsPage({ session }: { session: Session }) {
                   })}
                 </div>
 
-                {/* Resend sync: past users and unsubscribes */}
+                {/* Past-user sync (Resend audiences) */}
                 <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 14px', marginBottom: 16 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <div>
                       <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)' }}>
-                        resend sync: past users and unsubscribes
+                        past-user sync (resend)
                       </div>
                       <div style={{ fontSize: 13, marginTop: 4 }}>
                         {legacyStats
@@ -246,25 +202,7 @@ export default function AdminOpsPage({ session }: { session: Session }) {
                     </button>
                   </div>
                   {syncMsg && (
-                    <div style={{ fontSize: 12.5, marginTop: 8, color: syncMsg.startsWith('Sync failed') || syncMsg.startsWith('Could not') ? '#ef4444' : '#2ec486' }}>{syncMsg}</div>
-                  )}
-                  {resendLists.length > 0 && (
-                    <div style={{ marginTop: 10, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
-                        Ticked lists are past-user lists: an app member found in one is tagged "past user". A new list in Resend starts unticked. Anyone unsubscribed in Resend, in any list, is unsubscribed from the app's emails at every sync.
-                      </div>
-                      {resendLists.map((l) => (
-                        <label key={l.audience_id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, padding: '3px 0', cursor: 'pointer' }}>
-                          <input
-                            type="checkbox"
-                            checked={l.past_platform}
-                            disabled={syncing}
-                            onChange={(e) => setPastUserList(l, e.target.checked)}
-                          />
-                          <span>{l.audience_name ?? l.audience_id}</span>
-                        </label>
-                      ))}
-                    </div>
+                    <div style={{ fontSize: 12.5, marginTop: 8, color: syncMsg.startsWith('Sync failed') ? '#ef4444' : '#2ec486' }}>{syncMsg}</div>
                   )}
                 </div>
 

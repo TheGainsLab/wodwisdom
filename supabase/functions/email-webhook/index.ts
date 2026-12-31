@@ -1,6 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../_shared/cors.ts";
-import { isContactEvent, unsubscribedInEvent } from "../_shared/resend-contacts.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -146,40 +145,10 @@ Deno.serve(async (req) => {
     const payload = JSON.parse(body) as {
       type?: string;
       created_at?: string;
-      data?: { email_id?: string; email?: string | null; unsubscribed?: boolean | null };
+      data?: { email_id?: string };
     };
 
     const eventType = payload.type ?? "";
-
-    // A contact unsubscribed in Resend (2026-12-31): outreach goes out from
-    // Resend with Resend's own unsubscribe link, so this is how the app hears
-    // of it. The app's flag is set for the account with that address, and
-    // every automatic email already honors that flag. Only ever sets it.
-    // A failure answers 500 so Resend sends the event again.
-    if (isContactEvent(eventType)) {
-      const email = unsubscribedInEvent(payload);
-      if (!email) {
-        return new Response(JSON.stringify({ ok: true, ignored: true }), {
-          status: 200,
-          headers: { ...cors, "Content-Type": "application/json" },
-        });
-      }
-      const supa = createClient(SUPABASE_URL!, SUPABASE_SERVICE_KEY!);
-      const { data: changed, error: unsubErr } = await supa.rpc("apply_resend_unsubscribes", { p_emails: [email] });
-      if (unsubErr) {
-        console.error(JSON.stringify({ tag: "resend_unsubscribe_not_applied", fn: "email-webhook", effect: "this person may still get the app's emails until the next sync", error: unsubErr.message }));
-        return new Response(JSON.stringify({ error: "Unsubscribe not applied" }), {
-          status: 500,
-          headers: { ...cors, "Content-Type": "application/json" },
-        });
-      }
-      console.log(`[email-webhook] ${eventType}: unsubscribed in Resend, ${changed ?? 0} app account(s) unsubscribed`);
-      return new Response(JSON.stringify({ ok: true, unsubscribed: changed ?? 0 }), {
-        status: 200,
-        headers: { ...cors, "Content-Type": "application/json" },
-      });
-    }
-
     const messageId = payload.data?.email_id;
     const targetStatus = EVENT_TO_STATUS[eventType];
 

@@ -283,7 +283,7 @@ Deno.test("new accounts only: an account from before go-live gets none of the si
   assert(/allAccountsError \|\| Number\.isNaN\(allAccountsAt\)\) \{\n[^\n]*\n\s*break;/.test(older), "an unreadable switch-on moment sends nothing");
 
   // The switch-on moment is the moment the migration is applied, written once.
-  const later = repoFile("supabase/migrations/20261231100000_resend_unsubscribes_checkout_reminder.sql")!;
+  const later = repoFile("supabase/migrations/20261231100000_checkout_reminder_all_accounts.sql")!;
   assert(later.includes("VALUES ('checkout_reminder_all_accounts_go_live', now())\nON CONFLICT (key) DO NOTHING;"));
   assert(later.includes("REVOKE ALL ON FUNCTION public.checkout_reminder_all_accounts_go_live() FROM public, anon, authenticated;"));
 });
